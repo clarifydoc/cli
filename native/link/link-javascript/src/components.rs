@@ -58,7 +58,7 @@ impl<'m> Among<'m> for WholeRun<'_, 'm> {
 pub struct ByTag(NumberMap<Text, Option<FileId>>);
 
 impl ByTag {
-    fn claim(&mut self, tag: Text, file: FileId) {
+    pub fn claim(&mut self, tag: Text, file: FileId) {
         self.0.entry(tag).and_modify(|known| *known = known.filter(|known| *known == file)).or_insert(Some(file));
     }
 

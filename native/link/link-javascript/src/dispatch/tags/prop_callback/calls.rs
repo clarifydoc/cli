@@ -2,7 +2,7 @@
 
 use super::bindings::declares_prop;
 use super::{is_callback_name, Component};
-use crate::dispatch::tags::scripts::{functions_of, Script, Scripts};
+use crate::dispatch::tags::scripts::{functions_of, Script, Scripts, TEMPLATE};
 use crate::dispatch::targets::{clean_handler, Span};
 use crate::prop_values::at_key;
 use link_api::{Run, Text};
@@ -123,7 +123,7 @@ impl<'q, 'm> PropCalls<'q, 'm> {
             Some(object) => self.run.texts.keep(&[self.run.text(object), ".", handler].concat()),
             None => self.run.texts.keep(handler),
         };
-        Some((Spot { file: self.file.file_path, symbol: self.run.texts.keep("<template>"), line: element.line }, name))
+        Some((Spot { file: self.file.file_path, symbol: self.run.texts.keep(TEMPLATE), line: element.line }, name))
     }
 
     fn is_handled_by(&self, element: &InteractiveElementInfo) -> bool {

@@ -2,10 +2,10 @@
 
 use super::bindings::{takes_prop, Binding, Bindings};
 use super::{is_callback_name, Component};
+use crate::dispatch::tags::is_script_name;
 use crate::dispatch::tags::modules::{behind_exports, Imported};
 use crate::dispatch::tags::scripts::{functions_of, Scripts};
 use crate::dispatch::targets::{clean_handler, distinct_targets, drilled, innermost_at, Target};
-use js_regex::js_regex;
 use link_api::{NotAnswered, Text};
 use link_shared::dispatch::{Spot, Usage};
 use link_shared::only;
@@ -157,7 +157,7 @@ impl Walk<'_, '_, '_, '_> {
         run.text(*returned).strip_suffix("()").filter(|name| reads_context(name))?;
         let context = |call: &CallInfo| {
             let context = run.text(*only(call.args(model)?.of(model))?);
-            (reads_context(run.text(call.name)) && js_regex!(r"^[A-Za-z_$][\w$]*$").test(context)).then_some(context)
+            (reads_context(run.text(call.name)) && is_script_name(context)).then_some(context)
         };
         let tag = [only(hook.calls.of(model).iter().filter_map(context))?, ".Provider"].concat();
         let provider = only(self.scripts.children.components(run.analysis(file)).filter(|component| run.text(component.info.name) == tag))?;

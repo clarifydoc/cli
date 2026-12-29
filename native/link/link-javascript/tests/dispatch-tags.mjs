@@ -12,6 +12,9 @@ const reExport = (name, source, sourceName) => ({ name, kind: "re-export", line:
 const handed = (component, prop, handler, line, more) => ({ component, prop, handler, line, ...more });
 /** A prop that a component hands on from its own. */
 const handedOn = (component, prop, name, line) => ({ component, prop, line, origin: { kind: "prop", name } });
+/** An event that a script emits; `sites` are the lines that do. */
+const emits = (name, line, sites) => ({ name, params: [], line, ...(sites ? { sites } : {}) });
+const field = (name, type) => ({ name, type, visibility: null, isStatic: false, isReadonly: false });
 const uses = (...tags) => ({ subComponents: tags });
 const ask = (...resolvers) => [["dispatch", resolvers.map((id) => `${id}.typescript`)]];
 
@@ -319,4 +322,202 @@ const propCallback = [
   },
 ];
 
-export const worlds = [...propCallback];
+const componentEmit = [
+  {
+    // A dialog that emits in every way, and a page that binds its events.
+    files: [
+      {
+        path: "src/ClubDialog.vue",
+        functions: [fn("submit", 1, 9), fn("", 10, 12), fn("reset", 13, 19), fn("inner", 14, 15)],
+        facts: {
+          events: [emits("save", 3, [3, 4, 14, 30]), emits("cancelSelection", 3), emits("early", 40), emits("noted", 40, [40]), emits("nameless", 11), emits("close", 13), emits("close", 14), emits("lost", 2)],
+          interactiveElements: [button("$emit('delete', club.id)", 20), button("editing = false; $emit('Reset-All')", 21), button("$emit('reset-all')", 22), button(null, 23), button("club.emit('ghost')", 24), { ...button("read.emit", 25), event: "(click)" }, button("shut.emit", 26)],
+        },
+      },
+      { path: "src/Declared.vue", functions: [fn("send", 1, 5)], facts: { declaredEmits: ["save", "never"], events: [emits("save", 2), emits("drop", 3)] } },
+      { path: "src/main.js", facts: uses(tag("WideDialog", "./ClubDialog.vue", 1, { global: true })) },
+      { path: "src/Closed.vue", functions: [fn("send", 1, 5)], facts: { declaredEmits: [], events: [emits("save", 2)] } },
+      {
+        path: "src/ClubPage.vue",
+        functions: [fn("saveClub", 1, 2), fn("saveClub", 3, 4), fn("reload", 5, 6), fn("<club-dialog@save@12>", 12, 12), fn("<component@save@40>", 40, 40)],
+        classes: [{ name: "ClubStore", methods: [fn("drop", 7, 8), fn("saveClub", 9, 9)] }],
+        facts: {
+          ...uses(tag("ClubDialog", "./ClubDialog.vue"), tag("Declared", "./Declared.vue"), tag("Closed", "./Closed.vue"), tag("Chart", "charts")),
+          interactiveElements: [
+            ...[on("ClubDialog", "@save", "saveClub", 10), on("ClubDialog", "@save.once", "saveClub(club)", 11), on("club-dialog", "@save", "page.set(1); reload()", 12), on("ClubDialog", "@save", "page.set(1); reload()", 13, { calls: ["reload", "store.drop", "gone"] })],
+            ...[on("ClubDialog", "@cancel-selection", "reload", 14), on("ClubDialog", "@early", "reload", 15), on("ClubDialog", "@noted", "reload", 16), on("ClubDialog", "@nameless", "reload", 17), on("ClubDialog", "@close", "drop", 18), on("ClubDialog", "@lost", "gone", 19)],
+            ...[on("ClubDialog", "@delete", "drop", 20), on("ClubDialog", "@resetAll", "drop", 21), on("ClubDialog", "@ghost", "drop", 22), on("ClubDialog", "@read", "drop", 23), on("ClubDialog", "@shut", "drop", 23), on("ClubDialog", "@click", "drop", 24), on("ClubDialog", "@save", "size + 1", 25), on("WideDialog", "@save", "drop", 26)],
+            ...[on("Declared", "@save", "saveClub", 30), on("Declared", "@drop", "drop", 31), on("Declared", "@never", "drop", 32), on("Closed", "@save", "saveClub", 33), on("Chart", "@save", "saveClub", 34), on("Missing", "@save", "saveClub", 35)],
+            ...[on(undefined, "@save", "drop", 36), on("ClubDialog", "@save", null, 36), on("ClubDialog", "@save", "", 36), on("ClubDialog", "onSave", "drop", 36), on("ClubDialog", "(save", "drop", 36), button("drop", 37, { event: "@save", component: "ClubDialog" })],
+            ...[on("component", "@save", "page.set(2)", 40, { componentCandidates: ["ClubDialog", "Declared", "Missing"] }), on("ClubDialog", "@save", "drop", 41, { componentCandidates: [] })],
+          ],
+        },
+      },
+    ],
+    ask: ask("component-emit"),
+  },
+  {
+    // An event that each component passes on to its own users: as one and as several, in a circle, and too many components up.
+    files: [
+      { path: "src/Field.vue", functions: [fn("blur", 1, 3)], facts: { declaredEmits: ["pick"], events: [emits("pick", 2)] } },
+      ...[1, 2, 3, 4, 5].map((level) => ({
+        path: `src/Level${level}.vue`,
+        functions: [fn(`pick${level}`, 20, 21)],
+        facts: {
+          ...uses(tag("Inner", level === 1 ? "./Field.vue" : `./Level${level - 1}.vue`), tag("Level4", "./Level4.vue")),
+          interactiveElements: [
+            ...[on("Inner", "@pick", ["$emit('pick', club)", "(club) => emit('pick', club)", "club => $emit('pick', club)", "$emit('pick'); $emit('Pick'); $emit('drop')", "$emit('pick')"][level - 1], 5), on("Inner", "@pick", `pick${level}`, 6)],
+            ...(level === 2 ? [on("Level4", "@pick", "$emit('pick')", 7), on("Inner", "@pick", "$emit('pick'), store.emit('pick')", 8), on("Inner", "@pick", "$emit('nobody')", 9)] : []),
+          ],
+        },
+      })),
+      { path: "src/page.vue", functions: [fn("dropClub", 1, 2)], facts: { ...uses(tag("Level4", "./Level4.vue"), tag("Field", "./Field.vue")), interactiveElements: [on("Level4", "@drop", "dropClub", 3)] } },
+    ],
+    ask: ask("component-emit"),
+  },
+  {
+    // Angular: the tag is a selector, the event an output, and the handler may be a method of a field.
+    files: [
+      {
+        path: "src/dialog.component.ts",
+        classes: [
+          { name: "Dialog", decorators: ["Component({ selector: 'app-dialog', standalone: true })", "Injectable()"], methods: [fn("send", 1, 9)] },
+          { name: "Other", decorators: ["Component({ template: '' })", "Component({ selector: 'app-twin' })", "NotComponent({ selector: 'app-page' })"], methods: [] },
+        ],
+        facts: { events: [emits("saved", 2), emits("closed", 3)] },
+      },
+      { path: "src/twin.component.ts", classes: [{ name: "Twin", decorators: ["Component({ selector: 'app-twin' })"], methods: [fn("send", 1, 9)] }], facts: { events: [emits("saved", 2)] } },
+      {
+        path: "src/page.component.ts",
+        imports: [["./store", "ClubStore", "CarStore"], ["./dialog.component", "Dialog"], { source: "src/page.component.ts", specifiers: ["OwnStore"], rewritten: true }],
+        classes: [
+          {
+            name: "Page",
+            decorators: ["Component({ selector: `app-page` })"],
+            properties: [field("clubs", "ClubStore"), field("cars", null), field("list", "ClubStore[]"), field("local", "LocalStore"), field("gone", "GoneStore"), field("own", "OwnStore"), field("empty", "")],
+            methods: [fn("reload", 10, 12), fn("constructor", 1, 2, { params: [{ name: "cars", type: "CarStore", defaultValue: null }, { name: "plain", type: null, defaultValue: null }, { name: "empty", type: "CarStore", defaultValue: null }] })],
+          },
+          { name: "LocalStore", properties: [field("clubs", "CarStore"), field("plain", "ClubStore")], methods: [fn("keep", 30, 31)] },
+          { name: "OwnStore", methods: [fn("hold", 32, 33)] },
+        ],
+        facts: {
+          interactiveElements: [
+            ...["reload()", "this.clubs.save($event)", "clubs.save", "cars.save", "list.save", "local.keep", "gone.save", "own.hold", "empty.save", "plain.save", "plain.drop", "a.b.save", "nothing"].map((handler, at) => on("app-dialog", "(saved)", handler, at + 40)),
+            ...[on("app-dialog", "(closed)", "done.emit($event)", 60), on("app-dialog", "(closed)", "this.done.emit", 61), on("app-twin", "(saved)", "reload", 62), on("Dialog", "(saved)", "reload", 63), on("app-dialog", "@saved", "reload", 64)],
+          ],
+        },
+      },
+      { path: "src/store.ts", classes: [{ name: "ClubStore", methods: [fn("save", 1, 2)] }, { name: "CarStore", methods: [fn("save", 3, 4)] }] },
+      { path: "src/root.component.ts", classes: [{ name: "Root", methods: [fn("finish", 1, 2)] }], facts: { interactiveElements: [on("app-page", "(done)", "finish()", 3)] } },
+      { path: "src/plain.ts" },
+    ],
+    ask: ask("component-emit"),
+  },
+  {
+    // A list of buttons that emits by its data: the users state the events, on the tag or anywhere in the file.
+    files: [
+      { path: "src/Buttons.vue", functions: [fn("press", 1, 3)], facts: { dynamicEmits: [2, 3, 9], declaredEmits: ["delete", "sell", "keep"] } },
+      { path: "src/Empty.vue", functions: [fn("press", 1, 3)], facts: { dynamicEmits: [] } },
+      ...[
+        { eventLiteralsByTag: { ClubButtons: ["delete"], "club-buttons": ["sell"] }, eventLiterals: ["keep"] },
+        { eventLiteralsByTag: { Other: ["delete"] }, eventLiterals: ["Sell", "keep"] },
+        { eventLiteralsByTag: { ClubButtons: [] }, eventLiterals: ["delete"] },
+        {},
+      ].map((stated, at) => ({
+        path: `src/page${at}.vue`,
+        functions: [fn("doDelete", 1, 2), fn("doSell", 3, 4), fn("doKeep", 5, 6)],
+        facts: { ...uses(tag("ClubButtons", "./Buttons.vue"), tag("Empty", "./Empty.vue")), ...stated, interactiveElements: [on("ClubButtons", "@delete", "doDelete", 10), on("ClubButtons", "@sell", "doSell", 11), on("ClubButtons", "@keep", "doKeep", 12), on("ClubButtons", "@swap", "doKeep", 13), on("Empty", "@delete", "doDelete", 14)] },
+      })),
+    ],
+    ask: ask("component-emit"),
+  },
+  {
+    // Dialogs that code opens: their events, how they end, and those that a field of the class holds.
+    files: [
+      {
+        path: "src/page.ts",
+        imports: [["./dialog", "ClubDialog"], ["./edit", "EditDialog", "KitDialog"], ["./gone", "GoneDialog"], ["./dialog", "RenamedDialog"], ["", "NoDialog"]],
+        functions: [fn("open", 60, 61)],
+        classes: [
+          {
+            name: "Page",
+            ...lines(1, 50),
+            methods: [
+              fn("edit", 5, 9),
+              fn("ngOnInit", 10, 20, { calls: [call("ClubDialog", 11, { passed: "property", returnedAs: "this.dialog" }), call("ClubDialog", 12, { passed: "property", returnedAs: "this.dialog" }), call("EditDialog", 13, { passed: "property", returnedAs: "this.other" }), call("EditDialog", 13, { passed: "argument", returnedAs: "this.dialog" })] }),
+            ],
+          },
+          { name: "Panel", ...lines(4, 9), methods: [fn("refresh", 6, 7, { calls: [call("KitDialog", 6, { passed: "property", returnedAs: "this.dialog" })] })] },
+          { name: "SmallPage", extends: "Page<Club>", ...lines(51, 59), methods: [fn("ngOnInit", 52, 53, { calls: [call("EditDialog", 52, { passed: "property", returnedAs: "this.dialog" })] })] },
+        ],
+        facts: {
+          componentSubscriptions: [
+            ...[["ClubDialog", "confirmed", 11], ["ClubDialog", "confirmed", 12], ["KitDialog", "confirmed", 13], ["KitDialog", "deep", 14], ["KitDialog", "nowhere", 14], ["EditDialog", "tooDeep", 15], ["GoneDialog", "confirmed", 15], ["NoDialog", "confirmed", 15], ["Unknown", "confirmed", 15], ["ClubDialog", "nowhere", 15], ["ClubDialog", "confirmed", 70]],
+            ...[["this.dialog", "confirmed", 12], ["this.dialog", "confirmed", 6], ["this.dialog", "confirmed", 60], ["this.other", "confirmed", 14]],
+          ].map(([component, event, line]) => ({ component, event, line })).concat([
+            ...[["ClubDialog", "close", 5], ["ClubDialog", "dismiss", 5], ["EditDialog", "close", 5], ["EditDialog", "dismiss", 5], ["KitDialog", "close", 8], ["RenamedDialog", "close", 8], ["ClubDialog", "close", 5]].map(([component, result, line]) => ({ component, event: "result", line, result })),
+            ...[["ClubDialog", "close", 11], ["ClubDialog", "dismiss", 11], ["KitDialog", "dismiss", 11]].map(([component, result, line]) => ({ component, event: "result", line, result, takesResult: true })),
+          ]),
+        },
+      },
+      {
+        path: "src/bigger.ts",
+        imports: [["./page", "Page"], ["./dialog", "ClubDialog"]],
+        classes: [{ name: "BigPage", extends: "Page", ...lines(1, 9), methods: [fn("ngOnInit", 2, 3, { calls: [call("ClubDialog", 2, { passed: "property", returnedAs: "this.dialog" })] })] }],
+      },
+      { path: "src/stranger.ts", classes: [{ name: "Stranger", extends: "Page", ...lines(1, 9), methods: [fn("ngOnInit", 2, 3, { calls: [call("ClubDialog", 2, { passed: "property", returnedAs: "this.dialog" })] })] }] },
+      {
+        path: "src/dialog.ts",
+        classes: [
+          {
+            name: "ClubDialog",
+            properties: [field("modal", "NgbActiveModal"), field("canvas", " NgbActiveOffcanvas<Club> "), field("plain", null), field("map", "Map<string, Club>")],
+            methods: [
+              ...[fn("confirm", 1, 3, { calls: [call("this.plain.close", 1), call("this.modal.close", 2, { argCount: 1 }), call("this.modal.close", 3, { argCount: 1 })] }), fn("cancel", 4, 5, { calls: [call("this.modal.close", 4, { argCount: 0 })] })],
+              ...[fn("leave", 6, 7, { calls: [call("this.canvas.dismiss", 6, { argCount: 0 })] }), fn("shut", 8, 9, { calls: [call("this.canvas.close", 8)] })],
+            ],
+          },
+        ],
+        facts: { events: [emits("confirmed", 2, [2, 40]), emits("confirmed", 3)] },
+      },
+      { path: "src/edit.ts", imports: [["./base", "BaseDialog"]], classes: [{ name: "EditDialog", extends: "BaseDialog<Club>", properties: [field("ref", "MatDialogRef<EditDialog>")], methods: [fn("keep", 1, 2, { calls: [call("this.ref.dismiss", 1)] })] }, { name: "KitDialog", extends: "BaseDialog", methods: [] }] },
+      { path: "src/base.ts", imports: [["./root", "RootDialog"]], classes: [{ name: "RootOptions", extends: "RootDialog", methods: [] }, { name: "BaseDialog", extends: "RootDialog", methods: [] }], facts: { events: [emits("confirmed", 5)] } },
+      { path: "src/root.ts", imports: [["./deeper", "DeepDialog"]], classes: [{ name: "RootDialog", extends: "DeepDialog", properties: [field("ref", "MatDialogRef")], methods: [fn("finish", 1, 2, { calls: [call("this.ref.close", 1)] })] }], facts: { events: [emits("deep", 2)] } },
+      { path: "src/deeper.ts", classes: [{ name: "DeepDialog", methods: [] }], facts: { events: [emits("tooDeep", 2)] } },
+    ],
+    ask: ask("component-emit"),
+  },
+  {
+    // Composables that emit for the component that calls them.
+    files: [
+      {
+        path: "src/ClubDialog.vue",
+        functions: [
+          fn("<setup>", 1, 40, {
+            calls: [
+              ...[call("useDialog", 5, { kind: "cross-file", target: "./useDialog", args: ["=>load", "=>emit"] }), call("kit.useKit", 12, { kind: "cross-file", target: "./useDialog", args: ["=>context.emit"] }), call("useDialog", 12, { kind: "cross-file", target: "./useDialog", args: ["=>emit"] })],
+              ...[call("useTwice", 22, { kind: "cross-file", target: "./useDialog", args: ["=>emit"] }), call("usePackage", 25, { kind: "cross-file", target: "dialogs", args: ["=>emit"] }), call("useShort", 28, { kind: "cross-file", target: "./useDialog", args: ["club", "=>$emit"] }), call("useInner", 31, { kind: "internal", target: "./useDialog", args: ["=>emit"] })],
+              ...[call("dialog.confirm", 33), call("dialog.confirm", 34), call("dialog.confirm", 34), call("dialog.hidden", 34), call("dialog.club.confirm", 34), call("typed.confirm", 35), call("other.confirm", 35), call("kit.confirm", 36), call("dialog", 36), call("late.confirm", 36)],
+            ],
+            localTypes: [{ name: "dialog", type: "", from: "useDialog('match')" }, { name: "typed", type: "Dialog", from: "useDialog()" }, { name: "other", type: "", from: "useOther()" }, { name: "nothing", type: "" }, { name: "kit", type: "", from: "useKit" }],
+          }),
+          fn("later", 41, 45, { calls: [call("late.confirm", 42)], localTypes: [{ name: "late", type: "", from: "useDialog" }] }),
+        ],
+        facts: { events: [emits("save", 6, [6, 60]), emits("near", 12), emits("twice", 23), emits("package", 26), emits("short", 29), emits("inner", 31), emits("unbound", 6), emits("drop", 14)] },
+      },
+      {
+        path: "src/useDialog.ts",
+        functions: [
+          fn("useDialog", 1, 20, { params: ["load", "onSave"], calls: [call("onSave", 19)] }),
+          ...[fn("useDialog.confirm", 2, 4, { calls: [call("onSave", 3)] }), fn("close", 5, 6, { calls: [call("onSave", 5, { kind: "cross-file" })] }), fn("<setup>", 7, 8, { calls: [call("onSave", 7)] }), fn("hidden", 9, 10, { calls: [call("load", 9)] })],
+          fn("useKit", 30, 40, { params: ["send"] }), fn("confirm", 31, 32, { calls: [call("send", 31)] }), fn("far", 41, 42, { calls: [call("send", 41), call("onSave", 41)] }),
+          ...[fn("useTwice", 50, 51, { params: ["send"] }), fn("useTwice", 52, 53, { params: ["send"] }), fn("useShort", 54, 55, { params: ["club"] }), fn("useInner", 56, 57, { params: ["send"], calls: [call("send", 56)] })],
+        ],
+      },
+      { path: "src/page.vue", functions: [fn("saveClub", 1, 2), fn("dropClub", 3, 4)], facts: { ...uses(tag("ClubDialog", "./ClubDialog.vue")), interactiveElements: ["save", "near", "twice", "package", "short", "inner", "drop"].flatMap((event, at) => [on("ClubDialog", `@${event}`, "saveClub", at + 10), on("ClubDialog", `@${event}`, "dropClub", at + 10)]) } },
+    ],
+    ask: ask("component-emit"),
+  },
+];
+
+export const worlds = [...propCallback, ...componentEmit];

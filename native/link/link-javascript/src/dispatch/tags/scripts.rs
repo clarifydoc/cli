@@ -2,11 +2,15 @@
 //! props (`function KitRow({ order, onRemove: remove, ...rest })`).
 
 use crate::dispatch::children::Children;
-use crate::dispatch::targets::{spans_of, Span};
+use crate::dispatch::targets::{innermost_at, spans_of, Span};
 use link_api::{NotAnswered, NumberSet, PerFile, Run, Text};
 use link_shared::dispatch::DispatchCx;
+use link_shared::written::after_last;
 use link_shared::{destructured_array_props, destructured_props, destructured_rest};
 use model::{trim, ClassInfoKind, FileAnalysis, FileId, FunctionInfo};
+
+/// What stands at the end of a link where only the template of a component is.
+pub const TEMPLATE: &str = "<template>";
 
 /// The files of a resolver, each read when it is first asked for.
 pub struct Scripts<'c, 'r, 'm> {
@@ -23,6 +27,11 @@ impl<'c, 'r, 'm> Scripts<'c, 'r, 'm> {
     pub fn read(&self, file: FileId) -> &Script<'m> {
         let run = self.cx.run;
         self.read.of(run, file, || Script::read(run, run.analysis(file)))
+    }
+
+    /// The function around a line, or the template where none is.
+    pub fn symbol_at(&self, file: FileId, line: u32) -> Text {
+        self.read(file).innermost_at(line).map_or_else(|| self.cx.run.texts.keep(TEMPLATE), |span| span.symbol)
     }
 
     /// The file that an import names, where the resolver sees it.
@@ -71,6 +80,15 @@ impl<'m> Script<'m> {
     /// The first function of the very name, that of a method with its class.
     pub fn span(&self, symbol: Text) -> Option<Span> {
         self.spans.iter().find(|span| span.symbol == symbol).copied()
+    }
+
+    /// The first function or method of a name, without the class of the method.
+    pub fn function_named(&self, run: &Run, name: &str) -> Option<Span> {
+        self.spans.iter().find(|span| after_last(run.texts.get(span.symbol), ".") == name).copied()
+    }
+
+    pub fn innermost_at(&self, line: u32) -> Option<Span> {
+        innermost_at(&self.spans, line)
     }
 
     // port: src/extractors/plugins/javascript/dispatch.ts#enclosingFunctions@716d5bf2682f

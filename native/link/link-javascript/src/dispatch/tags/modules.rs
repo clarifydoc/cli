@@ -4,7 +4,7 @@ use crate::dispatch::tags::scripts::Scripts;
 use crate::prop_values::at_key;
 use js_regex::js_regex;
 use link_api::{NotAnswered, Run, Text};
-use model::{says, ExportInfoKind, FileId, ImportInfo, Str};
+use model::{says, ExportInfoKind, FileAnalysis, FileId, ImportInfo, Str};
 
 /// How many modules a name is followed through that others hand on. That also ends a circle of them.
 const MAX_MODULES: u32 = 4;
@@ -32,6 +32,25 @@ pub fn import_of(run: &Run, file: FileId, name: Text, counts: impl Fn(&ImportInf
         }
     }
     Ok(None)
+}
+
+/// The file of the first import that lists a name, whatever the name is inside of it.
+pub fn module_of(scripts: &Scripts, file: FileId, name: Text) -> Result<Option<FileId>, NotAnswered> {
+    let run = scripts.cx.run;
+    let import = run.imports_of(file).iter().find(|import| run.specifiers(import).has(name));
+    match import.and_then(|import| model::said(Some(import.source))) {
+        Some(source) => scripts.module(run.text(source), file),
+        None => Ok(None),
+    }
+}
+
+/// The file that declares a class: the one that names it, or else that of its import.
+pub fn module_of_type(scripts: &Scripts, file: &FileAnalysis, name: Text) -> Result<Option<FileId>, NotAnswered> {
+    let run = scripts.cx.run;
+    if file.classes.of(run.model()).iter().any(|class| run.class_name(class) == name) {
+        return Ok(Some(file.file_path));
+    }
+    module_of(scripts, file.file_path, name)
 }
 
 /// Whether an import names a module of the project: it is written as a path or by an alias of the sources, or the alias is already
