@@ -139,6 +139,21 @@ describe.skipIf(!hasNativeModule("linker"))("the graph insights in Rust", () => 
     }
   });
 
+  it.each([
+    ["club", "home::goal", "club::home", "goal"],
+    ["club", ":kick", "club:", "kick"],
+  ])("count a place once for %s, %s and %s, %s, as TypeScript does", (file, symbol, other, otherSymbol) => {
+    const use = (targetFile: string, targetSymbol: string) => ({ sourceFile: "car.ts", sourceLine: 1, targetFile, targetSymbol }) as SymbolLink;
+    const uses = [use(file, symbol), use(other, otherSymbol)];
+    for (const symbolLinks of [uses, [...uses].reverse()]) {
+      const [ts, rust] = both({ files: [file, other, "car.ts"].map((path) => ({ path })), linkGraph: [], componentGraph: { "car.ts": [file, other] }, symbolLinks });
+      expect(rust).toBe(ts);
+      const { blastRadius } = JSON.parse(rust) as ReturnType<typeof insightSteps>;
+      const usedBy = (path: string) => blastRadius.find((row) => row.filePath === path)!.exportedSymbols.map((used) => used.usedByCount);
+      expect(symbolLinks.map((link) => usedBy(link.targetFile))).toEqual([[1], [0]]);
+    }
+  });
+
   it("know a file of the name __proto__ as TypeScript does", () => {
     // An object that was read from JSON has the name as a key of its own.
     const componentGraph = JSON.parse('{"__proto__": ["club.ts"], "club.ts": ["__proto__"]}') as Record<string, string[]>;
