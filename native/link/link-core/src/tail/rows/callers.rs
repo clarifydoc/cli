@@ -2,6 +2,7 @@
 
 use super::folded::{via_of, Via};
 use super::nested_twins::Namesakes;
+use crate::basics::names::head_of_name;
 use crate::classes::declaration::is_constructor;
 use crate::tail::fanouts::requirement::states_parameters_of;
 use crate::tail::{LinkId, LinkSet, Links};
@@ -72,7 +73,7 @@ impl<'r, 'm> Callers<'r, 'm> {
         }
         if let Some(nested) = &namesakes.nested {
             let texts = &self.cx.run.texts;
-            let class = texts.get(link.source_symbol).split('.').next().unwrap_or("");
+            let class = head_of_name(texts.get(link.source_symbol));
             if !nested.names.has_text(texts, class) && !nested.target_inside_caller(self.cx, link) {
                 return None;
             }

@@ -59,14 +59,14 @@ fn own_call<'m>(cx: Cx<'_, 'm>, link: &Link, made_for: impl FnOnce() -> Option<I
     if !run.gives_for_calls(analysis.language, CallFactsHas::OverloadTypeKey) {
         return None;
     }
-    let member = run.texts.get(link.target_symbol).rsplit_once('.').filter(|(owner, _)| !owner.is_empty());
-    let owner = member.and_then(|(owner, _)| analysis.classes.of(model).iter().find(|class| run.texts.get(run.class_name(class)) == owner));
+    let member = cx.cut_at_last_dot(link.target_symbol);
+    let owner = member.and_then(|(owner, _)| analysis.classes.of(model).iter().find(|class| run.class_name(class) == owner));
     let functions = match owner {
         Some(owner) => owner.methods,
         None if member.is_some() => List::default(),
         None => analysis.functions,
     };
-    let name = member.map_or(link.target_symbol, |(_, name)| run.texts.keep(name));
+    let name = member.map_or(link.target_symbol, |(_, name)| name);
     let function = functions.of(model).iter().find(|function| Text::from(function.name) == name && function.line == link.target_line)?;
     if link.source_line < function.line || link.source_line > function.end_line {
         return None;

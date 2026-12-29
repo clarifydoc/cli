@@ -1,17 +1,16 @@
 //! What a composable calls through its parameters, where the calls of it say what they hand over.
 
-use crate::basics::names::{head_of_name, is_name};
+use crate::basics::names::{head_of_name, is_name, without_parameters};
 use crate::classes::Hit;
 use crate::groups::{keep_last, Groups};
 use crate::link::CallKey;
+use crate::shape::SETUP;
 use crate::tail::{LinkId, Links, Tail};
 use crate::{Cx, Link, Res, Site};
 use js_regex::js_regex;
 use link_api::{NumberMap, NumberSet, NumberTable, Text};
 use model::{said, CallInfo, CallInfoKind, Confidence, FileId, FunctionInfo, Id, Num, ParamInfo, Str, SymbolLinkRelation, SymbolLinkStrategy};
 
-/// The symbol of what a component file does outside its functions.
-const SETUP: &str = "<setup>";
 /// How often the functions of a composable are looked through for those that reach the one in question.
 const ROUNDS: u32 = 6;
 
@@ -369,7 +368,7 @@ impl<'m> Cx<'_, 'm> {
             let locals = scopes.into_iter().flatten().flat_map(|scope| scope.of(model).local_types.unwrap_or_default().of(model));
             let held = locals.filter(|local| Text::from(local.name) == head && said(local.r#type).is_none()).find_map(|local| {
                 let from = run.text(said(local.from)?);
-                Some((local, from, from.split_once('(').map_or(from, |(factory, _)| factory)))
+                Some((local, from, without_parameters(from)))
             });
             if let Some((held, from, factory)) = held.filter(|(.., factory)| is_name(factory)) {
                 let factory = texts.keep(factory);

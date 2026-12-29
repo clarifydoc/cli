@@ -1,7 +1,7 @@
 //! What the functions of this folder read of a parameter and of the language of a file.
 
-use super::super::groups::keys::plain_param_type;
 use super::super::{OverloadId, Param, Picking};
+use crate::basics::names::plain_param_type;
 use link_api::{Asked, CallHooks, Text};
 use model::FileId;
 

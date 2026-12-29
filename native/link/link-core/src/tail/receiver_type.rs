@@ -41,8 +41,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#writtenReceiverType@031212578ce8
     pub(in crate::tail) fn written_receiver_type(self, link: &Link) -> Res<Option<Text>> {
         let (run, model) = (self.run, self.run.model());
-        let class = run.texts.get(link.source_symbol).rsplit_once('.').map(|(class, _)| class).filter(|class| !class.is_empty());
-        let class = class.map(|class| TypeRef { name: run.texts.keep(class), file: link.source_file });
+        let class = self.cut_at_last_dot(link.source_symbol).map(|(name, _)| TypeRef { name, file: link.source_file });
         let declaration = class.and_then(|class| self.class_info(class));
         match called_on(run.texts.get(link.call_name)) {
             CalledOn::Named(member) => {

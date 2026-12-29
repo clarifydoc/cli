@@ -3,18 +3,11 @@
 use super::super::{LinkId, OverloadId, Param, Picking, VariadicTail};
 use super::aliases::Aliases;
 use crate::basics::arg_fit::{Ranking, TypeFacts};
-use crate::basics::names::{before_generics, before_last, is_value_key, last_step, pointer_parts};
+use crate::basics::names::{before_generics, before_last, is_value_key, last_step, plain_param_type, pointer_parts};
 use crate::Res;
 use js_regex::js_regex;
 use link_api::{once_or_try, NamesInSight, Text};
 use model::{is_space, FileId, FunctionInfo, Language, SymbolLinkStrategy};
-
-/// The written type without the blanks around it and without the `?` at its end: how a type parameter is named.
-// port: src/core/symbol-linker.ts#plainParamType@71aee96a63a7
-pub(in crate::tail::overloads) fn plain_param_type(written: &str) -> &str {
-    let written = model::trim(written);
-    written.strip_suffix('?').unwrap_or(written)
-}
 
 /// The type of the elements where a variadic parameter is written as the array of them.
 // port: src/core/symbol-linker.ts#variadicElement@d76aea081bcd

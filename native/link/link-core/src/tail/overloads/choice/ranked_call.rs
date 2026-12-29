@@ -1,7 +1,7 @@
 //! The choice of one call by how well each argument fits (in `chooseIn`).
 
 use super::super::chosen::ArgumentKinds;
-use super::super::groups::keys::{plain_param_type, variadic_element};
+use super::super::groups::keys::variadic_element;
 use super::super::kinds::{is_temporary_kind, is_type_argument_kind};
 use super::super::{Choice, Line, OverloadId, Param, RankedParams, VariadicTail};
 use super::bound_value::{Mark, Value};
@@ -10,6 +10,7 @@ use super::fits::fit_of;
 use super::one_call::{Compared, OneCall};
 use super::rank::rank;
 use crate::basics::arg_fit::{declared_of_cast, Ranking, ASSIGNABLE, BRACED_LIST, EXACT, NOT_A_LAMBDA_TARGET, NOT_FROM_BRACED_LIST, NOT_FROM_TEMPORARY};
+use crate::basics::names::plain_param_type;
 use crate::basics::type_hierarchy::WrittenIn;
 use crate::rules::chains::walk::bound_parameter;
 use crate::Res;

@@ -83,6 +83,13 @@ pub(crate) fn without_parameters(symbol: &str) -> &str {
     symbol.split_once('(').map_or(symbol, |(name, _)| name)
 }
 
+/// The written type without the blanks around it and without the `?` at its end: how a type parameter is named.
+// port: src/core/symbol-linker.ts#plainParamType@71aee96a63a7
+pub(crate) fn plain_param_type(written: &str) -> &str {
+    let written = trim(written);
+    written.strip_suffix('?').unwrap_or(written)
+}
+
 /// The type arguments that a written type states (`Attached[Update]`, `Box<Club>?`). Empty: it states none.
 // port: src/core/symbol-linker.ts#typeArgumentsOf@cf7b559fa5d1
 pub(crate) fn type_arguments_of(written: &str) -> Vec<&str> {
@@ -213,6 +220,11 @@ impl Cx<'_, '_> {
 mod tests {
     use super::*;
     use crate::tests::{with_run, Given};
+
+    #[test]
+    fn a_written_type_stands_without_the_mark_of_a_missing_value() {
+        assert_eq!([" Goal? ", "Goal", "Goal??", "?", ""].map(plain_param_type), ["Goal", "Goal", "Goal?", "", ""]);
+    }
 
     #[test]
     fn a_path_is_cut_at_its_last_separator() {

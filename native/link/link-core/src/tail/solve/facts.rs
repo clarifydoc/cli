@@ -5,6 +5,8 @@ use super::graph::TargetId;
 use super::keys::{Cell, CellKey, FlowSite, SiteId};
 use super::scopes::{Named, ScopeId};
 use super::solver::{ArgUse, InvokeSite, NamedCall, Solver};
+use crate::basics::names::without_parameters;
+use crate::groups::add_once;
 use crate::tables::written_twice;
 use crate::tail::values::host::HeldTarget;
 use crate::tail::LinkId;
@@ -42,12 +44,6 @@ struct Group {
     within: Vec<(Id<ValueFlowFactSeed>, HeldTarget)>,
 }
 
-fn note<T: PartialEq>(all: &mut Vec<T>, one: T) {
-    if !all.contains(&one) {
-        all.push(one);
-    }
-}
-
 fn key_of(target: &HeldTarget) -> TargetKey {
     (target.file, target.symbol, target.line, target.column, target.tied)
 }
@@ -73,10 +69,10 @@ impl<'m> Solver<'_, '_, '_, 'm> {
         let column = link.source_column.map(Num::get);
         for caller in self.scopes.twins.ids_at(self.cx, link.source_file, link.source_symbol, link.source_line, column, link.call_name) {
             let site = self.site(FlowSite { file: link.source_file, caller, line: link.source_line, call: link.call_name });
-            note(&mut self.calls[site.index()].linked, callee);
+            add_once(&mut self.calls[site.index()].linked, callee);
             // A function has one row for each name that it calls, so a later call of the name has no link of its own.
             let named = self.by_name.entry((link.source_file, caller, link.call_name)).or_insert_with(|| NamedCall { site, callees: Vec::new() });
-            note(&mut named.callees, callee);
+            add_once(&mut named.callees, callee);
         }
         Ok(())
     }
@@ -134,18 +130,18 @@ impl<'m> Solver<'_, '_, '_, 'm> {
                         let target = self.seed_of(scope, seed.r#fn.into(), seed.line)?;
                         self.lambdas.targets.insert(*id, target);
                         let (Some(target), Some(group)) = (target, groups.get_mut(lambda.into())) else { continue };
-                        note(&mut group.targets, key_of(&target));
+                        add_once(&mut group.targets, key_of(&target));
                         if seed.within.is_some() {
                             group.within.push((*id, target));
                         } else {
-                            note(&mut group.own, key_of(&target));
+                            add_once(&mut group.own, key_of(&target));
                         }
                     }
                     ValueFlowFact::Copy(id) => {
                         let copy = id.of(model);
                         let Some(lambda) = copy.lambda else { continue };
                         // A held value counts once, however many facts copy it.
-                        note(&mut groups.get_or_set(lambda.into(), Group::default).copies, Named::of(model, copy.from));
+                        add_once(&mut groups.get_or_set(lambda.into(), Group::default).copies, Named::of(model, copy.from));
                     }
                     _ => {}
                 }
@@ -164,7 +160,7 @@ impl<'m> Solver<'_, '_, '_, 'm> {
                     if is_handed_on {
                         leaving.push(*id);
                     } else {
-                        note(&mut left, key_of(target));
+                        add_once(&mut left, key_of(target));
                     }
                 }
                 if !leaving.is_empty() && left.len() + group.copies.len() <= LAMBDA_TARGETS {
@@ -347,10 +343,7 @@ impl<'m> Solver<'_, '_, '_, 'm> {
     fn is_overloaded(&mut self, callee: CalleeId) -> bool {
         let (cx, run) = (self.cx, self.cx.run);
         let (file, symbol) = self.callee(callee).symbol;
-        let base = |name: Text| match run.texts.get(name).split_once('(') {
-            Some((base, _)) => run.texts.keep(base),
-            None => name,
-        };
+        let base = |name: Text| run.texts.keep(without_parameters(run.texts.get(name)));
         let several = self.overloaded_names.entry(file).or_insert_with(|| written_twice(cx.symbols_of(file).map(|(symbol, ..)| base(symbol))));
         several.contains(base(symbol))
     }

@@ -1,5 +1,6 @@
 //! A type of a parameter as two declarations of one method may write it differently.
 
+use crate::basics::names::after_last;
 use js_regex::js_regex;
 use link_shared::written::is_word;
 use model::is_space;
@@ -32,7 +33,7 @@ fn simple_name(spelled: &str) -> &str {
     while let Some(shorter) = ["...", "*", "&"].into_iter().find_map(|mark| name.strip_suffix(mark)) {
         name = shorter;
     }
-    name.rsplit('.').next().unwrap_or(name)
+    after_last(name, ".")
 }
 
 /// What a type parameter that is written with marks has behind its name: `[]` of `T[]`.

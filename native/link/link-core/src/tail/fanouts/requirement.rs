@@ -2,10 +2,10 @@
 
 use super::written::{bare_type, spelled};
 use crate::basics::names::is_value_key;
-use crate::basics::overloads::arity_of;
+use crate::basics::overloads::{arity_of, label_of};
 use crate::tail::overloads::function_arities_differ;
 use crate::{Cx, Res};
-use link_api::{OverloadTypeKey, Run};
+use link_api::{OverloadTypeKey, Run, Text};
 use model::{FileId, FunctionInfo, ParamInfo};
 use std::borrow::Cow;
 
@@ -110,9 +110,9 @@ pub(super) fn same_labels(run: &Run, one: &FunctionInfo, other: &FunctionInfo) -
 
 /// The labels that a call writes for the parameters. A lone parameter without a name is as good as none.
 // port: src/core/fanout-overloads.ts#labelsOf@5273775b751b
-fn labels_of<'m>(run: &Run<'m>, function: &FunctionInfo) -> Vec<&'m str> {
-    let mut labels: Vec<&str> = own_params(run, function).map(|param| run.text(param.argument_label.unwrap_or(param.name))).collect();
-    if labels == [""] {
+fn labels_of(run: &Run, function: &FunctionInfo) -> Vec<Text> {
+    let mut labels: Vec<Text> = own_params(run, function).map(label_of).collect();
+    if labels == [Text::EMPTY] {
         labels.clear();
     }
     labels
@@ -220,7 +220,8 @@ mod tests {
 
     #[test]
     fn a_label_stands_before_the_name_of_the_parameter_and_a_lone_empty_one_is_none() {
-        let of = |more: &str| of_one(more, |run, function| labels_of(run, function).into_iter().map(str::to_string).collect::<Vec<_>>());
+        let of =
+            |more: &str| of_one(more, |run, function| labels_of(run, function).into_iter().map(|label| run.texts.get(label).to_string()).collect::<Vec<_>>());
         assert_eq!(of(&params(&[param("player", r#""argumentLabel":"from""#), param("fee", "")])), ["from", "fee"]);
         assert_eq!(of(&params(&[param("", "")])), <[&str; 0]>::default());
         assert_eq!(of(&params(&[param("", ""), param("", "")])), ["", ""]);

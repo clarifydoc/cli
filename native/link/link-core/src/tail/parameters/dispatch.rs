@@ -10,7 +10,6 @@ use js_regex::js_regex;
 use link_api::{NumberMap, NumberSet, NumberTable, Text};
 use link_shared::written::is_word;
 use model::{trim, Confidence, FileId, FunctionInfo, Str, SymbolLinkStrategy};
-use std::borrow::Cow;
 
 /// A function by its file and its symbol.
 type Place = (FileId, Text);
@@ -182,11 +181,11 @@ fn bare(written: &str) -> String {
 }
 
 /// The types that the parameters and the locals of the function are written with.
-fn types_of<'m>(cx: Cx<'_, 'm>, function: &FunctionInfo) -> Cow<'m, str> {
+fn types_of(cx: Cx, function: &FunctionInfo) -> String {
     let (run, model) = (cx.run, cx.run.model());
     let params = function.params.of(model).iter().map(|param| param.r#type.map_or("", |written| run.text(written)));
     let locals = function.local_types.unwrap_or_default().of(model).iter().map(|local| run.text(local.r#type));
-    params.chain(locals).collect::<Vec<_>>().join(" ").into()
+    params.chain(locals).collect::<Vec<_>>().join(" ")
 }
 
 /// Whether the text names the class, with no letter beside it. The name is part of a pattern in the TypeScript, so one with a

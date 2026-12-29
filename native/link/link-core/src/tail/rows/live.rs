@@ -2,13 +2,11 @@
 
 use crate::basics::names::after_last;
 use crate::groups::Groups;
+use crate::shape::SETUP;
 use crate::tail::{Links, Tail};
 use crate::{Cx, Link, Res};
 use link_api::{NumberMap, NumberSet, Text, TextBits};
 use model::{said, FileId, FunctionInfo, Id, RouteInfo, RouteInfoKind};
-
-/// The function that stands for the statements of a file outside of any function.
-const SETUP: &str = "<setup>";
 
 /// A function with its file.
 type Declared = (FileId, Id<FunctionInfo>);

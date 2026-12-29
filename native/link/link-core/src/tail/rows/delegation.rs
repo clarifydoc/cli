@@ -2,6 +2,8 @@
 
 use crate::basics::fit::stated_params;
 use crate::basics::limits::SELF_HEADS;
+use crate::basics::names::without_parameters;
+use crate::basics::overloads::label_of;
 use crate::classes::declaration::is_constructor;
 use crate::{Cx, Link, TypeRef};
 use model::FunctionInfo;
@@ -20,8 +22,7 @@ impl Cx<'_, '_> {
         let Some((_, name)) = run.texts.get(link.call_name).split_once('.').filter(|(own, name)| SELF_HEADS.contains(own) && !name.contains('.')) else {
             return false;
         };
-        let target = run.texts.get(link.target_symbol);
-        let target = target.split_once('(').map_or(target, |(target, _)| target);
+        let target = without_parameters(run.texts.get(link.target_symbol));
         let Some((class, _)) = target.rsplit_once('.').filter(|(class, member)| !class.is_empty() && *member == name) else { return false };
         if !run.states(run.language_of(link.source_file), |stated| stated.overloads_delegate) {
             return false;
@@ -42,7 +43,7 @@ impl Cx<'_, '_> {
         let Some(labels) = call.filter(|call| call.trailing_closure(model).is_none()).and_then(|call| call.arg_labels(model)) else { return true };
         let labels = labels.of(model).iter().map(|label| run.text(*label)).collect::<Vec<_>>().join(":");
         let written = |method: &FunctionInfo| {
-            let names = stated_params(model, method.params).map(|param| run.text(param.argument_label.unwrap_or(param.name)));
+            let names = stated_params(model, method.params).map(|param| run.texts.get(label_of(param)));
             names.filter(|label| *label != "_").collect::<Vec<_>>().join(":")
         };
         let is_other = |(place, other): (usize, &FunctionInfo)| place != at && run.text(other.name) == name && written(other) == labels;

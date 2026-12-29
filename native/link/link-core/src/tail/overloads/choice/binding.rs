@@ -1,11 +1,10 @@
 //! What a parameter or a member binds of a value: whether it may change it, and whether it takes one that is only there for the
 //! call.
 
-use super::super::groups::keys::plain_param_type;
 use super::super::kinds::is_value_kind;
 use super::super::{ArgumentKinds, CallSite, LinkId, OverloadId, Param, Picking};
 use super::bound_value::{binding_rank, binds_better, BoundValue, Mark, Value};
-use crate::basics::names::{before_last, is_deferred_kind, pointer_parts};
+use crate::basics::names::{before_last, is_deferred_kind, plain_param_type, pointer_parts};
 use crate::{Res, Told};
 use js_regex::js_regex;
 use link_api::{AliasHolds, ForwardedParameter, ParameterBindingOf, Text};

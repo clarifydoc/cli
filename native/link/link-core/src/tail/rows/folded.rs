@@ -1,10 +1,11 @@
 //! Two links that are one row: what the row keeps of both (`src/core/symbol-dedup.ts`).
 
 use crate::calls::AlsoCall;
+use crate::link::rank;
 use crate::tail::{LinkId, Links};
 use crate::{Calls, Link};
 use link_api::{NumberMap, Text, Texts};
-use model::{Confidence, FileId, Num};
+use model::{FileId, Num};
 
 /// The class that a member was found on where it is not its own: a call on two of them is two calls.
 pub(super) type Via = Option<(Option<FileId>, Text)>;
@@ -61,12 +62,7 @@ impl LinkKey {
 
 /// How sure a link is, for which of two is kept. One that says nothing comes last.
 pub(super) fn rank_of(link: &Link) -> u32 {
-    match link.confidence {
-        Some(Confidence::Extracted) => 3,
-        Some(Confidence::Inferred) => 2,
-        Some(Confidence::Ambiguous) => 1,
-        None => 0,
-    }
+    link.confidence.map_or(0, rank)
 }
 
 /// Whether the row that stands for two still names the one overload: neither merely rests on it, its siblings as likely.
@@ -104,6 +100,7 @@ mod tests {
     use super::*;
     use crate::tests::{with_run, Given};
     use crate::Cx;
+    use model::Confidence;
 
     const ONE_FILE: Given = Given { language: "go", hooks: &link_api::Hooks::NONE, stated: "", loaded: "", files: &[("src/club.go", "")], sub_projects: "[]" };
 

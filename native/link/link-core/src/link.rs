@@ -191,7 +191,7 @@ pub enum LinkForm {
 }
 
 /// `BEST_RANK`: which of two is the surer.
-fn rank(confidence: Confidence) -> u32 {
+pub(crate) fn rank(confidence: Confidence) -> u32 {
     match confidence {
         Confidence::Extracted => 3,
         Confidence::Inferred => 2,

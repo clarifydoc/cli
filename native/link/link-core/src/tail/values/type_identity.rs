@@ -1,7 +1,7 @@
 //! What the type arguments of a receiver and of a class say of each other.
 
 use super::requirements::owner_of_member;
-use crate::basics::names::is_value_key;
+use crate::basics::names::{is_value_key, plain_param_type};
 use crate::classes::Hit;
 use crate::contracts::class_type_parameters;
 use crate::shape::is_plain_name;
@@ -21,12 +21,6 @@ pub(super) enum TypeIdentity {
     Value(Text),
 }
 
-/// `written.trim().replace(/\?$/, "")`.
-fn without_mark(written: &str) -> &str {
-    let written = trim(written);
-    written.strip_suffix('?').unwrap_or(written)
-}
-
 impl<'m> Cx<'_, 'm> {
     /// The type that a type argument names in the file. `None` where it may stand for several or cannot be read: a type
     /// parameter of the file, a wildcard, an array, an alias, a type of a library.
@@ -35,7 +29,7 @@ impl<'m> Cx<'_, 'm> {
         self.caches.tail.values.type_identities.get_or_try((file, written), || {
             let (run, texts) = (self.run, &self.run.texts);
             let written = texts.get(written);
-            let Some((head, _)) = self.parse_generic_type(without_mark(written)) else { return Ok(None) };
+            let Some((head, _)) = self.parse_generic_type(plain_param_type(written)) else { return Ok(None) };
             let spelled = texts.get(head);
             // The name whole: `Other.Goal` names its owner too, which the last name alone does not tell.
             if !is_plain_name(spelled) || !trim(written).starts_with(spelled) {
@@ -122,7 +116,7 @@ impl<'m> Cx<'_, 'm> {
             return Ok(None);
         }
         let Some(written) = self.written_receiver_type(link)? else { return Ok(None) };
-        let Some((name, args)) = self.parse_generic_type(without_mark(run.texts.get(written))) else { return Ok(None) };
+        let Some((name, args)) = self.parse_generic_type(plain_param_type(run.texts.get(written))) else { return Ok(None) };
         if name != self.plain(interface.name.into()) || args.len() != count {
             return Ok(None);
         }
@@ -194,11 +188,6 @@ mod tests {
 
     fn asked<T>(files: &[(&str, &str)], ask: impl FnOnce(Cx) -> T) -> T {
         with_run(Given::of(&PATH_HOOKS, BY_PATH, files), ask)
-    }
-
-    #[test]
-    fn a_written_type_stands_without_the_mark_of_a_missing_value() {
-        assert_eq!([" Goal? ", "Goal", "Goal??", "?", ""].map(without_mark), ["Goal", "Goal", "Goal?", "", ""]);
     }
 
     #[test]
