@@ -349,6 +349,20 @@ mod tests {
     }
 
     #[test]
+    fn a_type_goes_by_the_name_that_its_file_declares_it_under() {
+        // `Seat` and `Side` stand alone in no fact.
+        let declared = |file: &str, written: &str| {
+            with_files(&FILES, |cx| {
+                let name = cx.declared_type_name(cx.file_of(file), cx.name(written)).unwrap();
+                cx.run.texts.get(name).to_string()
+            })
+        };
+        assert_eq!(declared("league/kit.rb", "::Base::Seat"), "Base::Seat");
+        assert_eq!(declared("cup/side.rb", "::Cup::Side"), "Cup::Side");
+        assert_eq!(declared("league/base.rb", "::Base::Seat"), "::Base::Seat", "another file declares it");
+    }
+
+    #[test]
     fn a_class_that_its_file_declares_twice_goes_by_its_own_key() {
         // Two classes of one name at two paths: the hook of the test tells them by their end.
         static BY_END: Hooks = Hooks {
