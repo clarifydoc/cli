@@ -3,7 +3,7 @@
 
 use js_regex::js_regex;
 use link_api::{NumberMap, Res, Text};
-use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{functions_of, DispatchCx, DispatchLink, Spot};
 use link_shared::file_name;
 use model::{Confidence, FileAnalysis, Language};
 
@@ -29,8 +29,8 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 let accessor = found.get(1).and_then(|accessor| run.texts.find(accessor));
                 let Some(queries) = accessor.and_then(|accessor| *by_accessor.get(&accessor)?) else { continue };
                 let Some(query) = queries.functions.of(model).iter().find(|query| Some(run.text(query.name)) == found.get(2)) else { continue };
-                let source = Spot { file: file.file_path, symbol: symbol_of(run, class, function), line: call.line };
-                let target = Spot { file: queries.file_path, symbol: query.name.into(), line: query.line };
+                let source = Spot::of_method(run, file.file_path, class, function).at(call.line);
+                let target = Spot::of(queries.file_path, query);
                 links.push(DispatchLink::between(source, call.name.into(), target, Confidence::Extracted));
             }
         }

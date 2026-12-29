@@ -2,7 +2,7 @@
 
 use super::annotations::simple_name;
 use link_api::{Cached, NumberMap, NumberSet, Run, Text};
-use link_shared::dispatch::DispatchCx;
+use link_shared::dispatch::{DispatchCx, Spot};
 use link_shared::written::first_part;
 use link_shared::{is_test_file, only};
 use model::{said, ClassInfo, ClassInfoKind, FileAnalysis, FileId, FunctionInfo, ImportInfo};
@@ -80,6 +80,11 @@ impl<'r, 'm> Project<'r, 'm> {
     /// The file of a class and its name.
     pub fn named(&self, number: ClassNumber) -> (FileId, Text) {
         (self.file(number).file_path, self.classes[number].name)
+    }
+
+    /// A method of a class as the end of a link.
+    pub fn spot(&self, number: ClassNumber, method: &FunctionInfo) -> Spot {
+        Spot::of_method(self.run, self.file(number).file_path, Some(self.class(number)), method)
     }
 
     // port: src/extractors/plugins/java-kotlin/aop-advice.ts#ProjectIndex.fqnOf@9c701f724ddd

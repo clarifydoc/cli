@@ -1,5 +1,6 @@
 use js_regex::js_regex;
 use link_api::ImportCx;
+use link_shared::written::ends_with_part;
 use link_shared::{ancestor_dirs, only};
 use model::FileId;
 
@@ -18,6 +19,5 @@ pub(crate) fn resolve_import(importing: FileId, source: &str, _specifier: Option
             return Some(file);
         }
     }
-    let ends = |path: &str| path.strip_suffix(clean).is_some_and(|before| before.is_empty() || before.ends_with('/'));
-    only(cx.files().iter().map(|file| file.file_path).filter(|file| ends(cx.path(*file))))
+    only(cx.files().iter().map(|file| file.file_path).filter(|file| ends_with_part(cx.path(*file), clean, "/")))
 }

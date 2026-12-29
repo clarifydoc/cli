@@ -4,10 +4,10 @@
 
 use js_regex::js_regex;
 use link_api::{Cached, NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{functions_of, DispatchCx, DispatchLink, Spot, SETUP};
 use link_shared::{dir_with_slash, file_name, only};
 use lookup::LookupMap;
-use model::{said, CallInfoKind, Confidence, FileId, FunctionInfo, Language, SymbolLinkRelation};
+use model::{said, CallInfoKind, Confidence, FileId, FunctionInfo, Language};
 
 /// The links of `aiosql`.
 // port: src/extractors/plugins/python/aiosql.ts#AiosqlQueryResolver.resolve@6fd55f0b7efe
@@ -36,13 +36,9 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 let below = dir_with_slash(run.path(loader));
                 let named = queries.get(&query_key(run, query)).into_iter().flatten();
                 let Some((sql, block)) = only(named.filter(|(sql, _)| run.path(*sql).starts_with(below))) else { continue };
-                let source = Spot { file: file.file_path, symbol: symbol_of(run, class, function), line: call.line };
-                let target = Spot { file: *sql, symbol: block.name.into(), line: block.line };
-                links.push(DispatchLink {
-                    by_text: true,
-                    relation: Some(SymbolLinkRelation::Dispatch),
-                    ..DispatchLink::between(source, call.name.into(), target, Confidence::Inferred)
-                });
+                let source = Spot::of_method(run, file.file_path, class, function).at(call.line);
+                let target = Spot::of(*sql, block);
+                links.push(DispatchLink::between(source, call.name.into(), target, Confidence::Inferred).by_text());
             }
         }
     }
@@ -68,8 +64,7 @@ fn named_queries<'m>(cx: &DispatchCx<'_, 'm>) -> NumberMap<Text, Vec<(FileId, &'
 fn loaders(cx: &DispatchCx) -> NumberSet<FileId> {
     let run = cx.run;
     let loads = |name: &str| js_regex!(r"^(?:aiosql\.from_(?:path|str)|pugsql\.module)$").test(name);
-    let is_loader =
-        |function: &FunctionInfo| run.text(function.name) == "<setup>" && function.calls.of(run.model()).iter().any(|call| loads(run.text(call.name)));
+    let is_loader = |function: &FunctionInfo| run.text(function.name) == SETUP && function.calls.of(run.model()).iter().any(|call| loads(run.text(call.name)));
     cx.files_of(Language::Python).filter(|file| file.functions.of(run.model()).iter().any(is_loader)).map(|file| file.file_path).collect()
 }
 

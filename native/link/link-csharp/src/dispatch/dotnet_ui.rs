@@ -5,7 +5,7 @@
 
 use js_regex::js_regex;
 use link_api::{NumberSet, Res, Run, Text};
-use link_shared::dispatch::{ClassAt, Classes, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{ClassAt, Classes, DispatchCx, DispatchLink, Spot, COMPONENT};
 use link_shared::written::is_name;
 use link_shared::{cut, file_name, pick_by_path_affinity, with_slashes};
 use model::{said, Confidence, FileAnalysis, FunctionInfo, InteractiveElementInfo, Language, Str};
@@ -29,8 +29,8 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
         }
         let wiring = Wiring { cx, classes: &classes, file };
         let (symbol, targets) = match file.language {
-            Language::Xaml => (run.texts.keep("<component>"), wiring.of_xaml(elements)),
-            Language::Blazor => (run.texts.keep("<component>"), wiring.of_blazor(elements)),
+            Language::Xaml => (run.texts.keep(COMPONENT), wiring.of_xaml(elements)),
+            Language::Blazor => (run.texts.keep(COMPONENT), wiring.of_blazor(elements)),
             _ => wiring.of_code(elements),
         };
         for (line, handler, target) in targets {
@@ -139,7 +139,7 @@ impl<'m> Wiring<'_, '_, 'm> {
         let found = candidates.iter().filter_map(|at| {
             let class = at.class(self.run());
             let method = class.methods.of(run.model()).iter().find(|method| is_asked(method))?;
-            Some(Spot { file: at.file, symbol: run.texts.member(run.class_name(class), method.name), line: method.line })
+            Some(Spot::of_method(run, at.file, Some(class), method))
         });
         pick_by_path_affinity(&found.collect::<Vec<_>>(), |spot| run.path(spot.file), run.path(self.file.file_path))
     }

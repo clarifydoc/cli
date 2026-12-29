@@ -73,7 +73,7 @@ fn methods<'m>(cx: &DispatchCx<'_, 'm>, is_asked: impl Fn(FileId, &ClassInfo) ->
         for class in file.classes.of(model).iter().filter(|class| is_asked(file.file_path, class)) {
             let is_named = |method: &&FunctionInfo| run.text(method.name).strip_prefix(name).is_some_and(|rest| matches!(rest, "" | "Async"));
             for method in class.methods.of(model).iter().filter(is_named) {
-                found.push((Spot { file: file.file_path, symbol: run.texts.member(run.class_name(class), method.name), line: method.line }, method));
+                found.push((Spot::of_method(run, file.file_path, Some(class), method), method));
             }
         }
     }

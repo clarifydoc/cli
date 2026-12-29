@@ -1,5 +1,5 @@
-use link_api::{Run, Text};
-use link_shared::dispatch::{functions_of, symbol_of, DispatchCx};
+use link_api::Run;
+use link_shared::dispatch::{functions_of, DispatchCx, Spot};
 use model::{ClassInfo, FileId, FunctionInfo};
 
 /// A function of a file, or a method with its class.
@@ -11,8 +11,8 @@ pub(super) struct Callable<'m> {
 }
 
 impl Callable<'_> {
-    pub fn symbol(&self, run: &Run) -> Text {
-        symbol_of(run, self.class, self.function)
+    pub fn spot(&self, run: &Run) -> Spot {
+        Spot::of_method(run, self.file, self.class, self.function)
     }
 }
 

@@ -1,8 +1,9 @@
 use js_regex::js_regex;
-use link_api::{NumberSet, NumberTable, Res, Run, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_api::{NumberSet, Res, Run, Text};
+use link_shared::dispatch::{function_named, setup_of, ClassAt, Classes, DispatchCx, DispatchLink, Spot, COMPONENT};
+use link_shared::only;
 use link_shared::written::{after_last, before_last};
-use model::{said, trim, ClassInfo, Confidence, FileAnalysis, FileId, FunctionInfo, Language, Str, LINE_ENDS};
+use model::{said, trim, Confidence, FileAnalysis, FileId, FunctionInfo, Language, Str, LINE_ENDS};
 
 /// What the reader puts before the name in the target of a call: a binding of a page, a method that a component asks the server for,
 /// an event that it fires, and one that it fires for the whole app.
@@ -18,20 +19,20 @@ const APP_EVENT: &str = "aura-app-event:";
 /// controller and of its extensions, which are asked first. A class counts only where one file alone declares it.
 // port: src/extractors/plugins/sfmarkup/resolver.ts#SfMarkupResolver.resolve@941d22903985
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
-    let model = cx.run.model();
+    let (run, model) = (cx.run, cx.run.model());
     if cx.files_of(Language::Sfmarkup).next().is_none() {
         return Ok(Vec::new());
     }
-    let classes = Classes::of(cx);
+    let classes = Classes::by(cx, |file, class| (file.language == Language::Apex).then(|| lower(run, run.texts.get(run.class_name(class)))));
     let mut links = Links { cx, links: Vec::new(), seen: NumberSet::default() };
     let mut bundles = Vec::new();
     for page in cx.files_of(Language::Sfmarkup) {
-        let setup = page.functions.of(model).iter().find(|function| cx.run.text(function.name) == "<setup>");
-        let is_aura = page.screens.of(model).first().is_some_and(|screen| cx.run.text(screen.form_type).starts_with("aura:"));
+        let setup = setup_of(run, page);
+        let is_aura = page.screens.of(model).first().is_some_and(|screen| run.text(screen.form_type).starts_with("aura:"));
         if !is_aura {
             page_links(cx, &classes, page, setup, &mut links);
         } else if let Some(bundle) = Bundle::of(cx, page) {
-            let controller = setup.and_then(|setup| *said_as(cx.run, setup, "Controller").first()?).and_then(|name| classes.named(name));
+            let controller = setup.and_then(|setup| *said_as(run, setup, "Controller").first()?).and_then(|name| class_of(run, &classes, name));
             bundle.links(controller, &mut links);
             bundles.push(bundle);
         }
@@ -55,7 +56,7 @@ impl Links<'_, '_, '_> {
     }
 
     fn component(&self, page: &FileAnalysis, line: u32) -> Spot {
-        Spot { file: page.file_path, symbol: self.cx.run.texts.keep("<component>"), line }
+        Spot { file: page.file_path, symbol: self.cx.run.texts.keep(COMPONENT), line }
     }
 }
 
@@ -73,56 +74,28 @@ fn lower(run: &Run, name: &str) -> Text {
     run.texts.keep(&name.to_lowercase())
 }
 
-#[derive(Clone, Copy)]
-struct Class<'m> {
-    file: FileId,
-    class: &'m ClassInfo,
+/// The Apex class of a name, where one alone has it.
+fn class_of(run: &Run, classes: &Classes, name: &str) -> Option<ClassAt> {
+    only(classes.named(lower(run, name))).copied()
 }
 
-/// The Apex classes by their name.
-struct Classes<'c, 'r, 'm> {
-    cx: &'c DispatchCx<'r, 'm>,
-    named: NumberTable<Text, Vec<Class<'m>>>,
+fn method_of<'m>(run: &Run<'m>, class: ClassAt, name: &str) -> Option<&'m FunctionInfo> {
+    let name = name.to_lowercase();
+    class.class(run).methods.of(run.model()).iter().find(|method| run.text(method.name).to_lowercase() == name)
 }
 
-impl<'c, 'r, 'm> Classes<'c, 'r, 'm> {
-    fn of(cx: &'c DispatchCx<'r, 'm>) -> Self {
-        let mut named = NumberTable::default();
-        for file in cx.files_of(Language::Apex) {
-            for class in file.classes.of(cx.run.model()) {
-                named.push(lower(cx.run, cx.run.texts.get(cx.run.class_name(class))), Class { file: file.file_path, class });
-            }
-        }
-        Classes { cx, named }
-    }
-
-    fn named(&self, name: &str) -> Option<Class<'m>> {
-        match self.named.get(lower(self.cx.run, name))?.as_slice() {
-            [only] => Some(*only),
-            _ => None,
-        }
-    }
-}
-
-impl<'m> Class<'m> {
-    fn method(self, run: &Run<'m>, name: &str) -> Option<&'m FunctionInfo> {
-        let name = name.to_lowercase();
-        self.class.methods.of(run.model()).iter().find(|method| run.text(method.name).to_lowercase() == name)
-    }
-
-    fn spot(self, run: &Run, method: &FunctionInfo) -> Spot {
-        Spot { file: self.file, symbol: run.texts.member(run.class_name(self.class), method.name), line: method.line }
-    }
+fn spot_of(run: &Run, class: ClassAt, method: &FunctionInfo) -> Spot {
+    Spot::of_method(run, class.file, Some(class.class(run)), method)
 }
 
 /// The links of a Visualforce page: its elements run a method, its expressions read a getter or a method.
-fn page_links<'m>(cx: &DispatchCx<'_, 'm>, classes: &Classes<'_, '_, 'm>, page: &FileAnalysis, setup: Option<&FunctionInfo>, links: &mut Links) {
+fn page_links(cx: &DispatchCx, classes: &Classes, page: &FileAnalysis, setup: Option<&FunctionInfo>, links: &mut Links) {
     let (run, model) = (cx.run, cx.run.model());
     let Some(setup) = setup else { return };
     let controller = said_as(run, setup, "Controller").into_iter().next().flatten();
     let extensions = said_as(run, setup, "Extension").into_iter().map(Option::unwrap_or_default);
-    let classes: Vec<Class> = extensions.chain(controller).filter_map(|name| classes.named(name)).collect();
-    let pick = |name: &str| classes.iter().find_map(|class| Some(class.spot(run, class.method(run, name)?)));
+    let classes: Vec<ClassAt> = extensions.chain(controller).filter_map(|name| class_of(run, classes, name)).collect();
+    let pick = |name: &str| classes.iter().find_map(|class| Some(spot_of(run, *class, method_of(run, *class, name)?)));
     for element in page.interactive_elements.of(model) {
         let Some(handler) = said(element.handler) else { continue };
         if let Some(method) = pick(run.text(handler)) {
@@ -135,7 +108,7 @@ fn page_links<'m>(cx: &DispatchCx<'_, 'm>, classes: &Classes<'_, '_, 'm>, page: 
         }
         let name = run.text(call.name);
         if let Some(method) = pick(&["get", name].concat()).or_else(|| pick(name)) {
-            links.add(Spot { file: page.file_path, symbol: setup.name.into(), line: call.line }, call.name, method, Confidence::Inferred);
+            links.add(Spot::of(page.file_path, setup).at(call.line), call.name, method, Confidence::Inferred);
         }
     }
 }
@@ -165,14 +138,14 @@ impl<'c, 'r, 'm> Bundle<'c, 'r, 'm> {
     fn function(&self, file: Option<FileId>, kind: &str, name: &str) -> Option<Spot> {
         let (run, file) = (self.cx.run, file?);
         let name = run.texts.find(&[self.stem, kind, ".", name].concat())?;
-        run.analysis(file).functions.of(run.model()).iter().find(|function| function.name == name).map(|function| Spot::of(file, function))
+        function_named(run, run.analysis(file), name).map(|function| Spot::of(file, function))
     }
 
     fn handler(&self, name: Str) -> Option<Spot> {
         self.function(self.controller, "Controller", self.cx.run.text(name))
     }
 
-    fn links(&self, controller: Option<Class<'m>>, links: &mut Links) {
+    fn links(&self, controller: Option<ClassAt>, links: &mut Links) {
         let (run, model) = (self.cx.run, self.cx.run.model());
         for element in self.page.interactive_elements.of(model) {
             let Some(handler) = said(element.handler) else { continue };
@@ -183,13 +156,13 @@ impl<'c, 'r, 'm> Bundle<'c, 'r, 'm> {
         for file in [self.controller, self.helper, self.renderer].into_iter().flatten() {
             for function in run.analysis(file).functions.of(model) {
                 for call in function.calls.of(model) {
-                    let source = Spot { line: call.line, ..Spot::of(file, function) };
+                    let source = Spot::of(file, function).at(call.line);
                     if let Some(action) = call.target.and_then(|target| run.text(target).strip_prefix(SERVER_ACTION)) {
                         // Only a method that the class opens to components is one.
                         let is_open = |method: &&FunctionInfo| {
                             method.decorators.of(model).iter().any(|decorator| js_regex!(r"^auraenabled\b", "i").test(run.text(*decorator)))
                         };
-                        let asked = controller.and_then(|class| Some(class.spot(run, class.method(run, action).filter(is_open)?)));
+                        let asked = controller.and_then(|class| Some(spot_of(run, class, method_of(run, class, action).filter(is_open)?)));
                         if let Some(method) = asked {
                             links.add(source, call.name, method, Confidence::Extracted);
                         }
@@ -257,7 +230,7 @@ fn event_links(bundles: &[Bundle], links: &mut Links) {
                         let is_shown = |bound: &Bound| bound.component == stem || (bound.is_handler_tag && place != number && shown.contains(&stem));
                         for bound in bound.iter().filter(|bound| bound.event == event && (of_app || is_shown(bound))) {
                             if let Some(handler) = parent.handler(bound.handler) {
-                                links.add(Spot { line: call.line, ..Spot::of(file, function) }, call.name, handler, Confidence::Inferred);
+                                links.add(Spot::of(file, function).at(call.line), call.name, handler, Confidence::Inferred);
                             }
                         }
                     }

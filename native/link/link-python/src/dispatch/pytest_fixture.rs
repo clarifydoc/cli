@@ -5,14 +5,12 @@ use crate::fixtures::is_fixture;
 use crate::imports::is_name;
 use js_regex::js_regex;
 use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::ancestor_dirs;
-use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{functions_of, Classes, DispatchCx, DispatchLink, Spot};
 use link_shared::written::{after_last, without_spaces};
-use model::{said, Confidence, FileAnalysis, FileId, FunctionInfo};
+use link_shared::{ancestor_dirs, only};
+use model::{said, Confidence, FileId, FunctionInfo};
 
 type Fixtures<'m> = NumberMap<FileId, NumberMap<Text, &'m FunctionInfo>>;
-/// The files that declare a class, one of them twice for two classes of the name.
-type ClassFiles<'m> = NumberMap<Text, Vec<&'m FileAnalysis>>;
 
 /// The links of `pytest-fixture`.
 // port: src/extractors/plugins/python/pytest-fixtures.ts#PytestFixtureResolver.resolve@876b2b9b5dee
@@ -34,12 +32,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     if fixtures.is_empty() {
         return Ok(links);
     }
-    let mut class_files = ClassFiles::default();
-    for file in cx.files() {
-        for class in file.classes.of(model) {
-            class_files.entry(run.class_name(class)).or_default().push(file);
-        }
-    }
+    let classes = Classes::of(cx);
     for file in cx.files() {
         for (class, test) in functions_of(run, file) {
             let is_in_test_class = class.is_none_or(|class| run.texts.get(run.class_name(class)).starts_with("Test"));
@@ -57,8 +50,8 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 };
                 for call in test.calls.of(model) {
                     let member = run.text(call.name).split_once('.').filter(|(head, member)| *head == name && !member.is_empty() && !member.contains('.'));
-                    let Some(target) = member.and_then(|(_, member)| method_of(run, &class_files, held, member)) else { continue };
-                    let source = Spot { file: file.file_path, symbol: symbol_of(run, class, test), line: call.line };
+                    let Some(target) = member.and_then(|(_, member)| method_of(run, &classes, held, member)) else { continue };
+                    let source = Spot::of_method(run, file.file_path, class, test).at(call.line);
                     links.push(DispatchLink::between(source, call.name.into(), target, Confidence::Inferred));
                 }
             }
@@ -95,17 +88,17 @@ fn yielded_type(run: &Run, written: &str) -> Option<Text> {
 /// A member of the one class of a name, or of the nearest class above it that has it. A class is above another where it is its
 /// first base and the only one of its name.
 // port: src/extractors/plugins/python/pytest-fixtures.ts#methodOf@dd8a8c0d9366
-fn method_of(run: &Run, class_files: &ClassFiles, class: Text, member: &str) -> Option<Spot> {
+fn method_of(run: &Run, classes: &Classes, class: Text, member: &str) -> Option<Spot> {
     let model = run.model();
     let member = run.texts.find(member)?;
     let mut seen = NumberSet::default();
     let mut next = class.said();
     for _ in 0..6 {
         let name = next.filter(|name| seen.insert(*name))?;
-        let [file] = class_files.get(&name)?.as_slice() else { return None };
-        let class = file.classes.of(model).iter().find(|class| run.class_name(class) == name)?;
+        let at = only(classes.named(name))?;
+        let class = at.class(run);
         if let Some(method) = class.methods.of(model).iter().find(|method| method.name == member) {
-            return Some(Spot { file: file.file_path, symbol: run.texts.member(name, method.name), line: method.line });
+            return Some(Spot::of_method(run, at.file, Some(class), method));
         }
         let base = js_regex!(r"\[.*$").replace(after_last(run.text(class.extends?), "."), "");
         next = run.texts.find(&base).and_then(Text::said);

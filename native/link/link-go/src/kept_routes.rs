@@ -1,6 +1,6 @@
 use link_api::Run;
 use link_shared::dir_of;
-use link_shared::written::after_last;
+use link_shared::written::{after_last, ends_with_part};
 use model::{FileId, FunctionInfo};
 
 /// Whether another repository can call the function that registers the routes: it is exported, and no import of the project
@@ -13,6 +13,6 @@ pub(crate) fn keep_uncalled_routes(function: &FunctionInfo, file: FileId, run: &
         return false;
     }
     let package = dir_of(run.path(file));
-    let names_it = |source: &str| source.strip_suffix(package).is_some_and(|before| before.is_empty() || before.ends_with('/'));
+    let names_it = |source: &str| ends_with_part(source, package, "/");
     package.is_empty() || !run.files().iter().any(|file| file.imports.of(run.model()).iter().any(|import| names_it(run.text(import.source))))
 }

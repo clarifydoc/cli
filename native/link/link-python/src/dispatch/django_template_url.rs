@@ -2,8 +2,8 @@
 //! of Flask. The link goes from the handler of the element to the symbol of the route, which the linker joins to its view.
 
 use super::route_symbol;
-use link_api::{NumberMap, NumberSet, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_api::{NumberMap, Res, Text};
+use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, Ways};
 use model::{said, Confidence, FileAnalysis, Language, RouteInfo, RouteInfoKind};
 
 /// The links of `django-template-url`. A form or a request that writes joins the route of its verb, and a name with none for the
@@ -12,7 +12,6 @@ use model::{said, Confidence, FileAnalysis, Language, RouteInfo, RouteInfoKind};
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let run = cx.run;
     let model = run.model();
-    let mut links = Vec::new();
     let mut by_name: NumberMap<Text, Vec<(&FileAnalysis, &RouteInfo)>> = NumberMap::default();
     for file in cx.files_of(Language::Python) {
         for route in cx.routes_of(file.file_path).filter(|route| route.kind == RouteInfoKind::Api) {
@@ -22,9 +21,9 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
         }
     }
     if by_name.is_empty() {
-        return Ok(links);
+        return Ok(Vec::new());
     }
-    let mut seen = NumberSet::default();
+    let mut ways = Ways::default();
     for page in cx.files_of(Language::Html) {
         for element in page.interactive_elements.of(model) {
             let Some(request) = element.request.map(|request| request.of(model)) else { continue };
@@ -36,12 +35,10 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             let is_any = !rows.iter().any(|(_, route)| answers(route));
             for (file, route) in rows.into_iter().filter(|(_, route)| is_any || answers(route)) {
                 let target = Spot { file: file.file_path, symbol: route_symbol(run, route.http_method, route.path), line: route.line };
-                if seen.insert(((page.file_path, handler), (target.file, target.symbol))) {
-                    let source = Spot { file: page.file_path, symbol: handler, line: element.line };
-                    links.push(DispatchLink::between(source, handler, target, Confidence::Inferred));
-                }
+                let source = Spot { file: page.file_path, symbol: handler, line: element.line };
+                ways.add(DispatchLink::between(source, handler, target, Confidence::Inferred));
             }
         }
     }
-    Ok(links)
+    Ok(ways.into_links())
 }

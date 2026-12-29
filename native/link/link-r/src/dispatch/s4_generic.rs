@@ -2,7 +2,7 @@
 //! the bodies that a call of it can run. Which one, the class of the argument says and not the call, so it links to all.
 
 use link_api::{NumberMap, NumberSet, Res};
-use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{functions_of, DispatchCx, DispatchLink, Spot};
 use model::{Confidence, Str};
 
 /// The links of `s4-generic`.
@@ -20,7 +20,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let mut methods: NumberMap<Str, Vec<Spot>> = NumberMap::default();
     for file in cx.files() {
         for (class, method) in functions_of(run, file).filter(|(class, method)| class.is_some() && generics.contains(&method.name)) {
-            methods.entry(method.name).or_default().push(Spot { file: file.file_path, symbol: symbol_of(run, class, method), line: method.line });
+            methods.entry(method.name).or_default().push(Spot::of_method(run, file.file_path, class, method));
         }
     }
     let mut seen = NumberSet::default();
@@ -28,7 +28,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
         for (class, function) in functions_of(run, file) {
             for call in function.calls.of(model) {
                 for target in methods.get(&call.name).into_iter().flatten() {
-                    let source = Spot { file: file.file_path, symbol: symbol_of(run, class, function), line: call.line };
+                    let source = Spot::of_method(run, file.file_path, class, function).at(call.line);
                     if seen.insert((source, (target.file, target.symbol))) {
                         links.push(DispatchLink::between(source, call.name.into(), *target, Confidence::Inferred));
                     }

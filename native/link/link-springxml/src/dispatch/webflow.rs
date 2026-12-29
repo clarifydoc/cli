@@ -7,10 +7,10 @@
 
 use js_regex::js_regex;
 use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{Classes, DispatchCx, DispatchLink, Spot, COMPONENT};
 use link_shared::written::after_last;
 use link_shared::{cut, file_name, pick_by_path_affinity, resolve_view_by_suffix, with_slashes};
-use model::{said, CallInfo, ClassInfo, Confidence, FileAnalysis, FileId, FileRef, FunctionInfo, Language, RouteInfo, Str};
+use model::{said, CallInfo, Confidence, FileAnalysis, FileId, FileRef, FunctionInfo, Language, RouteInfo, Str};
 
 /// The function that stands for a whole flow. Its calls are the transitions that every state has.
 const FLOW: &str = "<flow>";
@@ -111,7 +111,7 @@ impl<'m> Webflow<'_, 'm> {
     fn link_state(&mut self, flow: &Flow<'m>, state: &'m FunctionInfo) {
         let run = self.run;
         let calls = state.calls.of(run.model());
-        let source = |call: &CallInfo| Spot { file: flow.file, symbol: state.name.into(), line: call.line };
+        let source = |call: &CallInfo| Spot::of(flow.file, state).at(call.line);
         for call in calls.iter().filter(|call| matches!(step_of(run, call), Step::Evaluate)) {
             if let Some(method) = self.beans.method(run.text(call.name), flow.file) {
                 self.add(source(call), call.name.into(), method);
@@ -129,7 +129,7 @@ impl<'m> Webflow<'_, 'm> {
     fn link_view(&mut self, flow: &Flow<'m>, route: &'m RouteInfo) {
         let (run, model) = (self.run, self.run.model());
         let Some(jsp) = self.view_of(route, flow.file) else { return };
-        let component = run.texts.keep("<component>");
+        let component = run.texts.keep(COMPONENT);
         let source = Spot { file: flow.file, symbol: run.texts.keep(&format!("route:USE {}", run.text(route.path))), line: route.line };
         self.add(source, route.handler.unwrap_or(route.path).into(), Spot { file: jsp, symbol: component, line: 1 });
         // The route has the line of its state and not the name.
@@ -195,7 +195,7 @@ struct Beans<'r, 'm> {
     run: &'r Run<'m>,
     /// The full name of a bean's class by the id of the bean, from the last file that has one.
     classes: NumberMap<Text, Str>,
-    java: NumberMap<Text, Vec<(FileId, &'m ClassInfo)>>,
+    java: Classes,
 }
 
 impl<'r, 'm> Beans<'r, 'm> {
@@ -205,12 +205,7 @@ impl<'r, 'm> Beans<'r, 'm> {
         for bean in cx.files_of(Language::Springxml).filter_map(|file| file.string_constants(model)).flat_map(|beans| beans.rows(model)) {
             classes.insert(Text::from(bean.key), bean.value);
         }
-        let mut java: NumberMap<Text, Vec<(FileId, &ClassInfo)>> = NumberMap::default();
-        for file in cx.files_of(Language::Java) {
-            for class in file.classes.of(model) {
-                java.entry(run.class_name(class)).or_default().push((file.file_path, class));
-            }
-        }
+        let java = Classes::by(cx, |file, class| (file.language == Language::Java).then(|| run.class_name(class)));
         Beans { run, classes, java }
     }
 
@@ -220,14 +215,15 @@ impl<'r, 'm> Beans<'r, 'm> {
         let run = self.run;
         let found = js_regex!(r"^([\w$]+)\.([\w$]+)$").exec(name, 0)?;
         let full_name = run.text(said(*self.classes.get(&run.texts.find(found.get(1)?)?)?)?);
-        let candidates = self.java.get(&run.texts.find(after_last(full_name, "."))?)?;
+        let candidates = self.java.written(run, after_last(full_name, "."));
         let path = format!("{}.java", full_name.replace('.', "/"));
-        let stated = candidates.iter().find(|(file, _)| with_slashes(run.path(*file)).ends_with(&path)).copied();
-        let (file, class) = stated.or_else(|| pick_by_path_affinity(candidates, |(file, _)| run.path(file), run.path(from)))?;
+        let stated = candidates.iter().find(|at| with_slashes(run.path(at.file)).ends_with(&path)).copied();
+        let at = stated.or_else(|| pick_by_path_affinity(candidates, |at| run.path(at.file), run.path(from)))?;
+        let class = at.class(run);
         let method = class.methods.of(run.model()).iter().find(|method| Some(run.text(method.name)) == found.get(2));
         Some(match method {
-            Some(method) => Spot { file, symbol: run.texts.member(run.class_name(class), method.name), line: method.line },
-            None => Spot { file, symbol: run.class_name(class), line: class.line },
+            Some(method) => Spot::of_method(run, at.file, Some(class), method),
+            None => Spot { file: at.file, symbol: run.class_name(class), line: class.line },
         })
     }
 }

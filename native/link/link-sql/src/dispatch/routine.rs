@@ -3,10 +3,10 @@
 //! reads and writes.
 
 use js_regex::js_regex;
-use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
+use link_api::{NumberMap, Res, Run, Text};
+use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot, Ways, SETUP};
 use link_shared::written::after_last;
-use model::{said, ClassInfo, Confidence, FileAnalysis, FunctionInfo, Language, Str, SymbolLinkRelation};
+use model::{said, ClassInfo, Confidence, FileAnalysis, FunctionInfo, Language, Str};
 
 #[derive(Clone, Copy)]
 struct Routine {
@@ -37,19 +37,13 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let run = cx.run;
     let model = run.model();
     let Routines { by_name, by_bare, has_packages } = routines_of(cx);
-    let mut links = Vec::new();
     if by_name.is_empty() {
-        return Ok(links);
+        return Ok(Vec::new());
     }
-    let mut seen = NumberSet::default();
+    let mut ways = Ways::default();
     let mut link = |source: Spot, call_name: Str, target: Spot, confidence: Confidence| {
-        let ends = ((source.file, source.symbol), (target.file, target.symbol));
-        if ends.0 != ends.1 && seen.insert(ends) {
-            links.push(DispatchLink {
-                by_text: true,
-                relation: Some(SymbolLinkRelation::Dispatch),
-                ..DispatchLink::between(source, call_name.into(), target, confidence)
-            });
+        if (source.file, source.symbol) != (target.file, target.symbol) {
+            ways.add(DispatchLink::between(source, call_name.into(), target, confidence).by_text());
         }
     };
     let of = |routines: &ByName, name: &str, project: Str| pick(routines.get(&run.texts.find(name)?)?, project);
@@ -71,14 +65,14 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 for call in function.calls.of(model).iter().filter(|call| run.text(call.name).contains('.')) {
                     let written = unquoted(run.text(call.name)).to_lowercase();
                     if let Some(routine) = of(&by_name, last_two(&written), file.project_id).filter(|routine| routine.is_member) {
-                        let source = Spot { file: file.file_path, symbol: symbol_of(run, class, function), line: call.line };
+                        let source = Spot::of_method(run, file.file_path, class, function).at(call.line);
                         link(source, call.name, routine.place, Confidence::Extracted);
                     }
                 }
             }
         }
     }
-    Ok(links)
+    Ok(ways.into_links())
 }
 
 fn routines_of(cx: &DispatchCx) -> Routines {
@@ -92,7 +86,7 @@ fn routines_of(cx: &DispatchCx) -> Routines {
             if class.map_or(is_setup(run, function), |class| !is_package(class)) {
                 continue;
             }
-            let place = Spot { file: file.file_path, symbol: symbol_of(run, class, function), line: function.line };
+            let place = Spot::of_method(run, file.file_path, class, function);
             let routine = Routine { place, project: file.project_id, name: function.name, is_member: class.is_some() };
             let name = run.texts.get(place.symbol).to_lowercase();
             routines.by_name.entry(run.texts.keep(&name)).or_default().push(routine);
@@ -107,7 +101,7 @@ fn routines_of(cx: &DispatchCx) -> Routines {
 
 /// The statements of a script or a program outside of its functions.
 fn is_setup(run: &Run, function: &FunctionInfo) -> bool {
-    run.text(function.name) == "<setup>"
+    run.text(function.name) == SETUP
 }
 
 /// A name without the marks around its parts: `[dbo].[Clubs]` is `dbo.Clubs`.

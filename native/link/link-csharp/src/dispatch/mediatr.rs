@@ -4,12 +4,12 @@
 
 use super::callables::{each_callable, Callable};
 use js_regex::js_regex;
-use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{each_class, ClassAt, Classes, DispatchCx, DispatchLink, Spot};
+use link_api::{NumberMap, Res, Run, Text};
+use link_shared::dispatch::{each_class, ClassAt, Classes, DispatchCx, DispatchLink, Spot, Ways};
 use link_shared::only;
 use link_shared::services::bases_of;
 use link_shared::written::{after_last, after_word, before_angles, before_last, is_word, split_type_args};
-use model::{said, trim, ClassInfo, Confidence, FileId, FunctionInfo, Str};
+use model::{said, trim, ClassInfo, Confidence, FunctionInfo, Str};
 
 /// What handles the requests of one type.
 #[derive(Default)]
@@ -45,11 +45,11 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
         let Some(request) = function.return_type.and_then(said).and_then(|written| request_of(run, run.text(written), &handlers)) else { continue };
         returned.entry(function.name.into()).and_modify(|other| *other = other.filter(|other| *other == request)).or_insert(Some(request));
     }
-    let mut sent = Sent { run, handlers: &handlers, returned: &returned, links: Vec::new(), seen: NumberSet::default() };
+    let mut sent = Sent { run, handlers: &handlers, returned: &returned, ways: Ways::default() };
     for callable in each_callable(cx) {
         sent.collect(callable);
     }
-    Ok(sent.links)
+    Ok(sent.ways.into_links())
 }
 
 /// The type that a class handles and whether it is a notification: from an interface of its own, or from one that a generic
@@ -101,7 +101,7 @@ fn handle_method(cx: &DispatchCx, classes: &Classes, at: ClassAt) -> Option<Spot
         let class = current.class(run);
         let is_handler = |method: &&FunctionInfo| matches!(run.text(method.name), "Handle" | "HandleAsync");
         if let Some(method) = class.methods.of(run.model()).iter().find(is_handler) {
-            return Some(Spot { file: current.file, symbol: run.texts.member(run.class_name(class), method.name), line: method.line });
+            return Some(Spot::of_method(run, current.file, Some(class), method));
         }
         current = base_class(cx, classes, current)?.0;
     }
@@ -125,19 +125,18 @@ struct Sent<'a, 'r, 'm> {
     run: &'r Run<'m>,
     handlers: &'a Handlers,
     returned: &'a NumberMap<Text, Option<Text>>,
-    links: Vec<DispatchLink>,
-    seen: NumberSet<(FileId, Text, FileId, Text)>,
+    ways: Ways,
 }
 
 impl Sent<'_, '_, '_> {
     // port: src/extractors/plugins/csharp/dispatch.ts#collectDispatch@612e05956774
     fn collect(&mut self, callable: Callable) {
-        let Callable { file, function, .. } = callable;
+        let function = callable.function;
         let (run, handlers, returned) = (self.run, self.handlers, self.returned);
         let calls = function.calls.of(run.model());
         let made = || calls.iter().filter_map(|call| Some((call, request_of(run, made_type(run.text(call.name))?, handlers)?)));
         let or = |line: u32, other: u32| if line == 0 { other } else { line };
-        let mut link = |line: u32, request: Text| self.link(Spot { file, symbol: callable.symbol(run), line }, request);
+        let mut link = |line: u32, request: Text| self.link(callable.spot(run).at(line), request);
         // A notification is raised wherever it is made: a dispatcher that names no type publishes it later.
         for (call, request) in made().filter(|(_, request)| *request != Text::EMPTY && handlers.get(request).is_some_and(|handled| handled.is_notification)) {
             link(or(call.line, function.line), request);
@@ -160,11 +159,10 @@ impl Sent<'_, '_, '_> {
         let run = self.run;
         let Some(handled) = self.handlers.get(&request) else { return };
         let verb = if handled.is_notification { "Publish" } else { "Send" };
+        let call_name = run.texts.keep(&format!("{verb}({})", run.texts.get(request)));
         for target in &handled.handlers {
-            let is_itself = (target.file, target.symbol) == (source.file, source.symbol);
-            if !is_itself && self.seen.insert((source.file, source.symbol, target.file, target.symbol)) {
-                let call_name = run.texts.keep(&format!("{verb}({})", run.texts.get(request)));
-                self.links.push(DispatchLink::between(source, call_name, *target, Confidence::Inferred));
+            if (target.file, target.symbol) != (source.file, source.symbol) {
+                self.ways.add(DispatchLink::between(source, call_name, *target, Confidence::Inferred));
             }
         }
     }

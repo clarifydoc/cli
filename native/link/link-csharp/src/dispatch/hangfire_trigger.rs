@@ -4,8 +4,8 @@
 
 use super::callables::{each_callable, Callable};
 use js_regex::{js_regex, JsRegex};
-use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{each_class, ClassAt, Classes, DispatchCx, DispatchLink, Spot};
+use link_api::{NumberMap, Res, Run, Text};
+use link_shared::dispatch::{each_class, ClassAt, Classes, DispatchCx, DispatchLink, Spot, Ways};
 use link_shared::only;
 use link_shared::services::bases_of;
 use link_shared::written::{after_last, before_angles};
@@ -25,21 +25,19 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     }
     let classes = Classes::of(cx);
     let jobs = registered_jobs(cx, &classes);
-    let (mut links, mut seen) = (Vec::new(), NumberSet::default());
+    let mut ways = Ways::default();
     for (callable, call, arguments) in triggers() {
         let Some(id) = value_of(cx, &classes, run.text(arguments[0]), callable.class) else { continue };
-        let symbol = callable.symbol(run);
-        for target in jobs.get(&id).filter(|job| !job.is_open).map_or(&[][..], |job| &job.targets) {
-            let is_itself = (target.file, target.symbol) == (callable.file, symbol);
-            if is_itself || !seen.insert((callable.file, symbol, target.file, target.symbol)) {
-                continue;
+        let Some(job) = jobs.get(&id).filter(|job| !job.is_open) else { continue };
+        let source = callable.spot(run).at(if call.line == 0 { callable.function.line } else { call.line });
+        let call_name = run.texts.keep(&format!("TriggerJob({})", run.texts.get(id)));
+        for target in &job.targets {
+            if (target.file, target.symbol) != (source.file, source.symbol) {
+                ways.add(DispatchLink::between(source, call_name, *target, Confidence::Inferred));
             }
-            let line = if call.line == 0 { callable.function.line } else { call.line };
-            let call_name = run.texts.keep(&format!("TriggerJob({})", run.texts.get(id)));
-            links.push(DispatchLink::between(Spot { file: callable.file, symbol, line }, call_name, *target, Confidence::Inferred));
         }
     }
-    Ok(links)
+    Ok(ways.into_links())
 }
 
 /// The calls of a function that the pattern takes, with the arguments that the extraction states of them.
@@ -95,8 +93,7 @@ fn methods_run(cx: &DispatchCx, classes: &Classes, registering: &Callable, writt
     let (run, model) = (cx.run, cx.run.model());
     let of_class = |file: FileId, class: &ClassInfo| {
         let named = class.methods.of(model).iter().filter(|own| Text::from(own.name) == method);
-        let symbol = run.texts.member(run.class_name(class), method);
-        named.map(|own| Spot { file, symbol, line: own.line }).collect::<Vec<_>>()
+        named.map(|own| Spot::of_method(run, file, Some(class), own)).collect::<Vec<_>>()
     };
     if written.is_empty() {
         return registering.class.map_or(Vec::new(), |class| of_class(registering.file, class));

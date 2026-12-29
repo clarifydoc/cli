@@ -10,7 +10,7 @@ mod project;
 
 use annotations::{parse_decorator, simple_name, string_arg};
 use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{DispatchCx, DispatchLink};
 use model::{Confidence, FileId, FunctionInfo};
 use pointcut::{parse_pointcut, Asked, Node};
 use project::{ClassNumber, Project};
@@ -45,18 +45,15 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     for aspect in &aspects {
         for advice in &aspect.advice {
             let Some(pointcut) = &advice.pointcut else { continue };
-            let (aspect_file, aspect_name) = project.named(aspect.class);
-            let name = run.text(advice.method.name);
-            let target = Spot { file: aspect_file, symbol: run.texts.member(aspect_name, advice.method.name), line: advice.method.line };
-            let call_name = run.texts.keep(&format!("@{} {name}", advice.kind));
+            let target = project.spot(aspect.class, advice.method);
+            let call_name = run.texts.keep(&format!("@{} {}", advice.kind, run.text(advice.method.name)));
             for at in &project.join_points {
-                let (file, class) = project.named(at.class);
-                if aspect_classes.contains(&(file, class))
+                if aspect_classes.contains(&project.named(at.class))
                     || (Asked { project: &project, aspects: &aspects, bound: advice.method, at }).node(pointcut, aspect, 0) != Some(true)
                 {
                     continue;
                 }
-                let source = Spot { file, symbol: run.texts.member(class, at.method.name), line: at.method.line };
+                let source = project.spot(at.class, at.method);
                 if seen.insert((source.file, source.symbol, target)) {
                     links.push(DispatchLink::between(source, call_name, target, Confidence::Inferred));
                 }

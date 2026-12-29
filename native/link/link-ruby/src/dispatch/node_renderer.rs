@@ -2,10 +2,10 @@
 //! the project calls them, so they are linked from where the project calls `render` of that class.
 
 use link_api::{NumberSet, Res, Run, Text};
-use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{functions_of, DispatchCx, DispatchLink, Spot};
 use link_shared::only;
 use link_shared::written::{after_last, first_part};
-use model::{said, Confidence, FunctionInfo, SymbolLinkRelation};
+use model::{said, Confidence, FunctionInfo};
 
 /// A class whose methods the library calls.
 struct Renderer {
@@ -39,14 +39,10 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                     renderer_of(run, &renderers, run.text(local.r#type))
                 };
                 let Some(renderer) = typed.or_else(local) else { continue };
-                let source = Spot { file: file.file_path, symbol: symbol_of(run, class, function), line: call.line };
+                let source = Spot::of_method(run, file.file_path, class, function).at(call.line);
                 for (name, handler) in &renderer.handlers {
                     if seen.insert(((source.file, source.symbol), (handler.file, *name))) {
-                        links.push(DispatchLink {
-                            by_text: true,
-                            relation: Some(SymbolLinkRelation::Dispatch),
-                            ..DispatchLink::between(source, call.name.into(), *handler, Confidence::Inferred)
-                        });
+                        links.push(DispatchLink::between(source, call.name.into(), *handler, Confidence::Inferred).by_text());
                     }
                 }
             }
@@ -66,13 +62,10 @@ fn renderers_of(cx: &DispatchCx) -> Vec<Renderer> {
             if !is_renderer(base.strip_prefix("::").unwrap_or(base)) {
                 continue;
             }
-            let name = run.class_name(class);
             let methods = class.methods.of(model).iter().filter(|method| takes_node(run, method));
-            let handlers: Vec<_> = methods
-                .map(|method| (method.name.into(), Spot { file: file.file_path, symbol: run.texts.member(name, method.name), line: method.line }))
-                .collect();
+            let handlers: Vec<_> = methods.map(|method| (method.name.into(), Spot::of_method(run, file.file_path, Some(class), method))).collect();
             if !handlers.is_empty() {
-                renderers.push(Renderer { name, handlers });
+                renderers.push(Renderer { name: run.class_name(class), handlers });
             }
         }
     }

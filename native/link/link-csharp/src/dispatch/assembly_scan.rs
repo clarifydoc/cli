@@ -5,7 +5,7 @@
 use crate::facts::{AssemblyScan, ASSEMBLY_SCAN};
 use js_regex::{js_regex, JsRegex};
 use link_api::{NumberSet, Res, Run, Text};
-use link_shared::dispatch::{facts_of, ClassAt, Classes, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{facts_of, functions_of, setup_of, symbol_of, ClassAt, Classes, DispatchCx, DispatchLink, Spot, SETUP};
 use link_shared::services::bases_of;
 use model::{ClassInfo, ClassInfoKind, Confidence, FileAnalysis, FunctionInfo, Str};
 
@@ -50,7 +50,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 }
                 for class in file.classes.of(model) {
                     for method in handler_methods(run, class, family) {
-                        let target = Spot { file: file.file_path, symbol: run.texts.member(run.class_name(class), method.name), line: method.line };
+                        let target = Spot::of_method(run, file.file_path, Some(class), method);
                         if seen.insert((source.file, source.symbol, target)) {
                             links.push(DispatchLink::between(source, call_name, target, Confidence::Inferred));
                         }
@@ -64,22 +64,11 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
 
 /// The function that has the line in it, the shortest of several; outside of all of them what the file does itself.
 // port: src/extractors/plugins/csharp/assembly-scan.ts#enclosing@407d657fbc83
-fn enclosing(run: &Run, file: &FileAnalysis, line: u32) -> Option<Text> {
-    let model = run.model();
-    let is_setup = |function: &FunctionInfo| run.text(function.name) == "<setup>";
-    let length = |function: &FunctionInfo| {
-        let is_around = (function.line..=function.end_line).contains(&line) && !is_setup(function);
-        is_around.then(|| function.end_line - function.line)
-    };
-    let functions = file.functions.of(model);
-    let methods = file.classes.of(model).iter().flat_map(|class| class.methods.of(model).iter().map(move |method| (Some(class), method)));
-    let named = |(class, function): (Option<&ClassInfo>, &FunctionInfo)| match class {
-        Some(class) => run.texts.member(run.class_name(class), function.name),
-        None => function.name.into(),
-    };
-    let around = functions.iter().map(|function| (None, function)).chain(methods).filter_map(|(class, function)| Some((length(function)?, (class, function))));
-    let shortest = around.min_by_key(|(length, _)| *length).map(|(_, found)| named(found));
-    shortest.or_else(|| functions.iter().find(|function| is_setup(function)).map(|function| function.name.into()))
+fn enclosing<'m>(run: &Run<'m>, file: &'m FileAnalysis, line: u32) -> Option<Text> {
+    let is_around = |function: &FunctionInfo| (function.line..=function.end_line).contains(&line) && run.text(function.name) != SETUP;
+    let around = functions_of(run, file).filter(|(_, function)| is_around(function));
+    let shortest = around.min_by_key(|(_, function)| function.end_line - function.line).map(|(class, function)| symbol_of(run, class, function));
+    shortest.or_else(|| setup_of(run, file).map(|setup| setup.name.into()))
 }
 
 /// The projects that a call names by their types: the one of the call without a type, and for the `Program` that no file

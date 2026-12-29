@@ -3,11 +3,11 @@
 //! to its statements, and a view to those of its partials. A view of no action is not linked.
 
 use js_regex::js_regex;
-use link_api::{NumberMap, NumberSet, Res, Run, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_api::{NumberSet, NumberTable, Res, Run, Text};
+use link_shared::dispatch::{setup_of, DispatchCx, DispatchLink, Spot};
 use link_shared::inflection::underscored;
-use link_shared::written::before_last;
-use model::{CallInfo, ClassInfo, Confidence, FunctionInfo, SymbolLinkRelation};
+use link_shared::written::{before_last, last_part};
+use model::{CallInfo, ClassInfo, Confidence, FunctionInfo};
 
 /// A view: its name below `app/views/`, and its statements.
 #[derive(Clone, Copy)]
@@ -19,14 +19,11 @@ struct View<'m> {
 
 /// The views by their names, in the order in which a name is first met.
 #[derive(Default)]
-struct Views<'m> {
-    lists: Vec<Vec<View<'m>>>,
-    by_name: NumberMap<Text, usize>,
-}
+struct Views<'m>(NumberTable<Text, Vec<View<'m>>>);
 
 impl<'m> Views<'m> {
     fn of(&self, run: &Run, name: &str) -> &[View<'m>] {
-        run.texts.find(name).and_then(|name| self.by_name.get(&name)).map_or(&[], |at| &self.lists[*at])
+        run.texts.find(name).and_then(|name| self.0.get(name)).map_or(&[], |views| views)
     }
 
     /// Those that a call renders by name: of the folder `dir` unless the name is a path. The file of a partial begins with `_`.
@@ -46,33 +43,24 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let mut views = Views::default();
     for file in cx.files() {
         let Some(name) = view_name(run.path(file.file_path)) else { continue };
-        let Some(setup) = file.functions.of(model).iter().find(|function| run.text(function.name) == "<setup>") else { continue };
-        let at = *views.by_name.entry(run.texts.keep(name)).or_insert(views.lists.len());
-        if at == views.lists.len() {
-            views.lists.push(Vec::new());
-        }
-        let target = Spot { file: file.file_path, symbol: setup.name.into(), line: setup.line };
-        views.lists[at].push(View { name, setup, target });
+        let Some(setup) = setup_of(run, file) else { continue };
+        views.0.push(run.texts.keep(name), View { name, setup, target: Spot::of(file.file_path, setup) });
     }
     let mut links = Vec::new();
-    if views.lists.is_empty() {
+    if views.0.is_empty() {
         return Ok(links);
     }
     let mut seen = NumberSet::default();
     let mut link = |source: Spot, call_name: Text, view: &View| {
         if seen.insert(((source.file, source.symbol), view.target.file)) {
-            links.push(DispatchLink {
-                by_text: true,
-                relation: Some(SymbolLinkRelation::Dispatch),
-                ..DispatchLink::between(source, call_name, view.target, Confidence::Inferred)
-            });
+            links.push(DispatchLink::between(source, call_name, view.target, Confidence::Inferred).by_text());
         }
     };
-    for view in views.lists.iter().flatten() {
+    for view in views.0.rows().iter().flat_map(|(_, views)| views) {
         for call in view.setup.calls.of(model) {
             for partial in views.rendered(run, call, before_last(view.name, "/")) {
                 if partial.target.file != view.target.file {
-                    link(Spot { line: call.line, ..view.target }, call.name.into(), partial);
+                    link(view.target.at(call.line), call.name.into(), partial);
                 }
             }
         }
@@ -81,19 +69,18 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     for file in cx.files().filter(|file| view_name(run.path(file.file_path)).is_none()) {
         let classes = file.classes.of(model);
         for class in classes {
-            let name = run.class_name(class);
-            if !run.texts.get(name).ends_with("Controller") {
+            if !run.texts.get(run.class_name(class)).ends_with("Controller") {
                 continue;
             }
             let dir = views_folder(run, class, classes);
             for method in class.methods.of(model) {
-                let source = |line| Spot { file: file.file_path, symbol: run.texts.member(name, method.name), line };
+                let source = Spot::of_method(run, file.file_path, Some(class), method);
                 for view in views.of(run, &format!("{dir}/{}", run.text(method.name))) {
-                    link(source(method.line), render, view);
+                    link(source, render, view);
                 }
                 for call in method.calls.of(model) {
                     for view in views.rendered(run, call, &dir) {
-                        link(source(call.line), render, view);
+                        link(source.at(call.line), render, view);
                     }
                 }
             }
@@ -109,8 +96,8 @@ fn view_name(path: &str) -> Option<&str> {
 
 /// The folder of the views of a controller: `api/v1/clubs` for `Api::V1::ClubsController`.
 fn views_folder(run: &Run, class: &ClassInfo, classes: &[ClassInfo]) -> String {
-    let leaf = run.texts.get(run.class_name(class)).split("::").last();
-    let path = enclosing_modules(run, class, classes).into_iter().chain(leaf).map(underscored).collect::<Vec<_>>().join("/");
+    let leaf = last_part(run.texts.get(run.class_name(class)));
+    let path = enclosing_modules(run, class, classes).into_iter().chain([leaf]).map(underscored).collect::<Vec<_>>().join("/");
     path.strip_suffix("_controller").unwrap_or(&path).to_owned()
 }
 

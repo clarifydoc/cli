@@ -5,7 +5,7 @@
 use js_regex::js_regex;
 use link_api::{NumberMap, Res, Text};
 use link_shared::dir_with_slash;
-use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{functions_of, DispatchCx, DispatchLink, Spot};
 use model::{Confidence, Language, Str};
 
 /// The links of `af-dispatch`. A handler that its crate declares twice, and an event that two crates register, are not guessed.
@@ -22,7 +22,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     for file in cx.files_of(Language::Rust) {
         let crate_name = run.texts.keep(crate_of(run.path(file.file_path)));
         for function in file.functions.of(model) {
-            functions.entry((crate_name, function.name)).or_default().push(Spot { file: file.file_path, symbol: function.name.into(), line: function.line });
+            functions.entry((crate_name, function.name)).or_default().push(Spot::of(file.file_path, function));
         }
     }
     let mut handlers: NumberMap<Text, Option<Spot>> = NumberMap::default();
@@ -43,7 +43,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             for call in function.calls.of(model) {
                 let sent = js_regex!(r"^([A-Z]\w*Event[A-Z]\w*)(?:\b|$)").first_group(run.text(call.name));
                 let Some(handler) = sent.and_then(|sent| *handlers.get(&run.texts.find(sent)?)?) else { continue };
-                let source = Spot { file: file.file_path, symbol: symbol_of(run, class, function), line: call.line };
+                let source = Spot::of_method(run, file.file_path, class, function).at(call.line);
                 links.push(DispatchLink::between(source, call.name.into(), handler, Confidence::Inferred));
             }
         }

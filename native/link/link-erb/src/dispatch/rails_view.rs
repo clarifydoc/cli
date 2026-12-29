@@ -2,8 +2,9 @@
 //! path. The link goes from the handler of the element to the action of the controller that serves the route.
 
 use link_api::{NumberMap, NumberSet, Res, Text};
-use link_shared::dispatch::{is_marked, is_served, same_verb, DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{is_marked, is_served, same_verb, DispatchCx, DispatchLink, Spot, Ways};
 use link_shared::inflection::{singularize, underscored};
+use link_shared::written::last_part;
 use model::{said, Confidence, Language, Str};
 use std::borrow::Cow;
 
@@ -19,14 +20,13 @@ struct Served {
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let run = cx.run;
     let model = run.model();
-    let mut links = Vec::new();
     if !cx.files_of(Language::Erb).any(|view| view.interactive_elements.of(model).iter().any(|element| element.request.is_some())) {
-        return Ok(links);
+        return Ok(Vec::new());
     }
     let (by_helper, by_path) = routes_of(cx);
     // Of a handler, since many elements ask for one route.
     let mut actions: NumberMap<Str, Option<Spot>> = NumberMap::default();
-    let mut seen = NumberSet::default();
+    let mut ways = Ways::default();
     for view in cx.files_of(Language::Erb) {
         for element in view.interactive_elements.of(model) {
             let Some(request) = element.request.map(|request| request.of(model)) else { continue };
@@ -45,14 +45,12 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                     continue;
                 }
                 let Some(action) = *actions.entry(served.handler).or_insert_with(|| action_of(cx, run.text(served.handler))) else { continue };
-                if seen.insert(((view.file_path, handler), (action.file, action.symbol))) {
-                    let source = Spot { file: view.file_path, symbol: handler, line: element.line };
-                    links.push(DispatchLink::between(source, handler, action, Confidence::Inferred));
-                }
+                let source = Spot { file: view.file_path, symbol: handler, line: element.line };
+                ways.add(DispatchLink::between(source, handler, action, Confidence::Inferred));
             }
         }
     }
-    Ok(links)
+    Ok(ways.into_links())
 }
 
 type ByHelper = NumberMap<Text, Vec<Served>>;
@@ -103,16 +101,14 @@ fn action_of(cx: &DispatchCx, handler: &str) -> Option<Spot> {
         return None;
     }
     let ending = format!("controllers/{}.rb", controller.split("::").map(underscored).collect::<Vec<_>>().join("/"));
-    // As `split` cuts: the last part of `League:::Club` is `:Club`.
-    let leaf = controller.split("::").last();
+    let leaf = last_part(controller);
     for file in cx.files_of(Language::Ruby).filter(|file| run.path(file.file_path).ends_with(&ending)) {
         for class in file.classes.of(model) {
-            let name = run.class_name(class);
-            if run.texts.get(name).split("::").last() != leaf {
+            if last_part(run.texts.get(run.class_name(class))) != leaf {
                 continue;
             }
             if let Some(method) = class.methods.of(model).iter().find(|method| run.text(method.name) == action) {
-                return Some(Spot { file: file.file_path, symbol: run.texts.member(name, method.name), line: method.line });
+                return Some(Spot::of_method(run, file.file_path, Some(class), method));
             }
         }
     }

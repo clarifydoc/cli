@@ -1,10 +1,10 @@
 //! The markup of Phoenix: `phx-click="release"` runs `handle_event("release")` of the LiveView that renders it, and a link or a form
 //! comes to the action of the controller that serves its path. The link goes from the handler of the element to that function.
 
-use link_api::{NumberMap, NumberSet, Res, Run};
-use link_shared::dispatch::{is_marked, is_served, same_verb, DispatchCx, DispatchLink, Spot};
+use link_api::{NumberMap, Res, Run};
+use link_shared::dispatch::{is_marked, is_served, same_verb, DispatchCx, DispatchLink, Spot, Ways};
 use link_shared::only;
-use link_shared::written::is_word;
+use link_shared::written::{ends_with_part, is_word};
 use model::{said, ClassInfo, Confidence, FileAnalysis, Language, RouteInfo, RouteInfoKind, Str};
 use std::cmp::Reverse;
 
@@ -14,20 +14,17 @@ use std::cmp::Reverse;
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let run = cx.run;
     let model = run.model();
-    let mut links = Vec::new();
+    let mut ways = Ways::default();
     let mut routes: Option<Vec<(&RouteInfo, Str)>> = None;
     // Of the handler of a route, since many elements ask for one route.
     let mut actions: NumberMap<Str, Option<Spot>> = NumberMap::default();
-    let mut seen = NumberSet::default();
     for file in cx.files() {
         let own = Some(file).filter(|file| file.language == Language::Elixir);
         for element in file.interactive_elements.of(model) {
             let Some(handler) = said(element.handler) else { continue };
             let mut link = |target: Spot| {
-                if seen.insert(((file.file_path, handler), (target.file, target.symbol))) {
-                    let source = Spot { file: file.file_path, symbol: handler.into(), line: element.line };
-                    links.push(DispatchLink::between(source, handler.into(), target, Confidence::Inferred));
-                }
+                let source = Spot { file: file.file_path, symbol: handler.into(), line: element.line };
+                ways.add(DispatchLink::between(source, handler.into(), target, Confidence::Inferred));
             };
             if run.text(element.event).starts_with("phx-") {
                 let clause = format!("handle_event(\"{}\")", run.text(handler));
@@ -59,7 +56,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             }
         }
     }
-    Ok(links)
+    Ok(ways.into_links())
 }
 
 /// The module of a template that lies beside it: `settings_live.ex` of `settings_live.html.heex`.
@@ -94,7 +91,7 @@ fn clause_at<'m>(run: &Run<'m>, file: &'m FileAnalysis, line: Option<u32>, claus
 
 fn method_of(run: &Run, file: &FileAnalysis, class: &ClassInfo, name: &str) -> Option<Spot> {
     let method = class.methods.of(run.model()).iter().find(|method| run.text(method.name) == name)?;
-    Some(Spot { file: file.file_path, symbol: run.texts.member(run.class_name(class), method.name), line: method.line })
+    Some(Spot::of_method(run, file.file_path, Some(class), method))
 }
 
 /// Where a module is rendered (`<.live_component module={Squad}>`): by its whole name, or by the last parts of it where the file has an
@@ -139,8 +136,7 @@ fn action_of(cx: &DispatchCx, handler: &str) -> Option<Spot> {
     let run = cx.run;
     let (controller, action) = action_parts(handler)?;
     only(cx.files_of(Language::Elixir).flat_map(|file| {
-        let is_meant =
-            |class: &&ClassInfo| run.texts.get(run.class_name(class)).strip_suffix(controller).is_some_and(|module| module.is_empty() || module.ends_with('.'));
+        let is_meant = |class: &&ClassInfo| ends_with_part(run.texts.get(run.class_name(class)), controller, ".");
         file.classes.of(run.model()).iter().filter(is_meant).filter_map(move |class| method_of(run, file, class, action))
     }))
 }
