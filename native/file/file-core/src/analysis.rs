@@ -145,6 +145,7 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
         out.key(empty).list([(); 0], |_, ()| ());
     }
     out.key("lineCount").whole(flags.lines as i64);
+    // port: src/core/file-flags.ts#stampFlags@f9db33a858c9
     for (key, is) in [("minified", flags.minified), ("vendored", flags.vendored), ("generated", flags.generated)] {
         if is {
             out.key(key).boolean(true);

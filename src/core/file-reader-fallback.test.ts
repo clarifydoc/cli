@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { analyzeWorkingFiles } from "./changed-symbols.js";
-import { requireEngine, takeEngineDifferences } from "./engine-switch.js";
+import { engineCheck, takeEngineDifferences } from "./engine-switch.js";
 import { readerFile } from "./file-reader-testkit.js";
 import { readRegexFile } from "./regex-file.js";
 
@@ -58,12 +58,12 @@ it("without the module, asking for it is one error that says how to build it, an
   for (const engine of ["rust", "both"]) {
     expect(() => read("bay.scss", engine)).toThrow("CLARIFYDOC_ENGINE asks for the file reader in Rust, and native/file-reader.wasm is not built: run `node scripts/build-engine.mjs`");
     // A run asks before its first file, so that no file is lost to it.
-    expect(requireEngine).toThrow("native/file-reader.wasm is not built");
+    expect(engineCheck).toThrow("native/file-reader.wasm is not built");
     await expect(changed()).rejects.toThrow("native/file-reader.wasm is not built");
   }
   for (const engine of ["ts", ""]) {
     expect(read("bay.scss", engine)).toEqual({ from: "bay.scss", functions: ["park"], warnings: [] });
-    expect(requireEngine).not.toThrow();
+    expect(engineCheck).not.toThrow();
     expect(await changed()).toEqual(["park"]);
   }
 });

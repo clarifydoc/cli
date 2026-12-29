@@ -28,6 +28,7 @@ const LEAST_MINIFIED: usize = 2000;
 const LONGEST_LINE: usize = 5000;
 const MEAN_LINE: usize = 200;
 
+// port: src/core/file-flags.ts#flagsOf@1efe13ae9c41
 pub fn of(source: &Source, marks: &Marks) -> Flags {
     Flags {
         minified: is_minified(source, marks),

@@ -25,9 +25,9 @@ import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import { pluginFor, preprocessFile, astHooksFor, inferFileFrameworks, ensureLanguagesLoaded, manifestFor } from "../extractors/registry.js";
 import { computeComplexity } from "./complexity-analyzer.js";
 import { attachDocComments } from "./doc-comments.js";
-import { scanSecurity, isMinifiedSource, isVendoredSource, dropSecretConstants } from "./security-scanner.js";
+import { scanSecurity, isMinifiedSource, dropSecretConstants } from "./security-scanner.js";
 import { mergeTaint } from "./taint-findings.js";
-import { isGeneratedSource, vendoredLibraryOf } from "./generated-file-detector.js";
+import { flagsOf, stampFlags } from "./file-flags.js";
 import { extractTypeReferences } from "./type-reference-extractor.js";
 import { enrichFileDataSources } from "./import-index.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
@@ -365,15 +365,8 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
         return { analysis, rawSource: null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...(json ? { json } : await store(analysis)) };
       }
     }
-    // Flag minified/bundled artifacts once; every branch below stamps it on
-    // the analysis so project-level detectors can exclude these files.
-    let minified = isMinifiedSource(rawSource);
-    // A single-file library copied in (the SQLite amalgamation) is vendored
-    // by its banner, wherever it sits and however many licensed files the repo has.
-    const vendoredLibrary = vendoredLibraryOf(rawSource, file.language);
-    const vendored = vendoredLibrary !== undefined || isVendoredSource(rawSource);
-    const generated = isGeneratedSource(rawSource);
-    if (generated && rawSource.length > GENERATED_MAX_CHARS) {
+    const flags = flagsOf(rawSource, file.language);
+    if (flags.generated && rawSource.length > GENERATED_MAX_CHARS) {
       const skip = `generated, ${(rawSource.length / 1e6).toFixed(1)} MB`;
       if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${skip}`);
       // Its head still names what it loads: read as a file of its own, never stored.
@@ -391,10 +384,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       analysis.frameworks = inferFileFrameworks(analysis.imports, file.relativePath);
       analysis.projectId = projectId;
       analysis.lineCount = countLines(rawSource);
-      if (minified) analysis.minified = true;
-      if (vendored) analysis.vendored = true;
-      if (vendoredLibrary) analysis.vendoredLibrary = vendoredLibrary;
-      if (generated) analysis.generated = true;
+      stampFlags(analysis, flags);
       rewriteModuleSources(analysis.imports, analysis.language, from);
       const customTypeRefs = extractTypeReferences(analysis, file.language);
       if (customTypeRefs.length > 0) analysis.typeReferences = customTypeRefs;
@@ -415,12 +405,12 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       // A file handed to another language's reader (a WSDL saved as `.xml`): that plugin may not be loaded yet.
       if (pre?.language && pre.language !== file.language) await ensureLanguagesLoaded([pre.language]);
       const regexLanguage = pre?.language ?? file.language;
-      const read = await readWithParser(regexLanguage, regexSource, file.relativePath, generated, task.buildMacros, pre?.language ? undefined : task.reading, file.absolutePath, task.includeDirs);
-      const taint = await regexTaintOf(regexLanguage, regexSource, file.relativePath, () => generated || minified || isTestFile(file.relativePath, regexLanguage));
+      const read = await readWithParser(regexLanguage, regexSource, file.relativePath, flags.generated, task.buildMacros, pre?.language ? undefined : task.reading, file.absolutePath, task.includeDirs);
+      const taint = await regexTaintOf(regexLanguage, regexSource, file.relativePath, () => flags.generated || flags.minified || isTestFile(file.relativePath, regexLanguage));
       const { analyzeRegexFile } = await import("./regex-file.js");
       const analysis = analyzeRegexFile(
         { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from },
-        { minified, vendored, vendoredLibrary, generated },
+        flags,
         { ...(pre ?? {}), language: regexLanguage, sourceText: regexSource, read, taint },
       );
       const stored = await store(analysis);
@@ -453,7 +443,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       // line count are judged on the text that is read.
       if (pre.codeOnly) {
         lineSource = sourceText;
-        minified = isMinifiedSource(sourceText);
+        flags.minified = isMinifiedSource(sourceText);
       }
       // The effective language can differ from the file's (Vue SFC → its
       // <script> block); make sure ITS plugin is loaded too.
@@ -476,10 +466,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       analysis.frameworks = inferFileFrameworks(analysis.imports, file.relativePath);
       analysis.projectId = projectId;
       analysis.lineCount = countLines(rawSource);
-      if (minified) analysis.minified = true;
-      if (vendored) analysis.vendored = true;
-      if (vendoredLibrary) analysis.vendoredLibrary = vendoredLibrary;
-      if (generated) analysis.generated = true;
+      stampFlags(analysis, flags);
       rewriteModuleSources(analysis.imports, analysis.language, from);
       attachDocComments(analysis, rawSource, manifestFor(analysis.language)?.docComments);
       const fileSecurityIssues = scanSecurity(rawSource, file.relativePath, file.language);
@@ -494,10 +481,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     analysis.lineCount = countLines(lineSource);
     const parseErrors = parseErrorsOf(tree, sourceText.length);
     if (parseErrors) analysis.parseErrors = parseErrors;
-    if (minified) analysis.minified = true;
-      if (vendored) analysis.vendored = true;
-      if (vendoredLibrary) analysis.vendoredLibrary = vendoredLibrary;
-      if (generated) analysis.generated = true;
+    stampFlags(analysis, flags);
 
     // Language-specific AST hooks (looked up for the effective language —
     // for .vue files that's the <script> block's language).
