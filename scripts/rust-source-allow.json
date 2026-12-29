@@ -15,6 +15,6 @@
   "native/reader-core/src/tree.rs:global:CURSOR": "one allocated cursor, reset to its node before each use",
   "native/reader-core/src/tree.rs:global:CHILDREN": "the child lists of the tree being read, cleared before each read",
   "native/reader-core/src/tree.rs:global:IDS": "the ids of field names, the same for every text",
-  "native/file/file-core/src/flags/mod.rs:language:java": "the words that a generator of any language signs its output with, asked of every file",
-  "native/file/file-core/src/flags/mod.rs:language:openapi": "the words that a generator of any language signs its output with, asked of every file"
+  "native/file/file-core/src/flags.rs:language:java": "the words that a generator of any language signs its output with, asked of every file",
+  "native/file/file-core/src/flags.rs:language:openapi": "the words that a generator of any language signs its output with, asked of every file"
 }
