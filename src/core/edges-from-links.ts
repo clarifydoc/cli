@@ -25,7 +25,7 @@ export interface EdgesFromLinks {
   componentGraph: Record<string, string[]>;
   linkGraph: LinkInfo[];
   onDisk: (file: string) => Promise<boolean>;
-  /** Makes other links of those that are there, the bridges included (LSP). The session does not hold them, so TypeScript goes on. */
+  /** Makes other links of those that are there, the bridges included (LSP), and is given only where a server can run. The session does not hold them, so TypeScript goes on. */
   enhanced?: (links: SymbolLink[]) => Promise<SymbolLink[]>;
   /** The calls through generated bindings are linked, so many of them. */
   bridged: (count: number) => void;

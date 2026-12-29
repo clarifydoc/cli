@@ -11,6 +11,7 @@ import {
   startContainer,
   stopContainer,
   stopAllContainers,
+  warnWithoutDocker,
   type DockerContainer,
 } from "./docker-runner.js";
 import {
@@ -93,8 +94,7 @@ export class LspManager {
     // Check Docker availability
     const dockerOk = await (this.dockerProbe ?? isDockerAvailable());
     if (!dockerOk) {
-      console.warn("Warning: Docker is not available. LSP enhancement will be skipped.");
-      console.warn("  Install Docker to enable LSP-based symbol resolution.");
+      warnWithoutDocker();
       return [];
     }
 

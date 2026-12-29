@@ -170,6 +170,12 @@ export async function isDockerAvailable(): Promise<boolean> {
   return busy ? dockerInfoBounded() : false;
 }
 
+/** Says that no language server runs because Docker does not answer. */
+export function warnWithoutDocker(): void {
+  console.warn("Warning: Docker is not available. LSP enhancement will be skipped.");
+  console.warn("  Install Docker to enable LSP-based symbol resolution.");
+}
+
 /**
  * Check if a Docker image exists locally.
  */

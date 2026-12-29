@@ -147,7 +147,7 @@ import { computeHealthScore, failingImportCycles } from "./health-scorer.js";
 import { generateSuggestions } from "./suggestions-engine.js";
 import { graphInsights } from "./graph-insights.js";
 import { dedupSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
-import { isDockerAvailable } from "../lsp/docker-runner.js";
+import { isDockerAvailable, warnWithoutDocker } from "../lsp/docker-runner.js";
 import { getConfigsForLanguages } from "../lsp/lsp-configs.js";
 import { computeParamOrigins } from "./param-origins.js";
 import { computeParamColumns, fillParamColumnEntities } from "./param-columns.js";
@@ -1464,8 +1464,12 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   if (droppedRoutes > 0 && verbose) progress.detail(`  routes in uncalled functions dropped: ${droppedRoutes}`);
   if (dispatchLinks > 0) progress.detail(`  Dispatch links: ${dispatchLinks}`);
 
-  // Step 4b: LSP enhancement (optional)
+  // Step 4b: LSP enhancement (optional), where a server can run
   let lspStats: import("../types/analysis.js").LspStats | undefined;
+  const probed = Date.now();
+  // A probe that fails says so where the servers would start.
+  const hasServers = dockerProbe !== undefined && (await dockerProbe.catch(() => true));
+  const withoutServers = { serversUsed: [], lspResolvedCount: 0, referenceLinksCount: 0, enhancementTimeMs: Date.now() - probed };
   const enhanced = async (known: typeof links): Promise<typeof links> => {
     let better = known;
     try {
@@ -1500,6 +1504,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
     return better;
   };
   // Step 4c: what the final links say to the graphs, on the session the linker left where it ran in Rust.
+  let bridges = 0;
   const joined = await edgesFromLinks({
     analyses: allAnalyses,
     links,
@@ -1509,18 +1514,27 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
     componentGraph,
     linkGraph,
     onDisk: diskFileExists(projectRoot),
-    ...(options.lsp !== false ? { enhanced } : {}),
+    ...(hasServers ? { enhanced } : {}),
     bridged: (count) => {
+      bridges = count;
       if (count > 0) progress.detail(`  Calls through generated bindings: ${count}`);
     },
-    joining: () => progress.status("Enriching graphs, reading deployment and the route map..."),
+    joining: () => {
+      if (options.lsp !== false && !hasServers) {
+        progress.step("Running LSP enhancement...");
+        if (dockerProbe) warnWithoutDocker();
+        lspStats = withoutServers;
+      }
+      progress.status("Enriching graphs, reading deployment and the route map...");
+    },
     inTypeScript: (why) => {
       if (verbose) progress.detail(`  Edges of the links: worked out in TypeScript, ${why}`);
     },
     warn: (message) => progress.warn(message),
   });
   const { importsOnly, launches: componentLaunches } = joined;
-  let symbolLinks = joined.links;
+  // Two calls through generated bindings may be one link (two methods of one name that both call `sell`). Those of the linker never are.
+  let symbolLinks = lspStats === withoutServers && bridges > 0 ? dedupSymbolLinks(joined.links) : joined.links;
 
   // Step 2d (after the files): deployment topology from compose, Kubernetes, Terraform and Dockerfiles,
   // plus the infrastructure code declares (FileAnalysis.deployedResources — CDK stacks).
