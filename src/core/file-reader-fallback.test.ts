@@ -5,7 +5,7 @@ import { readerFile } from "./file-reader-testkit.js";
 import { readRegexFile } from "./regex-file.js";
 
 /** A module that finds one import in every file. */
-const pit = vi.hoisted(() => ({ there: true, version: 1, said: "", opened: 0, read: (_text: string): string => "" }));
+const pit = vi.hoisted(() => ({ there: true, version: 2, said: "", opened: 0, read: (_text: string): string => "" }));
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
   const nativeInstance = () => {
@@ -27,7 +27,7 @@ vi.mock("./native-module.js", async (original) => {
   return { ...real, hasNativeModule: () => pit.there, nativeModule: () => null, nativeInstance };
 });
 
-beforeEach(() => Object.assign(pit, { there: true, version: 1, said: "", read: () => "" }));
+beforeEach(() => Object.assign(pit, { there: true, version: 2, said: "", read: () => "" }));
 afterEach(() => {
   vi.unstubAllEnvs();
   takeEngineDifferences();
@@ -77,15 +77,15 @@ it("a trap costs the file its reader and no other: TypeScript reads it, and the 
 });
 
 it("an error that the module says is one of that file", () => {
-  pit.read = (text) => (text.startsWith("flat.scss\0") ? "the pit is closed" : "");
+  pit.read = (text) => (text.includes("flat.scss") ? "the pit is closed" : "");
   expect(read("flat.scss")).toEqual(byTypeScript("flat.scss", "the pit is closed"));
   expect(read("bay.scss")).toEqual(BY_RUST);
 });
 
 it("a language that the module does not list, and a module of another version, are no reading", () => {
   expect(read("bay.sass")).toEqual(byTypeScript("bay.sass", "the module reads no sass"));
-  pit.version = 2;
-  expect(read("bay.scss").warnings).toEqual(["  The file reader in Rust failed on bay.scss, so TypeScript reads it: file-reader module is version 2, expected 1"]);
+  pit.version = 3;
+  expect(read("bay.scss").warnings).toEqual(["  The file reader in Rust failed on bay.scss, so TypeScript reads it: file-reader module is version 3, expected 2"]);
 });
 
 it("where both run, a trap is a difference that names the file's path", () => {

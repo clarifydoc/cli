@@ -72,10 +72,21 @@ describe("the file reader in Rust", () => {
     expect(bare).toEqual({ analysis: read("rust", readerFile(path, source)).analysis });
   });
 
+  it("takes the path, the project and the declared test folders as they are, whatever signs they hold", () => {
+    const secret = READER_CASES["garage/secret.scss"]!;
+    for (const [folder, declared] of [["b\na", ["b\na"]], ["a", ["b\na"]], ["b", ["b\na"]], ["a\0b", ["a\0b", "é\n3\n"]], ["é\n3\n", ["", "a\0b", "é\n3\n"]], ["", [""]], ["garage", []]] as const) {
+      const file = { ...readerFile(`${folder}/secret.scss`, secret, "compact"), projectId: "league\n1\n\0", testDirectories: declared };
+      const { analysis } = read("both", file);
+      expect(analysis).toMatchObject({ filePath: `${folder}/secret.scss`, projectId: "league\n1\n\0" });
+      expect(analysis.securityIssues!.some((issue) => issue.category === "hardcoded-secret")).toBe(!(declared as readonly string[]).includes(folder));
+    }
+  });
+
   it("finds something of each kind in these cases", () => {
     const all: FileAnalysis[] = Object.entries(READER_CASES).map(([path, source]) => read("rust", readerFile(path, source)).analysis);
     const some = (what: (a: FileAnalysis) => unknown): void => expect(all.some(what)).toBe(true);
     some((a) => a.imports.some((i) => i.rewritten && i.source === "a/pitch/lines"));
+    some((a) => a.imports.some((i) => i.rewritten && i.source === "a/pitch/x\x001\x00away"));
     some((a) => a.frameworks.length > 0);
     some((a) => a.functions[0]?.name === "<setup>");
     some((a) => a.functions.some((f) => f.params.some((p) => p.defaultValue)));

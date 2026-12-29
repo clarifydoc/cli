@@ -5,7 +5,7 @@ import { checkNativeVersion, nativeInstance, nativeModule, textWriter, type Nati
 import type { RegexFile, RegexReading } from "./regex-file.js";
 
 /** The crate's `VERSION` (`native/file-reader/src/lib.rs`): what the two sides hand each other. */
-const READER_VERSION = 1;
+const READER_VERSION = 2;
 const READER = "file-reader";
 
 interface ReaderExports extends NativeExports {
@@ -62,6 +62,9 @@ function openReader(): Reader {
   return { languages: decoder.decode(result()).split("\n"), ask, result };
 }
 
+/** Texts that the module takes apart again: how many there are, then each behind its length in bytes. Any sign may stand in one. */
+const packed = (texts: readonly string[]): string => `${texts.length}\n${texts.map((text) => `${Buffer.byteLength(text)}\n${text}`).join("")}`;
+
 /** The languages the module reads. */
 export const moduleLanguages = (): readonly string[] => openReader().languages;
 
@@ -76,13 +79,13 @@ export function readWithModule(file: RegexFile): RegexReading {
   kept = undefined;
   const language = reader.languages.indexOf(file.language);
   if (language < 0) throw new Error(`the module reads no ${file.language}`);
-  reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), [file.relativePath, file.projectId, file.testDirectories.join("\n"), file.source].join("\0"));
+  reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), packed([file.relativePath, file.projectId, ...file.testDirectories]) + file.source);
   let analysis = JSON.parse(decoder.decode(reader.result())) as FileAnalysis;
 
   rewriteModuleSources(analysis.imports, analysis.language, file);
-  const changed = analysis.imports.map(({ source, rewritten }, i) => (rewritten ? `${i}\0${source}\0` : "")).join("");
-  if (changed) {
-    reader.ask((x, open, ptr, length) => x.rewrite(open, ptr, length), changed);
+  const changed = analysis.imports.flatMap(({ source, rewritten }, i) => (rewritten ? [String(i), source] : []));
+  if (changed.length > 0) {
+    reader.ask((x, open, ptr, length) => x.rewrite(open, ptr, length), packed(changed));
     analysis = JSON.parse(decoder.decode(reader.result())) as FileAnalysis;
   }
   let json: Uint8Array | undefined;

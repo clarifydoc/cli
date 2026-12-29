@@ -14,6 +14,8 @@ export const READER_CASES: Record<string, string> = {
   ].join("\n"),
   "garage/imports.sass": '@import club\n@import ./kit/_away.sass\n@use ~kit/lap\n@forward ../goal  \n@import a, b\n@use "x" as y\n\t@import tabbed\n@import kit.css\n@use sass:math\n',
   "garage/imports.less": '@import "a";\n@import (reference, optional) \'b.less\';\n@import (css, less) url(x);\n@import (inline)"d.css";\n@import "~@pitch/g.less";\n@import "@{pitch}/g";\n',
+  // A NUL that a separator could be taken for: in an import that is rewritten, in one that is not, and in the text.
+  "garage/nul.scss": '@import "~@pitch/x\x001\x00away";\n@import "club";\n@import "~@pitch/y\x00";\n@import "a\x00b";\n@mixin park($a: "\x00") { b: "\x00"; }\n',
   "garage/params.scss": [
     "@mixin a() {}", "@mixin c($a, $b: 1px, $c: rgba(0, 0, 0, .5), $d...) { x: $a; }", "@mixin d(", "  $a,", "  $b: (x: 1, y: 2),", '  $c: "a, b"', ") {", "  x: $a;", "}", "@function e($a:1,$b : 2 , $c:) { @return $a }",
     "@mixin f($a: [1, 2], $b: 'it\"s, x', $c) { }", "@mixin g($é, $a: \"𝒳\") {}", "@mixin h($a: { b }, $c) { d: e }", "@mixin j($a < 1, $b) { }", '@mixin n($a: ")", $b) { c: d }', "@mixin i($i) { }", `@mixin twelve(${"\n$a,".repeat(11)}\n$b) { }`,
