@@ -157,4 +157,35 @@ const paramTypes = {
 };
 const noParamTypes = { files: [file("src/refresh.ts", [], [fn("refresh", 1, 2, ["api.load@2"], params("api"))], { propFlows: { argLocals: [] } }), file("src/none.js", [], [])], ask: ask("param-type") };
 
-export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes];
+const provides = (key, name, more = {}) => ({ kind: "provide-typed", key, name, line: 2, ...more });
+const injects = (key, name, more = {}) => ({ kind: "inject-typed", key, name, line: 3, ...more });
+const clicked = (...handlers) => handlers.map((handler, place) => ({ element: "button", event: "click", handler, line: place + 1 }));
+const injected = {
+  files: [
+    ...VALUES,
+    file("src/keys.ts", [], [], { exports: [{ name: "LeagueKey", kind: "variable", line: 1 }, { name: "CupKey", kind: "variable", line: 2 }] }),
+    file("src/App.vue", [["./keys", "LeagueKey"], { source: "./keys", specifiers: ["Cup"], aliases: { Cup: "CupKey" } }, ["./api/useClubApi", "useClubApi"], ["./api/ClubApi", "ClubApi", "CupApi"], ["keys-kit", "FarKey"]], [
+      fn("setup", 1, 9, [], { localTypes: [local("club", "ClubApi"), local("cup", "CupApi")] }), fn("other", 10, 11, [], { localTypes: [local("cup", "CupApi"), local("two", "ClubApi")] }), fn("third", 12, 13, [], { localTypes: [local("two", "ClubApi")] }),
+    ], { contextValues: [
+      { kind: "provide", key: "plain", name: "club", line: 1 }, provides("LeagueKey", "useClubApi", { keyRef: true, factory: true }), provides("Cup", "club", { keyRef: true }), provides("text", "club"), provides("LocalKey", "club", { keyRef: true }),
+      provides("mixed", "club"), provides("open", "club"), provides("twice", "two"), provides("nothing", ""), provides("FarKey", "club", { keyRef: true }), provides("own", "club"),
+    ] }),
+    file("src/Second.vue", [["./api/ClubApi", "ClubApi", "CupApi"]], [fn("setup", 1, 9, [], { localTypes: [local("club", "ClubApi"), local("cup", "CupApi")] })], { contextValues: [provides("text", "club"), provides("mixed", "cup"), provides("open", "unknown")] }),
+    file("src/Row.vue", [["./keys", "LeagueKey", "CupKey", "LocalKey"], ["./lost", "LostKey"]], [
+      fn("setup", 1, 20, ["league.load@4", "league.load@4", "league.save@5", { name: "league.load", line: 6, boundLocally: true }, "league.load.now@7", "leagues.load@7", "league.missing@8", "text.load@9", "own.load@10", "mixed.load@11", "open.load@12", "twice.load@13", "nothing.load@14", "far.load@15", "plain.load@16", "local.load@17", "lost.load@18", "both.load@19"]),
+    ], {
+      contextValues: [
+        injects("LeagueKey", "league", { keyRef: true }), injects("CupKey", "cup", { keyRef: true }), injects("text", "text"), injects("text", "text"), injects("own", "own"), provides("own", "unknown"), injects("mixed", "mixed"), injects("open", "open"), injects("twice", "twice"),
+        injects("nothing", "nothing"), injects("FarKey", "far", { keyRef: true }), injects("plain", "plain"), injects("LocalKey", "local", { keyRef: true }), injects("LostKey", "lost", { keyRef: true }), injects("LeagueKey", "both"), injects("text", "$kit"),
+      ],
+      interactiveElements: clicked("cup.load()", " void  cup.save (1)", "await cup.load()", "voidcup.load()", "cup.load", "cup.load.now()", "cups.load()", "cup.missing()", "cup.1load()", "cup.", "!cup.load()", "void await cup.load()", null, "", "league.save()", "cup.load() || cup.save()", "$kit.load()", "xkit.load()", "cup.load\u00a0()", "cup.lo\u00e4d()"),
+    }, [cls("Row", [fn("open", 30, 31, ["league.save@31"])])]),
+    { ...file("src/Away.vue", [["./keys", "LeagueKey"]], [fn("setup", 1, 9, ["league.load@4", "text.load@5"])], { contextValues: [injects("LeagueKey", "league", { keyRef: true }), injects("text", "text")] }), project: "away" },
+    file("src/Dead.vue", [["./keys", "LeagueKey"]], [fn("setup", 1, 9, ["league.missing@4"])], { contextValues: [injects("LeagueKey", "league", { keyRef: true })], interactiveElements: clicked("league.load()") }),
+  ],
+  ask: ask("provide-inject-typed"),
+};
+const nothingProvided = { files: [...VALUES, file("src/Row.vue", [], [fn("setup", 1, 9, ["league.load@4"])], { contextValues: [injects("league", "league"), provides("LostKey", "league")] }), file("src/Page.vue", [], [], {})], ask: ask("provide-inject-typed") };
+const nothingInjected = { files: [file("src/Page.vue", [], [], { contextValues: [provides("league", "league")] })], ask: ask("provide-inject-typed") };
+
+export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected];
