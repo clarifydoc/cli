@@ -1,7 +1,7 @@
 /** The file reader in Rust gives what the TypeScript gives, to the byte, and holds no more for having read many files. */
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { manifestFor, REGISTERED_LANGUAGES } from "../extractors/registry.js";
+import { manifestFor, pluginFor, regexSpecFor, REGISTERED_LANGUAGES } from "../extractors/registry.js";
 import type { FileAnalysis } from "../types/analysis.js";
 import { ENGINE_UNITS, takeEngineDifferences } from "./engine-switch.js";
 import { moduleLanguages } from "./file-reader-module.js";
@@ -37,6 +37,54 @@ it("a language says that Rust reads it only where nothing but its patterns does"
   for (const language of stated) expect(readsInOneCall(language, `kit.${language}`), language).toBe(true);
   expect(readsInOneCall("typescript", "kit.ts")).toBe(false);
   expect(readsInOneCall("ruby", "kit.rb")).toBe(false);
+});
+
+/** Of one file, honoured in Rust. A key that is honoured only for some values has a check of its value. */
+const READ: Record<string, true | ((value: unknown) => boolean)> = {
+  language: true,
+  "regexSpec.functionPatterns": true,
+  "regexSpec.functionPatterns.pattern": true,
+  "regexSpec.importPatterns": true,
+  "regexSpec.importPatterns.pattern": true,
+  "regexSpec.importPatterns.getSource": true,
+  "regexSpec.importPatterns.getSpecifiers": true,
+  "regexSpec.callPatterns": true,
+  "regexSpec.callPatterns.pattern": true,
+  "regexSpec.callPatterns.buildName": true,
+  "regexSpec.callPatterns.replacesBaseline": (replaces) => replaces === true,
+  "regexSpec.parseParam": true,
+  "regexSpec.blockEnds": true,
+  "regexSpec.blockStyle": (style) => style === "brace" || style === "indent",
+  "regexSpec.postProcessFunctions": true,
+  // It reads no class, takes only `//` for a comment that ends with its line, and always the calls outside functions.
+  "regexSpec.classPatterns": (patterns) => (patterns as unknown[]).length === 0,
+  "regexSpec.lineCommentPrefixes": (prefixes) => String(prefixes) === "//",
+  "regexSpec.topLevelCalls": (calls) => calls === true,
+};
+/** Says which files are the language's, how it is read, or what is made of all files together: nothing the reader could miss. */
+const NOT_OF_ONE_FILE = new Set([
+  "regexSpec", "regexSpec.language", "regexSpec.extensions",
+  "family", "extensions", "parsing", "readInRust",
+  "packageEcosystems", "importsShareScope", "importLoadPaths", "partialPrefix",
+]);
+
+it.each(stated)("knows all that %s says of itself", (language) => {
+  const said = new Map<string, unknown[]>();
+  const say = (key: string, value: unknown) => said.set(key, [...(said.get(key) ?? []), value]);
+  for (const [key, value] of Object.entries({ ...manifestFor(language), ...pluginFor(language) })) if (value !== undefined) say(key, value);
+  for (const [key, value] of Object.entries(regexSpecFor(language)!)) {
+    if (value === undefined) continue;
+    say(`regexSpec.${key}`, value);
+    if (key.endsWith("Patterns")) for (const pattern of value as object[]) for (const [part, own] of Object.entries(pattern)) say(`regexSpec.${key}.${part}`, own);
+  }
+  const honoured = (key: string, value: unknown) => {
+    const read = READ[key] ?? NOT_OF_ONE_FILE.has(key);
+    return typeof read === "function" ? read(value) : read;
+  };
+  // A key named here is one that native/file does not know: teach it there, or say above that it is not of one file.
+  expect([...said].filter(([key, values]) => !values.every((value) => honoured(key, value))).map(([key]) => key)).toEqual([]);
+  // Left out, these two mean what the reader does not do either.
+  expect([said.get("regexSpec.topLevelCalls"), said.get("regexSpec.callPatterns.replacesBaseline")?.[0]]).toEqual([[true], true]);
 });
 
 describe("the file reader in Rust", () => {
