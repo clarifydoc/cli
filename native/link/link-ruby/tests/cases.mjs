@@ -1,3 +1,4 @@
+import { dispatchWorlds } from "./dispatch.mjs";
 import { FILES } from "../../link-plugins/tests/answers.mjs";
 import { IMPORT_SOURCES } from "../../link-plugins/tests/import-sources.mjs";
 
@@ -62,4 +63,5 @@ export const worlds = [
   { files: loaded, ask: [["autoloadedFiles", FILES], ["typeNamedByReceiver", ["ruby"], RECEIVERS]] },
   { files: required, ask: [["resolveImport", RUBY, REQUIRES, [null, "Club"]]] },
   { files, ask: [["constantPaths", FILES], ["constantNesting", FILES, [0, 1, 2, 3, 5, 6, 9, 12, 21, 23, 40, 41, 55]], ["importKey", ["rubygems"], IMPORT_SOURCES]] },
+  ...dispatchWorlds,
 ];
