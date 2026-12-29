@@ -4,7 +4,7 @@
 
 use super::typed_values::{functions_named, home_of, Declares, Stated, TypedValue};
 use super::{inferred, names};
-use link_api::{NumberSet, NumberTable, Res, Text};
+use link_api::{Cached, NumberSet, NumberTable, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
 use link_shared::{is_identifier, only};
 use model::{said, trim, FileAnalysis, FileId, PropFlowsArgLocals, Str};
@@ -70,8 +70,10 @@ fn called<'m>(cx: &DispatchCx<'_, 'm>) -> Res<Called<'m>> {
     let mut called = Called::default();
     for caller in cx.files() {
         let sites = caller.prop_flows.and_then(|flows| flows.of(model).arg_locals).unwrap_or_default();
+        let homes: Cached<Text, Option<(FileId, Text)>> = Cached::default();
         for site in sites.of(model) {
-            if let Some(function) = home_of(cx, caller, site.callee.into(), Declares::Function)? {
+            let callee = site.callee.into();
+            if let Some(function) = homes.get_or_try(callee, || home_of(cx, caller, callee, Declares::Function))? {
                 called.push(function, (caller, site));
             }
         }
