@@ -1,4 +1,5 @@
 import { FILES } from "../../link-plugins/tests/answers.mjs";
+import { ADVICE } from "./advice.mjs";
 import { SERVICE_CLASSES } from "../../link-plugins/tests/service-classes.mjs";
 import { FORMS, SHARED_TYPES, STEPS, TUPLES, USES, VALUES } from "../../link-plugins/tests/written-types.mjs";
 
@@ -55,6 +56,7 @@ const CHAINS = [
 ];
 
 export const worlds = [
+  ADVICE,
   { files: [{ path: "Kits.java" }, { path: "Kits.kt" }], ask: [["valueTakes", ["java", "kotlin"], STEPS, FORMS], ["collectionElementOf", ["java", "kotlin"], [...SHARED_TYPES, ...TYPES], USES], ["valueOf", ["java", "kotlin"], [...VALUES, ...TYPES], STEPS, FORMS], ["tupleElementsOf", ["kotlin"], TUPLES], ["overloadTypeKey", ["java", "kotlin"], [...DECLARED, ...FUNCTIONAL]], ["valueForm", ["java"], DECLARED], ["valueSupertypes", ["java", "kotlin"], KEYS], ["refusesArgument", ["java", "kotlin"], KEYS, DECLARED], ["libraryAncestors", ["java", "kotlin"], [...LIBRARY_CLASSES, ...LIBRARY_TYPES]], ["handedArguments", ["java"], [...SHARED_TYPES, ...TYPES, ...LIBRARY_VALUES, "Page<Club>", "Slice<Club>", "ListIterator<Club>", "BlockingQueue<Club>", "Map<Boot, Club, Kit>"]], ["resultTypeHint", ["java", "kotlin"], CHAINS], ["libraryMemberResult", ["java"], LIBRARY_VALUES, MEMBERS, [null]], ["libraryStaticResult", ["java"], STATIC_OWNERS, STATIC_MEMBERS]] },
   { files: [{ path: "Keepers.java", classes: SERVICE_CLASSES }, { path: "Keepers.kt", classes: SERVICE_CLASSES }], ask: [["grpcServiceOf", FILES]] },
 ];
