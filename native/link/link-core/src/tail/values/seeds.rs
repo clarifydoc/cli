@@ -87,7 +87,7 @@ fn visible_seed_overload(cx: Cx, file: FileId, symbol: Text, link: &Link) -> u32
     let (run, model) = (cx.run, cx.run.model());
     let bare = without_parameters(run.texts.get(link.target_symbol));
     let Some((owner, name)) = bare.rsplit_once('.').filter(|(owner, _)| link.target_file != file && !owner.is_empty()) else { return link.target_line };
-    let owned = |file: FileId| run.analysis(file).classes.of(model).iter().filter(|class| run.texts.get(run.class_name(class)) == owner);
+    let owned = |file: FileId| cx.class_parts_named(file).of_text(&run.texts, owner).map(|class| class.of(model));
     let in_owner = crate::shape::behind(run.texts.get(symbol), owner).is_some();
     if in_owner || owned(file).next().is_some() {
         return link.target_line;

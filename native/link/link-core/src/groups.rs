@@ -57,7 +57,7 @@ impl<T: Copy> Groups<T> {
     }
 
     /// The same for a part of a text. Making the groups keeps the texts of their keys, so they come before the look for the text.
-    pub(crate) fn of_text<'g>(&'g self, texts: &Texts, text: &str) -> impl Iterator<Item = T> + 'g {
+    pub(crate) fn of_text<'g>(&'g self, texts: &Texts, text: &str) -> impl Iterator<Item = T> + Clone + 'g {
         texts.find(text).into_iter().flat_map(|key| self.of(key))
     }
 
