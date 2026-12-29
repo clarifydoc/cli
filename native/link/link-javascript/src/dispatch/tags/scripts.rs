@@ -99,6 +99,11 @@ impl<'m> Script<'_, 'm> {
         self.spans.iter().find(|span| self.is_named(**span, name)).copied()
     }
 
+    /// All functions whose name begins so.
+    pub fn spans_from(&self, start: &str) -> Vec<Span> {
+        self.spans.iter().filter(|span| self.run.texts.get(span.symbol).starts_with(start)).copied().collect()
+    }
+
     /// Whether a function has a name, or is a method of it (`ClubPage.save` is `save`).
     pub fn is_named(&self, span: Span, name: &str) -> bool {
         self.run.texts.get(span.symbol).strip_suffix(name).is_some_and(|before| before.is_empty() || before.ends_with('.'))

@@ -603,4 +603,28 @@ const slotScope = [
   { files: [{ path: "src/page.vue", functions: [fn("save", 1, 2)], facts: { interactiveElements: [button("save()", 3, { scope: [taken("save", "Page", "default", "save")] })] } }], ask: ask("slot-scope", "provide-inject") },
 ];
 
-export const worlds = [...propCallback, ...componentEmit, ...renders, ...slotScope];
+const loopItemCallback = [
+  {
+    // The items of a menu with their functions, and markup that calls those of the item.
+    files: [
+      {
+        path: "src/menu.vue",
+        functions: [fn("sell", 1, 2), fn("sell", 3, 4), fn("resell", 5, 6), fn("<items[].run@12>", 12, 12), fn("<items[].run@14>", 14, 14), fn("<items[].runAll@15>", 15, 15), fn("toString", 16, 16), fn("wash", 17, 18)],
+        classes: [{ name: "Garage", methods: [fn("repair", 20, 21), fn("wash", 22, 23)] }],
+        facts: {
+          interactiveElements: [
+            ...[button("item.action()", 30, { scope: [{ name: "item", callbacks: { action: ["sell", "repair", "sell", "missing", "wash"], run: ["<items[].run@"] } }] })],
+            ...[button("item?.run(item.action, item.label, item.toString()); item.action()", 31, { scope: [{ name: "row" }, { name: "item", callbacks: { action: ["sell"], run: ["<items[].run@", "<items[].load@"] } }] })],
+            ...[button("my.item.action(); myitem.action()", 32, { scope: [{ name: "item", callbacks: { action: ["sell"] } }] }), button("$item.action()", 33, { scope: [{ name: "$item", callbacks: { action: ["sell"] } }, { name: "item", callbacks: { action: ["repair"] } }] })],
+            ...[button(null, 34, { scope: [{ name: "item", callbacks: { action: ["sell"] } }] }), button("", 34, { scope: [{ name: "item", callbacks: { action: ["sell"] } }] }), button("item.action()", 35, { scope: [{ name: "item" }] }), button("item.action()", 36)],
+            ...[button("item.action()", 30, { event: "onFocus", scope: [{ name: "item", callbacks: { action: ["sell", "resell"] } }] })],
+          ],
+        },
+      },
+      { path: "src/other.vue", functions: [fn("sell", 1, 2)], facts: { interactiveElements: [button("item.action()", 30, { scope: [{ name: "item", callbacks: { action: ["sell", "repair"] } }] })] } },
+    ],
+    ask: ask("loop-item-callback"),
+  },
+];
+
+export const worlds = [...propCallback, ...componentEmit, ...renders, ...slotScope, ...loopItemCallback];

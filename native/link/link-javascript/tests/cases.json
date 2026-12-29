@@ -484,6 +484,18 @@
 "questions": [
 {"ask":"dispatch","of":[["slot-scope.typescript","provide-inject.typescript"]],"answers":[[],[]]}
 ]
+},
+{
+"files": [
+{"filePath":"src/menu.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"sell","line":1,"endLine":2,"calls":[]},{"params":[],"name":"sell","line":3,"endLine":4,"calls":[]},{"params":[],"name":"resell","line":5,"endLine":6,"calls":[]},{"params":[],"name":"<items[].run@12>","line":12,"endLine":12,"calls":[]},{"params":[],"name":"<items[].run@14>","line":14,"endLine":14,"calls":[]},{"params":[],"name":"<items[].runAll@15>","line":15,"endLine":15,"calls":[]},{"params":[],"name":"toString","line":16,"endLine":16,"calls":[]},{"params":[],"name":"wash","line":17,"endLine":18,"calls":[]}],"classes":[{"name":"Garage","methods":[{"params":[],"name":"repair","line":20,"endLine":21,"calls":[]},{"params":[],"name":"wash","line":22,"endLine":23,"calls":[]}]}],"interactiveElements":[{"element":"button","event":"onClick","handler":"item.action()","line":30,"scope":[{"name":"item","callbacks":{"action":["sell","repair","sell","missing","wash"],"run":["<items[].run@"]}}]},{"element":"button","event":"onClick","handler":"item?.run(item.action, item.label, item.toString()); item.action()","line":31,"scope":[{"name":"row"},{"name":"item","callbacks":{"action":["sell"],"run":["<items[].run@","<items[].load@"]}}]},{"element":"button","event":"onClick","handler":"my.item.action(); myitem.action()","line":32,"scope":[{"name":"item","callbacks":{"action":["sell"]}}]},{"element":"button","event":"onClick","handler":"$item.action()","line":33,"scope":[{"name":"$item","callbacks":{"action":["sell"]}},{"name":"item","callbacks":{"action":["repair"]}}]},{"element":"button","event":"onClick","handler":null,"line":34,"scope":[{"name":"item","callbacks":{"action":["sell"]}}]},{"element":"button","event":"onClick","handler":"","line":34,"scope":[{"name":"item","callbacks":{"action":["sell"]}}]},{"element":"button","event":"onClick","handler":"item.action()","line":35,"scope":[{"name":"item"}]},{"element":"button","event":"onClick","handler":"item.action()","line":36},{"element":"button","event":"onFocus","handler":"item.action()","line":30,"scope":[{"name":"item","callbacks":{"action":["sell","resell"]}}]}]},
+{"filePath":"src/other.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"sell","line":1,"endLine":2,"calls":[]}],"classes":[],"interactiveElements":[{"element":"button","event":"onClick","handler":"item.action()","line":30,"scope":[{"name":"item","callbacks":{"action":["sell","repair"]}}]}]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["loop-item-callback.typescript"]],"answers":[[[[0,"<setup>",30],"item.action",[0,"sell",1],"INFERRED",null,false,null,null],[[0,"<setup>",30],"item.action",[0,"Garage.repair",20],"INFERRED",null,false,null,null],[[0,"<setup>",30],"item.action",[0,"wash",17],"INFERRED",null,false,null,null],[[0,"<setup>",31],"item.run",[0,"<items[].run@12>",12],"INFERRED",null,false,null,null],[[0,"<setup>",31],"item.run",[0,"<items[].run@14>",14],"INFERRED",null,false,null,null],[[0,"<setup>",31],"item.action",[0,"sell",1],"INFERRED",null,false,null,null],[[0,"<setup>",33],"$item.action",[0,"sell",1],"INFERRED",null,false,null,null],[[0,"<setup>",30],"item.action",[0,"resell",5],"INFERRED",null,false,null,null],[[1,"<setup>",30],"item.action",[1,"sell",1],"INFERRED",null,false,null,null]]]}
+]
 }
 ]
 }
