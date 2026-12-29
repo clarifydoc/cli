@@ -51,6 +51,15 @@ pub fn is_dotted_name(text: &str) -> bool {
     text.starts_with(|first: char| first != '.' && !first.is_ascii_digit()) && text.chars().all(|c| is_word(c) || c == '.')
 }
 
+/// `text[0].toUpperCase() + text.slice(1)`. JavaScript takes half of a letter outside its 16 bits, which has no upper case.
+pub fn upper_first(text: &str) -> String {
+    let mut rest = text.chars();
+    match rest.next() {
+        Some(first) if first.len_utf16() == 1 => first.to_uppercase().chain(rest).collect(),
+        _ => text.to_owned(),
+    }
+}
+
 /// The package that an import names with all of its text, in lower case. None for a path from the importing file.
 pub fn whole_import_key(source: &str) -> Option<Cow<'_, str>> {
     (!source.starts_with('.')).then(|| source.to_lowercase().into())
@@ -232,6 +241,13 @@ pub fn generic_parts(text: &str) -> Option<(&str, Vec<&str>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_letter_becomes_an_upper_one() {
+        for (text, upper) in [("search", "Search"), ("", ""), ("Search", "Search"), ("ölstand", "Ölstand"), ("ßa", "SSa"), ("\u{10428}a", "\u{10428}a")] {
+            assert_eq!(upper_first(text), upper);
+        }
+    }
 
     #[test]
     fn a_name_is_letters_digits_and_underscores() {
