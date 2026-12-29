@@ -1,7 +1,7 @@
 //! The files that declare the class at the head of a call, by what the name is written as and by what the caller can name.
 
 use crate::basics::limits::MAX_BASE_DEPTH;
-use crate::basics::names::{after_last, before_last};
+use crate::basics::names::before_last;
 use crate::classes::declaration::is_type_part;
 use crate::groups::kept;
 use crate::languages::{nested_needs_owner, types_span_files};
@@ -10,6 +10,7 @@ use crate::tables::{NamedIn, TwinSide, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res, Site, Told};
 use link_api::{LexicalPath, Text};
+use link_shared::written::{cut_path, fronts, last_part};
 use link_shared::{common_prefix_length, family_name};
 use model::{said, says, ClassInfo, FileId, ManifestFactsHas};
 use std::cmp::Reverse;
@@ -181,9 +182,9 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(());
         }
         // `LogHelper::Printer`, where the module declares the class in its body by its last name alone.
-        let mut segments = run.texts.get(written).rsplit("::");
-        if let (Some(inner), Some(outer)) = (segments.next().and_then(|inner| run.texts.find(inner)), segments.next()) {
-            let outer = run.texts.find(outer);
+        let parts = cut_path(run.texts.get(written));
+        if let Some((outer, inner)) = parts.and_then(|(outer, inner)| Some((outer, run.texts.find(inner)?))) {
+            let outer = run.texts.find(last_part(outer));
             let nested = |file: &&FileId| {
                 let class = |name| self.class_info(TypeRef { name, file: **file });
                 outer.and_then(class).zip(class(inner)).is_some_and(|(outer, inner)| outer.line < inner.line && inner.end_line <= outer.end_line)
@@ -410,10 +411,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(kept(&|paths| paths.is_empty()));
         }
         let owner = |path: &str| before_last(path, "::").to_string();
-        let unopened = |space: &str| {
-            let names_it = |scope: &&str| scope.strip_prefix(space).is_some_and(|rest| rest.starts_with("::"));
-            !space.is_empty() && scopes.iter().any(names_it) && !scopes.contains(&space)
-        };
+        let unopened = |space: &str| scopes.iter().any(|scope| fronts(scope).skip(1).any(|around| around == space)) && !scopes.contains(&space);
         Ok(kept(&|paths| paths.is_empty() || paths.iter().any(|path| !unopened(&owner(path)))))
     }
 
@@ -433,7 +431,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let mut next = Vec::new();
             for written in level {
                 // A name that nobody has kept is that of no class.
-                let Some(base) = run.texts.find(after_last(written, "::")) else { continue };
+                let Some(base) = run.texts.find(last_part(written)) else { continue };
                 if base == name {
                     return true;
                 }

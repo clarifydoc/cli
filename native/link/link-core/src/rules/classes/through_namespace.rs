@@ -11,6 +11,7 @@ use crate::members::owner_path::in_library_namespace;
 use crate::type_files::namespaced::NamespaceScope;
 use crate::{Cx, Res, Site, Told, TypeRef};
 use link_api::{NumberMap, Text};
+use link_shared::written::fronts;
 use model::{CallInfo, ClassInfo, FileId, FunctionInfo, Language, Num};
 
 /// The using-declarations that bring a name into a namespace, by the language and the name with its namespace: what each
@@ -67,7 +68,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             let source = run.texts.get(*source);
             let from_root = source.strip_prefix("::");
             let around = from_root.is_none().then(|| run.texts.get(*namespace));
-            let chain = std::iter::successors(around, |around| around.rsplit_once("::").map(|(outer, _)| outer));
+            let chain = around.into_iter().flat_map(fronts);
             let scope = NamespaceScope { chain: chain.map(|around| run.texts.keep(around)).collect(), usings: [].into() };
             let Told::Is(class) = self.namespaced_type_ref(from_root.unwrap_or(source), file, Some(&|| Ok(scope.clone())))? else { continue };
             if found.is_some_and(|found| found != class) {

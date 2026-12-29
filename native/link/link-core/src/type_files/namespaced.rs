@@ -8,6 +8,7 @@ use crate::tables::TypeRef;
 use crate::{Cx, Res};
 use link_api::Text;
 use link_shared::only;
+use link_shared::written::{cut_path, fronts};
 use model::{said, FileId, Language};
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -39,7 +40,7 @@ impl<'m> Cx<'_, 'm> {
     // port: src/core/symbol-linker.ts#namespacedTypeRef@cbb2fa385f02
     pub(crate) fn namespaced_type_ref(self, written: &str, file: FileId, scope_of: ScopeOf) -> Res<Told<TypeRef>> {
         let path = written.strip_prefix("::").unwrap_or(written);
-        let Some((qualifier, leaf)) = path.rsplit_once("::") else { return self.bare_in_namespaces(path, file, scope_of) };
+        let Some((qualifier, leaf)) = cut_path(path) else { return self.bare_in_namespaces(path, file, scope_of) };
         if self.declares_class(path) {
             return self.class_of_full_path([path, qualifier], file, scope_of);
         }
@@ -136,8 +137,8 @@ impl<'m> Cx<'_, 'm> {
     fn behind_qualifier(self, path: &str, file: FileId, scope_of: ScopeOf) -> Res<Vec<Decl>> {
         let (run, language) = (self.run, self.run.language_of(file));
         let chain = scope_of.map(|scope_of| scope_of()).transpose()?.map(|scope| scope.chain).unwrap_or_default();
-        for (at, _) in path.rmatch_indices("::") {
-            let (qualifier, name) = (&path[..at], &path[at + 2..]);
+        for qualifier in fronts(path).skip(1) {
+            let name = &path[qualifier.len() + 2..];
             let aliased = match &self.tables.type_aliases {
                 Some(aliases) => self.follow_type_alias(Some(aliases), run.texts.keep(qualifier), file, |_, _| false, None)?,
                 None => run.texts.keep(qualifier),

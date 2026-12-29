@@ -9,6 +9,7 @@ use crate::tables::TypeRef;
 use crate::visible::project_of;
 use crate::{Cx, Res};
 use link_api::Text;
+use link_shared::written::last_part;
 use model::{ClassInfo, FileId, Id, ManifestFactsHas};
 
 impl<'r> Cx<'r, '_> {
@@ -55,8 +56,7 @@ impl<'r> Cx<'r, '_> {
     pub(crate) fn paths_ending_in(self, leaf: Text) -> Res<impl Iterator<Item = Text> + 'r> {
         let texts = &self.run.texts;
         let by_leaf = link_api::once_or_try(&self.caches.type_files.paths_by_leaf, || -> Res<Groups<Text>> {
-            let leaf_of = |path: Text| texts.get(path).rsplit("::").next().map(|leaf| (texts.keep(leaf), path));
-            Ok(Groups::new(self.type_paths()?.rows().iter().filter_map(|(path, _)| leaf_of(*path)).collect()))
+            Ok(Groups::new(self.type_paths()?.rows().iter().map(|(path, _)| (texts.keep(last_part(texts.get(*path))), *path)).collect()))
         })?;
         Ok(by_leaf.of(leaf))
     }

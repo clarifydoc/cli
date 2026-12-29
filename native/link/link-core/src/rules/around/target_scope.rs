@@ -10,7 +10,7 @@ use crate::shape::behind;
 use crate::{Cx, Link, Res, Site, Told};
 use js_regex::js_regex;
 use link_api::Text;
-use link_shared::written::is_name;
+use link_shared::written::{is_name, last_step};
 use model::{says, CallInfoKind, ClassInfo, FunctionInfo};
 
 /// Where the target of a link is declared (`linkTargetScope`). The namespace is empty for none.
@@ -38,7 +38,7 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Some(TargetScope { namespace, member: true, constructs: true });
             }
             if let Some(method) = class.methods.of(model).iter().find(|method| method.line == link.target_line) {
-                let leaf = name.rsplit("::").next().and_then(|name| name.rsplit('.').next()).unwrap_or_default();
+                let leaf = last_step(name);
                 return Some(TargetScope { namespace, member: true, constructs: run.text(method.name) == leaf });
             }
         }

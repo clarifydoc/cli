@@ -5,6 +5,7 @@ use crate::name_set::NameSet;
 use crate::Cx;
 use js_regex::js_regex;
 use link_api::{NumberMap, Run, Text};
+use link_shared::written::fronts;
 pub(crate) use link_shared::written::{after_last, before_last, last_step, without_spaces};
 use link_shared::{file_name, split_top_level, Split, Tail};
 use model::{trim, Language, Str};
@@ -91,14 +92,8 @@ pub(crate) fn file_stem(path: &str) -> String {
 /// The names that a path can mean in a namespace, from the innermost one outwards.
 // port: src/core/symbol-linker.ts#outwardNames@4cb754e0d791
 pub(crate) fn outward_names(namespace: Option<&str>, path: &str) -> Vec<String> {
-    let mut around = namespace.unwrap_or("");
-    let mut names = Vec::new();
-    while !around.is_empty() {
-        names.push([around, "::", path].concat());
-        around = before_last(around, "::");
-    }
-    names.push(path.to_owned());
-    names
+    let around = namespace.filter(|namespace| !namespace.is_empty()).into_iter().flat_map(fronts);
+    around.map(|around| [around, "::", path].concat()).chain([path.to_owned()]).collect()
 }
 
 /// A step of a receiver without the marks behind it: `team ?` and `team!!` are `team`.
@@ -236,6 +231,7 @@ mod tests {
     #[test]
     fn a_path_is_looked_up_from_the_inside_out() {
         assert_eq!(outward_names(Some("league::kit"), "wash"), ["league::kit::wash", "league::wash", "wash"]);
+        assert_eq!(outward_names(Some("league:::kit"), "wash"), ["league:::kit::wash", "league::wash", "wash"]);
         assert_eq!([outward_names(None, "wash"), outward_names(Some(""), "wash")], [["wash"], ["wash"]]);
     }
 

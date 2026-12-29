@@ -351,8 +351,9 @@ mod tests {
     #[test]
     fn a_type_goes_by_the_name_that_its_file_declares_it_under() {
         // `Seat` and `Side` stand alone in no fact.
+        let files = [&FILES[..], &[("away/gate.rb", r#""classes":[{"name":"Away:::Gate","line":1,"endLine":2}]"#)]].concat();
         let declared = |file: &str, written: &str| {
-            with_files(&FILES, |cx| {
+            with_files(&files, |cx| {
                 let name = cx.declared_type_name(cx.file_of(file), cx.name(written)).unwrap();
                 cx.run.texts.get(name).to_string()
             })
@@ -360,6 +361,7 @@ mod tests {
         assert_eq!(declared("league/kit.rb", "::Base::Seat"), "Base::Seat");
         assert_eq!(declared("cup/side.rb", "::Cup::Side"), "Cup::Side");
         assert_eq!(declared("league/base.rb", "::Base::Seat"), "::Base::Seat", "another file declares it");
+        assert_eq!(declared("away/gate.rb", "::Away:::Gate"), "Away:::Gate", "the last part is `:Gate`");
     }
 
     #[test]

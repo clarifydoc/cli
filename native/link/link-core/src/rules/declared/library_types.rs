@@ -9,7 +9,7 @@ use crate::type_files::namespaced::NamespaceScope;
 use crate::{Cx, Fit, Link, Place, Res, Segment, Site, Told, TypeRef};
 use js_regex::js_regex;
 use link_api::Text;
-use link_shared::written::{is_name, is_word};
+use link_shared::written::{is_name, is_word, last_part};
 use link_shared::{is_namespace_path, library_receiver_type};
 use model::{is_space, trim, CallInfoConstruction, Confidence, FileId, FunctionInfo, SymbolLinkStrategy};
 
@@ -268,7 +268,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             Told::Unsaid => path,
         };
         let qualifier = before_last(path, "::");
-        if self.declares_class(after_last(qualifier, "::")) {
+        if self.declares_class(last_part(qualifier)) {
             return Ok(false);
         }
         // A head that a namespace of the project bears is the project's, from wherever it is written.

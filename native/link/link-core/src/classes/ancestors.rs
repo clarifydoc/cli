@@ -11,7 +11,7 @@ use crate::tables::{bare_class_name, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Res, SymbolDef};
 use link_api::{NumberTable, Text};
-use link_shared::written::is_capitalized;
+use link_shared::written::{is_capitalized, last_part};
 use model::{ClassInfoKind, ClassInfoMixins, ClassInfoMixinsKind, FileId, Language};
 
 /// The classes that a walk along ancestors has passed.
@@ -80,13 +80,15 @@ impl<'m> Cx<'_, 'm> {
         }
         let path = text.strip_prefix("::").unwrap_or(text);
         let (within, leaf) = path.rsplit_once("::").unwrap_or(("", path));
-        // A name that nobody has kept is that of no class.
-        let Some(leaf) = texts.find(leaf) else { return Ok(written) };
         // `LeagueCore::Valve`, where the file declares `Valve` in the namespace `LeagueCore`.
-        let namespace = namespace_text(run, self.class_info(TypeRef { name: leaf, file }));
-        if !within.is_empty() && !namespace.is_empty() && ends_at(namespace, within, "::") {
-            return Ok(leaf);
+        if let Some(name) = texts.find(leaf).filter(|_| !within.is_empty()) {
+            let namespace = namespace_text(run, self.class_info(TypeRef { name, file }));
+            if !namespace.is_empty() && ends_at(namespace, within, "::") {
+                return Ok(name);
+            }
         }
+        // A name that nobody has kept is that of no class.
+        let Some(leaf) = texts.find(last_part(path)) else { return Ok(written) };
         let (paths, mut found) = (self.type_paths()?, None);
         for ending in self.paths_ending_in(leaf)?.filter(|ending| ends_at(texts.get(*ending), path, "::")) {
             for declared in paths.get(ending).into_iter().flatten().filter(|declared| declared.file == file) {

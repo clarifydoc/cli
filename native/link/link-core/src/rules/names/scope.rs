@@ -5,7 +5,7 @@ use crate::languages::imports_share_scope;
 use crate::type_files::namespaced::NamespaceScope;
 use crate::{Cx, Res, TypeRef};
 use link_api::Text;
-use link_shared::written::is_name_path;
+use link_shared::written::{fronts, is_name_path};
 use model::{FileId, ImportInfo};
 
 impl<'m> Cx<'_, 'm> {
@@ -21,12 +21,8 @@ impl<'m> Cx<'_, 'm> {
             run.namespace_around_class(self.class_info(TypeRef { name: run.texts.find(owner?)?, file })?)
         };
         let own = of_caller.or_else(of_owner).map_or("", |namespace| run.texts.get(namespace));
-        let mut chain = Vec::new();
-        let mut around = Some(own).filter(|own| !own.is_empty());
-        while let Some(namespace) = around {
-            chain.push(run.texts.keep(namespace));
-            around = namespace.rsplit_once("::").map(|(around, _)| around);
-        }
+        let own = Some(own).filter(|own| !own.is_empty());
+        let chain: Vec<Text> = own.into_iter().flat_map(fronts).map(|namespace| run.texts.keep(namespace)).collect();
         let usings = self.caches.rules.names.usings.of_or_try(self.run, file, || {
             let sources = self.visible_imports(file)?.into_iter().map(|import| run.text(import.source));
             let paths = sources.map(|source| source.strip_prefix("::").unwrap_or(source)).filter(|path| is_name_path(path));

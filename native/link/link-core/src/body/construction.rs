@@ -2,7 +2,6 @@
 
 use super::{Asked, Found, Step};
 use crate::basics::callers::class_of_caller;
-use crate::basics::names::after_last;
 use crate::catalogs::class_catalog::own_constructor;
 use crate::classes::declaration::is_constructor;
 use crate::classes::Hit;
@@ -10,7 +9,7 @@ use crate::languages::{namespaced_owner_path, nested_needs_owner, package_scoped
 use crate::tables::TwinSide;
 use crate::{Cx, Link, Res, Site, Told, TypeRef};
 use link_api::Text;
-use link_shared::written::is_word;
+use link_shared::written::{is_word, last_part};
 use link_shared::{is_namespace_path, owner_type_path};
 use model::{
     is_space, trim, CallInfoConstruction, CallInfoKind, ClassInfo, Confidence, FileId, ImportInfo, LanguagePluginMetaNestedTypeSeparator, SymbolLinkStrategy,
@@ -134,7 +133,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         let defined = if own.is_some() {
             None
         } else {
-            let leaf = texts.keep(after_last(texts.get(path), "::"));
+            let leaf = texts.keep(last_part(texts.get(path)));
             self.instance_member(class, leaf, Some(site.file))?
         };
         let target = defined.unwrap_or_else(|| self.constructor_or_class(class, info.line, own));

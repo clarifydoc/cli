@@ -4,10 +4,10 @@ use super::super::overload::Applied;
 use super::super::{CallSite, Line, LinkId, OverloadId, Picking};
 use super::fits::fit_of;
 use crate::basics::arg_fit::NEVER;
-use crate::basics::names::after_last;
 use crate::name_set::NameSet;
 use crate::Res;
 use link_api::Text;
+use link_shared::written::last_part;
 use model::{says, Language};
 use std::rc::Rc;
 
@@ -34,7 +34,7 @@ impl<'m> Picking<'_, '_, 'm> {
                     }
                     let name = run.class_name(class);
                     let path = run.texts.get(name);
-                    classes.extend([name, run.texts.keep(after_last(path, "::"))]);
+                    classes.extend([name, run.texts.keep(last_part(path))]);
                     if class.extension.is_some() {
                         extended.push(self.groups.type_key(self.cx, file.language, name)?);
                     }

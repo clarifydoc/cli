@@ -51,6 +51,9 @@ const loaded = [
     typeReferences: ["Pitch", "Club", "Array[Boot]", "Lib2Go"],
   },
   { path: "app/jobs/plain.rb", functions: [{ name: "run", calls: ["Tie.new", "Round.new", "Cup.new"] }] },
+  // A name with one colon too many keeps it in its last part, so the class is open in `League`.
+  { path: "app/jobs/colons.rb", classes: [{ name: "League:::Club", methods: [{ name: "run", calls: ["Tie.new"] }] }] },
+  { path: "app/models/league/tie.rb" },
   { path: "lib/empty.rb" },
   { path: "lib/draws.rb", classes: [{ name: "Cup", methods: [] }], functions: [{ name: "run", calls: ["Round.new", "Tie.new", "Empty.new"] }] },
   ...["app/models/application_record.rb", "app/models/concerns/drawable.rb", "app/concerns/drawable.rb", "app/models/club.rb", "engines/away/app/models/club.rb", "app/models/club/club.rb"].map((path) => ({ path })),

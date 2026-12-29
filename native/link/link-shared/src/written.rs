@@ -144,8 +144,10 @@ fn last_separator(path: &str, separator: &str) -> Option<usize> {
     }
 }
 
-/// What stands behind the last separator of a path, or all of a path without one: `written.split(separator).pop()`. For a
-/// name that `.` and `::` part alike take `last_step`.
+/// What stands behind the last separator of a path, or all of a path without one. The separator is looked for from behind:
+/// `written.slice(written.lastIndexOf(separator) + separator.length)`. For one of a single character that is
+/// `written.split(separator).pop()` too; where TypeScript splits at `::` take [`last_part`], and for a name that `.` and `::`
+/// part alike [`last_step`].
 // port: src/extractors/plugins/sql/routine-dispatch.ts#bareOf@903afd87d8d7
 pub fn after_last<'t>(path: &'t str, separator: &str) -> &'t str {
     last_separator(path, separator).map_or(path, |at| &path[at + separator.len()..])
@@ -154,6 +156,26 @@ pub fn after_last<'t>(path: &'t str, separator: &str) -> &'t str {
 /// What stands before the last separator of a path, or nothing for a path without one.
 pub fn before_last<'t>(path: &'t str, separator: &str) -> &'t str {
     last_separator(path, separator).map_or("", |at| &path[..at])
+}
+
+/// What stands before and behind the last `::` of a path, as `split("::")` finds it from the front: of `League:::Club` that is
+/// `League` and `:Club`, where a look from behind gives `League:` and `Club`.
+pub fn cut_path(path: &str) -> Option<(&str, &str)> {
+    let last = path.rfind("::")?;
+    // The colons right before it pair up from the first one on.
+    let before = path[..last].bytes().rev().take_while(|c| *c == b':').count();
+    let at = last - before % 2;
+    Some((&path[..at], &path[at + 2..]))
+}
+
+/// `path.split("::").pop()`.
+pub fn last_part(path: &str) -> &str {
+    cut_path(path).map_or(path, |(_, last)| last)
+}
+
+/// `path.split("::")` without its last parts, joined again: all of `League::Cup::Club`, then `League::Cup`, then `League`.
+pub fn fronts(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(path), |path| cut_path(path).map(|(front, _)| front))
 }
 
 /// Where the bracket at `open` ends, of `()`, `[]` and `{}` together. Text between two of the same of `quotes` is passed over.
@@ -303,6 +325,28 @@ mod tests {
     fn the_last_step_of_a_path_is_behind_a_dot_or_two_colons() {
         let last = ["league.Club", "league::kit::Shirt", "Club", "a:b", "a:::b", "a:b.c", "a.", ""].map(last_step);
         assert_eq!(last, ["Club", "Shirt", "Club", "a:b", ":b", "c", "", ""]);
+    }
+
+    #[test]
+    fn a_path_is_parted_at_two_colons_from_its_front() {
+        // What `split("::").pop()` gives, and `parts.slice(0, i).join("::")` from the longest on.
+        let paths = [
+            ("League::Cup::Club", "Club", &["League::Cup::Club", "League::Cup", "League"][..]),
+            ("League:::Club", ":Club", &["League:::Club", "League"]),
+            ("League::::Club", "Club", &["League::::Club", "League::", "League"]),
+            ("League:::Cup::Club", "Club", &["League:::Cup::Club", "League:::Cup", "League"]),
+            ("League:::::Club", ":Club", &["League:::::Club", "League::", "League"]),
+            ("::Club", "Club", &["::Club", ""]),
+            (":::Club", ":Club", &[":::Club", ""]),
+            ("League::", "", &["League::", "League"]),
+            ("League:::", ":", &["League:::", "League"]),
+            ("League:Club", "League:Club", &["League:Club"]),
+            ("", "", &[""]),
+        ];
+        for (path, last, all) in paths {
+            assert_eq!((last_part(path), &fronts(path).collect::<Vec<_>>()[..]), (last, all), "{path}");
+        }
+        assert_eq!([cut_path("League:::Club"), cut_path("Club")], [Some(("League", ":Club")), None]);
     }
 
     #[test]

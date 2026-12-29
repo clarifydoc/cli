@@ -1,9 +1,10 @@
 //! Which of the classes of one name in one file a call means.
 
-use crate::basics::names::{after_last, before_last};
+use crate::basics::names::before_last;
 use crate::tables::{class_key, enclosing_twin, twins_known_by_owner, TwinAsked, TwinSide, TypeRef};
 use crate::{Cx, Res, SymbolDef, Twins};
 use link_api::Text;
+use link_shared::written::last_part;
 use model::{FileId, ManifestFactsHas};
 use std::borrow::Cow;
 
@@ -37,7 +38,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(if by_owner { enclosing_twin(self, (written_here, line), class.name, twins).map(key_of) } else { None });
         }
         let written = run.texts.get(written);
-        if line == 0 || after_last(written, "::") != run.texts.get(class.name) || !twins.has(class.name) {
+        if line == 0 || last_part(written) != run.texts.get(class.name) || !twins.has(class.name) {
             return Ok(None);
         }
         let nesting = self.nesting_at(source, line)?;

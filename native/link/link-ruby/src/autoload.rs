@@ -2,7 +2,7 @@
 //! (`src/extractors/plugins/ruby/autoload.ts`).
 
 use link_api::Run;
-use link_shared::written::is_word;
+use link_shared::written::{fronts, is_word};
 use model::{trim, CallInfo, FileId, Model};
 
 /// `Club::MatchReport`: `club/match_report`.
@@ -89,8 +89,7 @@ pub(crate) fn autoloaded_files(file: FileId, files_ending_with: &dyn Fn(&str) ->
     let mut scopes = vec![""];
     for class in run.analysis(file).classes.of(run.model()) {
         let name = run.text(class.name);
-        add(&mut scopes, name);
-        name.rmatch_indices("::").for_each(|(end, _)| add(&mut scopes, &name[..end]));
+        fronts(name).for_each(|scope| add(&mut scopes, scope));
     }
     let mut found = Vec::new();
     for constant in constants_of(file, run) {
