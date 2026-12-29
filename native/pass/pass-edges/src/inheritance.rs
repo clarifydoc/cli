@@ -9,7 +9,7 @@ use pass_classes::{ClassIndex, Defines, TypeResolver};
 // port: src/core/inheritance-edges.ts#enrichGraphFromInheritance@bbce502c96bb
 pub(crate) fn add_inheritance(graph: &mut Graph, cx: Cx) -> Res<()> {
     let bases = Bases { cx, types: TypeResolver::new(cx.run, Defines::Known), classes: ClassIndex::new(cx) };
-    for file in cx.run.files() {
+    for file in cx.run.files().iter().filter(|file| !file.classes.is_empty()) {
         let imports = cx.run.imports_of(file.file_path).iter();
         let imported: NumberSet<Text> = imports.flat_map(|import| cx.run.specifiers(import).iter()).collect();
         for class in file.classes.ids() {

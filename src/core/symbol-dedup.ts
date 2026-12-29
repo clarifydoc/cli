@@ -82,6 +82,15 @@ export function resolvedCallRows(calls: readonly CallInfo[], linkedAt: (line: nu
   return out;
 }
 
+/** The `Class.method` in another file a reference link names: only that form is a strong signal of an artifact. */
+function qualifiedReference(l: SymbolLink): string | undefined {
+  if (!isReferenceLink(l) || l.sourceFile === l.targetFile) return undefined;
+  // C++ header ↔ definition joins are intentional two-way references, not import artifacts.
+  if (l.strategy === "header-pair") return undefined;
+  const symbol = l.targetSymbol || l.callName;
+  return symbol.includes(".") ? symbol : undefined;
+}
+
 /**
  * Drop reverse-reference links (see {@link isReferenceLink}) that are
  * artifacts of polymorphism / name collisions rather than real dependencies.
@@ -108,6 +117,7 @@ export function dropNameCollisionReferences(
   links: SymbolLink[],
   analyses: FileAnalysis[],
 ): SymbolLink[] {
+  if (!links.some((l) => qualifiedReference(l) !== undefined)) return [...links];
   const definedByFile = new Map<string, Set<string>>();
   const parentOf = new Map<string, string>(); // className → its base/parent class name
   const filesDefiningClass = new Map<string, Set<string>>(); // className → files that declare it
@@ -138,12 +148,8 @@ export function dropNameCollisionReferences(
   };
 
   return links.filter((l) => {
-    if (!isReferenceLink(l) || l.sourceFile === l.targetFile) return true;
-    // C++ header ↔ definition joins are intentional two-way references, not import artifacts.
-    if (l.strategy === "header-pair") return true;
-    const symbol = l.targetSymbol || l.callName;
-    // Only the qualified `Class.method` form is a strong artifact signal.
-    if (!symbol.includes(".")) return true;
+    const symbol = qualifiedReference(l);
+    if (symbol === undefined) return true;
     // (1) source defines the exact same qualified symbol → name collision.
     if (definedByFile.get(l.sourceFile)?.has(symbol)) return false;
     // (2) target's class derives from a class in the source file → base→derived

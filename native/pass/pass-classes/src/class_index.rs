@@ -3,6 +3,7 @@ use js_regex::{js_regex, JsRegex};
 use link_api::{Res, Text};
 use link_core::{bare_supertype_name, before_brackets, Cx, Told};
 use model::{trim, ClassInfo, FileId, Id};
+use std::cell::OnceCell;
 
 /// A class with its file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,12 +16,13 @@ pub struct ClassRef {
 pub struct ClassIndex<'r, 'm> {
     cx: Cx<'r, 'm>,
     imports: ImportIndex<'r, 'm>,
-    types: TypeResolver<'r, 'm>,
+    /// Made for the first name that only the rules of it can place.
+    types: OnceCell<TypeResolver<'r, 'm>>,
 }
 
 impl<'r, 'm> ClassIndex<'r, 'm> {
     pub fn new(cx: Cx<'r, 'm>) -> Self {
-        ClassIndex { cx, imports: ImportIndex::new(cx), types: TypeResolver::new(cx.run, Defines::Read) }
+        ClassIndex { cx, imports: ImportIndex::new(cx), types: OnceCell::new() }
     }
 
     /// The first class of the file with the name.
@@ -58,7 +60,8 @@ impl<'r, 'm> ClassIndex<'r, 'm> {
                 return self.by_package_path(from, texts.get(source), name);
             }
         }
-        Ok(self.types.file_of(name, from).and_then(|file| self.class_named(file, name)))
+        let types = self.types.get_or_init(|| TypeResolver::new(cx.run, Defines::Read));
+        Ok(types.file_of(name, from).and_then(|file| self.class_named(file, name)))
     }
 
     /// Whether an import of the file binds the name to what a module exports as its default.

@@ -85,17 +85,17 @@ pub struct Affected {
 }
 
 /// The import graph from both ends. Only its own files are nodes.
-struct Edges {
+struct Edges<'g> {
     /// Every file of the graph, in the order in which it comes first.
     files: Vec<File>,
-    forward: Vec<Vec<File>>,
+    forward: Vec<&'g [File]>,
     reverse: Vec<Vec<File>>,
 }
 
-impl Edges {
+impl<'g> Edges<'g> {
     // port: src/core/blast-radius.ts#indexGraph@fb15da5460dc
-    fn of(names: &Names, graph: &[Row]) -> Self {
-        let mut edges = Edges { files: Vec::new(), forward: vec![Vec::new(); names.len()], reverse: vec![Vec::new(); names.len()] };
+    fn of(names: &Names, graph: &'g [Row]) -> Self {
+        let mut edges = Edges { files: Vec::new(), forward: vec![&[]; names.len()], reverse: vec![Vec::new(); names.len()] };
         let mut known = vec![false; names.len()];
         for (source, targets) in graph {
             for file in std::iter::once(source).chain(targets) {
@@ -103,7 +103,7 @@ impl Edges {
                     edges.files.push(*file);
                 }
             }
-            edges.forward[source.at()].clone_from(targets);
+            edges.forward[source.at()] = targets;
             for target in targets {
                 // A target that a row names again has this source at the end already.
                 let back = &mut edges.reverse[target.at()];
@@ -239,7 +239,7 @@ pub fn blast_radius(names: &Names, graph: &[Row], files: &[(File, Option<u32>)],
         }
         let further = &queue[direct.len()..];
 
-        let depends_on = names.sorted(&edges.forward[file.at()]);
+        let depends_on = names.sorted(edges.forward[file.at()]);
         let symbols = std::mem::take(&mut usage[file.at()]);
         let (direct_count, exported) = (direct.len(), symbols.len());
         let level = match () {

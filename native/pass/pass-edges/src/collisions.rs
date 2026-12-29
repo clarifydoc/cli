@@ -52,31 +52,38 @@ impl<'r, 'm> Definitions<'r, 'm> {
         false
     }
 
-    /// Whether the link takes a definition of its own file, or an override of one, for what it refers to.
-    fn is_collision(&self, link: &Link) -> bool {
-        let same_file = link.source_file == link.target_file;
-        if link.relation != SymbolLinkRelation::Reference || same_file || link.strategy == SymbolLinkStrategy::HeaderPair {
-            return false;
-        }
+    /// Whether the file defines the symbol itself, or what a method of the class overrides.
+    fn is_collision(&self, link: &Link, symbol: Text, class: &str) -> bool {
         let texts = &self.cx.run.texts;
-        let symbol = link.target_symbol.said().unwrap_or(link.call_name);
-        // Only `Class.method` says enough.
-        let Some((class, _)) = texts.get(symbol).split_once('.') else { return false };
         self.symbols.contains(&(link.source_file, symbol))
             || texts.find(class).and_then(Text::said).is_some_and(|class| self.has_ancestor(class, link.source_file))
     }
 }
 
+/// The `Class.method` in another file that a link refers to, with the name of the class: only that says enough to be taken
+/// for a namesake.
+// port: src/core/symbol-dedup.ts#qualifiedReference@a523a002b062
+// port: src/core/symbol-dedup.ts#isReferenceLink@895e12d7a38d
+fn qualified_reference<'r>(cx: Cx<'r, '_>, link: &Link) -> Option<(Text, &'r str)> {
+    let same_file = link.source_file == link.target_file;
+    if link.relation != SymbolLinkRelation::Reference || same_file || link.strategy == SymbolLinkStrategy::HeaderPair {
+        return None;
+    }
+    let symbol = link.target_symbol.said().unwrap_or(link.call_name);
+    let (class, _) = cx.run.texts.get(symbol).split_once('.')?;
+    Some((symbol, class))
+}
+
 /// The places of the links that refer to a namesake: several files define one `Class.method`, or a base refers to what
 /// overrides it. Either makes a dependency in the wrong direction.
-// port: src/core/symbol-dedup.ts#dropNameCollisionReferences@f41447a97b79
-// port: src/core/symbol-dedup.ts#isReferenceLink@895e12d7a38d
+// port: src/core/symbol-dedup.ts#dropNameCollisionReferences@e0144923f571
 pub(crate) fn collisions(cx: Cx, links: &[(u32, &Link)]) -> Vec<u32> {
-    if !links.iter().any(|(_, link)| link.relation == SymbolLinkRelation::Reference) {
+    let mut candidates = links.iter().filter_map(|(at, link)| Some((*at, *link, qualified_reference(cx, link)?))).peekable();
+    if candidates.peek().is_none() {
         return Vec::new();
     }
     let definitions = Definitions::new(cx);
-    links.iter().filter(|(_, link)| definitions.is_collision(link)).map(|(at, _)| *at).collect()
+    candidates.filter(|(_, link, (symbol, class))| definitions.is_collision(link, *symbol, class)).map(|(at, ..)| at).collect()
 }
 
 /// `Foo.Bar<T>` → `Bar`.
