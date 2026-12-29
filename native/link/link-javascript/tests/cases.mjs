@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { FILES } from "../../link-plugins/tests/answers.mjs";
+import { flows } from "./dispatch-flows.mjs";
 import { SHARED_TYPES, TUPLES } from "../../link-plugins/tests/written-types.mjs";
 import { storeWorlds } from "./dispatch-stores.mjs";
 
@@ -192,4 +193,5 @@ export const worlds = [
     ask: [["keepUncalledRoutes", FILES]],
   },
   ...storeWorlds,
+  ...flows,
 ];

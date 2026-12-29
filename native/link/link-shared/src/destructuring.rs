@@ -63,8 +63,8 @@ pub fn destructured_rest(pattern: &str) -> Option<&str> {
     pattern_parts(body)?.into_iter().find_map(|part| trim(part).strip_prefix("...").map(trim).filter(|rest| is_identifier(rest)))
 }
 
-/// `/^[A-Za-z_$][\w$]*$/`.
-fn is_identifier(text: &str) -> bool {
+/// `/^[A-Za-z_$][\w$]*$/`: a name of JavaScript.
+pub fn is_identifier(text: &str) -> bool {
     text.starts_with(|first: char| !first.is_ascii_digit()) && text.chars().all(|c| is_word(c) || c == '$')
 }
 

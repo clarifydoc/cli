@@ -1,0 +1,130 @@
+/** The questions to the resolvers of `src/dispatch/flows/`: each world has what gives a link beside what looks like it and gives none. */
+
+const script = (path) => /\.jsx?$/.test(path) ? "javascript" : "typescript";
+/** A function on the lines from `line` to `endLine`; a call is `name@line`, or the fields of one. */
+const fn = (name, line, endLine, calls = [], more = {}) => ({ name, line, endLine, calls: calls.map(at), ...more });
+const at = (call) => {
+  if (typeof call !== "string") return call;
+  const [name, line] = call.split("@");
+  return { name, line: Number(line) };
+};
+const cls = (name, methods, more = {}) => ({ name, line: 1, endLine: 99, methods: methods.map((held) => (typeof held === "string" ? fn(held, methods.indexOf(held) + 2, methods.indexOf(held) + 2) : held)), ...more });
+const file = (path, imports, functions, facts = {}, classes = []) => ({ path, language: script(path), imports, functions, classes, facts });
+const local = (name, type, from, more = {}) => ({ name, type, ...(from === undefined ? {} : { from }), ...more });
+const params = (...names) => ({ params: names.map((name) => (typeof name === "string" ? { name } : name)) });
+const returned = (key, name, kind = "function") => ({ key, kind, ...(name === undefined ? {} : { local: name }) });
+const used = (name, importSource, more = {}) => ({ name, importSource, props: [], line: 1, ...more });
+
+/** A class, a factory and what looks like one: the modules that the values come from. */
+const VALUES = [
+  file("src/api/ClubApi.ts", [], [], { exports: [{ name: "ClubApi", kind: "class", line: 1 }] }, [cls("ClubApi", ["load", "save", "load"]), cls("CupApi", ["load"])]),
+  file("src/api/useClubApi.ts", [], [
+    fn("useClubApi", 1, 20, [], { returnedMembers: [returned("load", "load"), returned("load", "save"), returned("size", "size", "value"), returned("bare"), returned("empty", ""), returned("save", "store"), returned("far", "far"), returned("lost", "lost")] }),
+    fn("load", 30, 31), fn("load", 3, 4), fn("load", 5, 6), fn("size", 7, 8), fn("store", 9, 10), fn("far", 19, 21),
+    fn("twice", 40, 41, [], { returnedMembers: [returned("load", "load")] }), fn("twice", 42, 43),
+  ], { exports: [{ name: "default", kind: "default", line: 1 }, { name: "useClubApi", kind: "default", line: 1 }, { name: "twice", kind: "function", line: 40 }] }),
+];
+
+const binding = (component, prop, name, more = {}) => ({ component, prop, line: 5, local: name, writes: [], ...more });
+const write = (name, line, spelling = "query.value") => ({ function: name, line, spelling });
+const spread = (component) => binding(component, "...", "");
+const tag = (component) => binding(component, "*", "");
+
+const propWatchers = {
+  files: [
+    file("src/Club.vue", [], [fn("<watch@4>", 4, 6), fn("<watch@4>", 9, 9), fn("setup", 1, 20)], { propFlows: { watchers: [
+      { prop: "query", function: "<watch@4>", line: 4, registeredBy: { function: "setup", hook: "watch" } },
+      { prop: "other", function: "<watch@4>", line: 4, registeredBy: { function: "setup", hook: "watch" } },
+      { prop: "query", function: "<watch@4>", line: 5, registeredBy: { function: "setup", hook: "watch" } },
+      { prop: "query", function: "<gone@8>", line: 8, registeredBy: { function: "<setup>", hook: "watchEffect" } },
+      { prop: "query", function: "setup", line: 9 },
+    ] } }),
+    file("src/None.ts", [], [], { propFlows: { bindings: [] } }),
+  ],
+  ask: [["dispatch", ["prop-flow.typescript"]]],
+};
+
+const vueProps = {
+  files: [
+    ...VALUES,
+    file("src/ClubList.vue", [], [
+      fn("setup", 1, 30, ["props.api.load@3", "props.api.load@3", "props.api.missing@4", { name: "props.api.save", line: 5, boundLocally: true }, "props.api@6", "props.api.load.now@7", "other.api.load@8", "props.query.load@9", "props.none.load@9", "props.mixed.load@10", "props.half.load@11", "props.state.save@12", "props.made.load@13"], {
+        localTypes: [local("props", "", "defineProps<{ api: ClubApi }>()"), local("kit", "ClubApi"), local("late", "", "withDefaults( defineProps<{ api: ClubApi }>(), {})"), local("no", "", "definePropsLater()"), local("some", "", "x = defineProps()")],
+      }),
+      fn("onQuery", 11, 12, ["late.api.load@11", "no.api.load@12", "some.api.load@12"]), fn("onQuery", 13, 14), fn("onKit", 15, 16),
+      fn("<template>", 31, 60, ["api.load@32", "kit.load@33", "cup.load@34", "onKit.load@34", "undeclared.load@35", "api.load.now@36", "api?.load@37", "load@38"]),
+    ], {
+      propFlows: { watchers: [{ prop: "query", function: "onQuery", line: 11 }, { prop: "query", function: "onKit", line: 15 }, { prop: "query", function: "gone", line: 17 }, { prop: "cup", function: "onKit", line: 15 }, { prop: "none", function: "onKit", line: 15 }] },
+      declaredProps: ["api", "kit", "cup", "onKit"],
+    }, [cls("Panel", [fn("open", 25, 26, ["props.api.save@26", "api.save@26"])])]),
+    file("src/Page.vue", [["./ClubList.vue", "ClubList"], ["./api/ClubApi", "ClubApi", "CupApi"], { source: "./api/useClubApi", specifiers: ["useApi"], aliases: { useApi: "default" } }], [
+      fn("setup", 1, 9, [], { localTypes: [local("clubApi", "", "new ClubApi()"), local("typed", "ClubApi"), local("cup", "CupApi"), local("made", "", "useApi ()"), local("part", "ClubApi", undefined, { destructured: true })] }),
+      fn("other", 10, 19, [], { localTypes: [local("typed", "CupApi")] }),
+      fn("search", 20, 22),
+    ], {
+      subComponents: [used("ClubList", "./ClubList.vue")],
+      propFlows: { bindings: [
+        binding("club-list", "query", "query", { writes: [write("search", 21), write("search", 21), write("search", 22), write("clear", 23, "query")] }),
+        binding("ClubList", "api", "typed", { function: "setup" }), binding("ClubList", "cup", "typed"), binding("ClubList", "mixed", "typed", { function: "setup" }), binding("ClubList", "mixed", "cup", { function: "setup" }),
+        binding("ClubList", "half", "typed", { function: "setup" }), binding("ClubList", "half", ""), binding("ClubList", "state", "", { state: { type: "ClubApi" } }), binding("ClubList", "made", "made"),
+        binding("ClubList", "kit", "typed", { function: "setup" }), binding("Missing", "query", "query", { writes: [write("search", 21)] }),
+      ] },
+    }),
+    file("src/Second.vue", [["./ClubList.vue", "ClubList"], ["./api/ClubApi", "ClubApi"]], [fn("setup", 1, 9, [], { localTypes: [local("api", "ClubApi")] })], {
+      subComponents: [used("ClubList", "./ClubList.vue")],
+      propFlows: { bindings: [binding("ClubList", "query", "query", { writes: [write("<template>", 4)] }), binding("ClubList", "api", "api", { function: "" })] },
+    }),
+    // A tag of its own is no user, and an app-wide component is found by its tag.
+    file("src/Tree.vue", [], [fn("onNode", 2, 3)], { subComponents: [used("Tree", "./Tree.vue")], propFlows: { watchers: [{ prop: "node", function: "onNode", line: 2 }], bindings: [binding("Tree", "node", "node", { writes: [write("onNode", 3)] })] } }),
+    file("src/main.ts", [["./Tree.vue", "Tree"]], [], { subComponents: [used("AppTree", "./Tree.vue", { global: true })] }),
+    file("src/Forest.vue", [], [fn("plant", 2, 3)], { propFlows: { bindings: [binding("app-tree", "node", "node", { writes: [write("plant", 3)] })] } }),
+  ],
+  ask: [["dispatch", ["prop-flow.typescript"]]],
+};
+
+/** What a local can be that no single fact types, by the name of the prop that hands it down. */
+const LOCALS = {
+  plain: [local("plain", "ClubApi")], double: [local("double", "ClubApi"), local("double", "ClubApi")], element: [local("element", "ClubApi", undefined, { element: true })], iterator: [local("iterator", "ClubApi", undefined, { iterator: "iterated" })],
+  member: [local("member", "ClubApi", undefined, { member: true })], field: [local("field", "ClubApi", undefined, { field: true })], alias: [local("alias", "ClubApi", undefined, { aliasOf: "plain" })], noAlias: [local("noAlias", "ClubApi", undefined, { aliasOf: "" })],
+  generic: [local("generic", "Map<ClubApi>", "useClubApi()")], untyped: [local("untyped", "", "useClubApi().value")], awaited: [local("awaited", "", "await useClubApi()")], bare: [local("bare", "")], twice: [local("twice", "", "twice()")], lost: [local("lost", "LostApi")], none: [],
+};
+const values = {
+  files: [
+    ...VALUES,
+    file("src/Kit.vue", [], [fn("setup", 1, 50, [...Object.keys(LOCALS), "stateBoth", "stateMade", "stateNothing", "stateEmpty", "stateGeneric"].flatMap((prop, place) => ["load", "save", "size", "bare", "empty", "far", "lost"].map((name) => `props.${prop}.${name}@${place + 1}`)), { localTypes: [local("props", "", "defineProps()")] })]),
+    file("src/Page.vue", [["./Kit.vue", "Kit"], ["./api/ClubApi", "ClubApi"], { source: "./api/useClubApi", specifiers: ["useClubApi", "twice"] }, ["./lost", "LostApi"]], [fn("setup", 1, 9, [], { localTypes: Object.values(LOCALS).flat() })], {
+      subComponents: [used("Kit", "./Kit.vue")],
+      propFlows: { bindings: [
+        ...Object.keys(LOCALS).map((name) => binding("Kit", name, name)), binding("Kit", "stateBoth", "", { state: { type: "ClubApi", factory: "useClubApi" } }), binding("Kit", "stateMade", "", { state: { factory: "useClubApi" } }),
+        binding("Kit", "stateNothing", "plain", { state: {} }), binding("Kit", "stateEmpty", "", { state: { type: "", factory: "" } }), binding("Kit", "stateGeneric", "", { state: { type: "Set<Club>", factory: "useClubApi" } }),
+      ] },
+    }),
+  ],
+  ask: [["dispatch", ["prop-flow.typescript"]]],
+};
+
+/** The components of a script take their props as a parameter. */
+const reactProps = {
+  files: [
+    ...VALUES,
+    file("src/panel.tsx", [], [
+      fn("ClubPanel", 1, 20, ["api.load@2", "client.load@3", "client.load@3", "props.api.load@4", { name: "api.save", line: 5, boundLocally: true }, "api@6", "api.load.now@7", "half.load@8", "spread.load@9", "size.load@9", "again.save@9"], params("{ api, team: client, half, size: again, deep: { api: inner } }")),
+      fn("onClick", 10, 12, ["api.save@11"]), fn("hidden", 13, 14, ["api.save@14", "client.save@14"], params("api")), fn("outside", 30, 31, ["api.load@30"]), fn("over", 19, 21, ["api.load@20"]),
+      fn("Whole", 40, 60, ["props.api.load@41", "api.load@42", "props.api@43", "props.api.load.now@44", "props.none.load@45", "other.api.load@46"], params("props", "ref")),
+      fn("inner", 45, 46, ["props.api.save@46"]), fn("own", 47, 48, ["props.api.save@48"], params("props")),
+      fn("Spread", 61, 70, ["api.load@62"], params("{ api }")), fn("NoParams", 71, 80, ["api.load@72"]), fn("Rest", 81, 90, ["api.load@82"], params("{ ...rest }")), fn("Two", 91, 92, ["api.load@91"], params("{ api }")), fn("Two", 93, 94, ["api.load@93"], params("{ api }")),
+      fn("Same", 95, 99, ["it.load@96"], params("{ team: it, api: it }")),
+    ], { exports: [{ name: "ClubPanel", kind: "default", line: 1 }] }),
+    file("src/page.tsx", [{ source: "./panel", specifiers: ["Panel", "Whole", "Spread", "NoParams", "Rest", "Two", "Same"], aliases: { Panel: "default" } }, ["./api/ClubApi", "ClubApi", "CupApi"], ["./lost", "Lost"]], [
+      fn("Page", 1, 30, [], { localTypes: [local("clubApi", "ClubApi"), local("cupApi", "CupApi")] }), fn("Local", 31, 40, ["api.load@32"], params("{ api }")),
+    ], { propFlows: { bindings: [
+      tag("Panel"), binding("Panel", "api", "clubApi"), binding("Panel", "team", "cupApi"), binding("Panel", "half", "clubApi"), binding("Panel", "size", "clubApi"), binding("Panel", "again", "clubApi"),
+      tag("Panel"), binding("Panel", "api", "clubApi"), binding("Panel", "team", "cupApi"), binding("Panel", "size", "cupApi"),
+      tag("Whole"), binding("Whole", "api", "clubApi"), tag("Spread"), binding("Spread", "api", "clubApi"), spread("Spread"), tag("NoParams"), binding("NoParams", "api", "clubApi"), tag("Rest"), binding("Rest", "api", "clubApi"),
+      tag("Two"), binding("Two", "api", "clubApi"), tag("Lost"), binding("Lost", "api", "clubApi"), tag("Unknown"), binding("Unknown", "api", "clubApi"), tag("Local"), binding("Local", "api", "clubApi"), tag("Same"), binding("Same", "api", "clubApi"), binding("Same", "team", "cupApi"),
+    ] } }),
+  ],
+  ask: [["dispatch", ["prop-flow.typescript"]]],
+};
+
+export const flows = [propWatchers, vueProps, values, reactProps];

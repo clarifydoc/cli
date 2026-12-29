@@ -196,7 +196,12 @@ fn own_constant(run: &Run, file: FileId, name: &str) -> Option<Text> {
     own_value(run, run.analysis(file).string_constants(run.model()), name).map(Text::from)
 }
 
-fn own_value(run: &Run, of: Option<Dict<Str>>, key: &str) -> Option<Str> {
+/// What a record of the facts holds under a key.
+// port: src/extractors/shared/own-value.ts#ownValue@73feddd85bf5
+pub(crate) fn own_value<V: Copy>(run: &Run, of: Option<Dict<V>>, key: &str) -> Option<V>
+where
+    Entry<Str, V>: Stored<Model>,
+{
     at_key(run, of, run.texts.find(key)?).copied()
 }
 
