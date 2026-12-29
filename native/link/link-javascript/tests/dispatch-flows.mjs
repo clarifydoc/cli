@@ -15,6 +15,8 @@ const params = (...names) => ({ params: names.map((name) => (typeof name === "st
 const returned = (key, name, kind = "function") => ({ key, kind, ...(name === undefined ? {} : { local: name }) });
 const used = (name, importSource, more = {}) => ({ name, importSource, props: [], line: 1, ...more });
 
+const ask = (id) => [["dispatch", [`${id}.typescript`]]];
+
 /** A class, a factory and what looks like one: the modules that the values come from. */
 const VALUES = [
   file("src/api/ClubApi.ts", [], [], { exports: [{ name: "ClubApi", kind: "class", line: 1 }] }, [cls("ClubApi", ["load", "save", "load"]), cls("CupApi", ["load"])]),
@@ -41,7 +43,7 @@ const propWatchers = {
     ] } }),
     file("src/None.ts", [], [], { propFlows: { bindings: [] } }),
   ],
-  ask: [["dispatch", ["prop-flow.typescript"]]],
+  ask: ask("prop-flow"),
 };
 
 const vueProps = {
@@ -79,7 +81,7 @@ const vueProps = {
     file("src/main.ts", [["./Tree.vue", "Tree"]], [], { subComponents: [used("AppTree", "./Tree.vue", { global: true })] }),
     file("src/Forest.vue", [], [fn("plant", 2, 3)], { propFlows: { bindings: [binding("app-tree", "node", "node", { writes: [write("plant", 3)] })] } }),
   ],
-  ask: [["dispatch", ["prop-flow.typescript"]]],
+  ask: ask("prop-flow"),
 };
 
 /** What a local can be that no single fact types, by the name of the prop that hands it down. */
@@ -100,7 +102,7 @@ const values = {
       ] },
     }),
   ],
-  ask: [["dispatch", ["prop-flow.typescript"]]],
+  ask: ask("prop-flow"),
 };
 
 /** The components of a script take their props as a parameter. */
@@ -124,7 +126,35 @@ const reactProps = {
       tag("Two"), binding("Two", "api", "clubApi"), tag("Lost"), binding("Lost", "api", "clubApi"), tag("Unknown"), binding("Unknown", "api", "clubApi"), tag("Local"), binding("Local", "api", "clubApi"), tag("Same"), binding("Same", "api", "clubApi"), binding("Same", "team", "cupApi"),
     ] } }),
   ],
-  ask: [["dispatch", ["prop-flow.typescript"]]],
+  ask: ask("prop-flow"),
 };
 
-export const flows = [propWatchers, vueProps, values, reactProps];
+const passed = (callee, args, within = "start", more = {}) => ({ callee, line: 5, function: within, args, ...more });
+const loads = (name) => fn(name, 1, 9);
+
+/** A parameter without a type is what every caller passes. The caller has a local of each type. */
+const paramTypes = {
+  files: [
+    ...VALUES,
+    file("src/refresh.ts", [], [
+      fn("refresh", 1, 20, ["api.load@2", "api.load@2", "api.save@3", { name: "api.save", line: 4, boundLocally: true }, "api.load.now@5", "other.load@6", "api.none@7", "team.load@8", "api@8", "cup.load@9", "own.load@9", "any.load@10"], {
+        params: [{ name: "api", type: "any" }, { name: "team", type: "Team" }, { name: "cup", type: " unknown " }, { name: "own" }, { name: "{ any }", type: null }, { name: "late", type: "" }],
+        localTypes: [local("own", "Team"), local("api", "any"), local("cup", "")],
+      }),
+      fn("inner", 10, 11, ["api.save@11"]), fn("hides", 12, 13, ["api.save@13"], params("api")), fn("outside", 19, 21, ["api.load@19"]), fn("before", 0, 3, ["api.load@1"]),
+      fn("mixed", 31, 32, ["api.load@31"], params("api")), fn("handed", 33, 34, ["api.load@33"], params("api")), fn("double", 35, 36, ["api.load@35"], params("api")), fn("double", 37, 38, ["api.load@37"], params("api")),
+      fn("few", 39, 40, ["api.load@39", "none.load@40"], params("api", "none")), fn("uncalled", 41, 42, ["api.load@41"], params("api")), fn("#own", 43, 44, ["api.load@43"], params("api")), fn("empty", 45, 46, ["api.load@45"], params("api")),
+      fn("made", 47, 48, ["api.load@47"], params("api")), fn("elsewhere", 49, 50, ["api.load@49"], params("api")),
+    ], { propFlows: { argLocals: [passed("#own", ["api"], "start")] } }),
+    file("src/start.ts", [["./refresh", "refresh", "mixed", "handed", "double", "few", "empty", "made", "elsewhere", "Lost"], ["./api/ClubApi", "ClubApi", "CupApi"], ["./api/useClubApi", "useClubApi"], ["./lost", "lostOne"]], [
+      fn("start", 1, 9, [], { localTypes: [local("api", "ClubApi"), local("cup", "CupApi"), local("made", "", "useClubApi()")] }), fn("again", 10, 19, [], { localTypes: [local("mine", "ClubApi"), local("cup", "CupApi")] }), fn("load", 20, 21), loads("own"),
+    ], { propFlows: { argLocals: [
+      passed("refresh", ["api", "api", "cup", "api", "api"]), passed("refresh", ["mine", "mine", "cup", "mine", "mine"], "again"), passed("mixed", ["api"]), passed("mixed", ["cup"]), passed("handed", ["api"]), passed("handed", [], "start", { reference: true }),
+      passed("double", ["api"]), passed("few", ["api"]), passed("few", ["api", null]), passed("empty", [""]), passed("made", ["made"]), passed("elsewhere", ["mine"]), passed("lostOne", ["api"]), passed("Lost", ["api"]), passed("own", ["api"]),
+    ] } }),
+  ],
+  ask: ask("param-type"),
+};
+const noParamTypes = { files: [file("src/refresh.ts", [], [fn("refresh", 1, 2, ["api.load@2"], params("api"))], { propFlows: { argLocals: [] } }), file("src/none.js", [], [])], ask: ask("param-type") };
+
+export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes];
