@@ -19,7 +19,7 @@ use js_regex::{js_regex, offset_of, units};
 use model::{cut_text, is_space, trim, SecurityCategory, SecuritySeverity};
 
 use crate::{Flags, Mark, Marks, Source};
-use rules::{Rule, RULES};
+use rules::{Reads, Rule, RULES};
 
 /// A finding in a file; the file is the caller's to name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,18 +45,21 @@ pub fn scan(source: &Source, marks: &Marks, flags: &Flags, in_test: bool) -> Vec
     }
     for rule in RULES.iter().filter(|rule| !in_test && marks.has(rule.mark)) {
         let pattern = (rule.pattern)();
-        // Asked of the whole text first: a match on a line can be none in the text, where the pattern looks behind.
-        if !pattern.test(source.text()) {
-            continue;
+        match rule.reads {
+            Reads::Text => {
+                if (rule.can_match)(source.text().as_str()) {
+                    findings.extend(across_lines(source, rule));
+                }
+                continue;
+            }
+            Reads::LinesOfMatch if !pattern.test(source.text()) => continue,
+            Reads::LinesOfMatch | Reads::Lines => {}
         }
-        if rule.across_lines {
-            findings.extend(across_lines(source, rule));
-        } else {
-            findings.extend(marked_rows(source, marks, rule.mark).filter_map(|row| {
-                let found = pattern.exec(source.all_lines()[row], 0)?;
-                judge(source, rule, row, found.start(), found.as_str())
-            }));
-        }
+        findings.extend(marked_rows(source, marks, rule.mark).filter_map(|row| {
+            let line = source.all_lines()[row];
+            let found = (rule.can_match)(line).then(|| pattern.exec(line, 0))??;
+            judge(source, rule, row, found.start(), found.as_str())
+        }));
     }
     findings.extend(notes(source, marks));
     findings
