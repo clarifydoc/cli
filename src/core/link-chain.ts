@@ -2,12 +2,17 @@ import { resolveProjectDispatch } from "../extractors/dispatch/index.js";
 import { applyPatches } from "./analysis-patches.js";
 import { runUnit } from "./engine-switch.js";
 import type { ChainInput, ChainOutput, LinkerAnswers, LinkerWatch } from "./linker-boundary.js";
-import { linkWithModule } from "./linker-module.js";
+import { linkWithModule, type LinkerSession } from "./linker-module.js";
 import { inOrdinalOrder } from "./ordinal.js";
 import { dropUncalledRegistrarRoutes } from "./route-liveness.js";
 import { dedupSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
 import { linkProject } from "./symbol-linker.js";
 import { withProjectTestDirectories } from "./test-file-detector.js";
+
+/** The output, and where the linker ran in Rust what it left for the passes behind it. Whoever takes it closes it. */
+export interface LinkedChain extends ChainOutput {
+  session?: LinkerSession;
+}
 
 /**
  * The symbol links of a project as the rest of the analysis reads them, from the facts of its files: the linker, then the
@@ -23,12 +28,17 @@ import { withProjectTestDirectories } from "./test-file-detector.js";
  * It is the unit `linker` of engine-switch.ts: `CLARIFYDOC_ENGINE` makes the module in Rust link (linker-module.ts), or
  * both. Where the module fails, `warn` gets one line and TypeScript links. A `watch` looks at the steps of the TypeScript,
  * so a run with one is linked by TypeScript alone, whatever the variable says.
+ *
+ * Under `both` the session is that of the Rust implementation, so it goes with a copy of the analyses and of the links.
  */
-export function linkChain(input: ChainInput, watch?: LinkerWatch, warn: (message: string) => void = console.warn): ChainOutput {
+export function linkChain(input: ChainInput, watch?: LinkerWatch, warn: (message: string) => void = console.warn): LinkedChain {
   const ts = (own: ChainInput): ChainOutput => withProjectTestDirectories(own.testDirectories, () => linkSteps(own, watch));
   const ordered: ChainInput = { ...input, analyses: inOrdinalOrder(input.analyses, (a) => a.filePath) };
   if (watch) return ts(ordered);
-  return runUnit("linker", ordered, { ts, rust: linkWithModule }, (why) => warn(`The linker in Rust failed, so TypeScript links this project: ${why}`));
+  let session: LinkerSession | undefined;
+  const rust = (own: ChainInput): ChainOutput => linkWithModule(own, (left) => (session = left));
+  const output = runUnit("linker", ordered, { ts, rust }, (why) => warn(`The linker in Rust failed, so TypeScript links this project: ${why}`));
+  return session ? { ...output, session } : output;
 }
 
 function linkSteps(input: ChainInput, watch?: LinkerWatch): ChainOutput {
