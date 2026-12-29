@@ -1,8 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*", "linker"]
+members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*", "linker", "file/*"]
 
 [workspace.dependencies]
+file-core = { path = "file/file-core" }
+file-stylesheet = { path = "file/file-stylesheet" }
 js_regex = { path = "js-regex" }
 link-api = { path = "link/link-api" }
 link-cobol = { path = "link/link-cobol" }
@@ -79,6 +81,7 @@ scala = ["link/link-scala"]
 sfmarkup = ["link/link-sfmarkup"]
 springxml = ["link/link-springxml"]
 sql = ["link/link-sql"]
+stylesheet = ["file/file-stylesheet"]
 swift = ["link/link-swift"]
 systemverilog = ["link/link-systemverilog"]
 templates = ["link/link-templates"]
