@@ -90,3 +90,25 @@ export function nativeInstance<E extends NativeExports>(name: string, module = n
 export function checkNativeVersion(name: string, version: number, expected: number): void {
   if (version !== expected) throw new Error(`${name} module is version ${version}, expected ${expected}`);
 }
+
+/**
+ * Writes texts into the memory of an instance, one at a time and as UTF-8, and says where the text lies. All of them go
+ * into one buffer, which grows for a longer text.
+ */
+export function textWriter(x: NativeExports): (text: string) => { ptr: number; length: number } {
+  const encoder = new TextEncoder();
+  let [ptr, size] = [0, 0];
+  return (text) => {
+    // UTF-8 takes at most three bytes per UTF-16 code unit.
+    const need = text.length * 3;
+    if (need > size || size === 0) {
+      if (size > 0) x.dealloc(ptr, size);
+      size = Math.max(need, size * 2, 1 << 16);
+      // An address behind 2 GB comes back as a negative number.
+      ptr = x.alloc(size) >>> 0;
+    }
+    // A memory that has grown has a new buffer, so the view is made for each text.
+    const { written } = encoder.encodeInto(text, new Uint8Array(x.memory.buffer, ptr, size));
+    return { ptr, length: written };
+  };
+}

@@ -1,7 +1,7 @@
 import type { SymbolLink } from "../types/analysis.js";
 import { applyPatches, type AnalysisPatch } from "./analysis-patches.js";
 import type { ChainInput, ChainOutput } from "./linker-boundary.js";
-import { checkNativeVersion, nativeInstance, nativeModule, type NativeExports, type NativeInstance } from "./native-module.js";
+import { checkNativeVersion, nativeInstance, nativeModule, textWriter, type NativeExports, type NativeInstance } from "./native-module.js";
 import { languagesOf, pluginFactsTable } from "./plugin-facts.js";
 
 /** The crate's `VERSION` (`native/linker/src/lib.rs`): what the two sides hand each other. */
@@ -50,7 +50,6 @@ export function linkWithModule(input: ChainInput): ChainOutput {
 }
 
 function run({ exports: x, said }: NativeInstance<LinkerExports>, { analyses, pendingLinks, ...rest }: ChainInput): LinkedParts {
-  const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   checkNativeVersion(LINKER, x.linker_version(), LINKER_VERSION);
 
@@ -67,14 +66,12 @@ function run({ exports: x, said }: NativeInstance<LinkerExports>, { analyses, pe
     return status;
   };
   const linker = x.linker_open();
-  const result = (): string => decoder.decode(new Uint8Array(x.memory.buffer, x.result_ptr(linker), x.result_len(linker)));
+  const result = (): string => decoder.decode(new Uint8Array(x.memory.buffer, x.result_ptr(linker) >>> 0, x.result_len(linker)));
 
+  const put = textWriter(x);
   const take = (part: number, text: string): void => {
-    const bytes = encoder.encode(text);
-    const ptr = x.alloc(bytes.length);
-    new Uint8Array(x.memory.buffer, ptr, bytes.length).set(bytes);
-    ask(() => x.take(linker, part, ptr, bytes.length));
-    x.dealloc(ptr, bytes.length);
+    const { ptr, length } = put(text);
+    ask(() => x.take(linker, part, ptr, length));
   };
   const write = (part: number, values: Iterable<unknown>): void => {
     let text = "";
