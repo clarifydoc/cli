@@ -206,6 +206,7 @@ const manifestRecord = (plugin: LanguagePluginManifest): Stated<ManifestFacts> =
     beanPropertyReads: there(plugin.beanPropertyReads),
     collectionElementOf: there(plugin.collectionElementOf),
     functionTypeParameters: there(plugin.functionTypeParameters),
+    composedTypeOf: there(plugin.composedTypeOf),
     parameterInjector: there(plugin.parameterInjector),
   } satisfies Stated<ManifestFacts["has"]>,
   valueOut: plugin.valueOut && ({ index: plugin.valueOut.index, arrayIndex: plugin.valueOut.arrayIndex } satisfies Stated<ManifestFacts["valueOut"]>),

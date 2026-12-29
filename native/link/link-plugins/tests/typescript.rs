@@ -228,6 +228,10 @@ impl<'r, 'm> Asking<'r, 'm> {
             ("functionTypeParameters", [language, written]) => {
                 json!(run.ask(named(text(language))).function_type_parameters()?.unwrap()(text(written)))
             }
+            ("composedTypeOf", [language, written]) => {
+                let composed = run.ask(named(text(language))).composed_type_of()?.unwrap()(text(written));
+                composed.map_or(Value::Null, |composed| [&[composed.wrapper], &composed.parts[..]].concat().into())
+            }
             ("beanPropertyReads", [language, name]) => json!(run.ask(named(text(language))).bean_property_reads()?.unwrap()(text(name))),
             ("isFunctionType", [language, written]) => json!(calls_of(run, language).is_function_type()?.unwrap()(text(written))),
             ("overloadTypeKey", [language, written]) => json!(calls_of(run, language).overload_type_key()?.unwrap()(text(written))),

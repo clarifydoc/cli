@@ -41,6 +41,12 @@ const TYPES = [
   ...["chan Club", "chan *Club", "<-chan Club", "<- chan Club", "chan<- Club", "chan <- Club", "chan<-Club", "chan", "chan ", "chan<-", "channel Club", "chan\tleague.Club", "chan chan Club", "chan []Club", "* chan Club", "*chan Club", "chan\n Club", "**[]Club", "*[]Club", "...Club"],
 ];
 
+/** Types made of others, as the linker asks for them, without their spaces: fixed and open arrays, directions, nested keys; near misses. */
+const COMPOSED = [
+  ...["[]T", "[3]T", "[12]*T", "[...]T", "[..]T", "[n]T", "[3.]T", "[", "[]", "[3", "[ ]T", "*T", "**T", "*", "chanT", "<-chanT", "chan<-T", "<-chan<-T", "<-T", "<-", "chan", "channelT", "chan[]T", "chanchanT"],
+  ...["map[K]V", "map[[2]K][]*V", "map[K]map[K]V", "map[Pair[K]]V", "map[]V", "map[K]", "map[K", "map[K]]V", "map[[K]V", "map", "mapK", "Map[K]V", "map[É]Ü"],
+];
+
 /** Signatures as Go writes them: what is a package, a type parameter, a word of the language, the name of a parameter. */
 const SIGNATURES = [
   ...["Match", "*Match", "**Match", "cup.Match", "*cup.Match", "[]*cup.Match", "a.b.Match", "...Match", "...cup.Match", "...*Match", "cup. Match", " cup .Match ", "cup.", ".Match", "2nd.Match", "2nd", "x2.Match", "_cup.Match", "Größe.Match", "Größe"],
@@ -70,7 +76,10 @@ export const worlds = [
   },
   { files, ask: [["packageDirectory", ["main.go"], SOURCES]] },
   { files: [{ path: "main.go" }], ask: [["importKey", ["go"], ["fmt", "example.com/League/kit", "Example.com/league", ".", "./kit", "../kit", "", "example.com/KÜCHE"]]] },
-  { files: [{ path: "kits.go" }], ask: [["collectionElementOf", ["go"], [...SHARED_TYPES, ...TYPES], USES]] },
+  {
+    files: [{ path: "kits.go" }],
+    ask: [["collectionElementOf", ["go"], [...SHARED_TYPES, ...TYPES], USES], ["composedTypeOf", ["go"], [...SHARED_TYPES, ...TYPES, ...COMPOSED]]],
+  },
   {
     files: [{ path: "match.go" }],
     ask: [

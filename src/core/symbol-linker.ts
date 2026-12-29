@@ -43,7 +43,7 @@ import {
   type DeclarationSpan,
 } from "../types/analysis.js";
 import { reactiveTriggerLinks } from "./reactive-triggers.js";
-import type { AliasedValue, ImportResolveContext, PackageRoot, RecordChoice } from "../types/language-plugin.js";
+import type { AliasedValue, ComposedType, ImportResolveContext, PackageRoot, RecordChoice } from "../types/language-plugin.js";
 import type { CallHooks, ManifestHooks, PluginHooks } from "../types/plugin-facts.js";
 import { awaitedType } from "../extractors/shared/awaited-type.js";
 import { resolveTarget, buildFilePathMap } from "../extractors/shared/link-scoring.js";
@@ -20374,7 +20374,7 @@ function genericOfDef(
           if (decl) { text = decl.type; at = decl.file; }
         }
         const here = new Map<string, string>();
-        bindTypeParameters(param, text, typeParams, here, conflicts);
+        bindTypeParameters(param, text, typeParams, hooksFor(language as Language)?.composedTypeOf, here, conflicts);
         for (const [k, v] of here) {
           if (bound.has(k) && (bound.get(k) !== v || writtenIn.get(k) !== at)) conflicts.add(k);
           else { bound.set(k, v); writtenIn.set(k, at); }
@@ -20438,8 +20438,11 @@ function writtenCallLink(ctx: LinkContext, analysis: FileAnalysis, sourceSymbol:
   }
 }
 
-/** Binds the type parameters `param` names (`T`, `*T`, `[]T`, `map[K]T`, `chan T`) by the argument type written `arg`; a parameter bound two ways is a conflict. */
-function bindTypeParameters(param: string, arg: string, typeParams: readonly string[], bound: Map<string, string>, conflicts: Set<string>): void {
+/**
+ * Binds the type parameters `param` names (`T`) by the argument type written `arg`; a parameter bound two ways is a conflict.
+ * Two types made of others (`manifest.composedTypeOf`: Go `[]T`) that have one wrapper bind part by part.
+ */
+function bindTypeParameters(param: string, arg: string, typeParams: readonly string[], composedTypeOf: ((type: string) => ComposedType | null) | undefined, bound: Map<string, string>, conflicts: Set<string>): void {
   const p = param.replace(/\s+/g, "");
   const a = arg.replace(/\s+/g, "");
   if (typeParams.includes(p)) {
@@ -20447,27 +20450,10 @@ function bindTypeParameters(param: string, arg: string, typeParams: readonly str
     else bound.set(p, a);
     return;
   }
-  const strip = (t: string, re: RegExp): string | null => { const m = re.exec(t); return m ? t.slice(m[0].length) : null; };
-  const slice = /^\[(?:\d+|\.\.\.)?\]/;
-  const pointer = /^\*/;
-  const chan = /^(?:<-)?chan(?:<-)?/;
-  for (const re of [slice, pointer, chan]) {
-    const inner = strip(p, re);
-    const rest = strip(a, re);
-    if (inner !== null && rest !== null) { bindTypeParameters(inner, rest, typeParams, bound, conflicts); return; }
-  }
-  if (p.startsWith("map[") && a.startsWith("map[")) {
-    const split = (t: string): [string, string] | null => {
-      let depth = 0;
-      for (let i = 3; i < t.length; i++) {
-        if (t[i] === "[") depth++;
-        else if (t[i] === "]" && --depth === 0) return [t.slice(4, i), t.slice(i + 1)];
-      }
-      return null;
-    };
-    const [pk, pv, ak, av] = [split(p)?.[0], split(p)?.[1], split(a)?.[0], split(a)?.[1]];
-    if (pk && pv && ak && av) { bindTypeParameters(pk, ak, typeParams, bound, conflicts); bindTypeParameters(pv, av, typeParams, bound, conflicts); }
-  }
+  const whole = composedTypeOf?.(p);
+  const given = whole && composedTypeOf!(a);
+  if (!given || given.wrapper !== whole.wrapper) return;
+  whole.parts.forEach((part, i) => bindTypeParameters(part, given.parts[i]!, typeParams, composedTypeOf, bound, conflicts));
 }
 
 /** The longest path of an inline object type's members read as one stated local (`ports.repo.inner`). */

@@ -1,4 +1,5 @@
 import { goCollectionElement } from "./collection-element.js";
+import { goComposedType } from "./composed-type.js";
 import { goMigrationFiles } from "./migration-files.js";
 import { goProjectCommands } from "./project-commands.js";
 import { goTestCommand } from "./test-command.js";
@@ -25,6 +26,7 @@ export const goManifest: LanguagePluginManifest = {
   projectCommands: goProjectCommands,
   language: "go",
   collectionElementOf: goCollectionElement,
+  composedTypeOf: goComposedType,
   family: "go",
   // A package is its directory: a bare call reaches the function a sibling file declares.
   directoryScope: true,

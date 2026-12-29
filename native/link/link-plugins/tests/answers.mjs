@@ -211,6 +211,10 @@ function asked(ts, { analyses, subProjects, ask }) {
     },
     tupleElementsOf: (language, type) => registry.pluginFor(language).tupleElementsOf(type),
     functionTypeParameters: (language, type) => registry.manifestFor(language).functionTypeParameters(type),
+    composedTypeOf: (language, type) => {
+      const composed = registry.manifestFor(language).composedTypeOf(type);
+      return composed && [composed.wrapper, ...composed.parts];
+    },
     beanPropertyReads: (language, name) => registry.manifestFor(language).beanPropertyReads(name),
     isFunctionType: (language, type) => registry.pluginFor(language).calls.isFunctionType(type),
     overloadTypeKey: (language, type) => registry.pluginFor(language).calls.overloadTypeKey(type),

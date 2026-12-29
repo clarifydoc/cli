@@ -237,6 +237,15 @@ pub type TupleElementsOf = for<'t> fn(&'t str) -> Option<TupleElements<'t>>;
 /// A type as written; the types of the parameters, where it is one of a function (`impl Fn(&Club, u32) -> bool`: `&Club` and
 /// `u32`).
 pub type FunctionTypeParameters = for<'t> fn(&'t str) -> Option<Vec<&'t str>>;
+/// A type that is made of other types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComposedType<'t> {
+    /// The kind of the whole, by a name that the language's own function gives it.
+    pub wrapper: &'static str,
+    pub parts: Vec<&'t str>,
+}
+/// A type as written, without spaces; what it is, where it is made of others (`[]Club`: a slice of `Club`).
+pub type ComposedTypeOf = for<'t> fn(&'t str) -> Option<ComposedType<'t>>;
 /// The name of a property; the methods that a read of it runs, in the order in which they are looked for.
 pub type PropertyGetters = fn(&str) -> Vec<String>;
 /// The path of the importing file, the source of its import, packages of the language's registries, and whether a directory
@@ -489,6 +498,7 @@ hooks! {
         collection_element_of: CollectionElementOf = Flag::Stated(ManifestFactsHas::CollectionElementOf),
         tuple_elements_of: TupleElementsOf = Flag::Loaded(LoadedFactsHasLoaded::TupleElementsOf),
         function_type_parameters: FunctionTypeParameters = Flag::Stated(ManifestFactsHas::FunctionTypeParameters),
+        composed_type_of: ComposedTypeOf = Flag::Stated(ManifestFactsHas::ComposedTypeOf),
         parameter_injector: ParameterInjector = Flag::Stated(ManifestFactsHas::ParameterInjector),
         library_property_type: LibraryPropertyType = Flag::Loaded(LoadedFactsHasLoaded::LibraryPropertyType),
         library_supertypes: LibrarySupertypes = Flag::Loaded(LoadedFactsHasLoaded::LibrarySupertypes),

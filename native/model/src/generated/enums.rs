@@ -583,6 +583,7 @@ crate::literals! {
         BeanPropertyReads = Text("beanPropertyReads"),
         CollectionElementOf = Text("collectionElementOf"),
         FunctionTypeParameters = Text("functionTypeParameters"),
+        ComposedTypeOf = Text("composedTypeOf"),
         ParameterInjector = Text("parameterInjector"),
     }
     LanguagePluginMetaNestedTypeSeparator {

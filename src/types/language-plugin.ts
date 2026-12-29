@@ -1841,6 +1841,12 @@ export interface ValueHop {
   index?: boolean;
 }
 
+/** A type made of other types: the kind of the whole, under a name of the plugin's own, and the types in the order written. */
+export interface ComposedType {
+  wrapper: string;
+  parts: string[];
+}
+
 /** What `ValueOutHook.at` found: the type the hop yields, and the head of the declared type (a project class of that name shadows it). */
 export interface ValueOut {
   type: string;
@@ -2584,6 +2590,13 @@ export interface LanguagePluginManifest {
    * any other type: what a function literal handed to a parameter of that type is run with (`CallInfo.receiverFrom.handed`).
    */
   functionTypeParameters?(type: string): string[] | null;
+  /**
+   * What a type made of other types is (Go `[]T`, `*T`, `chan T`, `map[K]T`), or null for any other type. `type` has no
+   * spaces. A generic function's type parameter is bound by an argument where the type of the parameter and that of the
+   * argument have the same wrapper: `xs []T` handed a `[]Club` binds `T` to `Club`. Unset: only a parameter whose type is the
+   * type parameter alone (`T`) binds it.
+   */
+  composedTypeOf?(type: string): ComposedType | null;
   /**
    * An import puts the imported file's top-level functions in scope without
    * naming them — PowerShell dot-sourcing / `Import-Module`, Bash `source`:

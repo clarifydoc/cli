@@ -8,7 +8,7 @@ use crate::classes::plain_symbol;
 use crate::groups::add_once;
 use crate::tables::Overload;
 use crate::{Cx, Literals, Place, Point, Res, Segment, SymbolDef};
-use link_api::{is_said, Text};
+use link_api::{is_said, ComposedTypeOf, Text};
 use link_shared::written::{ends_with_part, is_word};
 use model::{said, trim, FileId, FunctionInfoGeneric, Id, Language};
 
@@ -19,47 +19,17 @@ struct Binding<'t> {
     written: &'t str,
 }
 
-/// `/^\[(?:\d+|\.\.\.)?\]/`
-fn behind_slice(written: &str) -> Option<&str> {
-    let inner = written.strip_prefix('[')?;
-    let digits = inner.trim_start_matches(|c: char| c.is_ascii_digit());
-    digits.strip_prefix(']').or_else(|| inner.strip_prefix("...]"))
-}
-
-/// `/^\*/`
-fn behind_pointer(written: &str) -> Option<&str> {
-    written.strip_prefix('*')
-}
-
-/// `/^(?:<-)?chan(?:<-)?/`
-fn behind_channel(written: &str) -> Option<&str> {
-    let rest = written.strip_prefix("<-").unwrap_or(written).strip_prefix("chan")?;
-    Some(rest.strip_prefix("<-").unwrap_or(rest))
-}
-
-/// The key and the value of `map[K]V`.
-fn map_parts(written: &str) -> Option<(&str, &str)> {
-    let inner = written.strip_prefix("map[")?;
-    let mut depth = 1;
-    for (at, byte) in inner.bytes().enumerate() {
-        match byte {
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((&inner[..at], &inner[at + 1..])).filter(|(key, value)| !key.is_empty() && !value.is_empty());
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Binds the type parameters that the type of a parameter names (`T`, `*T`, `[]T`, `map[K]T`, `chan T`) by the type of the
-/// argument. Neither has spaces. One that is bound in two ways is a conflict.
-// port: src/core/symbol-linker.ts#bindTypeParameters@6460d2c995d4
-fn bind_type_parameters<'t>(parameter: &str, argument: &'t str, names: &[&str], bound: &mut Vec<Binding<'t>>, conflicts: &mut Vec<usize>) {
+/// Binds the type parameters that the type of a parameter names (`T`) by the type of the argument. Two types that are made of
+/// others and have one wrapper (`[]T`, `[]Club`) bind part by part. Neither has spaces. One that is bound in two ways is a
+/// conflict.
+// port: src/core/symbol-linker.ts#bindTypeParameters@ccdb18c8439a
+fn bind_type_parameters<'t>(
+    (parameter, argument): (&str, &'t str),
+    names: &[&str],
+    composed_type_of: Option<ComposedTypeOf>,
+    bound: &mut Vec<Binding<'t>>,
+    conflicts: &mut Vec<usize>,
+) {
     if let Some(at) = names.iter().position(|name| *name == parameter) {
         match bound.iter().find(|binding| binding.parameter == at) {
             Some(binding) if binding.written != argument => conflicts.push(at),
@@ -68,14 +38,10 @@ fn bind_type_parameters<'t>(parameter: &str, argument: &'t str, names: &[&str], 
         }
         return;
     }
-    for behind in [behind_slice, behind_pointer, behind_channel] {
-        if let (Some(parameter), Some(argument)) = (behind(parameter), behind(argument)) {
-            return bind_type_parameters(parameter, argument, names, bound, conflicts);
-        }
-    }
-    if let (Some((key, value)), Some((argument_key, argument_value))) = (map_parts(parameter), map_parts(argument)) {
-        bind_type_parameters(key, argument_key, names, bound, conflicts);
-        bind_type_parameters(value, argument_value, names, bound, conflicts);
+    let Some(composed) = composed_type_of else { return };
+    let Some((whole, given)) = composed(parameter).zip(composed(argument)).filter(|(whole, given)| whole.wrapper == given.wrapper) else { return };
+    for parts in whole.parts.into_iter().zip(given.parts) {
+        bind_type_parameters(parts, names, composed_type_of, bound, conflicts);
     }
 }
 
@@ -206,7 +172,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// The declared result of the definition with its type parameters bound. Of several overloads those count that take as many
     /// arguments, with a type parameter wherever the call states a type. They have to agree.
-    // port: src/core/symbol-linker.ts#genericOfDef@aafabceec2e0
+    // port: src/core/symbol-linker.ts#genericOfDef@aeff3509ab34
     pub(super) fn generic_of_def(self, def: SymbolDef, call: GenericCall) -> Res<Option<Written>> {
         let rest = self.rest_of(def);
         let Some(overloads) = &rest.overloads else {
@@ -251,6 +217,7 @@ impl<'m> Cx<'_, 'm> {
         }
         if bound.iter().any(Option::is_none) {
             let mut conflicts = Vec::new();
+            let composed_type_of = run.ask(call.language).composed_type_of()?;
             for (param, argument) in generic.params.of(model).iter().zip(call.arg_types.unwrap_or_default()) {
                 let Some((param, argument)) = param.and_then(said).zip(argument.and_then(Text::said)) else { continue };
                 let param = without_spaces(run.text(param));
@@ -262,7 +229,7 @@ impl<'m> Cx<'_, 'm> {
                 }
                 let argument = without_spaces(run.texts.get(argument));
                 let mut here = Vec::new();
-                bind_type_parameters(&param, &argument, &names, &mut here, &mut conflicts);
+                bind_type_parameters((&param, &argument), &names, composed_type_of, &mut here, &mut conflicts);
                 for Binding { parameter, written } in here {
                     let binding = (run.texts.keep(written), spelled_in);
                     if *bound[parameter].get_or_insert(binding) != binding {

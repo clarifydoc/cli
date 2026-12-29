@@ -1,6 +1,7 @@
 //! What the Go plugin gives the linker.
 
 mod collection_element;
+mod composed_type;
 mod kept_routes;
 mod packages;
 mod services;
@@ -17,6 +18,7 @@ pub static HOOKS: Hooks = Hooks {
     // port: src/extractors/plugins/go/package-manifests.ts#goPackageManager.importKey@7ebc3f6ab59d
     packages: &[PackageRules { ecosystem: PackageEcosystem::Go, import_key: whole_import_key }],
     collection_element_of: Some(collection_element::collection_element),
+    composed_type_of: Some(composed_type::composed_type),
     structural_match: &StructuralMatch {
         type_key: Some(structural::type_key),
         type_names: Some(structural::type_names),

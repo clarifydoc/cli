@@ -78,7 +78,7 @@ export const MANIFEST_HOOKS = [
   "importBindingNames", "importedItemName", "importConfinement", "packageDirectory", "autoloadedFiles",
   // names, members and types
   "lexicalConstants", "seesRestrictedMember", "directoryMemberName", "typeNamedByReceiver", "beanPropertyReads",
-  "collectionElementOf", "functionTypeParameters", "parameterInjector",
+  "collectionElementOf", "functionTypeParameters", "composedTypeOf", "parameterInjector",
 ] as const satisfies readonly (keyof ManifestHooks)[];
 
 /**
