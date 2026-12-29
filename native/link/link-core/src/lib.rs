@@ -5,12 +5,14 @@
 //! it stand in the order of the TypeScript. What is not ported ends a question with a [`Stop`] and never with an answer.
 
 #[macro_use]
-mod context;
+extern crate link_api;
+
 mod basics;
 mod body;
 mod calls;
 mod catalogs;
 mod classes;
+mod context;
 mod contracts;
 mod dump;
 mod flow;
@@ -42,11 +44,12 @@ pub use calls::{Entry, Fit, Initializer, Literals, Segment};
 pub use catalogs::LineTwins;
 pub use classes::Hit;
 pub(crate) use classes::MemberSide;
-pub use context::{Caches, ClassIndex, Cx, ProjectWide, Res, Stop, Told};
+pub use context::{Caches, ClassIndex, Cx, ProjectWide, Told};
 pub use contracts::ArityTwins;
 pub use dump::{answer, question, site, table_lines};
 pub use dump::{Answer, Arg, Params, Question};
 pub use link::{Link, LinkForm};
+pub use link_api::{Res, Stop};
 pub use packages::{ImportDirectory, OutsidePackages, PackageKeys};
 pub use patches::with_patches;
 pub use shape::{declared_leaf_names, family_holds_maps, DeclaredLeaves, MapFamilies};

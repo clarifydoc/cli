@@ -1,54 +1,8 @@
 use crate::tables::{ClassAt, ClassFiles, OwnerFunctions, OwnerIndex, Tables, TypeRef};
 use crate::{basics, calls, catalogs, classes, contracts, flow, imports, lookup, members, packages, routes, rules, scopes, shape, tail, type_files, visible};
-use link_api::{Asked, CallHooks, NotAnswered, PerFile, Run};
+use link_api::{Asked, CallHooks, NotAnswered, PerFile, Res, Run};
 use link_shared::FilePathMap;
 use model::{ClassInfo, FileId, Id};
-
-/// Why a question has no answer. It is never "no link": who asked leaves the call to the TypeScript.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stop {
-    /// Code that is not ported starts here: the file of the TypeScript and the line.
-    Outside(Line),
-    /// A function of a language is not ported.
-    NotAnswered(NotAnswered),
-}
-
-/// A line of `src/core/`: `("symbol-linker", 14475)`.
-pub type Line = (&'static str, u32);
-
-impl From<NotAnswered> for Stop {
-    fn from(question: NotAnswered) -> Self {
-        Stop::NotAnswered(question)
-    }
-}
-
-pub type Res<T> = Result<T, Stop>;
-
-/// Ends the question: what stands at this line of `symbol-linker.ts` (or of the file that is named) is not ported.
-#[macro_export]
-macro_rules! outside {
-    ($line:literal) => {
-        outside!("symbol-linker", $line)
-    };
-    ($file:literal, $line:literal) => {
-        return Err($crate::Stop::Outside(($file, $line)))
-    };
-}
-
-/// The same where a test is true that was never true so far.
-#[macro_export]
-macro_rules! never {
-    ($test:expr, $line:literal) => {
-        if $test {
-            outside!($line)
-        }
-    };
-    ($test:expr, $file:literal, $line:literal) => {
-        if $test {
-            outside!($file, $line)
-        }
-    };
-}
 
 /// `T | null | undefined`, where who asks tells the two apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

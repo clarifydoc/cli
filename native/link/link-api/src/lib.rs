@@ -15,6 +15,7 @@ mod patches;
 mod rows;
 mod run;
 mod shared;
+mod stop;
 mod texts;
 
 pub use context::{ImportCx, NamedImport};
@@ -26,4 +27,5 @@ pub use patches::{Patch, Patches, Specifiers};
 pub use rows::Rows;
 pub use run::{no_plugin_facts, shared_plugin_facts, Run, RunFacts};
 pub use shared::Shared;
+pub use stop::{Line, Res, Stop};
 pub use texts::{is_said, Text, Texts};
