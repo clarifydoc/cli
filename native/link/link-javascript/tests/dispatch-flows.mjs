@@ -364,4 +364,30 @@ const jobs = {
 };
 const noHandler = { files: [file("src/report.ts", [], [runs(1)], {}, [cls("Report", [runs(20)])])], ask: ask("job-event") };
 
-export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects,noListener, buses,otherPages,manyPages,wrapperless, jobs,noHandler];
+const calledIn = (name, line, ...names) => fn(name, line, line + 5, names.map((called, place) => `${called}@${line + place}`));
+const bound = (name, importSource, refs, more = {}) => used(name, importSource, { refs, ...more });
+const REF_CALLS = [
+  "form.value.save", "form.value?.save", "form?.value?.save", "this.$refs.form.save", "$refs.form?.save", "$refs['club-form'].save", "this.$refs[ \"form\" ].save", "form.current.save", "this.panel.current.save", "form.current?.save", "form.save", "form.value.value", "form.value", "form.value.save.now", "$refs.form", "refs.form.save", "that.$refs.form.save",
+  "both.value.save", "same.value.save", "gone.value.save", "none.value.save", "form.value.lost", "form.value.toString", "card.value.open", "card.value.name", "two.value.open", "app.value.save", "auto.value.save", "source.value.save", "again.value.save", "form ?.save", "form?.[0].save",
+];
+
+/** A child that carries the name, and what stands for no child or for two. */
+const refs = {
+  files: [
+    file("src/ClubForm.vue", [], [fn("save", 3, 4), fn("save", 5, 6), fn("Form.lost", 7, 8)], {}, [cls("Form", ["save", "lost"])]),
+    file("src/ClubCard.tsx", [], [fn("ClubCard", 1, 9)], {}, [cls("ClubCard", ["open", "open"])]),
+    file("src/TwoCards.tsx", [], [], {}, [cls("One", ["open"]), cls("Two", ["open"])]),
+    file("src/CupForm.vue", [], [fn("save", 3, 4)]),
+    file("src/components/AutoForm.vue", [], [fn("save", 3, 4)]),
+    file("src/main.ts", [["./CupForm.vue", "CupForm"]], [], { subComponents: [used("AppForm", "./CupForm.vue", { global: true })] }),
+    file("nuxt.config.ts", [], []),
+    file("src/Page.vue", [["./ClubForm.vue", "ClubForm"], ["./CupForm.vue", "CupForm"]], [calledIn("setup", 10, ...REF_CALLS), calledIn("<setup>", 100, ...REF_CALLS), calledIn("<ClubHeader@edit@12>", 200, "form.save", "form?.save", "form.value.save")], { subComponents: [
+      bound("ClubForm", "./ClubForm.vue", ["form", "club-form", "this.panel", "both", "same", "again"]), bound("CupForm", "./CupForm.vue", ["both", "again"]), bound("ClubForm", "./ClubForm.vue", ["same", "again"]), bound("Lost", "./Lost.vue", ["gone", "form"]), bound("Empty", "./CupForm.vue", []), used("Bare", "./CupForm.vue"),
+      bound("ClubCard", "./ClubCard", ["card"]), bound("TwoCards", "./TwoCards", ["two"]), bound("app-form", undefined, ["app"]), bound("AutoForm", undefined, ["auto"]), bound("OwnForm", "./ClubForm.vue", ["source"], { global: true }),
+    ] }, [cls("Page", [fn("submit", 300, 305, ["this.form.current.save@301", "form.value.save@302", "form.save@303", "this.panel.current.save@304"])]), cls("<Page", [fn("submit", 310, 312, ["form.save@311"])])]),
+  ],
+  ask: ask("template-ref"),
+};
+const noRefs = { files: [file("src/Page.vue", [["./ClubForm.vue", "ClubForm"]], [fn("setup", 1, 5, ["form.value.save@2"])], { subComponents: [used("ClubForm", "./ClubForm.vue"), bound("ClubForm", "./ClubForm.vue", [])] }), file("src/ClubForm.vue", [], [fn("save", 3, 4)])], ask: ask("template-ref") };
+
+export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects,noListener, buses,otherPages,manyPages,wrapperless, jobs,noHandler, refs,noRefs];
