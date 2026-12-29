@@ -1,3 +1,4 @@
+import { dispatchWorlds } from "./dispatch.mjs";
 import { FILES } from "../../link-plugins/tests/answers.mjs";
 import { SERVICE_CLASSES } from "../../link-plugins/tests/service-classes.mjs";
 import { SHARED_TYPES, TUPLES } from "../../link-plugins/tests/written-types.mjs";
@@ -50,4 +51,5 @@ export const worlds = [
     }],
     ask: [["keepUncalledRoutes", FILES]],
   },
+  ...dispatchWorlds,
 ];
