@@ -137,6 +137,7 @@ pub fn join_dir(dir: &str, path: &str) -> String {
 }
 
 /// How many folders the two paths begin with alike.
+// port: src/extractors/plugins/javascript/vuex.ts#commonDirs@4a15c89020bf
 // port: src/extractors/plugins/elixir/module-imports.ts#sharedDirectories@d230d1ce8dbe
 pub fn shared_directories(a: &str, b: &str) -> usize {
     let directories = |path: &str| path.matches('/').count();
