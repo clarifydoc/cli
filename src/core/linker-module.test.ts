@@ -120,6 +120,7 @@ describe("the linker in Rust", () => {
     const { output, warnings } = link("rust", { ...own, pendingLinks: [stranger] });
     expect(warnings).toEqual(["The linker in Rust failed, so TypeScript links this project: a pending link names engine/lost.h, which has no analysis"]);
     expect(output).toEqual(link("ts", { ...input(), pendingLinks: [stranger] }).output);
+    expect(link("rust", { ...own, analyses: own.analyses.reverse(), pendingLinks: [] }).warnings).toEqual([expect.stringContaining("not in the order of their paths")]);
     expect(() => link("both", { ...input(), pendingLinks: [stranger] })).toThrow('differ in unit "linker": only Rust fails (a pending link names engine/lost.h');
   });
 });

@@ -56,7 +56,10 @@ let compiled: WebAssembly.Module | undefined;
  * with an error has changed nothing.
  */
 export function linkWithModule(input: ChainInput): ChainOutput {
-  const analyses = [...input.analyses].sort(byOrdinalKey((a) => a.filePath));
+  const { analyses } = input;
+  const inPathOrder = byOrdinalKey<FileAnalysis>((a) => a.filePath);
+  // The dispatch resolvers of the TypeScript take the files as they come, those of the module by their paths.
+  if (analyses.some((a, at) => at > 0 && inPathOrder(analyses[at - 1]!, a) >= 0)) throw new Error("the analyses are not in the order of their paths");
   const instance = nativeInstance<LinkerExports>(LINKER, (compiled ??= nativeModule(LINKER)));
   return applied(analyses, input.pendingLinks, run(instance, input, analyses));
 }

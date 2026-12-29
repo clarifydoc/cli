@@ -54,7 +54,7 @@ const HANDLED = "api/ClubsController.cs ClubsController.All > handlers/GetClubs.
 describe("the steps after the linker", () => {
   let analyses: FileAnalysis[];
   beforeAll(async () => {
-    analyses = await analysesOf(FILES);
+    analyses = (await analysesOf(FILES)).sort((a, b) => (a.filePath < b.filePath ? -1 : 1));
   }, 60_000);
 
   it("join the links of earlier passes and of dispatch, and take out the routes nothing reaches with their links", () => {

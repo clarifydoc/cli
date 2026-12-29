@@ -14,13 +14,18 @@ How one file works is in its own `//!` header; how one check works is in the hea
 | [model/](model/src/lib.rs), [model-output/](model-output/src/lib.rs) | the analysis as Rust types: the facts of a file, the sub-projects, the symbol links, what the linker takes and gives, and what the plugins state (`PluginFactsTable`); and, built on it, the summary and the report payload. `src/generated/` is written from the TypeScript types by [generate-model.mjs](../scripts/generate-model.mjs), never by hand. [recording.rs](model/src/recording.rs) reads a recorded run of the linker |
 | [link/link-api/](link/link-api/src/lib.rs) | what a language gives the linker (`Hooks`) and what the linker gives it back (`Run`, `ImportCx`, `Memo`, `Texts`) |
 | [link/link-shared/](link/link-shared/src/lib.rs) | what core and the languages share of the linker: paths, the resolution of an import by path rules (`FilePathMap`), and what a dispatch resolver is and is given ([dispatch/](link/link-shared/src/dispatch/mod.rs)) |
-| [link/link-core/](link/link-core/src/lib.rs) | the linker itself: which definition a call means. Nothing calls it yet: a build of the CLI links with the TypeScript |
+| [link/link-core/](link/link-core/src/lib.rs) | the linker itself: which definition a call means |
 | `link/link-<folder>/` | the hooks of one plugin folder each, where it gives more than how an import names a package, and its dispatch resolvers in `src/dispatch/`; `[workspace.metadata.languages]` in [Cargo.toml](Cargo.toml) names them |
 | [link/link-import-keys/](link/link-import-keys/src/lib.rs) | the plugin folders that give nothing yet but how an import names a package, a file each; one that gives more gets a crate |
 | [link/link-plugins/](link/link-plugins/src/lib.rs) | `PLUGINS`: the languages with a crate or a file in one, and `RESOLVERS`: the dispatch resolvers of all plugins; its tests compare both with TypeScript |
+| [linker/](linker/src/lib.rs) | a whole run as a module: it reads the input in pieces, links as `linkChain` does, and writes the output and what goes into the input in pieces. `CLARIFYDOC_ENGINE=rust` or `both` calls it; by default the TypeScript links |
 
-A module's JavaScript side is [native-reader.ts](../src/extractors/plugins/shared/native-reader.ts). The list of the
-modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-readers.mjs).
+A reader's JavaScript side is [native-reader.ts](../src/extractors/plugins/shared/native-reader.ts). The list of the
+readers is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-readers.mjs). The linker's side is
+[linker-module.ts](../src/core/linker-module.ts); its module is not committed and not published:
+`node scripts/build-linker.mjs` builds `native/linker.wasm`, `npm run build` copies it when it is there, and the tests
+that need it are skipped without it. What the two sides hand each other has a number (`VERSION` in `linker/src/lib.rs`,
+`LINKER_VERSION` in `linker-module.ts`): a change of it changes both.
 
 ## Rules
 
