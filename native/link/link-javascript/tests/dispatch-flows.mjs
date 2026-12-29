@@ -345,4 +345,23 @@ const wrapperless = {
   ask: ask("event-bus"),
 };
 
-export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects,noListener, buses,otherPages,manyPages,wrapperless];
+const queues = (key, line) => ({ name: "this.jobs.queue", line, ...(key === undefined ? {} : { key }) });
+const handles = (name, line, ...decorators) => ({ ...fn(name, line, line), decorators });
+const runs = (from) => fn("start", from, from + 9, ["job:JobName.Report", "event:ClubUpdate", "job:JobName.Report|job:JobName.Mail", "job:JobName.Mail|job:JobName.None|job:JobName.Mail", "|event:ClubUpdate|", "job:none", "event:JobName.Report", "event:one'two", "", undefined, "job:JobName.Report"].map((key, place) => queues(key, from + place)));
+
+/** What is decorated for a name, and decorators that only look like it. */
+const jobs = {
+  files: [
+    file("src/report.service.ts", [], [runs(50)], {}, [cls("ReportService", [
+      handles("onReport", 2, "OnJob({ name: JobName.Report, queue: QueueName.Media })"), handles("onAlso", 3, "OnJob ( { queue: 'cup',\n name : JobName.Report })", "OnJob({ name: 'JobName.Mail' })"), handles("onTwice", 4, "OnJob({ name: JobName.Mail })", "OnJob({ name: \"JobName.Mail\" })"),
+      handles("onBare", 5, "OnJob(JobName.Report)", "OnJob({ name: Report })", "OnJob({ data: { a: 1 }, name: JobName.Report })", "onJob({ name: JobName.Report })", "@OnJob({ name: JobName.Report })", "OnJob({ rename: JobName.Report })", "OnJob({ name: '' })", "OnJob"),
+      handles("onClub", 6, "OnEvent({ name: 'ClubUpdate' })"), handles("onClubToo", 7, "OnEvent('ClubUpdate')"), handles("onClubThree", 8, "OnEvent( \"ClubUpdate\", { async: true })"), handles("onConstant", 9, "OnEvent(ClubUpdate)", "OnEvent({ name: Club.Update })", "OnEvents('ClubUpdate')", "OnEvent({ other: 1 }, 'ClubUpdate')"), handles("onQuote", 10, "OnEvent(\"one'two\")", "OnEvent({ priority: 1, name: \"none\" })"), handles("onMixed", 11, "OnJob({ name: \"\" }) OnEvent('ClubUpdate')", "OnEvent('')"),
+      runs(20),
+    ])]),
+    file("src/report.js", [], [runs(1), handles("onReport", 60, "OnJob({ name: JobName.Report })")], {}, [cls("Mailer", [handles("onMail", 2, "OnJob({ name: JobName.Mail })")])]),
+  ],
+  ask: ask("job-event"),
+};
+const noHandler = { files: [file("src/report.ts", [], [runs(1)], {}, [cls("Report", [runs(20)])])], ask: ask("job-event") };
+
+export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects,noListener, buses,otherPages,manyPages,wrapperless, jobs,noHandler];
