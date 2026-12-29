@@ -104,12 +104,14 @@ pub unsafe extern "C" fn next_piece(linker: *mut Linker) -> i32 {
 /// `linker` is of `linker_open`.
 #[no_mangle]
 pub unsafe extern "C" fn result_ptr(linker: *const Linker) -> *const u8 {
-    (&(*linker).result).as_ptr()
+    let linker = &*linker;
+    linker.result.as_ptr()
 }
 
 /// # Safety
 /// `linker` is of `linker_open`.
 #[no_mangle]
 pub unsafe extern "C" fn result_len(linker: *const Linker) -> usize {
-    (&(*linker).result).len()
+    let linker = &*linker;
+    linker.result.len()
 }
