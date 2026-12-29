@@ -2,7 +2,7 @@
 
 use crate::basics::names::before_last_point;
 use crate::scopes::block_locals::visible_locals;
-use crate::{Cx, Link, Res, TypeRef};
+use crate::{Cx, Link, TypeRef};
 use link_api::{is_said, Text};
 use link_shared::written::is_one_word;
 use model::{said, FileId, FunctionInfo, Id};
@@ -39,7 +39,7 @@ impl<'m> Cx<'_, 'm> {
     /// The type that the receiver of a call is written with: that of the member, the parameter or the local that it names, or the
     /// class of the caller for a call on itself. `None` where none is stated.
     // port: src/core/symbol-linker.ts#writtenReceiverType@031212578ce8
-    pub(in crate::tail) fn written_receiver_type(self, link: &Link) -> Res<Option<Text>> {
+    pub(in crate::tail) fn written_receiver_type(self, link: &Link) -> Option<Text> {
         let (run, model) = (self.run, self.run.model());
         let class = self.cut_at_last_dot(link.source_symbol).map(|(name, _)| TypeRef { name, file: link.source_file });
         let declaration = class.and_then(|class| self.class_info(class));
@@ -50,15 +50,15 @@ impl<'m> Cx<'_, 'm> {
                 let point = class.filter(|_| declaration.is_some()).and_then(|class| self.member_type_at(class, key));
                 let declared = point.map(|point| point.written.unwrap_or(point.type_name));
                 if is_said(declared) {
-                    return Ok(declared);
+                    return declared;
                 }
-                Ok(self.function_around(link.source_file, link.source_symbol, link.source_line).and_then(|function| {
+                self.function_around(link.source_file, link.source_symbol, link.source_line).and_then(|function| {
                     let parameter = function.of(model).params.of(model).iter().find(|param| param.name == member).and_then(|param| param.r#type);
                     let local = || visible_locals(model, function, Some(link.source_line)).find(|local| local.name == member).map(|local| local.r#type);
                     parameter.or_else(local).map(Text::from)
-                }))
+                })
             }
-            CalledOn::Else => Ok(None),
+            CalledOn::Else => None,
             CalledOn::Itself => {
                 if let (Some(class), Some(declaration)) = (class, declaration) {
                     let own = link.source_file == link.target_file && before_last_point(run.texts.get(link.target_symbol)) == run.texts.get(class.name);
@@ -66,16 +66,16 @@ impl<'m> Cx<'_, 'm> {
                         let letters = declaration.type_parameters(model).unwrap_or_default().of(model);
                         let letters: Vec<&str> = letters.iter().map(|letter| run.text(*letter)).collect();
                         let closed = |name| run.texts.keep(&format!("{}<{}>", run.texts.get(name), letters.join(", ")));
-                        return Ok(Some(if letters.is_empty() { class.name } else { closed(class.name) }));
+                        return Some(if letters.is_empty() { class.name } else { closed(class.name) });
                     }
                 }
                 // A route served through an inherited handler runs on its owner's instance.
                 if !run.texts.get(link.source_symbol).starts_with("route:") {
-                    return Ok(None);
+                    return None;
                 }
                 let routes = run.analysis(link.source_file).routes.of(model).iter();
                 let mut owned = routes.filter_map(|route| Some((route, said(route.owner)?)));
-                Ok(owned.find(|(route, _)| self.route_symbol_name(route) == link.source_symbol).map(|(_, owner)| owner.into()))
+                owned.find(|(route, _)| self.route_symbol_name(route) == link.source_symbol).map(|(_, owner)| owner.into())
             }
         }
     }
@@ -116,7 +116,7 @@ mod tests {
             target_symbol: cx.name("Garage.park"),
             ..Link::blank(cx.file_of("src/club.ts"))
         };
-        cx.written_receiver_type(&link).unwrap().map(|written| cx.run.texts.get(written).to_string())
+        cx.written_receiver_type(&link).map(|written| cx.run.texts.get(written).to_string())
     }
 
     #[test]
@@ -157,7 +157,7 @@ mod tests {
         with_run(Given { language: "typescript", files: &[("src/club.ts", &files), ("src/garage.ts", "")], ..Given::default() }, |cx| {
             let file = cx.file_of("src/club.ts");
             let own = Link { source_symbol: cx.name("Garage.wash"), call_name: cx.name("park"), target_symbol: cx.name("Garage.park"), ..Link::blank(file) };
-            assert_eq!(cx.written_receiver_type(&own), Ok(None));
+            assert_eq!(cx.written_receiver_type(&own), None);
             assert_eq!(written(cx, "Garage.wash", "park", 2).as_deref(), Some("Garage<T>"), "a namesake of another file is another class");
             assert_eq!(written(cx, "route:GET /cars", "list", 3).as_deref(), Some("CarGarage"));
             assert_eq!(written(cx, "route:GET /vans", "list", 3), None);

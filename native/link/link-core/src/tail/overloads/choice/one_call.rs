@@ -51,7 +51,7 @@ impl<'m> Picking<'_, '_, 'm> {
             None => Vec::new(),
         };
         let list = if others.is_empty() { all } else { &others };
-        let named = self.labels_of(site, list, link)?;
+        let named = self.labels_of(site, list, link);
         let binds = named.bound && list.iter().all(|overload| self.overload(*overload).stated || named.positional.is_some());
         OneCall { picking: self, site, call, link, class_link, count, raw: site.arg_kinds(model), named, binds }.choose(list)
     }
@@ -86,7 +86,7 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
         if self.binds {
             // A call whose labels fit no definition means one of a library or of a supertype. The count, read off the call alone,
             // never refuses one that they fit.
-            let labelled = picking.labels_fit(list, &self.named)?;
+            let labelled = picking.labels_fit(list, &self.named);
             if labelled.is_empty() {
                 return Ok(Some(Choice::None));
             }

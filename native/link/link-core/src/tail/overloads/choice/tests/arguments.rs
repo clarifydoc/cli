@@ -77,7 +77,7 @@ fn the_labels_of_another_language_are_those_of_the_exported_name_where_none_is_o
                 let symbol = picking.cx.name("sign");
                 picking.change(link, |link| (link.target_file, link.target_symbol) = (picking.cx.file_of(CLUB), symbol));
                 let site = picking.sites_of_link(link).unwrap()[0].clone();
-                let fit = picking.labels_of(&site, &list, link).unwrap();
+                let fit = picking.labels_of(&site, &list, link);
                 (fit.labels.map(|labels| labels.len()), fit.exported)
             };
             [0, 1, 2].map(read)

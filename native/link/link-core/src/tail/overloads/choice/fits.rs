@@ -197,8 +197,8 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     /// The overloads whose parameters take the labels of the call, in the order of the list.
     // `picks` has a method of a supertype to ask about that is no overload: `Cx::overloads_fitting` answers that one.
     // port: src/core/overload-fit.ts#overloadsLabelsFit@af727650791d
-    pub(in crate::tail::overloads) fn labels_fit(&self, list: &[OverloadId], call: &Fit) -> Res<Vec<OverloadId>> {
-        Ok(list.iter().copied().filter(|overload| self.takes_labels(*overload, call)).collect())
+    pub(in crate::tail::overloads) fn labels_fit(&self, list: &[OverloadId], call: &Fit) -> Vec<OverloadId> {
+        list.iter().copied().filter(|overload| self.takes_labels(*overload, call)).collect()
     }
 
     /// Those of them that take the count of the call and its labels (`overloadsFitting` without a pick, overload-fit.ts).

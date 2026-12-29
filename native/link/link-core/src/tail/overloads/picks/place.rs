@@ -17,7 +17,7 @@ impl Picking<'_, '_, '_> {
     /// The overloads that the place of the call leaves, and whether the link was moved from one that its caller does not see to
     /// one of several that it does: it is then a tie of these where no argument chooses. None where they were refused.
     pub(super) fn left_by_place(&self, link: LinkId, scoped: bool, list: Group) -> Res<Option<(Group, bool)>> {
-        let list = self.of_reached_twin(link, list)?;
+        let list = self.of_reached_twin(link, list);
         let list = self.of_namespace_called(link, scoped, list)?;
         let list = self.of_side_called(link, scoped, list)?;
         let (list, off_hidden) = self.seen_by_caller(link, scoped, list);
@@ -28,21 +28,21 @@ impl Picking<'_, '_, '_> {
     /// Of two classes of one name in a file, whose methods are one group: the overloads of the one that the link means. A path
     /// of owners (`Right.Builder.build`) says which, a class that a function holds is seen from inside that alone, and in some
     /// languages the owners of the caller say it. A link that is written otherwise may have named the wrong one: then both stay.
-    fn of_reached_twin(&self, link: LinkId, list: Group) -> Res<Group> {
+    fn of_reached_twin(&self, link: LinkId, list: Group) -> Group {
         if list.iter().all(|overload| self.overload(*overload).span.is_none()) {
-            return Ok(list);
+            return list;
         }
         let (cx, run) = (self.cx, self.cx.run);
         let (of, at) = (self.link(link), self.line_of(link));
         let holds_target = |(start, end): (u32, u32)| Line::of(start) <= at && at <= Line::of(end);
         if of.strategy == SymbolLinkStrategy::ClassName && run.texts.get(of.call_name).matches('.').count() >= 2 {
-            return Ok(self.keep(&list, |overload| overload.span.is_none_or(holds_target)));
+            return self.keep(&list, |overload| overload.span.is_none_or(holds_target));
         }
         let reached = self.overloads_in(&list).find_map(|overload| {
             let span = overload.span.filter(|span| holds_target(*span))?;
             Some((span, overload.local))
         });
-        let Some((reached, scope)) = reached else { return Ok(list) };
+        let Some((reached, scope)) = reached else { return list };
         let sees = |(start, end): (u32, u32)| of.source_file == of.target_file && (start..=end).contains(&of.source_line);
         let twins = cx.twins(of.target_file);
         let lines_of = |class: u32| {
@@ -57,16 +57,20 @@ impl Picking<'_, '_, '_> {
         };
         let of_reached = |list: &Group| self.keep(list, |overload| overload.span.is_none_or(|span| span == reached));
         if scope.is_some_and(|scope| sees(scope) || !is_by_name(reached)) || is_settled() {
-            return Ok(of_reached(&list));
+            return of_reached(&list);
         }
         let is_open = |overload: &Overload| overload.local.is_none_or(sees) || overload.span.is_some_and(is_by_name);
         let list = if scope.is_none() { self.keep(&list, is_open) } else { list };
         if !run.states(run.language_of(of.source_file), |stated| stated.enclosing_types_first) {
-            return Ok(list);
+            return list;
         }
-        let Some((owner, _)) = cx.cut_at_last_dot(of.target_symbol) else { return Ok(list) };
+        let Some((owner, _)) = cx.cut_at_last_dot(of.target_symbol) else { return list };
         let meant = enclosing_twin(cx, (run.analysis(of.source_file), of.source_line), owner, twins);
-        Ok(if meant.map(lines_of) == Some(reached) { of_reached(&list) } else { list })
+        if meant.map(lines_of) == Some(reached) {
+            of_reached(&list)
+        } else {
+            list
+        }
     }
 
     /// Functions of two namespaces are no overloads of each other for a call that writes the scope that it means, nor for a bare

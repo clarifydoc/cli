@@ -315,7 +315,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
                 Some(refuses) => taken(!refuses),
                 None => picking.only_functions(key)?,
             },
-            ClosureRule::Declared => picking.lambda_target(texts.get(key))?.map_or(key, taken),
+            ClosureRule::Declared => picking.lambda_target(texts.get(key)).map_or(key, taken),
         })
     }
 

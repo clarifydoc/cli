@@ -45,8 +45,8 @@ fn calls_of_a_function_that_pass_the_same_are_one_site() {
         // A link that knows no call stands for all of its line.
         assert_eq!(columns(&picking.sites_of_link(link_on(picking, 5, "pass")).unwrap()), ["4,9", "14", "19"]);
         assert_eq!(columns(&picking.sites_of_link(link_on(picking, 7, "pass")).unwrap()), Vec::<String>::new());
-        assert_eq!(*picking.columns_at(file, 5, picking.cx.name("pass")).unwrap(), [4, 9, 14, 19]);
-        assert!(picking.columns_at(file, 6, picking.cx.name("pass")).unwrap().is_empty());
+        assert_eq!(*picking.columns_at(file, 5, picking.cx.name("pass")), [4, 9, 14, 19]);
+        assert!(picking.columns_at(file, 6, picking.cx.name("pass")).is_empty());
     });
 }
 
@@ -231,7 +231,7 @@ fn a_call_of_a_route_is_typed_by_what_the_route_binds() {
         let typed = |route: &str| {
             let link = of_route(picking, 0, 0, route);
             let site = picking.sites_of_link(link).unwrap()[0].clone();
-            let of = picking.route_site(&site, link).unwrap();
+            let of = picking.route_site(&site, link);
             let types = of.locals.iter().map(|seen| picking.cx.run.text(seen.local.r#type).to_owned()).collect::<Vec<_>>();
             (types.join(" "), of.typing.map(|typing| texts.get(typing).to_owned()), of.number != site.number, of.reading != site.reading)
         };
@@ -247,7 +247,7 @@ fn a_call_of_a_route_is_typed_by_what_the_route_binds() {
     asked("", &alone, |picking| {
         let link = of_route(picking, 0, 0, "route:GET /clubs");
         let site = picking.sites_of_link(link).unwrap()[0].clone();
-        assert_eq!(picking.route_site(&site, link).unwrap().number, site.number);
+        assert_eq!(picking.route_site(&site, link).number, site.number);
     });
 }
 

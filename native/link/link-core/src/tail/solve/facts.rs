@@ -300,7 +300,7 @@ impl<'m> Solver<'_, '_, '_, 'm> {
             return Ok(());
         };
         // The overloads that the calls of the lambda reach themselves, where they are known.
-        let called = if seed.calls.is_some() { self.host.held_call_targets(id, target)? } else { None };
+        let called = if seed.calls.is_some() { self.host.held_call_targets(id, target) } else { None };
         let held: Vec<HeldTarget> = called.map_or_else(|| vec![target], |called| called.iter().map(|target| self.placed(*target)).collect());
         for one in held {
             let target = self.target(one);

@@ -77,7 +77,7 @@ impl<'m> Picking<'_, '_, 'm> {
         };
         let is_never = match never {
             Some(never) => {
-                let names = self.project_type_names()?;
+                let names = self.project_type_names();
                 never(texts.get(result), &|name| names.has_text(texts, name))
             }
             None => false,

@@ -297,7 +297,7 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Where the calls of the name start on the line, each column once.
-    pub(in crate::tail::overloads) fn columns_at(&self, file: FileId, line: u32, name: Text) -> Res<Rc<[u32]>> {
+    pub(in crate::tail::overloads) fn columns_at(&self, file: FileId, line: u32, name: Text) -> Rc<[u32]> {
         let model = self.cx.run.model();
         let known = self.asked.columns.get_or(file, || {
             let analysis = self.cx.run.analysis(file);
@@ -310,7 +310,7 @@ impl<'m> Picking<'_, '_, 'm> {
             }
             Rc::new(columns)
         });
-        Ok(known.get((line, name)).map_or_else(|| [].into(), |columns| columns.as_slice().into()))
+        known.get((line, name)).map_or_else(|| [].into(), |columns| columns.as_slice().into())
     }
 
     /// The references of the link to a function that is handed on, where it is known what runs it (`CallInfo.handed`).
@@ -363,24 +363,24 @@ impl<'m> Picking<'_, '_, 'm> {
     /// (`routeSite`). A call of a route is one that the function around it lists too. Its variables are
     /// typed in that function, with the names first that the route itself binds: the list of the function is flat, so a name
     /// that each case of a handler binds would have the type of the first case in all of them.
-    pub(in crate::tail::overloads) fn route_site(&self, site: &Rc<CallSite<'m>>, link: LinkId) -> Res<Rc<CallSite<'m>>> {
+    pub(in crate::tail::overloads) fn route_site(&self, site: &Rc<CallSite<'m>>, link: LinkId) -> Rc<CallSite<'m>> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
         let of = self.link(link);
         if !run.texts.get(of.source_symbol).starts_with("route:") {
-            return Ok(site.clone());
+            return site.clone();
         }
         let routes = run.analysis(of.source_file).routes.of(model).iter();
         let before = routes.filter(|route| route.line <= of.source_line && cx.route_symbol_name(route) == of.source_symbol);
         // The one that starts last, and the last of those that start on one line.
-        let Some(route) = before.max_by_key(|route| route.line) else { return Ok(site.clone()) };
-        let Some(typing) = cx.callable_at_line(of.source_file, route.line) else { return Ok(site.clone()) };
+        let Some(route) = before.max_by_key(|route| route.line) else { return site.clone() };
+        let Some(typing) = cx.callable_at_line(of.source_file, route.line) else { return site.clone() };
         let own = route.local_types(model).unwrap_or_default().of(model);
         let names: NameSet = own.iter().map(|local| Text::from(local.name)).collect();
         let bound = |locals: &[SeenLocal<'m>]| -> Rc<[SeenLocal<'m>]> {
             let own = own.iter().map(|local| SeenLocal { local, called: None });
             own.chain(locals.iter().filter(|seen| !names.contains(seen.local.name.into())).copied()).collect()
         };
-        Ok(Rc::new(CallSite {
+        Rc::new(CallSite {
             number: self.new_number(),
             reading: self.new_number(),
             locals: bound(&site.locals),
@@ -388,6 +388,6 @@ impl<'m> Picking<'_, '_, 'm> {
             typing: Some(typing),
             route_names: Some(Rc::new(names)),
             ..CallSite::clone(site)
-        }))
+        })
     }
 }

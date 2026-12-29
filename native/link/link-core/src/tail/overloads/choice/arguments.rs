@@ -145,24 +145,24 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// The labels that the call writes, for whether they fit the parameters of the list. A link through a value writes none.
-    pub(in crate::tail::overloads) fn labels_of(&self, site: &CallSite<'m>, list: &[OverloadId], link: LinkId) -> Res<Fit> {
+    pub(in crate::tail::overloads) fn labels_of(&self, site: &CallSite<'m>, list: &[OverloadId], link: LinkId) -> Fit {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
         if self.link(link).strategy == SymbolLinkStrategy::ValueFlow {
-            return Ok(Fit::default());
+            return Fit::default();
         }
         let call = site.call.of(model);
         let Some(first) = list.first().map(|first| self.overload(*first)).filter(|first| first.labelled) else {
             let labels = call.arg_labels(model).map(|labels| labels.of(model).iter().copied().map(Text::from).collect());
-            return Ok(Fit { labels, ..Fit::default() });
+            return Fit { labels, ..Fit::default() };
         };
         if !cx.labels_bind_over(site.file, first.file, call) {
-            return Ok(Fit::default());
+            return Fit::default();
         }
         let bound = Fit::bound(run, call);
         // The labels of another language tell overloads apart where they are those of the definition; else they are those of the
         // exported name.
-        let exported = run.language_of(site.file) != run.language_of(first.file) && self.labels_fit(list, &bound)?.is_empty();
-        Ok(Fit { exported, ..bound })
+        let exported = run.language_of(site.file) != run.language_of(first.file) && self.labels_fit(list, &bound).is_empty();
+        Fit { exported, ..bound }
     }
 
     /// The overload among these lines that holds the call and hands a parameter on, converted: it is none of those meant.

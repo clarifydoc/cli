@@ -4,7 +4,7 @@ use super::host::{FlowHost, HeldTarget};
 use crate::basics::names::without_parameters;
 use crate::groups::keep_last;
 use crate::tail::{LinkId, Links};
-use crate::{Cx, Res};
+use crate::Cx;
 use js_regex::js_regex;
 use link_api::{NumberMap, NumberTable};
 use model::{CallInfo, HeldCallSite, Id, Num, ValueFlowFact, ValueFlowFactSeed};
@@ -94,7 +94,7 @@ impl FlowHost<'_, '_, '_> {
     /// stands; empty where no overload takes them.
     ///
     /// It is `targetsOf` of `heldCallLinks`.
-    pub(in crate::tail) fn held_call_targets(&self, seed: Id<ValueFlowFactSeed>, target: HeldTarget) -> Res<Option<Rc<[HeldTarget]>>> {
+    pub(in crate::tail) fn held_call_targets(&self, seed: Id<ValueFlowFactSeed>, target: HeldTarget) -> Option<Rc<[HeldTarget]>> {
         let texts = &self.cx.run.texts;
         let mut found: Vec<HeldTarget> = Vec::new();
         let mut known = false;
@@ -125,7 +125,7 @@ impl FlowHost<'_, '_, '_> {
             };
             keep_last(&mut found, one, place);
         }
-        Ok(known.then(|| found.into()))
+        known.then(|| found.into())
     }
 }
 
@@ -220,7 +220,7 @@ mod tests {
             let host = FlowHost { cx, options, links: &links, read, held_calls, kept, overloaded, ties, requirements };
             let target = HeldTarget::at(cx.file_of(target.0), cx.name("save"), target.1, None);
             let told = |one: &HeldTarget| (cx.run.path(one.file).to_owned(), one.line, one.overload, one.chosen, one.tied);
-            host.held_call_targets(seed, target).unwrap().map(|found| found.iter().map(told).collect())
+            host.held_call_targets(seed, target).map(|found| found.iter().map(told).collect())
         })
     }
 

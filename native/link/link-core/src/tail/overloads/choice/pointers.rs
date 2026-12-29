@@ -78,7 +78,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         let key = self.groups.type_key(cx, language, param.whole().unwrap_or(written))?;
         let (spelled, types) = (run.texts.get(key), cx.type_hierarchy()?);
         let is_above = || types.ancestors(run, run.texts.get(kind)).is_some_and(|above| TypeFacts::of(run, types).names(&above, spelled));
-        Ok((key == kind || is_above()) && types.ancestors(run, spelled).is_some() && !self.is_alias(spelled)?)
+        Ok((key == kind || is_above()) && types.ancestors(run, spelled).is_some() && !self.is_alias(spelled))
     }
 
     /// The overloads without those that take what a pointer points at, where the call passes the pointer: the key of a class
@@ -174,6 +174,6 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
             Some(language) => self.groups.type_key(self.cx, language, written)?,
             None => written,
         };
-        Ok(!self.is_alias(self.cx.run.texts.get(key))?)
+        Ok(!self.is_alias(self.cx.run.texts.get(key)))
     }
 }

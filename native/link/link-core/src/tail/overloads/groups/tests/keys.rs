@@ -126,11 +126,11 @@ fn a_variable_of_an_alias_that_stands_for_nothing_known_is_known_by_its_spelling
         let (cx, file) = (picking.cx, picking.cx.file_of(CLUB));
         let caller = &cx.run.files()[0].functions.of(cx.run.model())[0];
         let of = |written: &str, caller| cx.run.texts.get(picking.key_in(GO, file, cx.name(written), Ranking::default(), caller).unwrap());
-        assert!(!picking.is_alias("Kit").unwrap());
+        assert!(!picking.is_alias("Kit"));
         assert_eq!(["Kit", "Lap", "Club", "Own", "Cup"].map(|written| of(written, Some(caller))), ["~Kit", "int", "Club", "~Own", "Cup"]);
         assert_eq!(of("Kit", None), "Kit");
         // The names are read by the first question for a key.
-        assert_eq!(["Kit", "Own"].map(|name| picking.is_alias(name).unwrap()), [true, false]);
+        assert_eq!(["Kit", "Own"].map(|name| picking.is_alias(name)), [true, false]);
     });
 }
 
@@ -141,9 +141,9 @@ fn a_pass_over_groups_that_another_made_knows_no_alias_before_its_own_first_key(
         let (mut links, groups) = (Links::default(), ProjectGroups::default());
         for _ in 0..2 {
             let picking = Picking::new(cx, &mut links, &groups, false).unwrap();
-            assert!(!picking.is_alias("Kit").unwrap());
+            assert!(!picking.is_alias("Kit"));
             picking.key_in(GO, cx.file_of(CLUB), cx.name("Kit"), Ranking::default(), None).unwrap();
-            assert!(picking.is_alias("Kit").unwrap());
+            assert!(picking.is_alias("Kit"));
         }
     });
 }
@@ -224,7 +224,7 @@ fn a_link_names_its_target_by_the_last_name_of_the_call() {
             let link = link_on(picking, 5, called);
             let target = cx.name(target);
             picking.change(link, |link| (link.target_symbol, link.strategy) = (target, strategy));
-            picking.names_target(link, leaf).unwrap()
+            picking.names_target(link, leaf)
         };
         let direct = SymbolLinkStrategy::Direct;
         assert_eq!([names("cup.pass", "Club.pass", direct, "pass"), names("cup.pass", "Club.shoot", direct, "pass")], [true, false]);

@@ -116,7 +116,7 @@ fn a_closure_stands_for_an_interface_with_one_method_to_fill() {
         type_of("League.Goal", &[], &[]),
     ]);
     asked("", &[(CLUB, &holds)], |picking| {
-        let of = |name: &str| picking.lambda_target(name).unwrap();
+        let of = |name: &str| picking.lambda_target(name);
         assert_eq!(["Action", "Outer::Action<Club>", "Pair", "Wide", "Many"].map(of), [Some(true), Some(true), None, None, None]);
         assert_eq!(["Club", "Base", "Kind", "Lap", "Cup", "Goal", "Player"].map(of), [Some(false), None, Some(false), None, None, Some(false), None]);
     });
@@ -132,13 +132,13 @@ fn a_link_onto_a_constructor_rests_on_the_class() {
     ]);
     asked("", &[(CLUB, &source), ("src/club.h", &header)], |picking| {
         let cx = picking.cx;
-        let owner = |symbol: &str| picking.constructor_owner(cx.name(symbol)).unwrap().map(|class| cx.run.texts.get(class));
+        let owner = |symbol: &str| picking.constructor_owner(cx.name(symbol)).map(|class| cx.run.texts.get(class));
         let owners = ["Club.Club", "Club.__init__", "Club.play", "League::Cup.Cup", "Club", ".Club"].map(owner);
         assert_eq!(owners, [Some("Club"), Some("Club"), None, Some("League::Cup"), None, None]);
         let rested = |symbol: &str, file: Option<&str>| {
             let (link, target) = (link_on(picking, 5, "Club"), cx.name(symbol));
             picking.change(link, |link| link.target_symbol = target);
-            let moved = picking.rest_on_class(link, file.map(|file| cx.file_of(file))).unwrap();
+            let moved = picking.rest_on_class(link, file.map(|file| cx.file_of(file)));
             let of = picking.link(link);
             (moved, cx.run.path(of.target_file), cx.run.texts.get(of.target_symbol), of.target_line)
         };

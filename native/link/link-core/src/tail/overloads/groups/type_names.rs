@@ -9,7 +9,7 @@ use crate::languages::family_of;
 use crate::markers::has_marker;
 use crate::name_set::NameSet;
 use crate::{Res, Stop};
-use link_api::{once_or_try, ByText, Cached, NamesInSight, NumberMap, Text};
+use link_api::{ByText, Cached, NamesInSight, NumberMap, Text};
 use link_shared::written::is_word;
 use model::{FileId, FunctionInfo, Id, List, Str};
 use std::cell::{Cell, OnceCell};
@@ -125,7 +125,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// The names that an alias of the project declares, one that is named as its type too: each may stand for another type than
     /// a class of the name (`projectAliases`).
-    pub(in crate::tail::overloads) fn project_aliases(&self) -> Res<Rc<ProjectAliases>> {
+    pub(in crate::tail::overloads) fn project_aliases(&self) -> Rc<ProjectAliases> {
         let run = self.cx.run;
         let read = || {
             let (mut names, mut members): (Vec<Text>, Vec<Text>) = Default::default();
@@ -143,15 +143,15 @@ impl<'m> Picking<'_, '_, 'm> {
             }
             Rc::new(ProjectAliases { names: names.into_iter().collect(), members: members.into_iter().collect() })
         };
-        Ok(self.groups.names.aliases.get_or_init(read).clone())
+        self.groups.names.aliases.get_or_init(read).clone()
     }
 
     /// The simple names that the project gives a meaning: of its classes, those inside others too, of its aliases and of its
     /// type parameters (`projectTypeNames`).
-    pub(in crate::tail::overloads) fn project_type_names(&self) -> Res<Rc<NameSet>> {
+    pub(in crate::tail::overloads) fn project_type_names(&self) -> Rc<NameSet> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let read = || {
-            let mut names: Vec<Text> = self.project_aliases()?.names.to_vec();
+            let mut names: Vec<Text> = self.project_aliases().names.to_vec();
             for file in run.files() {
                 file.functions.of(model).iter().for_each(|function| names.extend(self.texts_of(function.type_parameter_names(model))));
                 for class in file.classes.of(model) {
@@ -162,9 +162,9 @@ impl<'m> Picking<'_, '_, 'm> {
                     }
                 }
             }
-            Res::Ok(Rc::new(names.into_iter().collect()))
+            Rc::new(names.into_iter().collect())
         };
-        once_or_try(&self.groups.names.given, read).cloned()
+        self.groups.names.given.get_or_init(read).clone()
     }
 
     /// Whether a type of the path (`Club::Kit`) is declared where the call can mean it: in its file, else in its language
@@ -229,12 +229,12 @@ impl<'m> Picking<'_, '_, 'm> {
         let Some(kinds) = site.arg_kinds(model).filter(|kinds| kinds.iter().any(|kind| is_type_argument_kind(texts.get(*kind)))) else { return Ok(false) };
         let Some(calls) = run.ask(run.language_of(declared.file)).calls() else { return Ok(false) };
         let Some(refuses) = calls.refuses_argument()? else { return Ok(false) };
-        let named = self.labels_of(site, group, link)?;
+        let named = self.labels_of(site, group, link);
         if !named.bound || named.positional.is_none() {
             return Ok(false);
         }
         let Some(filled) = self.filled_by(overload, &named)? else { return Ok(false) };
-        let aliases = self.project_aliases()?;
+        let aliases = self.project_aliases();
         let in_sight = self.type_parameters_at(site)?;
         // A name that a type writes and that may stand for any other. One that the parameter writes may be a type inside what
         // holds the overload.
@@ -243,7 +243,7 @@ impl<'m> Picking<'_, '_, 'm> {
                 || declared.leaves_open(texts, name)
                 || aliases.names.has_text(texts, name) && !self.is_nested_around(site, &aliases, name)?
                 || of_parameter
-                    && self.project_type_names()?.has_text(texts, name)
+                    && self.project_type_names().has_text(texts, name)
                     && !self.is_nested_around(site, &aliases, name)?
                     && !self.declared_for(site, name)?)
         };

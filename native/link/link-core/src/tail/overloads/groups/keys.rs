@@ -170,21 +170,21 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     /// Whether the last name of the call is the one that the target bears, so that its arguments are the target's
     /// (`namesTarget`): a super call that reached the method of its caller's name, and a call that
     /// builds a class (`Club.Create(x)`) onto the constructor of it, name the target too.
-    pub(in crate::tail::overloads) fn names_target(&self, link: LinkId, call_leaf: &str) -> Res<bool> {
+    pub(in crate::tail::overloads) fn names_target(&self, link: LinkId, call_leaf: &str) -> bool {
         let (cx, texts, link) = (self.cx, &self.cx.run.texts, self.link(link));
         let symbol = texts.get(link.target_symbol);
         let language = cx.run.language_of(link.source_file);
         let called = texts.keep(call_leaf);
         if cx.same_name(language, called, texts.keep(leaf_of(symbol))) {
-            return Ok(true);
+            return true;
         }
         if texts.get(link.call_name) == "super" {
-            return Ok(link.strategy == SymbolLinkStrategy::Inheritance);
+            return link.strategy == SymbolLinkStrategy::Inheritance;
         }
         let class = before_last(symbol, ".");
-        Ok(!class.is_empty()
+        !class.is_empty()
             && cx.is_constructor_call(Some(language), called)
-            && self.constructors_of(link.target_file, texts.keep(class)) == Some(link.target_symbol))
+            && self.constructors_of(link.target_file, texts.keep(class)) == Some(link.target_symbol)
     }
 }
 

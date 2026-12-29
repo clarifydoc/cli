@@ -283,7 +283,7 @@ impl<'m> Picking<'_, '_, 'm> {
         if !self.references_at(link)?.is_empty() {
             return Ok(false);
         }
-        let sites = self.sites_of_link(link)?.iter().map(|site| self.route_site(site, link)).collect::<Res<Sites>>()?;
+        let sites = self.sites_of_link(link)?.iter().map(|site| self.route_site(site, link)).collect::<Sites>();
         let is_read = sites.iter().all(|site| site.arg_kinds(model).is_some());
         let Some(counts) = self.exact_counts(&sites).filter(|counts| is_read && !counts.is_empty()) else { return Ok(false) };
         let read: RefCell<NumberMap<OverloadId, Rc<[Option<Taking>]>>> = RefCell::default();

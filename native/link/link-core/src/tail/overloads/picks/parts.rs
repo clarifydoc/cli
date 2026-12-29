@@ -1,7 +1,7 @@
 //! The other parts of a class, which hold overloads of the name too, and the initializers that no part writes.
 
 use super::super::{Body, Choice, Group, Line, LinkId, Overload, OverloadId, Picking};
-use super::{all_of, no_longer_sure};
+use super::no_longer_sure;
 use crate::classes::declaration::is_constructor;
 use crate::tables::TypeRef;
 use crate::visible::project_of;
@@ -123,7 +123,7 @@ impl<'m> Picking<'_, '_, 'm> {
         for file in self.part_files_of(link) {
             let group = self.group(file, self.link(link).target_symbol).unwrap_or_else(|| [].into());
             for overload in group.iter() {
-                if self.takes_all_labels(*overload, labels)? {
+                if self.takes_all_labels(*overload, labels) {
                     hits.push(*overload);
                     break;
                 }
@@ -140,8 +140,8 @@ impl<'m> Picking<'_, '_, 'm> {
     }
 
     /// Whether the labels of every one of the calls fit the parameters of the overload.
-    fn takes_all_labels(&self, overload: OverloadId, labels: &[Fit]) -> Res<bool> {
-        all_of(labels, |call| Ok(!self.labels_fit(&[overload], call)?.is_empty()))
+    fn takes_all_labels(&self, overload: OverloadId, labels: &[Fit]) -> bool {
+        labels.iter().all(|call| !self.labels_fit(&[overload], call).is_empty())
     }
 
     /// Whether the class inherits the initializers of a library: each one that it declares hands on to another.
@@ -171,7 +171,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let Some((owner, _)) = cx.cut_at_last_dot(of.target_symbol) else { return Ok(false) };
         // An extension in the same file shares the name.
         let class = match cx.class_info(TypeRef { name: owner, file: of.target_file }) {
-            Some(class) if class.extension.is_some() => self.class_declared_in(of.target_file, owner)?,
+            Some(class) if class.extension.is_some() => self.class_declared_in(of.target_file, owner),
             class => class,
         };
         let line = self.line_of(link);

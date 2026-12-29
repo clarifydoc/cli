@@ -211,14 +211,14 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
     }
 
     /// The other files whose names the file sees as its own (a package of Go: the files of its directory).
-    pub(in crate::tail) fn shared_module_files(&self, file: FileId) -> Res<Rc<[FileId]>> {
+    pub(in crate::tail) fn shared_module_files(&self, file: FileId) -> Rc<[FileId]> {
         let (cx, run) = (self.cx, self.cx.run);
         if !run.states(run.language_of(file), |facts| facts.directory_names_shared) {
-            return Ok(Rc::new([]));
+            return Rc::new([]);
         }
         let mut files = cx.package_files_of(run.texts.keep(dir_of(run.path(file))), file);
         files.retain(|other| same_directory_package(run, file, *other));
-        Ok(files.into())
+        files.into()
     }
 }
 
@@ -354,9 +354,8 @@ mod tests {
         let of = |name: &str| format!(r#""packageClause":"{name}""#);
         let (club, cup) = (of("club"), of("cup"));
         let files = [("a/club.go", club.as_str()), ("a/side.go", &club), ("a/cup.go", &cup), ("a/bare.go", ""), ("b/club.go", &club), ("top.go", "")];
-        let shared = |stated: &str, file: &str| {
-            asked("go", stated, &files, |host| paths(host.cx, host.shared_module_files(host.cx.file_of(file)).unwrap().iter()).join(" "))
-        };
+        let shared =
+            |stated: &str, file: &str| asked("go", stated, &files, |host| paths(host.cx, host.shared_module_files(host.cx.file_of(file)).iter()).join(" "));
         let says = r#""directoryNamesShared":true"#;
         assert_eq!(shared(says, "a/club.go"), "a/side.go a/bare.go");
         assert_eq!([shared(says, "top.go"), shared("", "a/club.go")], ["", ""]);

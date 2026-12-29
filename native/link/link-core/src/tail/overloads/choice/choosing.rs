@@ -48,10 +48,10 @@ impl<'m> Picking<'_, '_, 'm> {
         let references = self.references_at(link)?;
         let mut results = Vec::with_capacity(sites.len() + references.len());
         for site in sites.iter() {
-            results.push(self.choose_at(list, &*self.route_site(site, link)?, link, class_link)?);
+            results.push(self.choose_at(list, &self.route_site(site, link), link, class_link)?);
         }
         for site in references.iter() {
-            results.push(self.choose_referenced(list, &*self.route_site(site, link)?, link, class_link)?);
+            results.push(self.choose_referenced(list, &self.route_site(site, link), link, class_link)?);
         }
         let Some(first) = results.first() else { return Ok(None) };
         let is_first = |result: &Option<Choice>| match (first, result) {

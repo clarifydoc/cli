@@ -115,7 +115,7 @@ impl<'m> Cx<'_, 'm> {
         if count == 0 {
             return Ok(None);
         }
-        let Some(written) = self.written_receiver_type(link)? else { return Ok(None) };
+        let Some(written) = self.written_receiver_type(link) else { return Ok(None) };
         let Some((name, args)) = self.parse_generic_type(plain_param_type(run.texts.get(written))) else { return Ok(None) };
         if name != self.plain(interface.name.into()) || args.len() != count {
             return Ok(None);

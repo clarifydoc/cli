@@ -20,7 +20,7 @@ pub(super) fn annotate_type_arguments(cx: Cx, links: &mut Links) -> Res<()> {
         if class.and_then(|class| class.type_parameters(run.model())).is_none_or(|letters| letters.is_empty()) {
             continue;
         }
-        let Some(written) = cx.written_receiver_type(link)?.and_then(Text::said) else { continue };
+        let Some(written) = cx.written_receiver_type(link).and_then(Text::said) else { continue };
         if let Some(types) = cx.type_arguments_at(run.texts.get(written), link.source_file, link.target_file, link.target_symbol)? {
             links.change(at).type_args = Some(cx.caches.calls.keep_type_arguments(types.into()));
         }

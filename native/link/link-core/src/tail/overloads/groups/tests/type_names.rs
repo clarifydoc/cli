@@ -90,10 +90,10 @@ fn aliasing() -> String {
 #[test]
 fn the_names_of_a_project_are_those_of_its_aliases_its_classes_and_its_type_parameters() {
     asked(&[(CLUB, &aliasing())], |picking| {
-        let aliases = picking.project_aliases().unwrap();
+        let aliases = picking.project_aliases();
         assert_eq!(among(picking, &aliases.names, "Pair Action Lap Rank Cup P"), "Pair Action Lap Rank");
         assert_eq!(among(picking, &aliases.members, "League::Cup::Rank League.Cup.Rank Rank"), "League::Cup::Rank");
-        let names = picking.project_type_names().unwrap();
+        let names = picking.project_type_names();
         assert_eq!(among(picking, &names, "Pair Rank Cup Kit League::Kit Shirt P M C K Player"), "Pair Rank Cup Kit P M C K");
     });
 }
@@ -101,7 +101,7 @@ fn the_names_of_a_project_are_those_of_its_aliases_its_classes_and_its_type_para
 #[test]
 fn a_short_name_means_what_is_nested_in_what_holds_the_call() {
     asked(&[(CLUB, &aliasing())], |picking| {
-        let aliases = picking.project_aliases().unwrap();
+        let aliases = picking.project_aliases();
         let nested = |line, path: &str| picking.is_nested_around(&site(picking, line), &aliases, path).unwrap();
         // An alias of the class goes before a class of the name.
         assert_eq!(["Kit", "Cup", "Goal", "Rank", "Player"].map(|path| nested(13, path)), [true, true, true, false, false]);

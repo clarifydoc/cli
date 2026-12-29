@@ -168,15 +168,15 @@ impl<'m> Solver<'_, '_, '_, 'm> {
 
     /// The one other file of the package that binds the name. Two settle nothing.
     /// It is `packageOwner` of `solve`.
-    fn package_owner(&mut self, file: FileId, name: Text) -> Res<Option<FileId>> {
+    fn package_owner(&mut self, file: FileId, name: Text) -> Option<FileId> {
         if let Some(known) = self.package_owners.get(&(file, name)) {
-            return Ok(*known);
+            return *known;
         }
-        let files = self.host.shared_module_files(file)?;
+        let files = self.host.shared_module_files(file);
         let mut owners = files.iter().filter(|file| self.bindings.module_binds(**file, name));
         let owner = owners.next().copied().filter(|_| owners.next().is_none());
         self.package_owners.insert((file, name), owner);
-        Ok(owner)
+        owner
     }
 
     fn lasts(&self, scope: ScopeId, name: Text) -> Lasting {
@@ -204,7 +204,7 @@ impl<'m> Solver<'_, '_, '_, 'm> {
         let (Named { name, member, .. }, file) = (named, self.scopes.get(scope).file);
         let of_module = |file| CellKey::Module { file, name: member.map_or(name, |member| texts.member(name, member)) };
         if named.package {
-            let owner = self.package_owner(file, name)?;
+            let owner = self.package_owner(file, name);
             return Ok(owner.map(|owner| self.cells.of(of_module(owner))));
         }
         // The file's own binding, never an imported one, whatever the function binds.

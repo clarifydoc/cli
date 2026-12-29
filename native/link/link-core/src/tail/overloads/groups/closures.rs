@@ -162,9 +162,9 @@ impl Picking<'_, '_, '_> {
 
     /// Whether a closure can stand for the type of the project (`src/core/lambda-targets.ts`). None where the declarations do
     /// not settle that.
-    pub(in crate::tail::overloads) fn lambda_target(&self, name: &str) -> Res<Option<bool>> {
+    pub(in crate::tail::overloads) fn lambda_target(&self, name: &str) -> Option<bool> {
         let run = self.cx.run;
         let targets = self.groups.closures.targets.get_or_init(|| LambdaTargets::of(run));
-        Ok(targets.0.get_text(&run.texts, simple(name)).copied().flatten())
+        targets.0.get_text(&run.texts, simple(name)).copied().flatten()
     }
 }

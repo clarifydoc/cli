@@ -150,7 +150,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let call = site.call.of(model);
         let marks = call.arg_values(model).map(|marks| run.text(marks)).filter(|marks| !marks.is_empty());
         let symbol = self.link(link).target_symbol;
-        let on_member = !before_last(run.texts.get(symbol), ".").is_empty() && self.constructor_owner(symbol)?.is_none();
+        let on_member = !before_last(run.texts.get(symbol), ".").is_empty() && self.constructor_owner(symbol).is_none();
         let object = if on_member {
             let mark = call.object_value(model).and_then(|mark| Mark::of(*run.text(mark).as_bytes().first()?));
             let name = js_regex!(r"^(?:this\.)?(\w+)\.[^.]+$").exec(run.text(call.name), 0).and_then(|found| found.get(1));

@@ -54,7 +54,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let own: &[OverloadId] = own.as_deref().unwrap_or_default();
         let is_labelled = own.first().is_some_and(|first| self.overload(*first).labelled) && of.strategy != SymbolLinkStrategy::ValueFlow;
         let labels = if is_labelled {
-            let labels = sites.iter().map(|site| self.labels_of(site, own, link)).collect::<Res<Vec<Fit>>>()?;
+            let labels = sites.iter().map(|site| self.labels_of(site, own, link)).collect::<Vec<Fit>>();
             Some(labels).filter(|labels| labels.iter().all(|call| call.bound))
         } else {
             None
@@ -70,7 +70,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let counts = self.exact_counts(sites);
         let fits_kinds = |overload: OverloadId| -> Res<bool> {
             let Some(language) = self.overload(overload).type_key else { return Ok(true) };
-            let is_taken = |site| Ok(!self.value_misfit(overload, &self.arguments_of(&*self.route_site(site, link)?, link, overload, language)?.kinds)?);
+            let is_taken = |site| Ok(!self.value_misfit(overload, &self.arguments_of(&self.route_site(site, link), link, overload, language)?.kinds)?);
             all_of(sites.iter(), is_taken)
         };
         let taken = Taken { labels: labels.as_deref(), past_own: how.no_property, ..Taken::default() };
@@ -115,7 +115,7 @@ impl<'m> Picking<'_, '_, 'm> {
             let sites = self.sites_of_link(link)?;
             let confirms = |overload: OverloadId| -> Res<bool> {
                 let Some(language) = self.overload(overload).type_key else { return Ok(false) };
-                let is_confirmed = |site| self.confirmed_by(overload, &self.arguments_of(&*self.route_site(site, link)?, link, overload, language)?.kinds);
+                let is_confirmed = |site| self.confirmed_by(overload, &self.arguments_of(&self.route_site(site, link), link, overload, language)?.kinds);
                 all_of(sites.iter(), is_confirmed)
             };
             let counts = self.exact_counts(&sites).filter(|counts| !counts.is_empty());
@@ -212,7 +212,7 @@ impl<'m> Picking<'_, '_, 'm> {
             let Some(at) = self.overloads_at(link).and_then(|list| self.on_line(&list, self.line_of(link))) else { continue };
             let overload = self.overload(at);
             if overload.bodyless {
-                if !self.rest_on_class(link, None)? {
+                if !self.rest_on_class(link, None) {
                     self.drop_link(link);
                 }
                 continue;

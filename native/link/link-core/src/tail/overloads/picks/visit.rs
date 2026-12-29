@@ -4,7 +4,6 @@ use super::super::groups::{keys::leaf_of, Bound};
 use super::super::{Choice, Group, Line, LinkId, Overload, OverloadId, Picking};
 use super::climb::Taken;
 use super::{all_of, ChosenWhole, Refusal};
-use crate::groups::kept;
 use crate::rules::BY_RECEIVER_TYPE;
 use crate::shape::is_plain_name;
 use crate::{Link, Res};
@@ -118,7 +117,7 @@ impl<'m> Picking<'_, '_, 'm> {
         };
         let sites = self.sites_at(of.source_file, of.source_line, of.call_name)?;
         if !sites.is_empty() && all_of(sites.iter(), |site| self.copies_implicitly(only, site, link, false))? {
-            self.rest_on_class(link, declaring)?;
+            self.rest_on_class(link, declaring);
         }
         Ok(())
     }
@@ -165,7 +164,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let of = self.link(link);
         let built = self.class_of_called_constructor(&of);
         let class_link = built.is_some();
-        if !class_link && !self.names_target(link, leaf_of(texts.get(of.call_name)))? {
+        if !class_link && !self.names_target(link, leaf_of(texts.get(of.call_name))) {
             return Ok(());
         }
         // An implementation that is fanned out from an interface onto a method written inside another one is no member of the
@@ -193,8 +192,8 @@ impl<'m> Picking<'_, '_, 'm> {
         if list.len() < 2 {
             // The labels of a call decide only whether the lone definition is the one that it means.
             let sites = self.sites_of_link(link)?;
-            let fits_none = |labels| Ok(self.labels_fit(&list, &labels)?.is_empty());
-            if !sites.is_empty() && all_of(sites.iter(), |site| self.labels_of(site, &list, link).and_then(fits_none))? {
+            let fits_none = |labels| self.labels_fit(&list, &labels).is_empty();
+            if !sites.is_empty() && sites.iter().all(|site| fits_none(self.labels_of(site, &list, link))) {
                 self.refuse(link, &sites, Refusal::default())?;
             }
             return Ok(());
@@ -205,7 +204,10 @@ impl<'m> Picking<'_, '_, 'm> {
             choice => choice,
         };
         match (&choice, built) {
-            (Some(Choice::ClassOnly { constructor }), Some(class)) => return self.rest_on_declaring_class(link, scoped, class, *constructor),
+            (Some(Choice::ClassOnly { constructor }), Some(class)) => {
+                self.rest_on_declaring_class(link, scoped, class, *constructor);
+                return Ok(());
+            }
             (Some(Choice::None), _) => {
                 if self.inherited_empty_init(link, &list)? {
                     return Ok(());
@@ -238,10 +240,8 @@ impl<'m> Picking<'_, '_, 'm> {
     /// reach, the call is that of a supertype's method, else of no member. None where the link is done with.
     pub(super) fn in_reach_of_scope(&self, link: LinkId, scoped: bool, list: &Group) -> Res<Option<Group>> {
         let of = self.link(link);
-        let mut reach = kept(list.iter().copied(), |overload| {
-            let own = self.overload(*overload);
-            Ok(own.within.is_none() || self.is_held_by(&of, own)?)
-        })?;
+        let is_reached = |own: &Overload| own.within.is_none() || self.is_held_by(&of, own);
+        let mut reach: Vec<OverloadId> = list.iter().copied().filter(|overload| is_reached(self.overload(*overload))).collect();
         let start = |overload: &OverloadId| self.overload(*overload).within.map(|within| within.line);
         if let Some(deepest) = reach.iter().filter_map(start).max() {
             reach.retain(|overload| start(overload) == Some(deepest));
@@ -268,22 +268,22 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Whether the call stands in what holds the overload. On the first and the last line of that the columns decide:
     /// `new Post(open(key)) {` calls `open` before the body opens.
-    fn is_held_by(&self, of: &Link, overload: &Overload) -> Res<bool> {
-        let Some(within) = overload.within else { return Ok(false) };
+    fn is_held_by(&self, of: &Link, overload: &Overload) -> bool {
+        let Some(within) = overload.within else { return false };
         let at = of.source_line;
         if overload.file != of.source_file || !(within.line..=within.end_line).contains(&at) {
-            return Ok(false);
+            return false;
         }
-        let (Some(start), Some(end)) = (within.column, within.end_column) else { return Ok(true) };
+        let (Some(start), Some(end)) = (within.column, within.end_column) else { return true };
         if at != within.line && at != within.end_line {
-            return Ok(true);
+            return true;
         }
         let is_inside = |column: u32| !(at == within.line && column < start) && !(at == within.end_line && column >= end);
         if let Some(column) = of.source_column {
-            return Ok(is_inside(column.get()));
+            return is_inside(column.get());
         }
-        let columns = self.columns_at(of.source_file, at, of.call_name)?;
-        Ok(columns.is_empty() || columns.iter().copied().any(is_inside))
+        let columns = self.columns_at(of.source_file, at, of.call_name);
+        columns.is_empty() || columns.iter().copied().any(is_inside)
     }
 
     /// Whether the counts of the calls say what becomes of the link, for a group whose counts are checked. Where no definition
@@ -350,7 +350,7 @@ impl<'m> Picking<'_, '_, 'm> {
             overload.min <= 1 && is_list(run.texts.get(as_written.or_else(|| first.written()).unwrap_or(Text::EMPTY)))
         };
         let is_implicit = self.overloads_in(list).any(|overload| (in_class && overload.bodyless) || takes_list(overload));
-        if !is_implicit || !self.rest_on_class(link, None)? {
+        if !is_implicit || !self.rest_on_class(link, None) {
             self.drop_link(link);
         }
         Ok(())
@@ -358,7 +358,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// A construction that the constructors of its count cannot take: rests the link on the class that it builds, the one that
     /// declares them. Namesakes that are nested in other classes share the simple name.
-    fn rest_on_declaring_class(&self, link: LinkId, scoped: bool, owner: Text, constructor: Line) -> Res<()> {
+    fn rest_on_declaring_class(&self, link: LinkId, scoped: bool, owner: Text, constructor: Line) {
         let model = self.cx.run.model();
         let of = self.link(link);
         let classes = self.cx.class_parts_named(of.target_file).of(owner).map(|class| class.of(model));
@@ -373,7 +373,6 @@ impl<'m> Picking<'_, '_, 'm> {
             self.change(link, |link| link.target_symbol = owner);
             self.rest_at(link, Line::of(class.line));
         }
-        Ok(())
     }
 
     /// Rests the link on one of the overloads that tie: on that where it is already, else on the first that is declared, and
