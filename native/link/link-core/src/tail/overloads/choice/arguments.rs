@@ -97,9 +97,9 @@ impl<'r, 'm> Reading<'_, '_, 'r, 'm> {
 }
 
 impl<'m> Picking<'_, '_, 'm> {
-    /// The kinds of the arguments of the call, each variable by its declared type, as `language` keys them, the
-    /// one that the parameters of the overload are compared by (`Overload::type_key`). One choice asks for them several times, its filters and then its ranking
-    /// (`argumentsOf`).
+    /// The kinds of the arguments of the call, each variable by its declared type, as `language` keys them, the one that the
+    /// parameters of the overload are compared by (`Overload::type_key`). One choice asks for them several times, its filters and
+    /// then its ranking (`argumentsOf`).
     pub(in crate::tail::overloads) fn arguments_of(
         &self,
         site: &CallSite<'m>,
