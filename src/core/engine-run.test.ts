@@ -72,6 +72,8 @@ vi.mock("./output-writer.js", async (original) => {
 });
 
 const UNITS = ["inspection", "season", "programme", "poster"];
+/** The units with a module of their own, which may not be built. No file here is one that they read. */
+const BUILT = Object.values(ENGINE_UNITS).map((unit) => ({ unit, asked: unit.require }));
 
 describe("an analysis with units of two implementations", () => {
   let dir: string;
@@ -89,9 +91,11 @@ describe("an analysis with units of two implementations", () => {
     state.planted = "";
     state.ran = [];
     for (const unit of UNITS) ENGINE_UNITS[unit] = { description: "made up", default: "ts" };
+    for (const { unit } of BUILT) delete unit.require;
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
   afterEach(() => {
+    for (const { unit, asked } of BUILT) if (asked) unit.require = asked;
     for (const unit of UNITS) delete ENGINE_UNITS[unit];
     takeEngineDifferences();
     if (saved === undefined) delete process.env.CLARIFYDOC_ENGINE;

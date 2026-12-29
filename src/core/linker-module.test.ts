@@ -17,7 +17,6 @@ const { readShapes } = (await import(/* @vite-ignore */ path)) as {
 };
 
 interface Native {
-  LINKER: string;
   sourcesHash(root: string, name: string): string;
   stampOf(module: WebAssembly.Module): string | null;
 }
@@ -56,7 +55,7 @@ describe("the linker in Rust", () => {
   beforeAll(async () => {
     analyses = await analysesOf({ ...LEAGUE_FILES, ...CHAIN_FILES });
   }, 60_000);
-  beforeEach((context) => context.skip(!hasNativeModule(native.LINKER), "native/linker.wasm is not built: node scripts/build-linker.mjs"));
+  beforeEach((context) => context.skip(!hasNativeModule("linker"), "native/linker.wasm is not built: node scripts/build-engine.mjs"));
   afterEach(() => {
     vi.unstubAllEnvs();
     takeEngineDifferences();
@@ -69,13 +68,13 @@ describe("the linker in Rust", () => {
     return { output: linkChain(own, undefined, (message) => warnings.push(message)), warnings };
   };
 
-  it("is built from the sources that stand here: node scripts/build-linker.mjs", () => {
-    expect(native.stampOf(nativeModule(native.LINKER))).toBe(native.sourcesHash(resolve(import.meta.dirname, "../.."), native.LINKER));
+  it("is built from the sources that stand here: node scripts/build-engine.mjs", () => {
+    expect(native.stampOf(nativeModule("linker"))).toBe(native.sourcesHash(resolve(import.meta.dirname, "../.."), "linker"));
   });
 
   it("grows its memory in few steps, and up to the last of its 4 GB", () => {
     const MB = 1 << 20;
-    const { alloc, memory } = nativeInstance(native.LINKER).exports;
+    const { alloc, memory } = nativeInstance("linker").exports;
     let [steps, held] = [0, 0];
     /** One more buffer. Nothing is written into it, so it takes no memory of the machine. */
     const add = (size: number): void => {

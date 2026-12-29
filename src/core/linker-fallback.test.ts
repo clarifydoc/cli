@@ -41,6 +41,13 @@ const link = (engine: string) => {
 const FAILED = "The linker in Rust failed, so TypeScript links this project:";
 const trap = (): never => { throw new WebAssembly.RuntimeError("unreachable"); };
 
+// The first of the tests: once the module was there, the switch asks no more.
+it("without the module, asking for it is one error that says how to build it, and nothing else needs it", () => {
+  pit.there = false;
+  for (const engine of ["rust", "both"]) expect(() => link(engine)).toThrow("run `node scripts/build-engine.mjs`");
+  for (const engine of ["ts", ""]) expect(link(engine)).toMatchObject({ links: [PENDING], warnings: [] });
+});
+
 it("a trap is one warning with the message of the panic, and TypeScript links", () => {
   pit.finish = trap;
   pit.said = "\nthread 'main' panicked at /cli/native/garage.rs:7:3:\nno such bay\n";
@@ -66,10 +73,4 @@ it("a module of another version is not asked", () => {
 it("where both run, a trap is a difference", () => {
   pit.finish = trap;
   expect(() => link("both")).toThrow('the two engines differ in unit "linker": only Rust fails (unreachable)');
-});
-
-it("without the module, asking for it is one error that says how to build it, and nothing else needs it", () => {
-  pit.there = false;
-  for (const engine of ["rust", "both"]) expect(() => link(engine)).toThrow("run `node scripts/build-linker.mjs`");
-  for (const engine of ["ts", ""]) expect(link(engine)).toMatchObject({ links: [PENDING], warnings: [] });
 });

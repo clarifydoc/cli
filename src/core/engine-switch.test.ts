@@ -165,12 +165,12 @@ describe("extractorStamp with units", () => {
     ENGINE_UNITS.pit = { description: "another", default: "rust" };
     expect(extractorStamp()).toBe(`${EXTRACTOR_VERSION}+rust:pit`);
     process.env.CLARIFYDOC_ENGINE = "rust";
-    expect(extractorStamp()).toBe(`${EXTRACTOR_VERSION}+rust:garage,rust:linker,rust:pit`);
+    expect(extractorStamp()).toBe(`${EXTRACTOR_VERSION}+rust:files,rust:garage,rust:linker,rust:pit`);
     process.env.CLARIFYDOC_ENGINE = "ts";
     expect(extractorStamp()).toBe(EXTRACTOR_VERSION);
     // What one engine wrote was never compared: a comparing run does not reuse it.
     process.env.CLARIFYDOC_ENGINE = "both";
-    expect(extractorStamp()).toBe(`${EXTRACTOR_VERSION}+both:garage,both:linker,both:pit`);
+    expect(extractorStamp()).toBe(`${EXTRACTOR_VERSION}+both:files,both:garage,both:linker,both:pit`);
   });
 
   it("puts the units after the features", () => {
@@ -178,7 +178,7 @@ describe("extractorStamp with units", () => {
     process.env.CLARIFYDOC_FEATURES = "no-antlr";
     process.env.CLARIFYDOC_ENGINE = "rust";
     try {
-      expect(extractorStamp()).toBe(`${EXTRACTOR_VERSION}+-antlr,rust:garage,rust:linker`);
+      expect(extractorStamp()).toBe(`${EXTRACTOR_VERSION}+-antlr,rust:files,rust:garage,rust:linker`);
     } finally {
       restore("CLARIFYDOC_FEATURES", features);
     }
