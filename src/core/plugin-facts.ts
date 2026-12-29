@@ -1,4 +1,4 @@
-import type { Language, PackageEcosystem, SubProject } from "../types/analysis.js";
+import type { FileAnalysis, Language, PackageEcosystem, SubProject } from "../types/analysis.js";
 import type { CallExtractionHooks, LanguagePluginManifest, LanguagePluginMeta } from "../types/language-plugin.js";
 import type { CallFacts, LoadedFacts, ManifestFacts, PackageKey, Plain, PluginFactsTable, PluginHooks, SharedFacts } from "../types/plugin-facts.js";
 import {
@@ -333,6 +333,9 @@ function plain<T>(value: T): Plain<T> {
   };
   return of(value) as Plain<T>;
 }
+
+/** The languages of these files, each once, in one order. */
+export const languagesOf = (analyses: readonly FileAnalysis[]): Language[] => [...new Set(analyses.map((a) => a.language))].sort();
 
 /**
  * The facts as plain data. `languages` are those of the run's analyses: a process that analyzed another folder before

@@ -33,7 +33,7 @@ import { cutText } from "./cut-text.js";
 import type { ChainInput, ChainResults, ChainStep, LinkerInput, LinkerOutput, LinkerRun, LinkerState, LinkerWatch, LinkStep, StepResults } from "./linker-boundary.js";
 import { placesOf, tableLines, type Place } from "./linker-tables.js";
 import { EXTRACTOR_VERSION } from "./manifest.js";
-import { pluginFactsTable } from "./plugin-facts.js";
+import { languagesOf, pluginFactsTable } from "./plugin-facts.js";
 import { notRecorded, recordingFolder } from "./seam-recorder.js";
 import type { AttributeWriteSite, LinkContext, LoneBody } from "./symbol-linker.js";
 
@@ -185,7 +185,7 @@ class LinkerRecording implements LinkerWatch {
     this.#meta = {
       format: 1,
       engine: EXTRACTOR_VERSION,
-      languages: [...new Set(input.analyses.map((a) => a.language))].sort(),
+      languages: languagesOf(input.analyses),
       testDirectories: input.testDirectories,
       wants: input.wants ?? {},
       ...(input.loopOrder ? { loopOrder: input.loopOrder } : {}),
