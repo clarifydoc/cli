@@ -2,9 +2,16 @@
 
 use super::{Chain, ClassAt, ClassIndex};
 use js_regex::js_regex;
-use link_api::{NumberSet, Res, Text};
+use link_api::{outside, NumberSet, Res, Text};
 use link_shared::written::is_one_word;
 use model::{ClassInfo, FileId, FunctionInfo, Id};
+
+/// How many steps one behind the other are followed: from a method to that behind its `super()`, or to a step of the library.
+const MAX_STEPS: u32 = 8;
+
+/// How many serializers inside each other are read. No project has as many, and each takes some of the stack, of which the
+/// TypeScript too has no more than for some hundreds.
+const MAX_NESTING: u32 = 200;
 
 /// The steps of a method of the library, by its name.
 pub type Steps<'s> = &'s dyn Fn(&str) -> &'static [&'static str];
@@ -30,25 +37,26 @@ pub fn follow<'m>(
     links_declared: bool,
     depth: u32,
 ) -> Res<()> {
-    if depth > 8 {
-        return Ok(());
-    }
-    if let Some(declared) = index.declared_along(chain, name, from) {
+    let run = index.cx.run;
+    let (mut from, mut links_declared) = (from, links_declared);
+    // Behind a `super()` it goes on here, not in a call of its own: that would take the stack for each serializer in another.
+    for depth in depth..=MAX_STEPS {
+        let Some(declared) = index.declared_along(chain, name, from) else {
+            if !visitor.library(name)? {
+                for step in steps(name) {
+                    follow(index, chain, (step, 0), steps, visitor, true, depth + 1)?;
+                }
+            }
+            return Ok(());
+        };
         if links_declared {
             visitor.declared(chain.classes[declared.at], declared.function)?;
         }
-        let run = index.cx.run;
         let hands_on = |call: &str| js_regex!(r"^super\s*\([^)]*\)\s*\.\s*(\w+)$").first_group(call) == Some(name);
         if !declared.function.calls.of(run.model()).iter().any(|call| hands_on(run.text(call.name))) {
             return Ok(());
         }
-        return follow(index, chain, (name, declared.at + 1), steps, visitor, false, depth + 1);
-    }
-    if visitor.library(name)? {
-        return Ok(());
-    }
-    for step in steps(name) {
-        follow(index, chain, (step, 0), steps, visitor, true, depth + 1)?;
+        (from, links_declared) = (declared.at + 1, false);
     }
     Ok(())
 }
@@ -104,12 +112,14 @@ pub type Emit<'e> = &'e mut dyn FnMut(FileId, Text, u32);
 /// Tells every method of the project that a use of a serializer runs, those of the serializers in its fields too.
 // port: src/extractors/plugins/python/django/drf.ts#serializerRuns@72bf5913e142
 pub fn serializer_runs<'m>(index: &ClassIndex<'_, '_, 'm>, serializer: ClassAt<'m>, run: Run, emit: Emit) -> Res<()> {
-    Uses { index, seen: NumberSet::default(), emit }.run(serializer, run)
+    Uses { index, seen: NumberSet::default(), nesting: 0, emit }.run(serializer, run)
 }
 
 struct Uses<'e, 'c, 'r, 'm> {
     index: &'e ClassIndex<'c, 'r, 'm>,
     seen: NumberSet<Id<ClassInfo>>,
+    /// How many serializers are being read around the one that is read.
+    nesting: u32,
     emit: Emit<'e>,
 }
 
@@ -118,6 +128,9 @@ impl<'m> Uses<'_, '_, '_, 'm> {
         let index = self.index;
         if !self.seen.insert(Id::of_record(index.cx.run.model(), serializer.class)) {
             return Ok(());
+        }
+        if self.nesting > MAX_NESTING {
+            outside!("extractors/plugins/python/django/drf", 464);
         }
         let chain = index.chain_of(serializer)?;
         follow(index, &chain, (run.step(), 0), &serializer_calls, &mut OfSerializer { uses: self, chain: &chain }, true, 0)
@@ -144,7 +157,9 @@ impl<'m> Uses<'_, '_, '_, 'm> {
                 }
             }
             for child in self.index.nested_serializers_of(*class)? {
+                self.nesting += 1;
                 self.run(child, Run::Data)?;
+                self.nesting -= 1;
             }
         }
         Ok(())
