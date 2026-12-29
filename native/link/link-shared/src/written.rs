@@ -146,6 +146,7 @@ fn last_separator(path: &str, separator: &str) -> Option<usize> {
 
 /// What stands behind the last separator of a path, or all of a path without one: `written.split(separator).pop()`. For a
 /// name that `.` and `::` part alike take `last_step`.
+// port: src/extractors/plugins/sql/routine-dispatch.ts#bareOf@903afd87d8d7
 pub fn after_last<'t>(path: &'t str, separator: &str) -> &'t str {
     last_separator(path, separator).map_or(path, |at| &path[at + separator.len()..])
 }

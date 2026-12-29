@@ -163,6 +163,7 @@ pub fn normalize_join(dir: &str, path: &str) -> String {
 
 /// The folder of a file with the slash behind it; a file at the root is in ``.
 // port: src/core/symbol-linker.ts#dirOf@a5db10c0c420
+// port: src/extractors/plugins/python/aiosql.ts#dirOf@f173342e35e3
 pub fn dir_with_slash(path: &str) -> &str {
     path.rfind('/').map_or("", |at| &path[..=at])
 }
