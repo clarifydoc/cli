@@ -1,6 +1,6 @@
 //! What implements what: the table and the answers of `crate::contracts`.
 
-use super::lines::{at, entry, in_file, json, list, map, pair, texts, Places, Record};
+use super::lines::{at, entry, in_file, json, map, pair, texts, Places, Record};
 use super::{or_null, told, Asked};
 use crate::{Cx, Implementation, InterfaceEntry, InterfaceId, InterfaceMethod, MethodSignature, Res, TypeRef};
 use link_api::{NumberMap, Run, Text};
@@ -49,10 +49,10 @@ impl<'r, 'm> Interfaces<'r, 'm> {
             record = record.with("over", |line| Record::new(run).text("name", over.name).file("file", over.file).write(line));
         }
         if !interface.extended_by.is_empty() {
-            record = record.with("extendedBy", |line| list(line, &interface.extended_by, |line, by| self.mention(line, *by)));
+            record = record.with("extendedBy", |line| line.list(&interface.extended_by, |line, by| self.mention(line, *by)));
         }
-        record = record.with("impls", |line| list(line, &interface.impls, |line, one| self.implementation(one).write(line)));
-        record.with("methods", |line| list(line, &interface.methods, |line, one| self.method(one).write(line)))
+        record = record.with("impls", |line| line.list(&interface.impls, |line, one| self.implementation(one).write(line)));
+        record.with("methods", |line| line.list(&interface.methods, |line, one| self.method(one).write(line)))
     }
 
     /// An entry within another one. The one that no key stands for any more is written out.
@@ -88,7 +88,7 @@ fn signature_of<'r, 'm>(run: &'r Run<'m>, signature: &MethodSignature) -> Record
     };
     let record = Record::new(run).file("file", signature.file).text_or_null("result", signature.result);
     let record = record.with("typeParameters", |line| texts(run, line, signature.type_parameters.iter().copied()));
-    record.with("params", |line| list(line, &signature.params, param))
+    record.with("params", |line| line.list(&signature.params, param))
 }
 
 pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>> {

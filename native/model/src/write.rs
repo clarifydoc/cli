@@ -46,11 +46,29 @@ impl Writer {
         }
     }
 
-    /// Begins the next item of an object.
-    pub fn key(&mut self, key: &str) {
+    /// Begins the next item of an object. Its value is written next: `w.key("line").whole(4)`.
+    pub fn key(&mut self, key: &str) -> &mut Self {
         self.item();
         self.text(key);
         self.out.push(':');
+        self
+    }
+
+    /// A list with what `item` writes for each.
+    pub fn list<T>(&mut self, of: impl IntoIterator<Item = T>, mut item: impl FnMut(&mut Self, T)) {
+        self.open(Kind::List);
+        for one in of {
+            self.item();
+            item(self, one);
+        }
+        self.close(Kind::List);
+    }
+
+    /// The item of an object that is a list. An empty one is left out.
+    pub fn some_list<T>(&mut self, key: &str, of: &[T], item: impl FnMut(&mut Self, &T)) {
+        if !of.is_empty() {
+            self.key(key).list(of, item);
+        }
     }
 
     pub fn text(&mut self, text: &str) {

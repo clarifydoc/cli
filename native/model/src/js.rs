@@ -21,6 +21,26 @@ pub fn trim(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// `String.prototype.trimStart`.
+pub fn trim_start(text: &str) -> &str {
+    text.trim_start_matches(is_space)
+}
+
+/// `String.prototype.trimEnd`.
+pub fn trim_end(text: &str) -> &str {
+    text.trim_end_matches(is_space)
+}
+
+/// `\w`.
+pub fn is_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// The same for a byte of a text: those of a character past ASCII are none.
+pub fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
 /// The first `max` characters of a text, without the first half of a character that needs two, and without a joiner that is left
 /// hanging behind the first part of a joined emoji.
 // port: src/core/cut-text.ts#insideCharacter@37b4b4050a53
@@ -113,6 +133,15 @@ mod tests {
             assert_eq!(trim(kept), kept);
         }
         assert_eq!(trim(spaces), "");
+        assert_eq!((trim_start("\u{feff} a b\u{a0}"), trim_end("\u{feff} a b\u{a0}")), ("a b\u{a0}", "\u{feff} a b"));
+    }
+
+    #[test]
+    fn a_word_is_of_ascii_letters() {
+        for c in ('\0'..'\u{250}').chain(['\u{212a}', '\u{ff21}']) {
+            assert_eq!(is_word(c), matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'), "{c:?}");
+            assert_eq!(is_word(c), c.to_string().bytes().all(is_word_byte), "{c:?}");
+        }
     }
 
     #[test]

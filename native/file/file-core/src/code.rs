@@ -1,5 +1,7 @@
 //! A line without what is no code in it: the texts of its strings and the comment behind it.
 
+use model::is_word_byte;
+
 use crate::lines::{has, Line};
 
 /// Lines without their strings. The buffer serves one line after the other.
@@ -55,7 +57,7 @@ fn blank_strings(text: &mut [u8]) {
         let opens = match quote {
             b'"' => true,
             // Not after a letter or another quote: `don't`, `''`.
-            b'\'' => !before(1).is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'&' | b'<' | b'\'' | b'"')),
+            b'\'' => !before(1).is_some_and(|b| is_word_byte(b) || matches!(b, b'&' | b'<' | b'\'' | b'"')),
             b'/' if text.get(at + 1) == Some(&b'/') => {
                 text[at..].fill(b' ');
                 return;

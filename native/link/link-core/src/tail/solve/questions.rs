@@ -5,7 +5,7 @@ use super::keys::{Cell, CellKey};
 use super::solver::{self, Ground, Solved, Solver};
 use super::SolveOptions;
 use crate::classes::Hit;
-use crate::dump::lines::{list, Record};
+use crate::dump::lines::Record;
 use crate::dump::{Answer, Params};
 use crate::tail::values::host::HeldTarget;
 use crate::tail::{FlowHost, HandedNeed, LinkId, Links, ProjectGroups};
@@ -57,12 +57,12 @@ impl First {
             of.flag("overload", overload).flag("chosen", chosen).flag("tied", tied).write(line);
         };
         answer.json(|line| {
-            list(line, places, |line, place| {
+            line.list(places, |line, place| {
                 line.open(Kind::List);
                 line.item();
                 line.text(&place.key.spelled(cx));
                 line.item();
-                list(line, &place.held, target);
+                line.list(&place.held, target);
                 line.item();
                 line.whole(place.state.into());
                 line.close(Kind::List);
@@ -102,8 +102,8 @@ impl<'a, 'r, 'm> FlowQuestions<'a, 'r, 'm> {
         match name {
             "cells" => first.places(cx, &first.ended, answer),
             "cells.walk" => first.places(cx, &first.walked, answer),
-            "links" => answer.json(|line| list(line, &first.solved.links, |line, link| line.json(&link.spelled(cx)))),
-            "needs" => answer.json(|line| list(line, &first.needs, |line, need| line.json(&need.spelled(cx)))),
+            "links" => answer.json(|line| line.list(&first.solved.links, |line, link| line.json(&link.spelled(cx)))),
+            "needs" => answer.json(|line| line.list(&first.needs, |line, need| line.json(&need.spelled(cx)))),
             _ => answer.flag(first.solved.again),
         }
     }

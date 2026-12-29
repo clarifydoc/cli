@@ -1,7 +1,7 @@
 //! Where a declaration ends, and where the body of one that ends on its own line begins.
 
 use js_regex::js_regex;
-use model::{is_space, trim};
+use model::{is_word, trim, trim_start};
 
 use crate::lines::{has, Line};
 
@@ -22,7 +22,7 @@ pub fn brace_end(lines: &[Line], start: usize) -> usize {
             continue;
         }
         if !started && n > start && line.first() == b'#' {
-            let word = line.trimmed_start()[1..].trim_start_matches(is_space);
+            let word = trim_start(&line.trimmed_start()[1..]);
             if word.starts_with("if") {
                 conditions += 1;
             } else if conditions > 0 && word.strip_prefix("endif").is_some_and(|rest| !rest.starts_with(is_word)) {
@@ -52,10 +52,6 @@ pub fn brace_end(lines: &[Line], start: usize) -> usize {
         }
     }
     (start + OPEN_LINES).min(lines.len())
-}
-
-fn is_word(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
 }
 
 fn is_comment(trimmed: &str) -> bool {

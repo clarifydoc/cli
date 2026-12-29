@@ -1,6 +1,6 @@
 //! Which file a name means: the answers of `crate::type_files`, each asked with what the memo of its name has as its key.
 
-use super::lines::{class_at, files, json, list};
+use super::lines::{class_at, files, json};
 use super::{or_null, Asked};
 use crate::tables::TypeRef;
 use crate::type_files::Classes;
@@ -48,5 +48,5 @@ fn separator<'m>(cx: Cx<'_, 'm>, file: FileId) -> Option<&'m str> {
 
 /// Classes of one file, each by its place in the input.
 fn classes(run: &Run, file: FileId, found: &Classes) -> String {
-    json(|line| list(line, found.iter(), |line, class| class_at(run, line, file, *class)))
+    json(|line| line.list(found.iter(), |line, class| class_at(run, line, file, *class)))
 }

@@ -1,7 +1,7 @@
 //! The exports of the module. Every one of them but `alloc` and `dealloc` works on the reader that `reader_open` made, so
 //! nothing lies at module level.
 //!
-//! `begin`, `read_file` and `rewrite` answer with a status: 0 done, -1 an error. What they give, or the text of the error, lies
+//! `begin` and `read_file` answer with a status: 0 done, -1 an error. What they give, or the text of the error, lies
 //! at `result_ptr` until the next call.
 
 use crate::{Done, Reader, VERSION};
@@ -9,22 +9,18 @@ use crate::{Done, Reader, VERSION};
 const DONE: i32 = 0;
 const ERROR: i32 = -1;
 
-/// A reader and what its last call gave where that is not the JSON of a file.
+/// A reader and what its last call gave.
 #[derive(Default)]
 pub struct Open {
     reader: Reader,
-    said: Option<String>,
+    said: String,
 }
 
 impl Open {
-    fn say(&mut self, done: Done<Option<String>>) -> i32 {
+    fn say(&mut self, done: Done<String>) -> i32 {
         let status = if done.is_ok() { DONE } else { ERROR };
-        self.said = done.unwrap_or_else(Some);
+        self.said = done.unwrap_or_else(|why| why);
         status
-    }
-
-    fn result(&self) -> &str {
-        self.said.as_deref().unwrap_or_else(|| self.reader.json())
     }
 }
 
@@ -66,7 +62,7 @@ pub extern "C" fn reader_open() -> *mut Open {
 pub unsafe extern "C" fn begin(open: *mut Open, ptr: *const u8, len: usize) -> i32 {
     let open = &mut *open;
     let done = text(ptr, len).and_then(|hints| open.reader.begin(hints));
-    open.say(done.map(Some))
+    open.say(done)
 }
 
 /// Reads a file (`Reader::read`) and gives its JSON.
@@ -77,29 +73,7 @@ pub unsafe extern "C" fn begin(open: *mut Open, ptr: *const u8, len: usize) -> i
 pub unsafe extern "C" fn read_file(open: *mut Open, language: usize, ptr: *const u8, len: usize) -> i32 {
     let open = &mut *open;
     let done = text(ptr, len).and_then(|input| open.reader.read(language, input));
-    open.say(done.map(|()| None))
-}
-
-/// Changes sources of the imports (`Reader::rewrite`) and gives the JSON anew.
-///
-/// # Safety
-/// `open` is of `reader_open`, and `len` bytes were written at `ptr`.
-#[no_mangle]
-pub unsafe extern "C" fn rewrite(open: *mut Open, ptr: *const u8, len: usize) -> i32 {
-    let open = &mut *open;
-    let done = text(ptr, len).and_then(|sources| open.reader.rewrite(sources));
-    open.say(done.map(|()| None))
-}
-
-/// Lays out the JSON of the file that was read last (`Reader::indent`).
-///
-/// # Safety
-/// `open` is of `reader_open`.
-#[no_mangle]
-pub unsafe extern "C" fn indent(open: *mut Open) -> i32 {
-    let open = &mut *open;
-    open.reader.indent();
-    open.say(Ok(None))
+    open.say(done)
 }
 
 /// # Safety
@@ -107,7 +81,7 @@ pub unsafe extern "C" fn indent(open: *mut Open) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn result_ptr(open: *const Open) -> *const u8 {
     let open = &*open;
-    open.result().as_ptr()
+    open.said.as_ptr()
 }
 
 /// # Safety
@@ -115,5 +89,5 @@ pub unsafe extern "C" fn result_ptr(open: *const Open) -> *const u8 {
 #[no_mangle]
 pub unsafe extern "C" fn result_len(open: *const Open) -> usize {
     let open = &*open;
-    open.result().len()
+    open.said.len()
 }

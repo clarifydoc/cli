@@ -22,8 +22,7 @@ impl<'w, 'r, 'm> Fields<'w, 'r, 'm> {
 
     /// Where the value of this key is written, whatever it is.
     pub fn value(&mut self, key: &str) -> &mut Writer {
-        self.w.key(key);
-        self.w
+        self.w.key(key)
     }
 
     pub fn text(&mut self, key: &str, text: impl Into<Option<Text>>) {
@@ -54,7 +53,7 @@ impl<'w, 'r, 'm> Fields<'w, 'r, 'm> {
     }
 
     pub fn list<T>(&mut self, key: &str, of: impl IntoIterator<Item = T>, item: impl FnMut(&mut Writer, T)) {
-        list(self.value(key), of, item);
+        self.value(key).list(of, item);
     }
 
     fn confidence(&mut self, confidence: Option<Confidence>) {
@@ -62,15 +61,6 @@ impl<'w, 'r, 'm> Fields<'w, 'r, 'm> {
             write_literal(self.value("confidence"), confidence.literal());
         }
     }
-}
-
-pub fn list<T>(w: &mut Writer, of: impl IntoIterator<Item = T>, mut item: impl FnMut(&mut Writer, T)) {
-    w.open(Kind::List);
-    for one in of {
-        w.item();
-        item(w, one);
-    }
-    w.close(Kind::List);
 }
 
 /// A list of two that are not alike.
@@ -146,15 +136,13 @@ fn place(w: &mut Writer, cx: Cx, (file, line): (FileId, u32), through: &[(FileId
     let mut of = Fields::of(w, cx);
     of.file("file", file);
     of.number("line", line);
-    if !through.is_empty() {
-        of.list("through", through, |w, at| place(w, cx, *at, &[]));
-    }
+    of.w.some_list("through", through, |w, at| place(w, cx, *at, &[]));
     of.end();
 }
 
 /// The other calls that a link stands for.
 pub fn also_at(w: &mut Writer, cx: Cx, others: AlsoAt) {
-    list(w, cx.caches.calls.also_at_of(others), |w, call| {
+    w.list(cx.caches.calls.also_at_of(others), |w, call| {
         let mut of = Fields::of(w, cx);
         of.number("line", call.line);
         of.number("column", call.column.map(Num::get));

@@ -1,6 +1,6 @@
 //! What an import means: the tables and the answers of `crate::packages`, and the patches.
 
-use super::lines::{alone, json, list, pair, texts, Record};
+use super::lines::{alone, json, pair, texts, Record};
 use super::{or_null, told, Asked};
 use crate::{Cx, Res};
 use link_api::{NumberTable, Patch, Run, Text};
@@ -19,7 +19,7 @@ pub(super) fn lines(cx: Cx, name: &str) -> Option<String> {
         "packageProjects" => {
             let project = |of: &crate::PackageProject| Record::new(run).text("key", of.key).text("projectId", of.project);
             let registries = tables.package_projects.rows().iter();
-            registries.map(|(registry, projects)| pair(registry.text(run.model()), |line| list(line, projects, |line, of| project(of).write(line)))).collect()
+            registries.map(|(registry, projects)| pair(registry.text(run.model()), |line| line.list(projects, |line, of| project(of).write(line)))).collect()
         }
         "patches" => tables.patches.iter().map(|patch| alone(|line| patched(run, patch).write(line))).collect(),
         "rootNamespaces" => stated_by_project(run, &tables.root_namespaces),
@@ -53,7 +53,7 @@ pub(super) fn answer(cx: Cx, question: &str, asked: Asked) -> Option<Res<String>
             let places = |files: &[FileId]| {
                 let mut places: Vec<usize> = files.iter().map(|file| file.index()).collect();
                 places.sort_unstable();
-                json(|line| list(line, places, |line, place| line.whole(place as i64)))
+                json(|line| line.list(places, |line, place| line.whole(place as i64)))
             };
             cx.import_reach(asked.file(0)).map(|reached| or_null(reached, places))
         }

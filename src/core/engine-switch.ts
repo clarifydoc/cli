@@ -104,12 +104,6 @@ export function engineOf(name: string): EngineChoice {
   return setting() ?? unitNamed(name).default;
 }
 
-/** Throws where the engine asked for needs something that is not there: said before a run, not once per file. */
-export function requireEngine(): void {
-  const chosen = setting();
-  for (const unit of Object.values(ENGINE_UNITS)) if ((chosen ?? unit.default) !== "ts") unit.require?.();
-}
-
 /**
  * The units that do not run in TypeScript alone, as one string for the cache stamp (`rust:garage,rust:pit`); empty
  * when all do. A `both` run has a stamp of its own (`both:garage`): reusing a cache would leave its units uncompared.
@@ -142,11 +136,19 @@ export function takeEngineDifferences(): string[] {
   return found.splice(0);
 }
 
+/** Throws where the engine asked for needs something that is not there: said before a run, not once per file. */
+function requireEngine(): void {
+  const chosen = setting();
+  for (const unit of Object.values(ENGINE_UNITS)) if ((chosen ?? unit.default) !== "ts") unit.require?.();
+}
+
 /**
- * A check that throws once a unit has differed since this call. A difference is thrown where it is found as well,
- * but most passes of an analysis survive an error of a part, and a run that compares must not.
+ * What a run asks first: whether the engine asked for is there, which throws, and the check for its end. That one throws
+ * once a unit has differed since. A difference is thrown where it is found as well, but most passes of an analysis
+ * survive an error of a part, and a run that compares must not.
  */
 export function engineCheck(): () => void {
+  requireEngine();
   const before = found.length;
   return () => {
     const count = found.length - before;

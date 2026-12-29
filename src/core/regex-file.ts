@@ -14,12 +14,12 @@ import { computeRegexComplexity } from "./complexity-regex.js";
 import { attachDocComments } from "./doc-comments.js";
 import { runUnit } from "./engine-switch.js";
 import { readWithModule } from "./file-reader-module.js";
+import { flagsOf, stampFlags, type FileFlags } from "./file-flags.js";
 import { fragmentClaim } from "./fragment-files.js";
-import { isGeneratedSource, vendoredLibraryOf } from "./generated-file-detector.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
 import { serializeFileAnalysis } from "./output-writer.js";
 import { extractWithRegex } from "./regex-extractor.js";
-import { dropSecretConstants, isMinifiedSource, isVendoredSource, scanSecurity } from "./security-scanner.js";
+import { dropSecretConstants, scanSecurity } from "./security-scanner.js";
 import { mergeTaint } from "./taint-findings.js";
 import { withProjectTestDirectories } from "./test-file-detector.js";
 import { extractTypeReferences } from "./type-reference-extractor.js";
@@ -44,14 +44,6 @@ export interface RegexReading {
   analysis: FileAnalysis;
   /** The analysis as its output file holds it, for a file that asks for it. */
   json?: Uint8Array;
-}
-
-/** What the text as a whole says of a file. */
-export interface FileFlags {
-  minified: boolean;
-  vendored: boolean;
-  vendoredLibrary?: string | undefined;
-  generated: boolean;
 }
 
 /** What was found out about a file before its patterns are read, each only where its language has it. */
@@ -83,9 +75,7 @@ export function readRegexFile(file: RegexFile, warn: (message: string) => void =
 
 function readInTypeScript(file: RegexFile): RegexReading {
   const { source, language, json } = file;
-  const vendoredLibrary = vendoredLibraryOf(source, language);
-  const flags = { minified: isMinifiedSource(source), vendoredLibrary, vendored: vendoredLibrary !== undefined || isVendoredSource(source), generated: isGeneratedSource(source) };
-  const analysis = withProjectTestDirectories(file.testDirectories, () => analyzeRegexFile(file, flags));
+  const analysis = withProjectTestDirectories(file.testDirectories, () => analyzeRegexFile(file, flagsOf(source, language)));
   if (!json) return { analysis };
   dropSecretConstants(analysis);
   return { analysis, json: new TextEncoder().encode(serializeFileAnalysis(analysis, { outputDir: "", pretty: json === "indented" })) };
@@ -111,10 +101,7 @@ export function analyzeRegexFile(file: RegexFile, flags: FileFlags, parts: Regex
   analysis.frameworks = inferFileFrameworks(analysis.imports, relativePath);
   analysis.projectId = file.projectId;
   analysis.lineCount = countLines(rawSource);
-  if (flags.minified) analysis.minified = true;
-  if (flags.vendored) analysis.vendored = true;
-  if (flags.vendoredLibrary) analysis.vendoredLibrary = flags.vendoredLibrary;
-  if (flags.generated) analysis.generated = true;
+  stampFlags(analysis, flags);
   rewriteModuleSources(analysis.imports, analysis.language, file);
   attachDocComments(analysis, rawSource, manifestFor(analysis.language)?.docComments);
   let issues = scanSecurity(rawSource, relativePath, file.language);

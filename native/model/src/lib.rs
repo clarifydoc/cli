@@ -39,6 +39,7 @@ mod read;
 pub mod recording;
 mod resolver_ids;
 mod strings;
+mod test_path;
 mod values;
 mod write;
 
@@ -55,13 +56,14 @@ mod generated {
 pub use arena::{Arena, Dict, Entry, Id, List, Set, Stored};
 pub use files::{FileId, FileRef, Files};
 pub use generated::{arenas::*, enums::*, file::*, linker::*, plugins::*, project::*};
-pub use js::{array_index, compare, cut_text, is_space, number, spelled, trim, LINE_ENDS};
+pub use js::{array_index, compare, cut_text, is_space, is_word, is_word_byte, number, spelled, trim, trim_end, trim_start, LINE_ENDS};
 pub use keys::{ForwardedKey, ModuleMembersKey, ScopedNameKey};
 pub use ordered::Ordered;
 #[doc(hidden)]
 pub use rare::{widest, Rare, RareFields, RareRow, Slot};
 pub use read::{Kind, Problem, Read, Reader};
 pub use strings::{said, says, Slots, Str, Strings};
+pub use test_path::{has_folder, is_test_folder, is_test_path};
 #[doc(hidden)]
 pub use values::{read_literal, write_literal};
 pub use values::{Key, Literal, Num, Opaque, True, Value};

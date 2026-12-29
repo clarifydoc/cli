@@ -3,9 +3,9 @@
 use std::borrow::Cow;
 
 use js_regex::units;
-use model::is_space;
+use model::trim_start;
 
-use crate::Source;
+use crate::source::Source;
 
 /// What stands somewhere in a line, a string or a comment included. A pattern that needs one of them is not run on a
 /// line without it.
@@ -56,7 +56,7 @@ impl<'t> Line<'t> {
         let indent = text.bytes().take_while(|byte| matches!(byte, b' ' | b'\t')).count();
         let head = match text.as_bytes().get(indent) {
             // White space of another kind is rare.
-            Some(byte) if !byte.is_ascii_graphic() => text.len() - text.trim_start_matches(is_space).len(),
+            Some(byte) if !byte.is_ascii_graphic() => text.len() - trim_start(text).len(),
             _ => indent,
         };
         Line { text, marks, head: head as u32 }

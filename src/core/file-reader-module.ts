@@ -2,10 +2,11 @@ import { FRAMEWORK_IMPORT_HINTS } from "../extractors/registry.js";
 import type { FileAnalysis } from "../types/analysis.js";
 import { rewriteModuleSources } from "./module-sources.js";
 import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls } from "./native-module.js";
+import { serializeFileAnalysis } from "./output-writer.js";
 import type { RegexFile, RegexReading } from "./regex-file.js";
 
 /** The crate's `VERSION` (`native/file-reader/src/lib.rs`): what the two sides hand each other. */
-const READER_VERSION = 2;
+const READER_VERSION = 3;
 const READER = "file-reader";
 
 interface ReaderExports extends AnsweringExports {
@@ -13,8 +14,6 @@ interface ReaderExports extends AnsweringExports {
   reader_open(): number;
   begin(open: number, ptr: number, len: number): number;
   read_file(open: number, language: number, ptr: number, len: number): number;
-  rewrite(open: number, ptr: number, len: number): number;
-  indent(open: number): number;
 }
 
 /** An instance of the module that reads one file after the other. */
@@ -54,8 +53,8 @@ export const moduleLanguages = (): readonly string[] => openReader().languages;
 
 /**
  * Reads a file with native/file-reader: the text goes in, and the JSON of its analysis comes out, from which the analysis
- * in memory is parsed. What the project calls the modules it imports only this side knows, so the sources that changes go
- * back in, and the JSON comes out again.
+ * in memory is parsed. What the project calls the modules it imports only this side knows: where it gives an import
+ * another source, and where the JSON is to have a value on each line, the JSON is written here from the analysis.
  */
 export function readWithModule(file: RegexFile): RegexReading {
   const reader = (kept ??= openReader());
@@ -64,20 +63,12 @@ export function readWithModule(file: RegexFile): RegexReading {
   const language = reader.languages.indexOf(file.language);
   if (language < 0) throw new Error(`the module reads no ${file.language}`);
   reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), packed([file.relativePath, file.projectId, ...file.testDirectories]) + file.source);
-  let analysis = JSON.parse(reader.text()) as FileAnalysis;
-
+  const read = reader.result();
+  const analysis = JSON.parse(reader.text()) as FileAnalysis;
   rewriteModuleSources(analysis.imports, analysis.language, file);
-  const changed = analysis.imports.flatMap(({ source, rewritten }, i) => (rewritten ? [String(i), source] : []));
-  if (changed.length > 0) {
-    reader.ask((x, open, ptr, length) => x.rewrite(open, ptr, length), packed(changed));
-    analysis = JSON.parse(reader.text()) as FileAnalysis;
-  }
-  let json: Uint8Array | undefined;
-  if (file.json === "indented") reader.ask((x, open) => x.indent(open), "");
-  if (file.json) json = reader.result().slice();
-  // Only who writes the JSON is told what is wrong with it.
-  else delete analysis.extractorWarnings;
+  const asRead = file.json === "compact" && !analysis.imports.some((imported) => imported.rewritten);
+  const json = asRead ? read.slice() : file.json && new TextEncoder().encode(serializeFileAnalysis(analysis, { outputDir: "", pretty: file.json === "indented" }));
 
-  if (reader.result().buffer.byteLength <= KEPT_MEMORY) kept = reader;
+  if (read.buffer.byteLength <= KEPT_MEMORY) kept = reader;
   return json ? { analysis, json } : { analysis };
 }

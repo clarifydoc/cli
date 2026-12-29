@@ -1,8 +1,6 @@
 //! Two searches over bytes: the next byte of a set, and the next place where one of a few texts stands. In a
 //! WebAssembly module both read 16 bytes at a time.
 
-use std::ops::Range;
-
 /// Texts shorter than this are read byte by byte.
 #[cfg(target_arch = "wasm32")]
 const WIDE: usize = 24;
@@ -81,60 +79,70 @@ impl ByteSet {
     }
 }
 
-/// A few texts to find at once. Each place is first asked by up to three bytes, each of which knows the texts it can
-/// belong to; what is left is compared.
+/// A few texts to find at once. Each place is first asked by up to four bytes, each of which knows the texts it can
+/// belong to; what is left is compared. The texts share the 8 bits of that knowledge, one group of them to a bit.
 #[derive(Clone, Debug)]
 pub struct Needles {
     texts: Vec<Box<[u8]>>,
     any_case: bool,
-    /// How many bytes are asked: the length of the shortest text, three at most.
+    /// The texts of each bit by their numbers, lowest first.
+    groups: [Vec<usize>; 8],
+    /// How many bytes are asked: the length of the longest text, four at most.
     asked: usize,
-    /// For each asked byte, the bits of the texts that have it there, as `bit` gives them.
-    bits: Box<[[u8; 256]; 3]>,
+    /// For each asked byte, the bits of the texts that have it there. A text that ends before it lets every byte pass.
+    bits: Box<[[u8; 256]; 4]>,
     #[cfg(target_arch = "wasm32")]
-    halves: [[[u8; 16]; 2]; 3],
-}
-
-/// The bit of text `n` of `count`.
-fn bit(n: usize, count: usize) -> u8 {
-    1 << (n * 8 / count.max(8))
-}
-
-/// The texts of `count` that have bit `k`, by their numbers.
-fn texts_of(k: usize, count: usize) -> Range<usize> {
-    let first = |k: usize| (k * count.max(8)).div_ceil(8).min(count);
-    first(k)..first(k + 1)
+    halves: [[[u8; 16]; 2]; 4],
 }
 
 impl Needles {
     /// `texts` hold no empty text; with `any_case` they are in small letters and stand for either case of ASCII letters.
     pub fn new(mut texts: Vec<Box<[u8]>>, any_case: bool) -> Needles {
-        // Texts that begin alike share a bit, so that fewer other texts look like one of them.
         texts.sort_unstable();
         texts.dedup();
-        let asked = texts.iter().map(|t| t.len()).min().unwrap_or(0).min(3);
-        let mut bits = Box::new([[0u8; 256]; 3]);
-        #[cfg(target_arch = "wasm32")]
-        let mut halves = [[[0u8; 16]; 2]; 3];
+        // Neighbours in the alphabet begin alike, so few other texts look like one of a group.
+        let count = texts.len().max(8);
+        Needles::grouped(texts, any_case, |n| n * 8 / count)
+    }
+
+    /// The same for texts that stand by the alphabet, none of them twice, with the group of each given: 0 to 7. For many
+    /// texts it pays to put those into one group that share letters at the same places, not only the first.
+    pub fn grouped(texts: Vec<Box<[u8]>>, any_case: bool, group: impl Fn(usize) -> usize) -> Needles {
+        debug_assert!(texts.is_sorted_by(|one, next| one < next));
+        let mut needles = Needles {
+            any_case,
+            groups: Default::default(),
+            asked: texts.iter().map(|t| t.len()).max().unwrap_or(0).min(4),
+            bits: Box::new([[0; 256]; 4]),
+            #[cfg(target_arch = "wasm32")]
+            halves: [[[0; 16]; 2]; 4],
+            texts: Vec::new(),
+        };
         for (n, text) in texts.iter().enumerate() {
-            for at in 0..asked {
-                for byte in [text[at], if any_case { text[at].to_ascii_uppercase() } else { text[at] }] {
-                    bits[at][usize::from(byte)] |= bit(n, texts.len());
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        halves[at][0][usize::from(byte & 15)] |= bit(n, texts.len());
-                        halves[at][1][usize::from(byte >> 4)] |= bit(n, texts.len());
+            let group = group(n);
+            needles.groups[group].push(n);
+            for at in 0..needles.asked {
+                match text.get(at) {
+                    Some(byte) => {
+                        needles.let_pass(at, *byte, 1 << group);
+                        if any_case {
+                            needles.let_pass(at, byte.to_ascii_uppercase(), 1 << group);
+                        }
                     }
+                    None => (0..=255).for_each(|byte| needles.let_pass(at, byte, 1 << group)),
                 }
             }
         }
-        Needles {
-            texts,
-            any_case,
-            asked,
-            bits,
-            #[cfg(target_arch = "wasm32")]
-            halves,
+        needles.texts = texts;
+        needles
+    }
+
+    fn let_pass(&mut self, at: usize, byte: u8, bit: u8) {
+        self.bits[at][usize::from(byte)] |= bit;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.halves[at][0][usize::from(byte & 15)] |= bit;
+            self.halves[at][1][usize::from(byte >> 4)] |= bit;
         }
     }
 
@@ -156,11 +164,10 @@ impl Needles {
     }
 
     fn next_narrow(&self, text: &[u8], from: usize) -> Option<(usize, usize)> {
-        let last = (text.len() + 1).checked_sub(self.asked)?;
-        (from..last).find_map(|at| self.stands_at(text, at).map(|n| (at, n)))
+        (from..text.len()).find_map(|at| self.stands_at(text, at).map(|n| (at, n)))
     }
 
-    /// The number of the text that stands at `at`, where at least as many bytes are left as are asked.
+    /// The number of the text that stands at `at`, a place in `text`.
     #[inline]
     fn stands_at(&self, text: &[u8], at: usize) -> Option<usize> {
         let mut bits = self.bits[0][usize::from(text[at])];
@@ -168,7 +175,8 @@ impl Needles {
             if bits == 0 {
                 return None;
             }
-            bits &= self.bits[by][usize::from(text[at + by])];
+            // Behind the end only the texts that are not that long are left; `text_at` asks for the length.
+            bits &= self.bits[by][usize::from(text.get(at + by).copied().unwrap_or(0))];
         }
         if bits == 0 {
             None
@@ -185,7 +193,8 @@ impl Needles {
             // Byte by byte: most of them differ at once.
             own.len() <= rest.len() && own.iter().zip(rest).all(|(own, byte)| *own == if self.any_case { byte.to_ascii_lowercase() } else { *byte })
         };
-        (0..8).filter(|k| bits >> k & 1 == 1).flat_map(|k| texts_of(k, self.texts.len())).find(stands)
+        let groups = self.groups.iter().enumerate().filter(|(k, _)| bits >> k & 1 == 1);
+        groups.filter_map(|(_, group)| group.iter().copied().find(stands)).min()
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -194,11 +203,11 @@ impl Needles {
         use core::arch::wasm32::*;
         // SAFETY: each load reads 16 bytes of an array of 16 bytes.
         let table = |at: usize, half: usize| unsafe { v128_load(self.halves[at][half].as_ptr().cast()) };
-        let tables = [[table(0, 0), table(0, 1)], [table(1, 0), table(1, 1)], [table(2, 0), table(2, 1)]];
+        let tables = [0, 1, 2, 3].map(|at| [table(at, 0), table(at, 1)]);
         let ask =
             |bytes: v128, [low, high]: [v128; 2]| v128_and(u8x16_swizzle(low, v128_and(bytes, u8x16_splat(15))), u8x16_swizzle(high, u8x16_shr(bytes, 4)));
-        while from + 18 <= text.len() {
-            // SAFETY: the furthest load ends at `from + 18`, within the text.
+        while from + 19 <= text.len() {
+            // SAFETY: the furthest load ends at `from + 19`, within the text.
             let load = |by: usize| unsafe { v128_load(text.as_ptr().add(from + by).cast()) };
             let mut bits = ask(load(0), tables[0]);
             if self.asked > 1 {
@@ -206,6 +215,9 @@ impl Needles {
             }
             if self.asked > 2 {
                 bits = v128_and(bits, ask(load(2), tables[2]));
+            }
+            if self.asked > 3 {
+                bits = v128_and(bits, ask(load(3), tables[3]));
             }
             if v128_any_true(bits) {
                 let mut places = i8x16_bitmask(i8x16_ne(bits, u8x16_splat(0)));
@@ -270,5 +282,38 @@ mod tests {
         // More texts than there are bits.
         let many: Vec<String> = (0..20).map(|n| format!("bay{n}x")).chain(["Keeper".into()]).collect();
         assert_eq!(find(&many.iter().map(String::as_str).collect::<Vec<_>>(), false, 0), REPORT.find("Keeper"));
+    }
+
+    /// The lowest number of a text that stands at the first place at or after `from` where one does.
+    fn plain(texts: &[Box<[u8]>], any_case: bool, text: &[u8], from: usize) -> Option<(usize, usize)> {
+        let stands = |own: &[u8], at: usize| {
+            let there = text[at..].get(..own.len());
+            there.is_some_and(|there| if any_case { there.eq_ignore_ascii_case(own) } else { there == own })
+        };
+        (from..text.len()).find_map(|at| Some((at, texts.iter().position(|own| stands(own, at))?)))
+    }
+
+    #[test]
+    fn a_search_finds_what_a_plain_one_finds() {
+        let mut seed = 88u32;
+        let mut below = |end: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % end
+        };
+        for round in 0..3000 {
+            let any_case = round % 2 == 0;
+            let mut texts: Vec<Box<[u8]>> = (0..1 + below(20)).map(|_| (0..1 + below(6)).map(|_| b"gol\0"[below(4)]).collect()).collect();
+            let text: Vec<u8> = (0..below(90)).map(|_| b"golGOL\0 7\xc3"[below(10)]).collect();
+            texts.sort_unstable();
+            texts.dedup();
+            let groups: Vec<usize> = texts.iter().map(|_| below(8)).collect();
+            let searches = [Needles::new(texts.clone(), any_case), Needles::grouped(texts.clone(), any_case, |n| groups[n])];
+            for from in 0..=text.len() + 1 {
+                let expected = plain(&texts, any_case, &text, from);
+                for needles in &searches {
+                    assert_eq!(needles.next(&text, from), expected, "{texts:?} in {text:?} from {from}");
+                }
+            }
+        }
     }
 }

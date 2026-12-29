@@ -12,7 +12,7 @@ import { manifestFor } from "../extractors/registry.js";
 import { bareSymbol, functionIds, lastPartStart } from "./owner-paths.js";
 import { stateNode, usageGate } from "./symbol-graph.js";
 import { ownValue } from "../extractors/shared/own-value.js";
-import { engineCheck, requireEngine } from "./engine-switch.js";
+import { engineCheck } from "./engine-switch.js";
 import { parseJson } from "./cut-text.js";
 
 /** New-side line ranges a diff changed, per project-relative file (1-based, inclusive). */
@@ -1240,7 +1240,6 @@ export async function analyzeWorkingFiles(projectRoot: string, files: readonly s
     import("os"),
     import("fs"),
   ]);
-  requireEngine();
   const enginesAgree = engineCheck();
   const out = new Map<string, Spans>();
   const scratch = await mkdtemp(join(tmpdir(), "clarifydoc-after-"));

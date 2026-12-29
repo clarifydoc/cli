@@ -3,7 +3,7 @@
 use super::chosen::Ranked;
 use super::{choice, ArgumentKinds, Body, Choice, Group, Line, Overload, OverloadId, Picking, ProjectGroups, RankedParams, Sites, VariadicTail};
 use crate::basics::arg_fit::{Fitness, Ranking};
-use crate::dump::lines::{list, texts, Record};
+use crate::dump::lines::{texts, Record};
 use crate::dump::{Answer, Params};
 use crate::tail::{LinkId, Links};
 use crate::{Cx, Res};
@@ -93,7 +93,7 @@ impl<'a, 'r, 'm> OverloadQuestions<'a, 'r, 'm> {
     fn overloads(&self, asked: Params<'r, 'm>, answer: &mut Answer<'r, 'm>) -> Res<()> {
         let run = self.picking.cx.run;
         answer.json(|line| match self.group(asked, 0) {
-            Some(group) => list(line, group.iter(), |line, overload| tell_overload(run, line, self.picking.overload(*overload))),
+            Some(group) => line.list(group.iter(), |line, overload| tell_overload(run, line, self.picking.overload(*overload))),
             None => line.null(),
         })
     }
@@ -101,9 +101,9 @@ impl<'a, 'r, 'm> OverloadQuestions<'a, 'r, 'm> {
     fn sites(&self, sites: &Sites<'m>, answer: &mut Answer<'r, 'm>) -> Res<()> {
         let (run, model) = (self.picking.cx.run, self.picking.cx.run.model());
         answer.json(|line| {
-            list(line, sites.iter(), |line, site| {
+            line.list(sites.iter(), |line, site| {
                 let call = site.call.of(model);
-                let columns = |line: &mut Writer| list(line, &site.columns, |line, column| or_null(line, *column));
+                let columns = |line: &mut Writer| line.list(&site.columns, |line, column| or_null(line, *column));
                 let record = Record::new(run).number("line", call.line).with("column", |line| or_null(line, call.column.map(model::Num::get)));
                 record.with("columns", columns).number("caller", site.function.of(model).line).write(line);
             });
@@ -245,7 +245,7 @@ fn or_null(line: &mut Writer, number: Option<u32>) {
 }
 
 fn places(line: &mut Writer, of: &[usize]) {
-    list(line, of, |line, at| line.whole(*at as i64));
+    line.list(of, |line, at| line.whole(*at as i64));
 }
 
 fn spell(line: &mut Writer, of: Line) {
@@ -253,7 +253,7 @@ fn spell(line: &mut Writer, of: Line) {
 }
 
 fn lines(line: &mut Writer, of: impl IntoIterator<Item = Line>) {
-    list(line, of, spell);
+    line.list(of, spell);
 }
 
 fn tell_overload(run: &Run, line: &mut Writer, of: &Overload) {
@@ -272,7 +272,7 @@ fn tell_overload(run: &Run, line: &mut Writer, of: &Overload) {
     };
     let record = match of.twins.is_empty() {
         true => record,
-        false => record.with("twins", |line| list(line, &of.twins, body)),
+        false => record.with("twins", |line| line.list(&of.twins, body)),
     };
     record.flag("bodyless", of.bodyless).flag("copies", of.copies).write(line);
 }
@@ -285,7 +285,7 @@ fn tell_arguments(run: &Run, line: &mut Writer, ArgumentKinds { kinds, forms }: 
         None => line.null(),
     };
     match forms {
-        Some(forms) => record.with("forms", |line| list(line, forms, form)),
+        Some(forms) => record.with("forms", |line| line.list(forms, form)),
         None => record,
     }
     .write(line);

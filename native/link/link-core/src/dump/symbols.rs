@@ -1,6 +1,6 @@
 //! The symbol index as text: the table and what stands beside it. The keys of a record are in the order of the alphabet.
 
-use super::lines::{list, map, pair, texts, Record};
+use super::lines::{map, pair, texts, Record};
 use crate::tables::{Held, Overload, Rest};
 use crate::{SymbolDef, SymbolIndex};
 use link_api::{NumberTable, Run, Text};
@@ -65,7 +65,7 @@ pub(super) fn definition_with(run: &Run, line: &mut Writer, def: &SymbolDef, res
         record = record.with("first", |line| overload(run, first).write(line));
     }
     if let Some(overloads) = &rest.overloads {
-        record = record.with("overloads", |line| list(line, overloads.borrow().iter(), |line, one| overload(run, one).write(line)));
+        record = record.with("overloads", |line| line.list(overloads.borrow().iter(), |line, one| overload(run, one).write(line)));
     }
     if let Some(returned) = rest.return_type {
         record = record.text_or_null("returnType", returned);

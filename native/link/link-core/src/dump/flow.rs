@@ -1,7 +1,7 @@
 //! The class that a name means in the whole project, the calls that invoke a value and the types of libraries: the tables
 //! of `crate::catalogs::class_catalog` and `crate::flow`.
 
-use super::lines::{alone, by_family, class_at, files, list, map, pair, texts, Record};
+use super::lines::{alone, by_family, class_at, files, map, pair, texts, Record};
 use super::made;
 use crate::written::library_types;
 use crate::{CallSite, ClassEntry, Cx, FileSet, InvokeVerdict, Res};
@@ -38,14 +38,14 @@ fn memo(cx: Cx, name: &str) -> Option<String> {
         });
         answered.collect()
     };
-    let seen = |line: &mut Writer, found: &FileSet| list(line, found.rows(), |line, (file, ())| line.text(run.path(*file)));
+    let seen = |line: &mut Writer, found: &FileSet| line.list(found.rows(), |line, (file, ())| line.text(run.path(*file)));
     Some(match name {
         "classParts" => each(&|line, file| {
             let parts = cx.class_parts_named(file);
             let names: Vec<Text> = run.analysis(file).classes.of(run.model()).iter().map(|class| run.class_name(class)).collect();
             let first = names.iter().enumerate().filter(|(n, name)| !names[..*n].contains(name));
             let rows = first.map(|(_, name)| (run.texts.get(*name), parts.of(*name)));
-            map(line, rows, |line, parts| list(line, parts, |line, class| class_at(run, line, file, class)));
+            map(line, rows, |line, parts| line.list(parts, |line, class| class_at(run, line, file, class)));
             Ok(())
         }),
         "importedFiles" => each(&|line, file| {
@@ -95,7 +95,7 @@ fn verdict(run: &Run, line: &mut Writer, held: &InvokeVerdict) {
             let class = Record::new(run).text("name", of.name).file("file", of.file);
             Record::new(run).text("field", *field).with("of", |line| class.write(line)).write(line);
         }
-        InvokeVerdict::Spans(spans) => list(line, spans, |line, span| Record::of(run, span.of(run.model())).write(line)),
+        InvokeVerdict::Spans(spans) => line.list(spans, |line, span| Record::of(run, span.of(run.model())).write(line)),
     }
 }
 
