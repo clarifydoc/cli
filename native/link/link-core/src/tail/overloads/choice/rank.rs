@@ -43,7 +43,7 @@ impl RankedParams {
         count == self.rest_from.map_or(self.types.len(), |from| from as usize + 1)
     }
 
-    fn type_at(&self, at: usize) -> Option<Text> {
+    pub(super) fn type_at(&self, at: usize) -> Option<Text> {
         self.types.get(at).copied().flatten()
     }
 

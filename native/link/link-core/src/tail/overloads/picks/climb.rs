@@ -147,7 +147,7 @@ impl<'m> Picking<'_, '_, 'm> {
             };
             form_of.filter(|_| !written.is_empty()).and_then(|form_of| form_of(written))
         };
-        Ok((self.signature_of(of.file, &of.params, of.type_key, of.ranked)?, of.params.iter().map(form).collect()))
+        Ok((self.signature(overload)?, of.params.iter().map(form).collect()))
     }
 
     /// The one overload of the list that is written with the parameters of the method of a supertype.
@@ -165,8 +165,7 @@ impl<'m> Picking<'_, '_, 'm> {
         }
         let mut same = Vec::new();
         for overload in list {
-            let of = self.overload(*overload);
-            if written.contains(&self.signature_of(of.file, &of.params, of.type_key, of.ranked)?) {
+            if written.contains(&self.signature(*overload)?) {
                 same.push(*overload);
             }
         }
@@ -298,7 +297,7 @@ impl<'m> Picking<'_, '_, 'm> {
                 return Ok(read.clone());
             }
             let of = self.overload(overload);
-            let each = sites.iter().zip(&counts).map(|(site, count)| match (of.min..=of.max).contains(count) {
+            let each = sites.iter().zip(&counts).map(|(site, count)| match of.takes_count(*count) {
                 true => self.taking_of(overload, site, link),
                 false => Ok(None),
             });

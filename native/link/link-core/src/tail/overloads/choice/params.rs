@@ -6,11 +6,6 @@ use link_api::{Asked, CallHooks, Text};
 use model::FileId;
 
 impl<'m> Param<'m> {
-    /// The type, where one is written.
-    pub(super) fn typed(self) -> Option<Text> {
-        self.written().and_then(Text::said)
-    }
-
     /// `typeAsWritten`: the type with what its key leaves out. An empty one is told as it is.
     pub(super) fn as_written(self) -> Option<Text> {
         self.declared()?.type_as_written.map(Text::from)
@@ -31,7 +26,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     /// Whether the written type is a name that the signature of the overload leaves open.
     pub(super) fn is_open_type(&self, overload: OverloadId, written: Text) -> bool {
         let texts = &self.cx.run.texts;
-        self.overload(overload).type_parameters.as_ref().is_some_and(|names| names.has_text(texts, plain_param_type(texts.get(written))))
+        self.overload(overload).leaves_open(texts, plain_param_type(texts.get(written)))
     }
 
     /// The parameter at the place with its type, where it takes one argument of a type that is known: it is not variadic, and

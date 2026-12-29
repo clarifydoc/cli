@@ -185,7 +185,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let takes_any = |overload: OverloadId, at: usize| {
             let own = self.overload(overload);
             let Some((written, language)) = own.params.get(at).and_then(|param| param.typed()).zip(own.type_key) else { return Res::Ok(false) };
-            Ok(texts.get(self.key_in(language, own.file, written, own.ranked, None)?) == "object")
+            Ok(texts.get(self.key_of_own(own, language, written)?) == "object")
         };
         let converting = self.facts_of(site.file).and_then(|facts| facts.converting_members);
         for (at, kind) in site.arg_kinds(model).unwrap_or_default().iter().enumerate() {

@@ -54,12 +54,7 @@ impl<'m> Picking<'_, '_, 'm> {
         if self.facts_of(self.overload(overload).file).is_none_or(|calls| calls.result_application.is_none()) {
             return Ok(Some(false));
         }
-        if let Some(known) = self.choice.applied_results.borrow().get(&overload) {
-            return Ok(*known);
-        }
-        let applies = self.applies_anew(overload)?;
-        self.choice.applied_results.borrow_mut().insert(overload, applies);
-        Ok(applies)
+        self.choice.applied_results.get_or_try(overload, || self.applies_anew(overload))
     }
 
     fn applies_anew(&self, overload: OverloadId) -> Res<Option<bool>> {

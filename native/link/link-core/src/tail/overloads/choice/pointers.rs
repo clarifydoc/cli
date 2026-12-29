@@ -61,7 +61,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         }
         let read = self.arguments_of(site, link, overload, language)?;
         let kind = read.kinds.get(at).map_or("?", |kind| texts.get(*kind));
-        let key = self.key_in(language, own.file, written, own.ranked, None)?;
+        let key = self.key_of_own(own, language, written)?;
         Ok(arg_fit(kind, texts.get(key), &TypeFacts::of(cx.run, cx.type_hierarchy()?), own.ranked) > NEVER)
     }
 

@@ -345,7 +345,7 @@ impl<'m> Picking<'_, '_, 'm> {
             return Ok(None);
         }
         let sites = self.sites_of_link(link)?;
-        let takes = |count: u32| list.iter().map(|overload| self.overload(*overload)).any(|overload| overload.min <= count && count <= overload.max);
+        let takes = |count: u32| self.overloads_in(list).any(|overload| overload.takes_count(count));
         let is_counted = |site: &Rc<CallSite<'m>>| site.call.of(model).arg_count_approximate.is_none() || site.arg_count(model).is_some_and(takes);
         let is_open =
             if sites.is_empty() { self.calls_of(of.source_file)?.uncounted.contains(&(of.source_line, of.call_name)) } else { !sites.iter().any(is_counted) };
@@ -353,7 +353,7 @@ impl<'m> Picking<'_, '_, 'm> {
             return Ok(None);
         }
         let mut lines = Vec::new();
-        for overload in list.iter().map(|overload| self.overload(*overload)).filter(|overload| !overload.bodyless) {
+        for overload in self.overloads_in(list).filter(|overload| !overload.bodyless) {
             add_once(&mut lines, overload.line);
         }
         Ok((lines.len() > 1).then_some(Choice::Tie { lines, unconfirmed: false, closest: None }))

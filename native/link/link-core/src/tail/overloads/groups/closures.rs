@@ -82,7 +82,7 @@ impl Picking<'_, '_, '_> {
                 let of_files = run.files().iter().flat_map(|file| file.tuple_type_aliases(run.model()).unwrap_or_default().of(run.model()));
                 of_files.copied().map(Text::from).collect()
             });
-            let open = |name: &str| declared.type_parameters.as_ref().is_some_and(|own| own.has_text(texts, name)) || tuples.has_text(texts, name);
+            let open = |name: &str| declared.leaves_open(texts, name) || tuples.has_text(texts, name);
             refuses(kind, r#type, &NamesInSight { open: &open, ..NamesInSight::NONE })
         });
         Ok(refused.filter(|refused| *refused || written_out))
@@ -137,15 +137,13 @@ impl Picking<'_, '_, '_> {
         };
         // Where the parameter of another argument has another type, that argument may be what chooses.
         let alike = |one: &[String], other: &[String]| (0..kinds.len()).all(|at| is_closure(at) || !one[at].is_empty() && one[at] == other[at]);
-        let of_closures = |types: &'_ [String]| closures.iter().map(|at| types[*at].clone()).collect::<Vec<_>>();
+        fn of_closures<'t>(closures: &[usize], types: &'t [String]) -> Vec<&'t str> {
+            closures.iter().map(|at| types[*at].as_str()).collect()
+        }
         let mut kept = Vec::with_capacity(family.len());
         for overload in family {
             let types = types_of(overload);
-            let is_picked_over = |fitting: &Vec<String>| {
-                let [own, open] = [of_closures(fitting), of_closures(&types)];
-                let [own, open] = [&own, &open].map(|types| types.iter().map(String::as_str).collect::<Vec<_>>());
-                alike(&types, fitting) && picks(&own, &open)
-            };
+            let is_picked_over = |fitting: &Vec<String>| alike(&types, fitting) && picks(&of_closures(&closures, fitting), &of_closures(&closures, &types));
             if !by_void(overload, &types)? || !fitting.iter().any(is_picked_over) {
                 kept.push(overload);
             }

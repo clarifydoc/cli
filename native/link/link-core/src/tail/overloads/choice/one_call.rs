@@ -4,7 +4,6 @@ use super::super::{CallSite, Choice, Line, LinkId, OverloadId, Param, Picking};
 use super::boxing::Unboxed;
 use super::ranked_call::RankedCall;
 use crate::basics::arg_fit::Ranking;
-use crate::basics::filled::filled_params;
 use crate::{Fit, Res};
 use link_api::Text;
 use lookup::LookupSet;
@@ -59,7 +58,7 @@ impl<'m> Picking<'_, '_, 'm> {
     fn is_caller(&self, overload: OverloadId, site: &CallSite<'m>) -> bool {
         let own = self.overload(overload);
         let line = site.function.of(self.cx.run.model()).line;
-        own.file == site.file && own.line == Line::of(line) || own.defined.iter().chain(&own.twins).any(|body| (body.file, body.line) == (site.file, line))
+        own.file == site.file && own.line == Line::of(line) || own.has_body_at(site.file, line)
     }
 
     /// Those that pass the test, where it leaves any of them and not all.
@@ -277,17 +276,11 @@ impl<'c, 'm> OneCall<'c, '_, '_, 'm> {
     /// The places of the parameters that the arguments fill by their labels. None where labels do not bind or do not fit
     /// (`passed`).
     fn filled(&self, overload: OverloadId) -> Res<Option<Vec<usize>>> {
-        if !self.binds {
-            return Ok(None);
+        if self.binds {
+            self.picking.filled_by(overload, &self.named)
+        } else {
+            Ok(None)
         }
-        let (picking, texts) = (self.picking, &self.picking.cx.run.texts);
-        let own = picking.overload(overload);
-        let is_function = picking.cx.call_hook(own.file, |calls| calls.is_function_type())?;
-        let takes_function = |at: usize| {
-            let written = own.params[at].typed();
-            is_function.zip(written).is_some_and(|(is_function, written)| is_function(texts.get(written)))
-        };
-        Ok(filled_params(texts.find("_"), &picking.fit_params(overload), own.variadic, &self.named, &takes_function))
     }
 
     /// The parameters that the arguments fill, a variadic one as often as it takes one.

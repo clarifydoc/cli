@@ -6,6 +6,7 @@ use super::super::{CallSite, LinkId, Overload, OverloadId, Param, Picking};
 use crate::basics::links::receiver_namespace;
 use crate::basics::names::{after_last, before_last, outward_names};
 use crate::calls::{guards, NamespaceCall};
+use crate::groups::add_once;
 use crate::shape::ends_at;
 use crate::{CallAt, Link, Res, Told};
 use link_api::{is_said, NumberSet, Text};
@@ -188,7 +189,7 @@ impl<'m> Picking<'_, '_, 'm> {
             _ => None,
         };
         let (Some(written), Some(language)) = (written.and_then(Text::said), of.type_key) else { return Ok(false) };
-        let key = self.key_in(language, of.file, written, of.ranked, None)?;
+        let key = self.key_of_own(of, language, written)?;
         Ok(self.is_value(of, run.texts.get(key)))
     }
 
@@ -232,9 +233,7 @@ impl<'m> Picking<'_, '_, 'm> {
             }
             for opened in &cx.namespace_imports(file)?.opened {
                 let opened = self.without_inline(run.language_of(file), from_the_top(run.texts.get(*opened)));
-                if !usings.directives.contains(&opened) {
-                    usings.directives.push(opened);
-                }
+                add_once(&mut usings.directives, opened);
             }
             Ok(Rc::new(usings))
         })
@@ -287,7 +286,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let mut around = around.iter().map(|name| name.strip_suffix("::").unwrap_or(name));
         let Some(nearest) = around.find(|name| list.iter().any(|overload| space(*overload) == *name)) else { return Ok(None) };
         let near: Vec<OverloadId> = list.iter().copied().filter(|overload| space(*overload) == nearest).collect();
-        let takes = |count: u32| near.iter().any(|overload| (self.overload(*overload).min..=self.overload(*overload).max).contains(&count));
+        let takes = |count: u32| self.overloads_in(&near).any(|overload| overload.takes_count(count));
         for site in self.sites_of_link(link)?.iter() {
             if site.call.of(model).arg_count_approximate.is_none() && site.arg_count(model).is_some_and(|count| !takes(count)) {
                 return Ok(None);

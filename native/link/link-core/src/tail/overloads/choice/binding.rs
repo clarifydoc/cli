@@ -4,7 +4,7 @@
 use super::super::kinds::is_value_kind;
 use super::super::{ArgumentKinds, CallSite, LinkId, OverloadId, Param, Picking};
 use super::bound_value::{binding_rank, binds_better, BoundValue, Mark, Value};
-use crate::basics::names::{before_last, is_deferred_kind, plain_param_type, pointer_parts};
+use crate::basics::names::{before_last, is_deferred_kind, pointer_parts};
 use crate::{Res, Told};
 use js_regex::js_regex;
 use link_api::{AliasHolds, ForwardedParameter, ParameterBindingOf, Text};
@@ -108,9 +108,8 @@ impl<'r, 'm> Values<'_, '_, 'r, 'm> {
             (Some(at), Some((names, owner)), Some((class, args))) if *class == owner && args.len() == names.len() => args[at].said(),
             _ => None,
         };
-        let is_open = |written: Text| own.type_parameters.as_ref().is_some_and(|names| names.has_text(&run.texts, plain_param_type(self.text(written))));
-        let key = match declared.filter(|written| !is_open(*written)) {
-            Some(written) => picking.key_in(self.language, own.file, written, own.ranked, None)?.said(),
+        let key = match declared.filter(|written| !picking.is_open_type(overload, *written)) {
+            Some(written) => picking.key_of_own(own, self.language, written)?.said(),
             None => None,
         };
         let Some(key) = key else { return Ok(None) };
@@ -235,9 +234,7 @@ impl<'m> Picking<'_, '_, 'm> {
             }
             let param = own.params.first();
             let may_take_it = match param.and_then(|param| param.typed()) {
-                Some(written) => {
-                    self.is_open_type(*overload, written) || class_head(texts.get(self.key_in(language, own.file, written, own.ranked, None)?)) == class
-                }
+                Some(written) => self.is_open_type(*overload, written) || class_head(texts.get(self.key_of_own(own, language, written)?)) == class,
                 None => match param.and_then(|param| param.as_written()).filter(|written| texts.get(*written).contains('<')) {
                     Some(written) => head_of(written)? == class,
                     None => true,

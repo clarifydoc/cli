@@ -90,9 +90,7 @@ impl<'m> Picking<'_, '_, 'm> {
         if self.picks.chosen_whole.borrow().contains(link) || self.line_of(link).past > 0 {
             return;
         }
-        let is_here =
-            |overload: &Overload| overload.defined.iter().chain(&overload.twins).any(|body| (body.file, body.line) == (of.target_file, of.target_line));
-        let Some(at) = whole.list.iter().map(|overload| self.overload(*overload)).find(|overload| is_here(overload)) else { return };
+        let Some(at) = self.overloads_in(&whole.list).find(|overload| overload.has_body_at(of.target_file, of.target_line)) else { return };
         let chosen = ChosenWhole { file: whole.file, list: whole.list.clone(), part: of.target_file, symbol: of.target_symbol };
         self.picks.chosen_whole.borrow_mut().set(link, chosen);
         self.change(link, |link| link.target_file = whole.file);
@@ -140,7 +138,7 @@ impl<'m> Picking<'_, '_, 'm> {
         };
         let choice = self.choose(&list, link, true)?;
         let Some(line) = self.settle(link, choice.as_ref()) else { return Ok(()) };
-        if list.iter().map(|overload| self.overload(*overload)).any(|overload| overload.line == line && overload.bodyless) {
+        if self.overloads_in(&list).any(|overload| overload.line == line && overload.bodyless) {
             return Ok(());
         }
         self.change(link, |link| {
@@ -185,7 +183,7 @@ impl<'m> Picking<'_, '_, 'm> {
             return Ok(());
         }
         if !scoped && first.labelled && self.chosen_elsewhere(link, &list, class_link)? {
-            self.rest_on(link, scoped, None);
+            self.chosen(link);
             return Ok(());
         }
         let is_counted = first.strict || list.iter().any(|overload| self.overload(*overload).stated);
@@ -265,7 +263,7 @@ impl<'m> Picking<'_, '_, 'm> {
         }
         // The link names the line of the one that is left, which keeps it apart from a call of the caller onto a namesake.
         if let [only] = reach[..] {
-            self.rest_on(link, scoped, Some(self.overload(only).line));
+            self.rest_on(link, scoped, self.overload(only).line);
         }
         Ok((list.len() > 1).then(|| reach.into()))
     }
@@ -298,8 +296,7 @@ impl<'m> Picking<'_, '_, 'm> {
         // The link names a line and no column: a namesake inside another function that starts there may be meant too.
         let nested = self.groups.same_line_nested.get(&(of.target_file, of.target_symbol, of.target_line)).filter(|_| self.line_of(link).past == 0);
         let is_taken = |count: u32| {
-            let mut overloads = list.iter().map(|overload| self.overload(*overload));
-            overloads.any(|overload| accepts(count, overload.min, overload.max, overload.receiver))
+            self.overloads_in(list).any(|overload| accepts(count, overload.min, overload.max, overload.receiver))
                 || nested.is_some_and(|nested| nested.iter().any(|nested| accepts(count, nested.min, nested.max, nested.receiver)))
         };
         if let Some(counts) = counts.filter(|counts| !counts.iter().copied().any(is_taken)) {
@@ -309,7 +306,7 @@ impl<'m> Picking<'_, '_, 'm> {
             if of.strategy == SymbolLinkStrategy::InterfaceRedirect {
                 let declared = self.supertype_taking(link, taken)?.map(|hit| (hit.file, hit.symbol));
                 if let Some(implemented) = self.implementation_of(list, declared, &counts)? {
-                    self.rest_on(link, scoped, Some(self.overload(implemented).line));
+                    self.rest_on(link, scoped, self.overload(implemented).line);
                     return Ok(true);
                 }
             }
@@ -354,8 +351,7 @@ impl<'m> Picking<'_, '_, 'm> {
             let as_written = first.declared().and_then(|param| param.type_as_written).map(Text::from);
             overload.min <= 1 && is_list(run.texts.get(as_written.or_else(|| first.written()).unwrap_or(Text::EMPTY)))
         };
-        let mut overloads = list.iter().map(|overload| self.overload(*overload));
-        let is_implicit = overloads.any(|overload| (in_class && overload.bodyless) || takes_list(overload));
+        let is_implicit = self.overloads_in(list).any(|overload| (in_class && overload.bodyless) || takes_list(overload));
         if !is_implicit || !self.rest_on_class(link, None)? {
             self.drop_link(link);
         }
@@ -386,10 +382,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// never on a body outside of them.
     fn rest_on_tie(&self, link: LinkId, scoped: bool, list: &Group, tied: Vec<Line>, closest: &[Line]) -> Res<()> {
         let of = self.link(link);
-        let is = |line: &Line, says: &dyn Fn(&Overload) -> bool| {
-            let mut overloads = list.iter().map(|overload| self.overload(*overload));
-            overloads.any(|overload| overload.line == *line && says(overload))
-        };
+        let is = |line: &Line, says: &dyn Fn(&Overload) -> bool| self.overloads_in(list).any(|overload| overload.line == *line && says(overload));
         // On a receiver of a declared type a member of that is meant, and never a method that is written inside another one, while
         // a member is among them. A bare call may well mean a helper of its caller's scope.
         let is_typed = of.relation == SymbolLinkRelation::Reference || BY_RECEIVER_TYPE.contains(&of.strategy);

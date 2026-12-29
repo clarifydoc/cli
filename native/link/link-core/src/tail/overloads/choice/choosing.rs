@@ -4,6 +4,7 @@ use super::super::groups::keys::leaf_of;
 use super::super::{CallSite, Choice, Line, LinkId, Overload, OverloadId, Param, Picking};
 use crate::basics::arg_fit::Ranking;
 use crate::basics::names::before_last;
+use crate::groups::add_once;
 use crate::rules::resolve::BY_RECEIVER_TYPE;
 use crate::Res;
 use link_api::{Text, ValueForm};
@@ -112,11 +113,8 @@ impl<'m> Picking<'_, '_, 'm> {
         let Some(handed) = site.call.of(model).handed(model).map(|handed| handed.of(model)) else { outside!(4060) };
         let any = || {
             let mut lines: Vec<Line> = Vec::new();
-            for overload in list {
-                let line = self.overload(*overload).line;
-                if !lines.contains(&line) {
-                    lines.push(line);
-                }
+            for overload in self.overloads_in(list) {
+                add_once(&mut lines, overload.line);
             }
             Some(if lines.len() > 1 { Choice::tie(lines) } else { Choice::one(lines[0]) })
         };

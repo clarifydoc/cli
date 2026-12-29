@@ -111,6 +111,11 @@ impl<'a, 'r, 'm> Picking<'a, 'r, 'm> {
     fn overload(&self, overload: OverloadId) -> &Overload<'m> {
         self.overloads.get(overload)
     }
+
+    fn overloads_in<'s>(&'s self, list: &'s [OverloadId]) -> impl Iterator<Item = &'s Overload<'m>> + 's {
+        let overloads = &self.overloads;
+        list.iter().map(|overload| overloads.get(*overload))
+    }
 }
 
 /// Chooses for every link of the list the overload that its call means, and takes out of the list those that reach none.

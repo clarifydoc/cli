@@ -38,7 +38,7 @@ impl Picking<'_, '_, '_> {
         if of.strategy == SymbolLinkStrategy::ClassName && run.texts.get(of.call_name).matches('.').count() >= 2 {
             return Ok(self.keep(&list, |overload| overload.span.is_none_or(holds_target)));
         }
-        let reached = list.iter().map(|overload| self.overload(*overload)).find_map(|overload| {
+        let reached = self.overloads_in(&list).find_map(|overload| {
             let span = overload.span.filter(|span| holds_target(*span))?;
             Some((span, overload.local))
         });
@@ -214,7 +214,7 @@ impl Picking<'_, '_, '_> {
         if declared.is_empty() || declared.len() == list.len() {
             return Ok(list);
         }
-        let takes = |count: u32| declared.iter().map(|overload| self.overload(*overload)).any(|overload| (overload.min..=overload.max).contains(&count));
+        let takes = |count: u32| self.overloads_in(&declared).any(|overload| overload.takes_count(count));
         if !self.sites_of_link(link)?.iter().all(|site| site.arg_count(model).is_none_or(takes)) {
             return Ok(list);
         }

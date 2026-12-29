@@ -184,7 +184,7 @@ impl<'m> Picking<'_, '_, 'm> {
         Ok(())
     }
 
-    fn signature(&self, overload: OverloadId) -> Res<Vec<Text>> {
+    pub(super) fn signature(&self, overload: OverloadId) -> Res<Vec<Text>> {
         let of = self.overload(overload);
         self.signature_of(of.file, &of.params, of.type_key, of.ranked)
     }

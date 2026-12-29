@@ -133,15 +133,20 @@ impl Picking<'_, '_, '_> {
 
     /// The least line of the overloads, which are some.
     fn first_line(&self, left: &[OverloadId]) -> Line {
-        left.iter().map(|overload| self.overload(*overload).line).min().expect("an overload is left")
+        self.overloads_in(left).map(|overload| overload.line).min().expect("an overload is left")
     }
 
-    /// Rests the link on the overload that the scope, the labels or a requirement chose, on `line` where that says one.
-    fn rest_on(&self, link: LinkId, scoped: bool, line: Option<Line>) {
-        if let Some(line) = line.filter(|_| !scoped) {
-            self.rest_at(link, line);
-        }
+    /// The link rests on the overload that its call means.
+    fn chosen(&self, link: LinkId) {
         self.change(link, |link| link.chosen = true);
         self.touch(link);
+    }
+
+    /// Rests the link on the overload on the line, which the scope or a requirement chose.
+    fn rest_on(&self, link: LinkId, scoped: bool, line: Line) {
+        if !scoped {
+            self.rest_at(link, line);
+        }
+        self.chosen(link);
     }
 }

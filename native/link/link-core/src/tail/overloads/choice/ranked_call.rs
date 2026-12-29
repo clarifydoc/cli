@@ -157,7 +157,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
         let mut inexact = Vec::new();
         for (at, kind) in self.read.kinds.iter().enumerate() {
             if self.is_temporary(at)? {
-                let key = candidates[best].types.get(at).copied().flatten().map(|key| texts.get(key));
+                let key = candidates[best].type_at(at).map(|key| texts.get(key));
                 if matches!(fit_of(texts.get(*kind), key, types, self.ranked), ASSIGNABLE | EXACT) {
                     inexact.push(at);
                 }
@@ -250,7 +250,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
         let read = self.read.kinds.get(at).copied();
         let Some(key) = picking.key_for(overload, param, read, self.language, as_written.unwrap_or(written))? else { return Ok(None) };
         let spelled = texts.get(key);
-        let is_open = |name: &str| own.type_parameters.as_ref().is_some_and(|names| names.has_text(texts, name));
+        let is_open = |name: &str| own.leaves_open(texts, name);
         let is_exact = kind == Some(spelled);
         if is_exact && is_type_argument_kind(spelled) {
             // `Club.self` is no `Club.Type` where the caller has a type parameter of its own that is named `Club`.

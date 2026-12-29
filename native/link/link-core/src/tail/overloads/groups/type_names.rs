@@ -2,7 +2,6 @@
 
 use super::super::kinds::is_type_argument_kind;
 use super::super::{CallSite, LinkId, OverloadId, Picking};
-use crate::basics::filled::filled_params;
 use crate::basics::names::{before_last, last_step};
 use crate::classes::declaration::is_type_part;
 use crate::contracts::class_type_parameters;
@@ -234,21 +233,14 @@ impl<'m> Picking<'_, '_, 'm> {
         if !named.bound || named.positional.is_none() {
             return Ok(false);
         }
-        let is_function = calls.is_function_type()?;
-        let params = &declared.params;
-        let takes_function = |at: usize| {
-            let written = params[at].written().filter(|of| *of != Text::EMPTY);
-            written.zip(is_function).is_some_and(|(of, is_function)| is_function(texts.get(of)))
-        };
-        let fit: Vec<_> = params.iter().map(|param| param.fit(run)).collect();
-        let Some(filled) = filled_params(texts.find("_"), &fit, declared.variadic, &named, &takes_function) else { return Ok(false) };
+        let Some(filled) = self.filled_by(overload, &named)? else { return Ok(false) };
         let aliases = self.project_aliases()?;
         let in_sight = self.type_parameters_at(site)?;
         // A name that a type writes and that may stand for any other. One that the parameter writes may be a type inside what
         // holds the overload.
         let is_open = |name: &str, of_parameter: bool| -> Res<bool> {
             Ok(in_sight.has_text(texts, name)
-                || declared.type_parameters.as_ref().is_some_and(|own| own.has_text(texts, name))
+                || declared.leaves_open(texts, name)
                 || aliases.names.has_text(texts, name) && !self.is_nested_around(site, &aliases, name)?
                 || of_parameter
                     && self.project_type_names()?.has_text(texts, name)
@@ -257,7 +249,7 @@ impl<'m> Picking<'_, '_, 'm> {
         };
         for (at, kind) in kinds.iter().enumerate() {
             let kind = texts.get(*kind);
-            let written = filled.get(at).filter(|_| is_type_argument_kind(kind)).and_then(|at| params[*at].written());
+            let written = filled.get(at).filter(|_| is_type_argument_kind(kind)).and_then(|at| declared.params[*at].written());
             let Some(written) = written.map(|of| texts.get(of)).filter(|written| !written.is_empty()) else { continue };
             let mut open: Vec<&str> = Vec::new();
             for (name, of_parameter) in names_in(kind).map(|name| (name, false)).chain(names_in(written).map(|name| (name, true))) {

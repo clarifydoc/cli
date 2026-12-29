@@ -8,7 +8,7 @@ use super::{Bound, Nested, State, WholeClass};
 use crate::basics::arg_fit::Ranking;
 use crate::basics::fit::{passed_params, stated_params};
 use crate::basics::names::{before_last_point, without_spaces};
-use crate::basics::overloads::arity_of;
+use crate::basics::overloads::{arity_of, label_of};
 use crate::classes::declaration::is_constructor;
 use crate::contracts::class_type_parameters;
 use crate::groups::add_once;
@@ -480,7 +480,7 @@ fn member_signature(run: &Run, method: &FunctionInfo) -> String {
     for (at, param) in stated_params(model, method.params).enumerate() {
         let written = param.type_as_written.or(param.r#type).map_or("", |written| run.text(written));
         signature += if at > 0 { "," } else { "" };
-        signature += run.text(param.argument_label.unwrap_or(param.name));
+        signature += run.texts.get(label_of(param));
         signature.push(':');
         signature += &without_spaces(written);
     }

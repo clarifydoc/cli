@@ -3,7 +3,7 @@
 use crate::basics::arg_fit::Ranking;
 use crate::basics::filled::FitParam;
 use crate::name_set::NameSet;
-use link_api::{Rows, Run, Text};
+use link_api::{Rows, Run, Text, Texts};
 use model::{FileId, FunctionInfo, Language, Model, ParamInfo, ValueBinding};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -82,6 +82,11 @@ impl<'m> Param<'m> {
             Param::Declared(param) => param.r#type.map(Text::from),
             Param::Instance(class) => Some(*class),
         }
+    }
+
+    /// The type, where one is written.
+    pub(in crate::tail) fn typed(self) -> Option<Text> {
+        self.written().and_then(Text::said)
     }
 
     /// Whether it takes any number of arguments.
@@ -201,6 +206,23 @@ pub(in crate::tail) struct Overload<'m> {
     pub bodyless: bool,
     /// With `bodyless`: it builds the class from a value of it.
     pub copies: bool,
+}
+
+impl Overload<'_> {
+    /// Whether a call of so many arguments fits.
+    pub(in crate::tail) fn takes_count(&self, count: u32) -> bool {
+        (self.min..=self.max).contains(&count)
+    }
+
+    /// Whether the name is one that its signature leaves open.
+    pub(in crate::tail) fn leaves_open(&self, texts: &Texts, name: &str) -> bool {
+        self.type_parameters.as_ref().is_some_and(|names| names.has_text(texts, name))
+    }
+
+    /// Whether one of the bodies of the declaration begins on the line.
+    pub(in crate::tail) fn has_body_at(&self, file: FileId, line: u32) -> bool {
+        self.defined.iter().chain(&self.twins).any(|body| (body.file, body.line) == (file, line))
+    }
 }
 
 /// The overloads of one name (`Overload[]`), in the order in which they were found.

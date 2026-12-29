@@ -1,13 +1,14 @@
 //! What two spellings of one type have in common: the keys that arguments and parameters are held against each other by.
 
-use super::super::{LinkId, OverloadId, Param, Picking, VariadicTail};
+use super::super::{LinkId, Overload, OverloadId, Param, Picking, VariadicTail};
 use super::aliases::Aliases;
 use crate::basics::arg_fit::{Ranking, TypeFacts};
 use crate::basics::names::{before_generics, before_last, is_value_key, last_step, plain_param_type, pointer_parts};
 use crate::Res;
 use js_regex::js_regex;
 use link_api::{once_or_try, NamesInSight, Text};
-use model::{is_space, FileId, FunctionInfo, Language, SymbolLinkStrategy};
+use link_shared::written::after_word;
+use model::{FileId, FunctionInfo, Language, SymbolLinkStrategy};
 
 /// The type of the elements where a variadic parameter is written as the array of them.
 // port: src/core/symbol-linker.ts#variadicElement@d76aea081bcd
@@ -18,7 +19,7 @@ pub(in crate::tail::overloads) fn variadic_element(written: &str) -> &str {
 
 /// The name without `new` before it.
 fn without_new(name: &str) -> &str {
-    name.strip_prefix("new").filter(|rest| rest.starts_with(is_space)).map_or(name, |rest| rest.trim_start_matches(is_space))
+    after_word(name, "new").unwrap_or(name)
 }
 
 /// The last name of a path, without `new` and type arguments (`leafOf`).
@@ -91,6 +92,11 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         Ok(folded)
     }
 
+    /// The same for a type that the overload itself writes, in its file.
+    pub(in crate::tail::overloads) fn key_of_own(&self, own: &Overload<'m>, language: Language, written: Text) -> Res<Text> {
+        self.key_in(language, own.file, written, own.ranked, None)
+    }
+
     /// The key that an argument of the kind is held against at the parameter (`keyFor`). `written` is
     /// the type of the parameter, or what the type parameters of its class make of it. None where nothing is known, as for a
     /// `null` that the parameter takes though its type has the key of a value (`int?`).
@@ -102,13 +108,12 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         language: Language,
         written: Text,
     ) -> Res<Option<Text>> {
-        let run = self.cx.run;
-        let (file, ranked) = (self.overload(overload).file, self.overload(overload).ranked);
-        let key = self.key_in(language, file, written, ranked, None)?;
+        let (run, own) = (self.cx.run, self.overload(overload));
+        let key = self.key_of_own(own, language, written)?;
         if kind.is_none_or(|kind| run.texts.get(kind) != "null") || !is_value_key(run, run.texts.get(key), &[]) {
             return Ok(Some(key));
         }
-        let refuses = self.cx.call_hook(file, |calls| calls.refuses_argument())?;
+        let refuses = self.cx.call_hook(own.file, |calls| calls.refuses_argument())?;
         let declared = param.written().map_or("", |of| run.texts.get(of));
         let takes_null = refuses.is_some_and(|refuses| refuses("null", declared, &NamesInSight::NONE) == Some(false));
         Ok((!takes_null).then_some(key))
@@ -123,7 +128,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         language: Option<Language>,
         ranked: Ranking<'m>,
     ) -> Res<Vec<Text>> {
-        let of = |param: &Param<'m>| match (param.written().filter(|of| *of != Text::EMPTY), language) {
+        let of = |param: &Param<'m>| match (param.typed(), language) {
             (Some(of), Some(language)) => self.key_in(language, file, of, ranked, None),
             (Some(of), None) => Ok(of),
             (None, _) => Ok(self.cx.run.texts.keep("?")),
@@ -138,8 +143,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         let (cx, texts, overload) = (self.cx, &self.cx.run.texts, self.overload(overload));
         let variadic = overload.params.iter().find(|param| param.is_variadic(cx.run.model())).and_then(Param::written);
         let element = variadic.map_or("", |of| variadic_element(texts.get(of)));
-        let is_open = || overload.type_parameters.as_ref().is_some_and(|names| names.has_text(texts, element));
-        if element.is_empty() || is_open() {
+        if element.is_empty() || overload.leaves_open(texts, element) {
             return Ok(VariadicTail::Unknown { array: None });
         }
         let array = self.groups.type_key(cx, language, texts.keep(&format!("{element}[]")))?;

@@ -4,7 +4,7 @@ use super::super::chosen::{By, Passing};
 use super::super::kinds::{is_value_kind, passing_of, TypedBy};
 use super::super::{CallSite, LinkId, OverloadId, Param, Picking, Taking};
 use crate::basics::arg_fit::{arg_fit, Fitness, Ranking, TypeFacts, ASSIGNABLE, NEVER, UNKNOWN};
-use crate::basics::filled::FitParam;
+use crate::basics::filled::{filled_params, FitParam};
 use crate::basics::names::{before_last, is_value_key, plain_param_type};
 use crate::{Fit, Res};
 use js_regex::js_regex;
@@ -103,7 +103,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         for (kind, param) in kinds.iter().zip(params) {
             let kind = texts.get(*kind);
             let Some((_, written)) = self.closed(overload, *param).filter(|_| counts(kind, None)) else { continue };
-            let key = texts.get(self.key_in(language, own.file, written, own.ranked, None)?);
+            let key = texts.get(self.key_of_own(own, language, written)?);
             if counts(kind, Some(key)) && arg_fit(kind, key, &types, own.ranked) == NEVER {
                 return Ok(true);
             }
@@ -121,7 +121,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         let mut class_typed = false;
         for (at, kind) in kinds.iter().enumerate() {
             let Some((_, written)) = self.closed_param(overload, at) else { continue };
-            let key = self.key_in(language, own.file, written, own.ranked, None)?;
+            let key = self.key_of_own(own, language, written)?;
             let spelled = run.texts.get(key);
             if !is_class_key(self, spelled) {
                 continue;
@@ -187,7 +187,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         for (kind, param) in kinds.iter().zip(&own.params) {
             let written = param.typed().filter(|_| run.texts.get(*kind).starts_with("->") && !param.is_variadic(run.model()));
             let Some(written) = written else { continue };
-            if is_value_key(run, run.texts.get(self.key_in(language, own.file, written, own.ranked, None)?), &[]) {
+            if is_value_key(run, run.texts.get(self.key_of_own(own, language, written)?), &[]) {
                 return Ok(true);
             }
         }
@@ -203,8 +203,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
 
     /// Those of them that take the count of the call and its labels (`overloadsFitting` without a pick, overload-fit.ts).
     pub(super) fn fitting(&self, list: &[OverloadId], count: u32, call: &Fit) -> Vec<OverloadId> {
-        let takes_count = |own: &OverloadId| (self.overload(*own).min..=self.overload(*own).max).contains(&count);
-        list.iter().copied().filter(|own| takes_count(own) && self.takes_labels(*own, call)).collect()
+        list.iter().copied().filter(|own| self.overload(*own).takes_count(count) && self.takes_labels(*own, call)).collect()
     }
 
     fn takes_labels(&self, overload: OverloadId, call: &Fit) -> bool {
@@ -213,10 +212,16 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
     }
 
     /// The parameters of the overload as the labels of a call are held against them.
-    pub(super) fn fit_params(&self, overload: OverloadId) -> Vec<FitParam> {
-        let run = self.cx.run;
-        let of = |param: &Param<'m>| param.declared().map_or_else(|| FitParam::required(run.texts.keep("this")), |param| FitParam::of(run.model(), param));
-        self.overload(overload).params.iter().map(of).collect()
+    fn fit_params(&self, overload: OverloadId) -> Vec<FitParam> {
+        self.overload(overload).params.iter().map(|param| param.fit(self.cx.run)).collect()
+    }
+
+    /// The places of the parameters that the arguments fill by the labels of the call. None where those do not fit.
+    pub(in crate::tail::overloads) fn filled_by(&self, overload: OverloadId, named: &Fit) -> Res<Option<Vec<usize>>> {
+        let (texts, own) = (&self.cx.run.texts, self.overload(overload));
+        let is_function = self.cx.call_hook(own.file, |calls| calls.is_function_type())?;
+        let takes_function = |at: usize| own.params[at].typed().zip(is_function).is_some_and(|(written, is_function)| is_function(texts.get(written)));
+        Ok(filled_params(texts.find("_"), &self.fit_params(overload), own.variadic, named, &takes_function))
     }
 }
 
