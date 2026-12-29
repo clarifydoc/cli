@@ -1,6 +1,7 @@
 import { FILES } from "../../link-plugins/tests/answers.mjs";
 import { IMPORT_SOURCES } from "../../link-plugins/tests/import-sources.mjs";
 import { SERVICE_CLASSES } from "../../link-plugins/tests/service-classes.mjs";
+import { MEDIATOR } from "./mediator.mjs";
 import { FORMS, SHARED_TYPES, STEPS, TUPLES, VALUES } from "../../link-plugins/tests/written-types.mjs";
 
 /** Declared types: keywords and their structs, delegates, arrays, nullable ones and near misses. */
@@ -15,6 +16,7 @@ const COLLECTIONS = ["List", "IList", "IEnumerable", "ICollection", "IReadOnlyLi
 const EXCEPTIONS = ["Exception", "Club", "AuthenticationException", "toString", "", "SystemException", "ApplicationException", "AggregateException", "ArgumentException", "ArgumentNullException", "ArgumentOutOfRangeException", "InvalidOperationException", "ObjectDisposedException", "NotSupportedException", "PlatformNotSupportedException", "NotImplementedException", "NullReferenceException", "IndexOutOfRangeException", "FormatException", "UriFormatException", "InvalidCastException", "ArithmeticException", "OverflowException", "DivideByZeroException", "TimeoutException", "OperationCanceledException", "TaskCanceledException", "UnauthorizedAccessException", "OutOfMemoryException", "StackOverflowException", "InvalidProgramException", "KeyNotFoundException", "TargetInvocationException", "ThreadInterruptedException", "IOException", "FileNotFoundException", "DirectoryNotFoundException", "PathTooLongException", "EndOfStreamException", "FileLoadException", "InvalidDataException", "HttpRequestException", "WebException", "ExternalException", "Win32Exception", "SocketException", "InvalidEnumArgumentException", "DbException", "DataException", "XmlException", "SecurityException", "CryptographicException", "SerializationException", "RegexMatchTimeoutException"];
 
 export const worlds = [
+  ...MEDIATOR,
   { files: [{ path: "Kits.cs" }], ask: [["valueTakes", ["csharp"], STEPS, FORMS], ["collectionElementOf", ["csharp"], SHARED_TYPES, [null]], ["valueOf", ["csharp"], VALUES, STEPS, FORMS], ["tupleElementsOf", ["csharp"], TUPLES], ["overloadTypeKey", ["csharp"], DECLARED], ["refusesArgument", ["csharp"], KEYS, DECLARED], ["handedArguments", ["csharp"], [...SHARED_TYPES, ...COLLECTIONS, "System.Collections.List<Club>?", "List<Club, Kit>", "Dictionary<string, Club>"]], ["libraryAncestors", ["csharp"], EXCEPTIONS], ["importKey", ["nuget"], IMPORT_SOURCES]] },
   { files: [{ path: "Keepers.cs", classes: SERVICE_CLASSES }], ask: [["grpcServiceOf", FILES]] },
 ];
