@@ -1,0 +1,92 @@
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+/** What every module of `native/` exports beside its own functions. */
+export interface NativeExports {
+  memory: WebAssembly.Memory;
+  _initialize?: () => void;
+  alloc(len: number): number;
+  dealloc(ptr: number, len: number): void;
+}
+
+/** An instance of a module. */
+export interface NativeInstance<E extends NativeExports> {
+  exports: E;
+  /** What it wrote to its standard streams so far: the message of a panic. */
+  said(): string;
+}
+
+/**
+ * The WASI calls a module imports, answered without a file system or an environment: it reads only the buffer it is
+ * handed. What it writes (the message of a panic) is handed to `write`, and an exit throws.
+ */
+function wasiImports(module: string, memory: () => WebAssembly.Memory, write: (bytes: Uint8Array) => void): WebAssembly.ModuleImports {
+  const EBADF = 8;
+  return {
+    environ_get: () => 0,
+    environ_sizes_get: (count: number, size: number) => {
+      const view = new DataView(memory().buffer);
+      view.setUint32(count, 0, true);
+      view.setUint32(size, 0, true);
+      return 0;
+    },
+    clock_time_get: (_id: number, _precision: bigint, out: number) => {
+      new DataView(memory().buffer).setBigUint64(out, 0n, true);
+      return 0;
+    },
+    random_get: (ptr: number, len: number) => {
+      new Uint8Array(memory().buffer, ptr, len).fill(0);
+      return 0;
+    },
+    fd_close: () => EBADF,
+    fd_prestat_get: () => EBADF,
+    fd_prestat_dir_name: () => EBADF,
+    fd_seek: () => EBADF,
+    fd_write: (_fd: number, iovs: number, count: number, written: number) => {
+      const { buffer } = memory();
+      const view = new DataView(buffer);
+      let total = 0;
+      for (let i = 0; i < count; i++) {
+        const length = view.getUint32(iovs + i * 8 + 4, true);
+        write(new Uint8Array(buffer, view.getUint32(iovs + i * 8, true), length));
+        total += length;
+      }
+      view.setUint32(written, total, true);
+      return 0;
+    },
+    proc_exit: (code: number) => {
+      throw new Error(`${module} exited with ${code}`);
+    },
+  };
+}
+
+/** The module beside the bundle (`dist/native/`, scripts/copy-grammars.mjs), else the source tree's. */
+function modulePath(name: string): string {
+  const bundled = fileURLToPath(new URL(`./native/${name}.wasm`, import.meta.url));
+  if (existsSync(bundled)) return bundled;
+  return fileURLToPath(new URL(`../../native/${name}.wasm`, import.meta.url));
+}
+
+/** Whether the module is there: one that is not committed is built by whoever wants it. */
+export const hasNativeModule = (name: string): boolean => existsSync(modulePath(name));
+
+/** The compiled module `native/<name>.wasm`. */
+export const nativeModule = (name: string): WebAssembly.Module => new WebAssembly.Module(readFileSync(modulePath(name)));
+
+/** An instance of a module, whose memory and state are its own. */
+export function nativeInstance<E extends NativeExports>(name: string, module = nativeModule(name)): NativeInstance<E> {
+  let exports: E | null = null;
+  let text = "";
+  const decoder = new TextDecoder();
+  const imports = wasiImports(name, () => exports!.memory, (bytes) => {
+    text += decoder.decode(bytes, { stream: true });
+  });
+  exports = new WebAssembly.Instance(module, { wasi_snapshot_preview1: imports }).exports as unknown as E;
+  exports._initialize?.();
+  return { exports, said: () => text };
+}
+
+/** Refuses a module that was built for another version of what the two sides agree on. */
+export function checkNativeVersion(name: string, version: number, expected: number): void {
+  if (version !== expected) throw new Error(`${name} module is version ${version}, expected ${expected}`);
+}
