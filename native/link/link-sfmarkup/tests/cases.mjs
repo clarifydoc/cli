@@ -34,6 +34,8 @@ const components = {
     aura("alone", [element(3, "save")], { setup: marks("Controller(ClubController)") }),
     markup("app/Garage.app", "aura:application", [element(3, "open")]), { path: "app/GarageController.js", functions: [at("GarageController.open", 3)] },
     markup("Root.cmp", "aura:component", [element(3, "open")]), { path: "RootController.js", functions: [at("RootController.open", 3)] },
+    // A folder with a line break in its name holds no component; the name of a component may have one.
+    ...["old\nclubs/Garage", "app/New\nGarage"].flatMap((stem) => [markup(`${stem}.cmp`, "aura:component", [element(3, "open")]), { path: `${stem}Controller.js`, functions: [at(`${stem.split("/")[1]}Controller.open`, 3)] }]),
     markup("app/Kit.evt", "aura:event", [element(3, "open")]), { path: "app/KitController.js", functions: [at("KitController.open", 3)] },
     markup("app/.cmp", "aura:component", [element(3, "open")]), { path: "app/Controller.js", functions: [at("Controller.open", 3)] },
   ],

@@ -1,8 +1,8 @@
 use js_regex::js_regex;
 use link_api::{NumberSet, NumberTable, Res, Run, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
-use link_shared::written::after_last;
-use model::{said, trim, ClassInfo, Confidence, FileAnalysis, FileId, FunctionInfo, Language, Str};
+use link_shared::written::{after_last, before_last};
+use model::{said, trim, ClassInfo, Confidence, FileAnalysis, FileId, FunctionInfo, Language, Str, LINE_ENDS};
 
 /// What the reader puts before the name in the target of a call: a binding of a page, a method that a component asks the server for,
 /// an event that it fires, and one that it fires for the whole app.
@@ -156,7 +156,9 @@ impl<'c, 'r, 'm> Bundle<'c, 'r, 'm> {
         let component = path.strip_suffix(".cmp").or_else(|| path.strip_suffix(".app"))?;
         let stem = after_last(component, "/");
         let script = |kind: &str| cx.file(&[component, kind, ".js"].concat());
-        (!stem.is_empty()).then(|| Bundle { cx, page, stem, controller: script("Controller"), helper: script("Helper"), renderer: script("Renderer") })
+        // TypeScript finds no component below a folder with a line break in its name.
+        let is_component = !stem.is_empty() && !before_last(component, "/").contains(LINE_ENDS);
+        is_component.then(|| Bundle { cx, page, stem, controller: script("Controller"), helper: script("Helper"), renderer: script("Renderer") })
     }
 
     /// The function `name` of a script, which its reader calls `clubListHelper.name`.

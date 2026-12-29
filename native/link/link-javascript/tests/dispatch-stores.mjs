@@ -334,6 +334,8 @@ const templates = {
     component("alone", [lightning([at("load", 5)])]),
     // A template with two scripts: what both name on one line is linked to the first.
     component("twin", [lightning([at("load", 5), at("connectedCallback", 8)])], { functions: [setup()] }), { ...component("twin", [lightning([at("load", 25), at("save", 28)])], { functions: [setup()] }), path: "app/lwc/twin/twin.ts" }, template("twin", "load", "save"),
+    // Below a folder with a line break in its name none is a component; in the name of the component itself it may stand.
+    ...["old\nclubs/lwc/garage/garage", "app/lwc/new\ngarage/new\ngarage"].flatMap((stem) => [{ path: `${stem}.js`, imports: FROM_LWC, classes: [lightning([at("load", 5)])] }, markup(`${stem}.html`, [], [element(3, "load")])]),
     { path: "web/clubList/clubList.js", imports: FROM_LWC, classes: [lightning([at("save", 5)])] }, markup("web/clubList/clubList.html", [], [element(3, "save")]),
   ],
   ask: asks("lwc-template.typescript"),

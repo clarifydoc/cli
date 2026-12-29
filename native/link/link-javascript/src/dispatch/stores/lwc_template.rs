@@ -1,6 +1,6 @@
 use link_api::{NumberSet, NumberTable, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
-use model::{said, Confidence, FileAnalysis, FunctionInfo};
+use model::{said, Confidence, FileAnalysis, FunctionInfo, LINE_ENDS};
 
 /// The links of `lwc-template`: from an element of a Lightning web component to the method of its class that it names
 /// (`onclick={handleSave}`), and from the template to what runs when the component appears.
@@ -49,7 +49,8 @@ fn template_of(path: &str) -> Option<String> {
     let script = path.strip_suffix(".js").or_else(|| path.strip_suffix(".ts"))?;
     let (folder, name) = script.rsplit_once('/')?;
     let (components, folder) = folder.rsplit_once('/')?;
-    let is_component = !name.is_empty() && folder == name && link_shared::file_name(components) == "lwc";
+    // TypeScript finds none below a folder with a line break in its name.
+    let is_component = !name.is_empty() && folder == name && link_shared::file_name(components) == "lwc" && !components.contains(LINE_ENDS);
     is_component.then(|| [script, ".html"].concat())
 }
 
