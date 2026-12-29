@@ -21,6 +21,26 @@ pub fn trim(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// The first `max` characters of a text, without the first half of a character that needs two, and without a joiner that is left
+/// hanging behind the first part of a joined emoji.
+// port: src/core/cut-text.ts#insideCharacter@37b4b4050a53
+// port: src/core/cut-text.ts#cutText@1f9a9535f005
+pub fn cut_text(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut room = max;
+    let end = text.char_indices().find(|(_, char)| {
+        let left = room.checked_sub(char.len_utf16());
+        room = left.unwrap_or(0);
+        left.is_none()
+    });
+    match end {
+        Some((end, _)) => text[..end].strip_suffix('\u{200d}').unwrap_or(&text[..end]),
+        None => text,
+    }
+}
+
 /// The order `<` and `sort()` give two strings: by UTF-16 unit. Rust compares by character, which differs where one past
 /// U+FFFF (two units, from U+D800 on) meets one from U+E000 on.
 // port: src/core/ordinal.ts#byOrdinal@e7f178d4f1de
@@ -93,6 +113,22 @@ mod tests {
             assert_eq!(trim(kept), kept);
         }
         assert_eq!(trim(spaces), "");
+    }
+
+    #[test]
+    fn a_text_is_cut_by_the_characters_that_javascript_counts() {
+        assert_eq!(cut_text("Ärger", 5), "Ärger");
+        assert_eq!(cut_text("Ärger", 4), "Ärge");
+        assert_eq!(cut_text("club", 0), "");
+    }
+
+    #[test]
+    fn no_half_of_a_character_and_no_joiner_is_left() {
+        assert_eq!(cut_text("go\u{1f3c1}", 3), "go");
+        assert_eq!(cut_text("go\u{1f3c1}!", 4), "go\u{1f3c1}");
+        assert_eq!(cut_text("\u{1f468}\u{200d}\u{1f527}", 3), "\u{1f468}", "the joiner of a mechanic");
+        assert_eq!(cut_text("\u{1f468}\u{200d}\u{1f527}", 4), "\u{1f468}", "and with half of what it joins");
+        assert_eq!(cut_text("a\u{200d}\u{200d}b", 3), "a\u{200d}", "one joiner alone");
     }
 
     #[test]
