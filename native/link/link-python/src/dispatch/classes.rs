@@ -3,8 +3,8 @@
 use crate::imports::resolve_import;
 use link_api::{never, Cached, Res, Text};
 use link_shared::dispatch::{class_named, function_named, Classes, DispatchCx};
+use link_shared::only;
 use link_shared::written::{after_last, before_last, first_part};
-use link_shared::{only, own_value};
 use model::{said, trim, CallInfo, ClassInfo, FileAnalysis, FileId, FunctionInfo, Id};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -58,6 +58,8 @@ fn without_arguments(written: &str) -> &str {
 pub struct ClassIndex<'c, 'r, 'm> {
     pub cx: &'c DispatchCx<'r, 'm>,
     by_name: Rc<Classes>,
+    /// By the file and the name as written there, without its type arguments.
+    named: Cached<(FileId, Text), Option<ClassAt<'m>>>,
     chains: Cached<Id<ClassInfo>, Rc<Chain<'m>>>,
     body_calls: Cached<Id<FunctionInfo>, Rc<[&'m CallInfo]>>,
     /// Whether a file of another language has the ending of a Python file. The imports are looked up among all files.
@@ -66,7 +68,14 @@ pub struct ClassIndex<'c, 'r, 'm> {
 
 impl<'c, 'r, 'm> ClassIndex<'c, 'r, 'm> {
     pub fn new(cx: &'c DispatchCx<'r, 'm>) -> Self {
-        ClassIndex { cx, by_name: Classes::of(cx), chains: Cached::default(), body_calls: Cached::default(), foreign: OnceCell::new() }
+        ClassIndex {
+            cx,
+            by_name: Classes::of(cx),
+            named: Cached::default(),
+            chains: Cached::default(),
+            body_calls: Cached::default(),
+            foreign: OnceCell::new(),
+        }
     }
 
     // port: src/extractors/plugins/python/django/drf.ts#PythonClassIndex.moduleFile@6c51ea03586d
@@ -93,8 +102,9 @@ impl<'c, 'r, 'm> ClassIndex<'c, 'r, 'm> {
         }
         let head = first_part(written, '.');
         let head_text = run.texts.find(head);
+        let head_key = head_text.filter(|_| !head.is_empty());
         for import in near.imports.of(run.model()) {
-            let renamed_to = own_value(run, import.aliases(run.model()), head).map(Text::from).filter(|_| !head.is_empty());
+            let renamed_to = head_key.and_then(|head| run.at_key(import.aliases(run.model()), head)).map(|name| Text::from(*name));
             let target = if renamed_to.is_some() || head_text.is_some_and(|head| run.specifiers(import).has(head)) {
                 // `from league.checks import no_reserved_name`, or `from league import checks` and `checks.no_reserved_name`.
                 if module.contains('.') {
@@ -119,11 +129,14 @@ impl<'c, 'r, 'm> ClassIndex<'c, 'r, 'm> {
     // port: src/extractors/plugins/python/django/drf.ts#PythonClassIndex.classNamed@58ef3938deea
     pub fn class_named(&self, written: &str, near: &'m FileAnalysis) -> Res<Option<ClassAt<'m>>> {
         let run = self.cx.run;
-        let hit = self.declaring_file(without_arguments(written), near, |file, name| class_named(run, file, name).is_some())?;
-        Ok(match hit.file {
-            Some(file) => class_named(run, file, hit.name).map(|class| ClassAt { class, file }),
-            None if hit.imported => None,
-            None => only(self.by_name.named(hit.name)).map(|at| ClassAt { class: at.class(run), file: run.analysis(at.file) }),
+        let written = without_arguments(written);
+        self.named.get_or_try((near.file_path, run.texts.keep(written)), || {
+            let hit = self.declaring_file(written, near, |file, name| class_named(run, file, name).is_some())?;
+            Ok(match hit.file {
+                Some(file) => class_named(run, file, hit.name).map(|class| ClassAt { class, file }),
+                None if hit.imported => None,
+                None => only(self.by_name.named(hit.name)).map(|at| ClassAt { class: at.class(run), file: run.analysis(at.file) }),
+            })
         })
     }
 
@@ -158,8 +171,9 @@ impl<'c, 'r, 'm> ClassIndex<'c, 'r, 'm> {
                 Some(base) => self.visit(base, depth + 1, chain)?,
                 None => {
                     // `from rest_framework.mixins import ListModelMixin as Lister`: the name in the library.
-                    let there = at.file.imports.of(run.model()).iter().find_map(|import| own_value(run, import.aliases(run.model()), name)).map(Text::from);
-                    chain.external.push(there.unwrap_or_else(|| run.texts.keep(name)));
+                    let name = run.texts.keep(name);
+                    let there = at.file.imports.of(run.model()).iter().find_map(|import| run.at_key(import.aliases(run.model()), name));
+                    chain.external.push(there.map_or(name, |name| Text::from(*name)));
                 }
             }
         }
