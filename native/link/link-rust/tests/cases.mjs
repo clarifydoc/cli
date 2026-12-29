@@ -1,3 +1,4 @@
+import { dispatchWorlds } from "./dispatch.mjs";
 import { FILES } from "../../link-plugins/tests/answers.mjs";
 import { SHARED_TYPES, USES } from "../../link-plugins/tests/written-types.mjs";
 
@@ -257,4 +258,5 @@ export const worlds = [
   { files: root, ask: [["seesRestrictedMember", FILES, SCOPES, FILES]] },
   { files: [{ path: "src/main.rs" }], ask: [["importKey", ["cargo"], ["league_kit::pads::Pad", "League_Kit", "crate::club", "self::club", "super::club", "std::fmt", "core::fmt", "alloc::vec", "Crate::club", "serde", "::serde::de", "", "a_b_c::d_e", "KÜCHE::pan", "serde:de"]]] },
   { files: [{ path: "src/kits.rs" }], ask: [["collectionElementOf", ["rust"], [...SHARED_TYPES, ...TYPES], USES], ["functionTypeParameters", ["rust"], [...FUNCTION_TYPES, ...FUNCTIONS, ...TYPES]]] },
+  ...dispatchWorlds,
 ];
