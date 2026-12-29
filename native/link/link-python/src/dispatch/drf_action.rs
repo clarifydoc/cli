@@ -18,7 +18,7 @@ fn names_class(handler: &str) -> bool {
 }
 
 /// The links of `drf-action`.
-// port: src/extractors/plugins/python/django/viewset-actions.ts#DrfViewSetActionResolver.resolve@9c6017782e37
+// port: src/extractors/plugins/python/django/viewset-actions.ts#DrfViewSetActionResolver.resolve@d48313a9f1b9
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let mut links = Vec::new();
     let serializers = OnceCell::new();

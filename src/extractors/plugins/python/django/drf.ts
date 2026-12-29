@@ -21,9 +21,10 @@ export interface ClassAt {
 }
 
 /** `rest_framework.viewsets.ModelViewSet[Club]` → `ModelViewSet`. */
-export const bareName = (written: string): string => written.replace(/\[.*$/s, "").trim().split(".").pop()!;
+const bareName = (written: string): string => written.replace(/\[.*$/s, "").trim().split(".").pop()!;
 
-const SUPER_CALL = /^super\s*\([^)]*\)\s*\.\s*(\w+)$/;
+/** A method that hands on to its base (`super().save`): the method. */
+export const SUPER_CALL = /^super\s*\([^)]*\)\s*\.\s*(\w+)$/;
 
 /** DRF's generic view bases: the ones supplying the actions and the hooks they call. */
 export const DRF_GENERIC_VIEW = /^(?:ModelViewSet|ReadOnlyModelViewSet|GenericViewSet|GenericAPIView|(?:List|Create|Retrieve|Update|Destroy)ModelMixin|(?:List|Create|Retrieve|Destroy|Update|ListCreate|RetrieveUpdate|RetrieveDestroy|RetrieveUpdateDestroy)APIView)$/;
@@ -74,7 +75,7 @@ export function verbAction(external: readonly string[], verb: string): string | 
 }
 
 /** A call on the instance or on its base (`self.list`, `super().create`): the receiver and the method. */
-export const OWN_CALL = /^(self|super\s*\([^)]*\))\s*\.\s*(\w+)$/;
+const OWN_CALL = /^(self|super\s*\([^)]*\))\s*\.\s*(\w+)$/;
 
 /**
  * The library's actions a view's own method runs by name (`def get(self, request): return self.list(request)`), each
@@ -112,7 +113,7 @@ export function actionsCalled(index: PythonClassIndex, chain: readonly ClassAt[]
  * (`to_internal_value`: each field's `validate_<field>` and the field's `validators=[…]`) and then calls `validate`;
  * `save` calls `create` without an instance and `update` with one (`save:create` / `save:update`).
  */
-export const SERIALIZER_CALLS: Record<string, readonly string[]> = {
+const SERIALIZER_CALLS: Record<string, readonly string[]> = {
   is_valid: ["run_validation"],
   run_validation: ["to_internal_value", "validate"],
   "save:create": ["save", "create"],
@@ -120,6 +121,9 @@ export const SERIALIZER_CALLS: Record<string, readonly string[]> = {
   // `.data` runs `to_representation`: the project's own, else the library's, which calls each method field's `get_<field>`.
   data: ["to_representation"],
 };
+
+/** What is done with a serializer: `save()` creates or updates by the mode of its construction. */
+export type SerializerRun = "is_valid" | "save:create" | "save:update" | "data";
 
 /** Whether a serializer is built with an instance (`save()` updates) or with data alone (`save()` creates). */
 export type SaveMode = "create" | "update";
@@ -212,11 +216,7 @@ export class PythonClassIndex {
 
   /** The file a module `source` names from `file` (`specifier`: the name imported from it), or null. */
   private moduleFile(file: string, source: string, specifier?: string): string | null {
-    return resolvePythonImport(file, source, specifier, {
-      files: (this.fileSet ??= new Set(this.files.keys())),
-      declares: (f, name) => !!this.files.get(f)?.classes.some((c) => c.name === name) || !!this.files.get(f)?.functions.some((fn) => fn.name === name),
-      globImportsOf: () => [],
-    });
+    return resolvePythonImport(file, source, specifier, { files: (this.fileSet ??= new Set(this.files.keys())) });
   }
 
   /**
@@ -340,10 +340,10 @@ export class PythonClassIndex {
   }
 
   /** `Meta.model` of the nearest serializer along the chain stating one, as written. */
-  metaModelOf(chain: readonly ClassAt[]): { model: string; at: ClassAt } | null {
+  metaModelOf(chain: readonly ClassAt[]): string | null {
     for (const c of chain) {
       const model = this.serializerFields.get(`${c.file.filePath}::${c.cls.name}`)?.metaModel;
-      if (model) return { model, at: c };
+      if (model) return model;
     }
     return null;
   }
@@ -359,7 +359,8 @@ export class PythonClassIndex {
     return meta === "__all__" || !!meta?.includes(name);
   }
 
-  private isSerializer(c: ClassAt): boolean {
+  /** Whether a class ends on one of DRF's serializer bases. */
+  isSerializer(c: ClassAt): boolean {
     return this.chainOf(c).external.some((b) => DRF_SERIALIZER.test(b));
   }
 
@@ -440,16 +441,18 @@ export function follow(
 export function serializerRuns(
   index: PythonClassIndex,
   serializer: ClassAt,
-  call: "is_valid" | "save:create" | "save:update" | "data",
+  call: SerializerRun,
   emit: (file: FileAnalysis, symbol: string, line: number) => void,
-  linkDeclared = true,
   seen: Set<ClassInfo> = new Set(),
 ): void {
   if (seen.has(serializer.cls)) return;
   seen.add(serializer.cls);
   const { chain } = index.chainOf(serializer);
+  const declared: FollowVisitor["declared"] = (c, fn) => emit(c.file, `${c.cls.name}.${fn.name}`, fn.line);
+  /** The method of one field: the library runs nothing behind it. */
+  const ofField: FollowVisitor = { declared, library: () => true };
   follow(chain, call, SERIALIZER_CALLS, {
-    declared: (c, fn) => emit(c.file, `${c.cls.name}.${fn.name}`, fn.line),
+    declared,
     library(name) {
       if (name === "to_representation") {
         // The library's own: each `SerializerMethodField` runs its method on the instance.
@@ -458,10 +461,10 @@ export function serializerRuns(
           for (const method of index.methodFieldsOf(c)) {
             if (done.has(method)) continue;
             done.add(method);
-            follow(chain, method, {}, { declared: (d, fn) => emit(d.file, `${d.cls.name}.${fn.name}`, fn.line), library: () => true });
+            follow(chain, method, {}, ofField);
           }
           // A nested serializer field renders its own value: the child's `to_representation` runs too.
-          for (const child of index.nestedSerializersOf(c)) serializerRuns(index, child, "data", emit, true, seen);
+          for (const child of index.nestedSerializersOf(c)) serializerRuns(index, child, "data", emit, seen);
         }
         return true;
       }
@@ -474,7 +477,7 @@ export function serializerRuns(
           if (!/^validate_\w+$/.test(m.name) || done.has(m.name) || m.params.filter((p) => p.name !== "self").length !== 1) continue;
           if (!index.hasField(chain, m.name.slice("validate_".length))) continue;
           done.add(m.name);
-          follow(chain, m.name, {}, { declared: (d, fn) => emit(d.file, `${d.cls.name}.${fn.name}`, fn.line), library: () => true });
+          follow(chain, m.name, {}, ofField);
         }
         for (const v of index.validatorsOf(c)) {
           const fn = index.functionNamed(v, c.file);
@@ -483,5 +486,5 @@ export function serializerRuns(
       }
       return true;
     },
-  }, 0, linkDeclared);
+  });
 }

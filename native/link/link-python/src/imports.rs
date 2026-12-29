@@ -8,7 +8,7 @@ use model::FileId;
 /// The file that an import names: `clubs/models.py` for `from clubs.models import Club`, `league/base.py` for
 /// `from league import base`, the module beside the importer for `from .sub import fixtures`. The standard library and a
 /// package name none.
-// port: src/extractors/plugins/python/module-resolver.ts#resolvePythonImport@608e98499f8a
+// port: src/extractors/plugins/python/module-resolver.ts#resolvePythonImport@2b696140d5ac
 pub(crate) fn resolve_import(importing: FileId, source: &str, specifier: Option<&str>, cx: ImportCx) -> Option<FileId> {
     if source.is_empty() {
         return None;

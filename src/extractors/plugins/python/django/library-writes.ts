@@ -1,7 +1,7 @@
 import type { DataSourceInfo, FileAnalysis } from "../../../../types/analysis.js";
 import type { ProjectContext } from "../../../../types/project.js";
 import type { RouteResolver } from "../../../route-resolvers/base.js";
-import { actionsCalled, type ClassAt, declaredAlong, DRF_GENERIC_VIEW, DRF_SERIALIZER, PythonClassIndex, verbAction } from "./drf.js";
+import { actionsCalled, type ClassAt, declaredAlong, DRF_GENERIC_VIEW, DRF_SERIALIZER, PythonClassIndex, SUPER_CALL, verbAction } from "./drf.js";
 import type { UrlEntry } from "./facts.js";
 import { serializerSites } from "./serializer-dispatch.js";
 import { DJANGO_MANAGER_WRITES } from "../data-sources.js";
@@ -140,7 +140,6 @@ const SAVE_STEP: Record<string, "create" | "update"> = { create: "create", updat
 /** The hook each write action calls to do its work. */
 const PERFORM: Record<string, string> = { create: "perform_create", update: "perform_update", destroy: "perform_destroy" };
 const MODEL_SERIALIZER = /^(?:ModelSerializer|HyperlinkedModelSerializer)$/;
-const SUPER_CALL = /^super\s*\([^)]*\)\s*\.\s*(\w+)$/;
 
 /** Whether the library's code for `name` runs for this class chain: no project method, or one handing on with `super()`. */
 function libraryRuns(chain: readonly ClassAt[], name: string, from = 0): boolean {
@@ -245,7 +244,7 @@ export const drfLibraryWrites: RouteResolver = {
         return null;
       }
       const serializer = index.viewSerializer(chain);
-      return serializer ? index.metaModelOf(index.chainOf(serializer).chain)?.model ?? null : null;
+      return serializer ? index.metaModelOf(index.chainOf(serializer).chain) : null;
     };
 
     // ── A route whose write is the library's ──
@@ -291,7 +290,7 @@ export const drfLibraryWrites: RouteResolver = {
       if (!external.some((b) => MODEL_SERIALIZER.test(b))) continue;
       const step = site.run === "save:create" ? "create" : "update";
       if (!libraryRuns(chain, "save") || !libraryRuns(chain, step)) continue;
-      const model = index.metaModelOf(chain)?.model;
+      const model = index.metaModelOf(chain);
       if (!model) continue;
       const entity = model.split(".").pop()!;
       addRow(site.file, { kind: "database", name: `${site.callName} (${site.serializer.cls.name}.${step})`, target: entity, entity, access: "write", line: site.line, calls: [] });

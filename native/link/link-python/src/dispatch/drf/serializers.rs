@@ -83,7 +83,7 @@ impl<'c, 'r, 'm> Serializers<'c, 'r, 'm> {
     }
 
     /// Whether a class ends on one of the serializers of the library.
-    // port: src/extractors/plugins/python/django/drf.ts#PythonClassIndex.isSerializer@7653b82db187
+    // port: src/extractors/plugins/python/django/drf.ts#PythonClassIndex.isSerializer@ed6f3e5030f0
     pub fn is_serializer(&self, class: ClassAt<'m>) -> Res<bool> {
         let texts = &self.classes.cx.run.texts;
         let is_library =

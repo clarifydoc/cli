@@ -44,5 +44,5 @@ fn serializers_inside_each_other() {
     assert_eq!(read_with(0, ""), Ok(2), "its own method and that of the first base: the linker links what `super()` calls");
     assert_eq!(read_with(200, ""), Ok(202));
     assert_eq!(read_with(200, r#""Cup0Serializer""#), Ok(202), "one that is read already is no deeper one");
-    assert_eq!(read_with(201, ""), Err(Stop::Outside(("extractors/plugins/python/django/drf", 464))));
+    assert_eq!(read_with(201, ""), Err(Stop::Outside(("extractors/plugins/python/django/drf", 467))));
 }

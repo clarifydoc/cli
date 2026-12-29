@@ -64,7 +64,7 @@ fn calls_serializer(function: &FunctionInfo, run: &Run) -> bool {
 }
 
 /// The places in the files. `serializers` is made where a function has a call to look at.
-// port: src/extractors/plugins/python/django/serializer-dispatch.ts#serializerSites@82e4554788d0
+// port: src/extractors/plugins/python/django/serializer-dispatch.ts#serializerSites@2fdf000ce50a
 fn serializer_sites<'c, 'r, 'm>(cx: &'c DispatchCx<'r, 'm>, serializers: &OnceCell<Serializers<'c, 'r, 'm>>) -> Res<Vec<Site<'m>>> {
     let mut sites = Vec::new();
     for file in cx.files() {

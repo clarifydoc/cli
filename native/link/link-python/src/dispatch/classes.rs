@@ -69,14 +69,14 @@ impl<'c, 'r, 'm> ClassIndex<'c, 'r, 'm> {
         ClassIndex { cx, by_name: Classes::of(cx), chains: Cached::default(), body_calls: Cached::default(), foreign: OnceCell::new() }
     }
 
-    // port: src/extractors/plugins/python/django/drf.ts#PythonClassIndex.moduleFile@982514764bfd
+    // port: src/extractors/plugins/python/django/drf.ts#PythonClassIndex.moduleFile@6c51ea03586d
     fn module_file(&self, near: &FileAnalysis, source: &str, specifier: Option<Text>) -> Res<Option<&'m FileAnalysis>> {
         let run = self.cx.run;
         let foreign = self.foreign.get_or_init(|| {
             let is_foreign = |file: &FileAnalysis| run.path(file.file_path).ends_with(".py") || run.path(file.file_path).ends_with(".pyw");
             run.files().iter().any(|file| !self.cx.sees(file.file_path) && is_foreign(file))
         });
-        never!(*foreign, "extractors/plugins/python/django/drf", 216);
+        never!(*foreign, "extractors/plugins/python/django/drf", 219);
         let found = resolve_import(near.file_path, source, specifier.map(|name| run.texts.get(name)), run.imports());
         Ok(found.map(|file| run.analysis(file)))
     }

@@ -54,7 +54,7 @@ export function resolvePythonModule(
  * `from .sub import fixtures` → the module beside the importer. The standard
  * library and packages name no file (null). Leaf code: it reads only `ctx`.
  */
-export function resolvePythonImport(importingFile: string, source: string, specifier: string | undefined, ctx: ImportResolveContext): string | null {
+export function resolvePythonImport(importingFile: string, source: string, specifier: string | undefined, ctx: Pick<ImportResolveContext, "files">): string | null {
   if (!source) return null;
   const hasFile = (p: string) => ctx.files.has(p);
   if (!source.startsWith(".")) {

@@ -1,6 +1,6 @@
 import type { FileAnalysis, FunctionInfo, Language, SymbolLink } from "../../../../types/analysis.js";
 import type { DispatchResolver } from "../../../dispatch/base.js";
-import { type ClassAt, DRF_GENERIC_VIEW, DRF_SERIALIZER, PythonClassIndex, readsSerializerData, type SaveMode, saveModeOf, serializerRuns } from "./drf.js";
+import { type ClassAt, DRF_GENERIC_VIEW, PythonClassIndex, readsSerializerData, type SaveMode, saveModeOf, type SerializerRun, serializerRuns } from "./drf.js";
 
 /**
  * A DRF serializer's `is_valid()` and `save()` run the project's methods on it,
@@ -50,7 +50,7 @@ export interface SerializerSite {
   line: number;
   callName: string;
   serializer: ClassAt;
-  run: "is_valid" | "save:create" | "save:update" | "data";
+  run: SerializerRun;
 }
 
 /** The serializers the project's functions validate, save and read, with what each call runs (see the class above). */
@@ -58,7 +58,7 @@ export function serializerSites(analyses: FileAnalysis[]): SerializerSite[] {
   const candidates = analyses.filter((a) => a.classes.some((c) => c.methods.some(callsSerializer)) || a.functions.some(callsSerializer));
   if (candidates.length === 0) return [];
   const index = new PythonClassIndex(analyses);
-  const isSerializer = (c: ClassAt | null): c is ClassAt => !!c && index.chainOf(c).external.some((b) => DRF_SERIALIZER.test(b));
+  const isSerializer = (c: ClassAt | null): c is ClassAt => !!c && index.isSerializer(c);
   const out: SerializerSite[] = [];
   const scan = (a: FileAnalysis, fn: FunctionInfo, symbol: string, view: ClassAt | null) => {
     /** The serializer of the class `fn` is a method of, where it is a DRF view. */

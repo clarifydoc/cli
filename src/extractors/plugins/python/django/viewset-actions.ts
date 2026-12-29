@@ -1,7 +1,7 @@
 import type { FileAnalysis, Language, SymbolLink } from "../../../../types/analysis.js";
 import type { DispatchResolver } from "../../../dispatch/base.js";
 import { ownValue } from "../../../shared/own-value.js";
-import { actionsCalled, DRF_GENERIC_VIEW, follow, type FollowVisitor, PythonClassIndex, serializerRuns, verbAction, VIEW_CALLS } from "./drf.js";
+import { actionsCalled, DRF_GENERIC_VIEW, follow, type FollowVisitor, PythonClassIndex, type SerializerRun, serializerRuns, verbAction, VIEW_CALLS } from "./drf.js";
 
 /** A handler that is a class, or a class's method (`ClubList`, `views.get`): no plain function. */
 const NAMES_CLASS = /\.|^_*[A-Z]/;
@@ -84,7 +84,7 @@ export class DrfViewSetActionResolver implements DispatchResolver {
               return true;
             }
             if (!name.startsWith("serializer.")) return false;
-            const call = name.slice("serializer.".length) as "is_valid" | "save:create" | "save:update" | "data";
+            const call = name.slice("serializer.".length) as SerializerRun;
             if (serializer) serializerRuns(index, serializer, call, (file, symbol, line) => link(file, symbol, line, `serializer.${call.split(":")[0]}`));
             return true;
           },

@@ -112,7 +112,7 @@ fn serializer_calls(name: &str) -> &'static [&'static str] {
 pub type Emit<'e> = &'e mut dyn FnMut(Spot);
 
 /// Tells every method of the project that a use of a serializer runs, those of the serializers in its fields too.
-// port: src/extractors/plugins/python/django/drf.ts#serializerRuns@72bf5913e142
+// port: src/extractors/plugins/python/django/drf.ts#serializerRuns@2d25667d9f06
 pub fn serializer_runs<'m>(serializers: &Serializers<'_, '_, 'm>, serializer: ClassAt<'m>, run: Run, emit: Emit) -> Res<()> {
     Uses { serializers, seen: NumberSet::default(), nesting: 0, emit }.run(serializer, run)
 }
@@ -132,7 +132,7 @@ impl<'m> Uses<'_, '_, '_, 'm> {
             return Ok(());
         }
         if self.nesting > MAX_NESTING {
-            outside!("extractors/plugins/python/django/drf", 464);
+            outside!("extractors/plugins/python/django/drf", 467);
         }
         let chain = index.chain_of(serializer)?;
         follow(index, &chain, (run.step(), 0), &serializer_calls, &mut OfSerializer { uses: self, chain: Some(&chain) }, true, 0)
