@@ -62,7 +62,12 @@ pub fn functions_of<'m>(run: &Run<'m>, file: &'m FileAnalysis, name: Text) -> im
 /// The first import of a file that lists the name, and what the name is called where it is declared.
 pub fn import_of<'m>(run: &Run<'m>, file: &'m FileAnalysis, name: Text) -> Option<(&'m ImportInfo, Text)> {
     let import = file.imports.of(run.model()).iter().find(|import| run.specifiers(import).has(name))?;
-    Some((import, own_value(run, import.aliases(run.model()), run.texts.get(name)).map_or(name, Text::from)))
+    Some((import, own_name(run, import, name)))
+}
+
+/// What a name that an import lists is called where it is declared.
+pub fn own_name(run: &Run, import: &ImportInfo, name: Text) -> Text {
+    own_value(run, import.aliases(run.model()), run.texts.get(name)).map_or(name, Text::from)
 }
 
 /// Where a class or a function is declared, with its name there: in the file itself, or in the module that its import of the

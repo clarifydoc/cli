@@ -259,4 +259,42 @@ const composables = {
 };
 const nothingWatched = { files: [file("src/a.ts", [], [fn("onPage", 1, 2)], { storeWatch: { watchers: [watches("onPage", 1, [], { immediate: true })] } }), file("src/b.ts", [], [], { storeWatch: { writes: [] } })], ask: ask("store-watch") };
 
-export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched];
+const holds = (field, more = {}) => ({ class: "ClubService", field, ...more });
+const next = (name, cls, field, line, via) => ({ function: name, class: cls, field, line, ...(via === undefined ? {} : { via }) });
+const listens = (name, cls, field, via = "clubs", more = {}) => ({ function: name, class: cls, field, via, line: 3, ...more });
+const chain = Array.from({ length: 8 }, (_, place) => holds(`hop${place}$`, { observes: `hop${place + 1}$` }));
+
+/** Two services have a subject of the same name; a member of a service can show one of its own, or one of a service it holds. */
+const subjects = {
+  files: [
+    file("src/club.service.ts", [["./cup.service", "CupService"]], [], { subjectFlows: {
+      subjects: [holds("changes$"), holds("shown$", { observes: "changes$" }), holds("same$", { observes: "same$" }), holds("same$"), holds("only$", { observes: "only$" }), holds("cup$", { observes: "changes$", via: "cup" }), holds("cup2$", { observes: "cup2$", via: "cup" }), holds("lost$", { observes: "changes$", via: "lost" }), holds("round$", { observes: "about$" }), holds("about$", { observes: "round$" }), ...chain, holds("hop8$")],
+      nexts: [next("ClubService.save", "ClubService", "changes$", 2), next("ClubService.save", "ClubService", "changes$", 3), next("ClubService.save", "ClubService", "same$", 4), next("ClubService.save", "ClubService", "only$", 4), next("ClubService.load", "ClubService", "hop1$", 5), next("ClubService.load", "ClubService", "hop8$", 6), next("ClubService.load", "ClubService", "none$", 7), next("ClubService.load", "ClubService", "round$", 8), next("ClubService.load", "ClubService", "changes$", 9, "")],
+      listens: [listens("ClubService.watch", "ClubService", "changes$", "self"), listens("ClubService.save", "ClubService", "changes$", "self"), listens("Watcher.see", "Watcher", "changes$", "self")],
+      types: { ClubService: { cup: "CupService", self: "ClubService" }, Watcher: { self: "ClubService" } },
+    } }, [cls("ClubService", ["save", "load", "watch"]), cls("Watcher", ["see"])]),
+    file("src/cup.service.ts", [], [], { subjectFlows: { subjects: [{ class: "CupService", field: "changes$" }, { class: "CupService", field: "cup2$" }, { class: "OtherService", field: "changes$" }], nexts: [next("CupService.draw", "CupService", "changes$", 2), next("CupService.draw", "CupService", "cup2$", 3), next("OtherService.draw", "OtherService", "changes$", 9)] } }, [cls("CupService", ["draw"]), cls("OtherService", ["draw"])]),
+    file("src/list.component.ts", [{ source: "./club.service", specifiers: ["ClubService"], isType: true }, { source: "./club.service", specifiers: ["Clubs"], aliases: { Clubs: "ClubService" } }, ["./cup.service", "CupService"], ["@league/kit", "KitService"]], [fn("onChange", 20, 21), fn("onChange", 30, 31), fn("onCup", 22, 23)], { subjectFlows: {
+      listens: [
+        listens("onChange", "ListComponent", "changes$"), listens("onChange", "ListComponent", "changes$"), listens("ListComponent.reload", "ListComponent", "shown$"), listens("onCup", "ListComponent", "cup$"), listens("onCup", "ListComponent", "cup2$"), listens("ListComponent.reload", "ListComponent", "hop1$"), listens("onCup", "ListComponent", "hop3$"),
+        listens("onCup", "ListComponent", "hop2$"), listens("gone", "ListComponent", "changes$"), listens("onCup", "ListComponent", "changes$", "typed"), listens("onCup", "ListComponent", "changes$", "kit"), listens("onCup", "ListComponent", "changes$", "here"), listens("onCup", "ListComponent", "changes$", "none"), listens("onCup", "ListComponent", "changes$", "empty"), listens("onCup", "NoComponent", "changes$"), listens("onCup", "ListComponent", "lost$"), listens("onCup", "ListComponent", "round$"), listens("onCup", "ListComponent", "same$", "clubs", { member: "rows$" }), listens("onCup", "ListComponent", "only$"),
+      ],
+      nexts: [next("ListComponent.clear", "ListComponent", "changes$", 5, "clubs"), next("onChange", "ListComponent", "changes$", 21, "clubs"), next("ListComponent.clear", "ListComponent", "changes$", 6, "typed"), next("ListComponent.clear", "ListComponent", "shown$", 7, "clubs"), next("ListComponent.clear", "ListComponent", "changes$", 8, "constructor")],
+      types: { ListComponent: { clubs: "Clubs", typed: "ClubService", kit: "KitService", here: "HereService", empty: "" } },
+    } }, [cls("ListComponent", ["reload", "clear"])]),
+    file("src/list.component.spec.ts", [["./club.service", "ClubService"]], [fn("sees", 1, 2)], { subjectFlows: { listens: [listens("sees", "Spec", "changes$")], nexts: [next("sees", "Spec", "changes$", 2, "clubs"), next("fires", "Spec", "changes$", 3, "clubs")], types: { Spec: { clubs: "ClubService" } } } }),
+    file("src/plain.ts", [], [fn("plain", 1, 2)]),
+  ],
+  ask: ask("subject"),
+};
+
+/** Nothing is subscribed, or only to what no service of the files holds. */
+const noListener = {
+  files: [
+    file("src/club.service.ts", [], [], { subjectFlows: { subjects: [holds("changes$")], nexts: [next("ClubService.save", "ClubService", "changes$", 2)] } }, [cls("ClubService", ["save"])]),
+    file("src/page.ts", [["./gone", "ClubService"]], [fn("onChange", 1, 2)], { subjectFlows: { listens: [listens("onChange", "Page", "changes$")], types: { Page: { clubs: "ClubService" } } } }),
+  ],
+  ask: ask("subject"),
+};
+
+export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects,noListener];
