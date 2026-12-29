@@ -66,6 +66,8 @@ mod tests {
             ("reviews/a.php", None),
             ("views/.php", None),
             ("views/a.phtml", None),
+            ("old\nclubs/views/a.php", Some("a")),
+            ("views/old\u{2028}clubs/a.php", None),
         ] {
             assert_eq!(php_view_key(path), name);
         }

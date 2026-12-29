@@ -44,6 +44,17 @@
 },
 {
 "files": [
+{"filePath":"app/Jobs/Nameless.php","language":"php","imports":[],"functions":[{"params":[],"name":"sign","line":60,"endLine":63,"calls":[{"name":"dispatch","kind":"internal","line":1},{"name":"new \\","kind":"internal","line":1}]}],"classes":[{"name":"","extends":null,"implements":[],"line":5,"endLine":45,"methods":[{"params":[],"name":"handle","line":6,"endLine":9,"calls":[]}]}]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["laravel-events.php"]],"answers":[[]]}
+]
+},
+{
+"files": [
 {"filePath":"app/ClubController.php","language":"php","imports":[],"functions":[],"classes":[{"name":"ClubController","extends":null,"implements":[],"line":5,"endLine":45,"methods":[{"params":[],"name":"index","line":6,"endLine":9,"calls":[]},{"params":[],"name":"update","line":10,"endLine":13,"calls":[]},{"params":[],"name":"show","line":14,"endLine":17,"calls":[]},{"params":[],"name":"store","line":18,"endLine":21,"calls":[]},{"params":[],"name":"show","line":30,"endLine":33,"calls":[]}]}],"declaredNamespace":"App"},
 {"filePath":"app/Squad/ShowController.php","language":"php","imports":[],"functions":[],"classes":[{"name":"ShowController","extends":null,"implements":[],"line":5,"endLine":45,"methods":[{"params":[],"name":"show","line":6,"endLine":9,"calls":[]}]}],"declaredNamespace":"\\App\\Squad"},
 {"filePath":"app/Club/ShowController.php","language":"php","imports":[],"functions":[],"classes":[{"name":"ShowController","extends":null,"implements":[],"line":5,"endLine":45,"methods":[{"params":[],"name":"show","line":6,"endLine":9,"calls":[]}]}],"declaredNamespace":"App\\Club"},
@@ -86,6 +97,20 @@
 {"filePath":"shop/ClubController.php","language":"php","projectId":"shop","imports":[],"functions":[],"classes":[{"name":"ClubController","extends":null,"implements":[],"line":5,"endLine":45,"methods":[{"params":[],"name":"index","line":6,"endLine":9,"calls":[]}]}],"declaredNamespace":"Shop"},
 {"filePath":"routes/shop.php","language":"php","projectId":"shop","imports":[],"functions":[],"classes":[],"routes":[{"path":"/clubs","httpMethod":"GET","kind":"api","handler":"ClubController#index","calls":[],"middleware":[],"line":3,"name":"clubs.index"}]},
 {"filePath":"routes/web.php","language":"php","imports":[],"functions":[],"classes":[],"routes":[{"path":"/clubs","httpMethod":"GET","kind":"api","handler":"ClubController#index","calls":[],"middleware":[],"line":3,"name":"clubs.index"},{"path":"/clubs/{club}","httpMethod":"PUT","kind":"api","handler":"ClubController#update","calls":[],"middleware":[],"line":3,"name":"clubs.update"},{"path":"/clubs","httpMethod":"POST","kind":"api","handler":"ClubController#store","calls":[],"middleware":[],"line":3},{"path":"/clubs/{club?}","httpMethod":null,"kind":"api","handler":"ClubController#show","calls":[],"middleware":[],"line":3},{"path":"/squad","httpMethod":"GET","kind":"api","handler":"ShowController#show","calls":[],"middleware":[],"line":3,"name":"squad","owner":"App\\Squad\\ShowController"},{"path":"/twice","httpMethod":"GET","kind":"api","handler":"ShowController#show","calls":[],"middleware":[],"line":3,"name":"twice"},{"path":"/short","httpMethod":"GET","kind":"api","handler":"ShowController#show","calls":[],"middleware":[],"line":3,"name":"short","owner":"ShowController"},{"path":"/none","httpMethod":"GET","kind":"api","handler":"ShowController#show","calls":[],"middleware":[],"line":3,"name":"none","owner":"Other\\ShowController"},{"path":"/hidden","httpMethod":"GET","kind":"api","handler":"ShowController#hide","calls":[],"middleware":[],"line":3,"name":"hide","owner":"Other\\ShowController"},{"path":"/missing","httpMethod":"GET","kind":"api","handler":"ClubController#missing","calls":[],"middleware":[],"line":3,"name":"missing"},{"path":"/other","httpMethod":"GET","kind":"api","handler":"OtherController#index","calls":[],"middleware":[],"line":3,"name":"other"},{"path":"/closure","httpMethod":"GET","kind":"api","handler":"closure","calls":[],"middleware":[],"line":3,"name":"closure"},{"path":"/a.b","httpMethod":"GET","kind":"api","handler":"ClubController#index#now","calls":[],"middleware":[],"line":3,"name":""},{"path":"/clubs","httpMethod":"GET","kind":"frontend","handler":"ClubController#update","calls":[],"middleware":[],"line":3,"name":"screen"},{"path":"/","httpMethod":"GET","kind":"api","handler":"ClubController#index","calls":[],"middleware":[],"line":3,"name":"clubs.index"},{"path":"/nothing","httpMethod":"GET","kind":"api","handler":null,"calls":[],"middleware":[],"line":3,"name":"nothing"}]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["laravel-view.php"]],"answers":[[]]}
+]
+},
+{
+"files": [
+{"filePath":"app/ClubController.php","language":"php","imports":[],"functions":[],"classes":[{"name":"ClubController","extends":null,"implements":[],"line":5,"endLine":45,"methods":[{"params":[],"name":"index","line":6,"endLine":9,"calls":[]}]}],"declaredNamespace":""},
+{"filePath":"app/old/ClubController.php","language":"php","imports":[],"functions":[],"classes":[{"name":"ClubController","extends":null,"implements":[],"line":5,"endLine":45,"methods":[{"params":[],"name":"index","line":6,"endLine":9,"calls":[]}]}]},
+{"filePath":"routes/web.php","language":"php","imports":[],"functions":[],"classes":[],"routes":[{"path":"/clubs","httpMethod":"GET","kind":"api","handler":"ClubController#index","calls":[],"middleware":[],"line":3,"name":"clubs","owner":"\\ClubController"}]},
+{"filePath":"resources/views/clubs.blade.php","language":"php","imports":[],"functions":[],"classes":[],"interactiveElements":[{"element":"form","event":"click","handler":"open","line":2,"request":{"method":"GET","target":"route:clubs"}}]}
 ],
 "subProjects": [
 

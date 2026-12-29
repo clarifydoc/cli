@@ -79,9 +79,8 @@ fn action_of<'m>(run: &Run<'m>, classes: &NumberMap<Text, Vec<ClassAt<'m>>>, rou
     };
     let all = classes.get(&run.texts.find(controller)?)?.iter().filter(|(file, _)| file.project_id == project);
     let mut owners: Vec<(&FileAnalysis, Spot)> = all.filter_map(method_of).collect();
-    let owner = route.owner.map(|owner| run.text(owner)).filter(|owner| owner.contains('\\'));
-    if let Some(owner) = owner.filter(|_| owners.len() > 1) {
-        let namespace = before_last(owner, "\\").to_lowercase();
+    let namespace = route.owner.map_or("", |owner| before_last(run.text(owner), "\\")).to_lowercase();
+    if owners.len() > 1 && !namespace.is_empty() {
         owners.retain(|(file, _)| {
             let own = file.declared_namespace.map(|own| run.text(own));
             own.is_some_and(|own| own.strip_prefix('\\').unwrap_or(own).to_lowercase() == namespace)

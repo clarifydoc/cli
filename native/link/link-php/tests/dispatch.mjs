@@ -31,6 +31,9 @@ const events = [
   file("app/Jobs/Again.php", "App\\Jobs", [["Other\\PlainJob", "PlainJob"]], [], [method("again", 1, ["SettleFee.dispatch", "SyncClub.dispatch", "PlainJob.dispatch"])]),
 ];
 
+/** A class without a name is no job, though `new \\` names one without a name. */
+const nameless = [file("app/Jobs/Nameless.php", undefined, [], [klass("", 5, [method("handle", 6)])], [method("sign", 60, ["dispatch", "new \\"])])];
+
 const element = (event, handler, line, request, rest = {}) => ({ element: "form", event, handler, line, ...(request ? { request: { method: request[0], target: request[1] } } : {}), ...rest });
 const route = (httpMethod, path, handler, rest = {}) => ({ path, httpMethod, kind: "api", handler, calls: [], middleware: [], line: 3, ...rest });
 const controller = (path, namespace, name, methods, rest = {}) => ({ ...file(path, namespace, [], [klass(name, 5, methods)]), ...rest });
@@ -54,6 +57,13 @@ const views = [
     ...["clubs.index", "squad", "twice", "short", "none", "hide", "missing", "other", "closure", "screen", "nothing", "", "unknown"].map((name, at) => element("click", `to_${name}`, 20 + at, ["GET", `route:${name}`])), element("click", "dot", 40, ["GET", "/a.b"]), element("click", "nodot", 41, ["GET", "/axb"]), element("click", "short_way", 42, ["GET", "/clubs/a/b"]),
   ]),
   page("resources/views/shop.blade.php", [element("click", "open", 2, ["GET", "/clubs"]), element("click", "named", 3, ["GET", "route:clubs.index"]), element("click", "foreign", 4, ["GET", "route:squad"])], { project: "shop" }),
+];
+
+/** Two controllers of one name outside of every namespace, where the route names one with a backslash alone: it is neither. */
+const unspaced = [
+  controller("app/ClubController.php", "", "ClubController", [method("index", 6)]), controller("app/old/ClubController.php", undefined, "ClubController", [method("index", 6)]),
+  { path: "routes/web.php", facts: { routes: [route("GET", "/clubs", "ClubController#index", { name: "clubs", owner: "\\ClubController" })] } },
+  page("resources/views/clubs.blade.php", [element("click", "open", 2, ["GET", "route:clubs"])]),
 ];
 
 const keyed = (name, key, line) => ({ name, key, line });
@@ -91,8 +101,8 @@ const codeigniter = [
 
 const asked = (files, ...ids) => ({ files, ask: [["dispatch", ids.map((id) => `${id}.php`)]] });
 export const dispatchWorlds = [
-  asked(events, "laravel-events"), asked(events.slice(5, 6), "laravel-events"),
-  asked(views, "laravel-view"), asked([...views.slice(0, 5), ...views.slice(-1)], "laravel-view"), asked(views.filter((one) => !one.facts?.interactiveElements), "laravel-view"),
+  asked(events, "laravel-events"), asked(events.slice(5, 6), "laravel-events"), asked(nameless, "laravel-events"),
+  asked(views, "laravel-view"), asked([...views.slice(0, 5), ...views.slice(-1)], "laravel-view"), asked(views.filter((one) => !one.facts?.interactiveElements), "laravel-view"), asked(unspaced, "laravel-view"),
   asked(livewire, "livewire-view"), asked(livewire.slice(6), "livewire-view"),
   asked(codeigniter, "codeigniter-view"), asked(codeigniter.slice(6), "codeigniter-view"),
 ];

@@ -137,14 +137,14 @@ fn namespace_of<'m>(run: &Run<'m>, file: &FileAnalysis) -> &'m str {
     namespace.strip_prefix('\\').unwrap_or(namespace)
 }
 
-/// The classes with a `handle`, by their name.
+/// The classes with a `handle`, by their name. One without a name is no job.
 // port: src/extractors/plugins/php/laravel-events.ts#jobHandlers@fb60891cf0ff
 fn jobs_of(cx: &DispatchCx) -> NumberMap<Text, Vec<Job>> {
     let run = cx.run;
     let model = run.model();
     let mut jobs: NumberMap<Text, Vec<Job>> = NumberMap::default();
     for file in cx.files() {
-        for class in file.classes.of(model) {
+        for class in file.classes.of(model).iter().filter(|class| !run.texts.get(run.class_name(class)).is_empty()) {
             let Some(method) = class.methods.of(model).iter().find(|method| run.text(method.name) == "handle") else { continue };
             let name = run.class_name(class);
             let handle = Spot { file: file.file_path, symbol: run.texts.member(name, method.name), line: method.line };

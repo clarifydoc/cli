@@ -129,6 +129,8 @@ mod tests {
             ("reviews/a.blade.php", None),
             ("views/a.php", None),
             ("views/.blade.php", None),
+            ("old\nclubs/views/a.blade.php", Some("a")),
+            ("views/old\u{2028}clubs/a.blade.php", None),
         ] {
             assert_eq!(blade_view_name(path), name);
         }

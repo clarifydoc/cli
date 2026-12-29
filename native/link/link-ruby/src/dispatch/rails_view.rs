@@ -141,6 +141,8 @@ mod tests {
             ("webapp/views/index.jbuilder", None),
             ("app/views/index.erb", None),
             ("app/views/.jbuilder", None),
+            ("old\nclubs/app/views/a.jbuilder", Some("a")),
+            ("app/views/old\u{2028}clubs/a.jbuilder", None),
         ] {
             assert_eq!(view_name(path), name);
         }
