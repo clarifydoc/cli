@@ -1,0 +1,147 @@
+//! What the text of a file holds that it should not: a credential, a query put together from text, a call of `eval`; and
+//! the notes of work left to do.
+//!
+//! `rules.rs` holds the rules, in the order in which their findings are listed. A rule that reads line by line reads only
+//! the lines with a mark of it ([`Marks`]). What a language adds (rules of its own, a text with its strings blanked, a
+//! second look at a match) is not here: no language that is read so far has any.
+
+mod placeholder;
+mod private_key;
+mod rules;
+mod snippet;
+mod suppression;
+#[cfg(test)]
+mod tests;
+
+use std::borrow::Cow;
+
+use js_regex::{js_regex, offset_of, units};
+use model::{cut_text, is_space, trim, SecurityCategory, SecuritySeverity};
+
+use crate::{Flags, Mark, Marks, Source};
+use rules::{Rule, RULES};
+
+/// A finding in a file; the file is the caller's to name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finding {
+    pub category: SecurityCategory,
+    pub severity: SecuritySeverity,
+    pub message: Cow<'static, str>,
+    /// From 1.
+    pub line: usize,
+    pub snippet: String,
+    pub cwe: Option<&'static str>,
+}
+
+/// So much of a line is quoted, in UTF-16 units.
+const SNIPPET: usize = 100;
+
+/// The findings of a text. In a file of test code only the notes count.
+// port: src/core/security-scanner.ts#scanSecurity@ea1633afebc8
+pub fn scan(source: &Source, marks: &Marks, flags: &Flags, in_test: bool) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    if flags.minified {
+        return findings;
+    }
+    for rule in RULES.iter().filter(|rule| !in_test && marks.has(rule.mark)) {
+        let pattern = (rule.pattern)();
+        // Asked of the whole text first: a match on a line can be none in the text, where the pattern looks behind.
+        if !pattern.test(source.text()) {
+            continue;
+        }
+        if rule.across_lines {
+            findings.extend(across_lines(source, rule));
+        } else {
+            findings.extend(marked_rows(source, marks, rule.mark).filter_map(|row| {
+                let found = pattern.exec(source.all_lines()[row], 0)?;
+                judge(source, rule, row, found.start(), found.as_str())
+            }));
+        }
+    }
+    findings.extend(notes(source, marks));
+    findings
+}
+
+/// The rows of a text that have the mark, from 0.
+fn marked_rows<'s>(source: &'s Source, marks: &'s Marks, mark: Mark) -> impl Iterator<Item = usize> + 's {
+    let mut last = None;
+    marks.places(mark).map(|at| source.row_at(at)).filter(move |row| last.replace(*row) != Some(*row))
+}
+
+/// The findings of a pattern that reads over the ends of lines. Here a line ends at a line feed alone, so in a text with
+/// carriage returns between its lines the line that is judged is another one than the match is on.
+// port: src/core/security-scanner.ts#startsOfLines@4971707deb5e
+// port: src/core/security-scanner.ts#lineIndexAt@a767fafea7df
+fn across_lines(source: &Source, rule: &Rule) -> Vec<Finding> {
+    let text = source.text().as_str();
+    let mut findings = Vec::new();
+    let (mut row, mut read) = (0, 0);
+    for found in (rule.pattern)().match_all(source.text()) {
+        row += text[read..found.start()].matches('\n').count();
+        read = found.start();
+        let begin = text[..read].rfind('\n').map_or(0, |feed| feed + 1);
+        let line = source.all_lines()[row];
+        let column = offset_of(line, units(&text[begin..read])).unwrap_or(line.len());
+        findings.extend(judge(source, rule, row, column, found.as_str()));
+    }
+    findings
+}
+
+/// The finding of a match that begins at `column` of a line, in bytes, unless the line says that it is none: a comment, a
+/// suppression, a value read from a configuration, a placeholder.
+fn judge(source: &Source, rule: &Rule, row: usize, column: usize, found: &str) -> Option<Finding> {
+    let line = source.all_lines()[row];
+    let secret = rule.category == SecurityCategory::HardcodedSecret;
+    // A credential of a known form is leaked in a comment too.
+    if !(rule.raw && secret) && is_comment(line, column) {
+        return None;
+    }
+    if secret && (placeholder::is_placeholder(found) || placeholder::is_key_shaped(found)) {
+        return None;
+    }
+    if secret && found.contains("PRIVATE KEY") && !private_key::body_follows(source.all_lines(), row, column + found.len()) {
+        return None;
+    }
+    let above = row.checked_sub(1).map_or("", |above| source.all_lines()[above]);
+    if suppression::is_suppressed(rule.category, line, above) || (secret && is_configured(line, column)) {
+        return None;
+    }
+    Some(Finding {
+        category: rule.category,
+        severity: rule.severity,
+        message: Cow::Borrowed(rule.message),
+        line: row + 1,
+        snippet: snippet::of(line, secret),
+        cwe: Some(rule.cwe),
+    })
+}
+
+fn is_comment(line: &str, column: usize) -> bool {
+    let own = line.trim_start_matches(is_space);
+    ["//", "#", "*", "/*", "<!--"].iter().any(|opener| own.starts_with(opener)) || js_regex!(r"(?:^|\s)(?:\/\/|#(?=\s|$)|<!--)").test(&line[..column])
+}
+
+/// Whether a credential is read from the environment or a configuration, or its name is that of a key in a store.
+fn is_configured(line: &str, column: usize) -> bool {
+    let after = &line[column..];
+    line.contains("process.env")
+        || line.contains("os.environ")
+        || after.contains("config.")
+        || after.contains("settings.")
+        || js_regex!(r"(?:^|[^\w])KEY_\w*\s*[=:]").test(line)
+}
+
+/// One finding for all the notes in comments: a word in a text is data.
+fn notes(source: &Source, marks: &Marks) -> Option<Finding> {
+    let commented = js_regex!(r"(?:\/\/|\/\*|(?:^|\s)#|<!--|(?:^|\s)--|^\s*\*|^\s*;|^\s*'|\(\*)[^\n]*?\b(?:TODO|FIXME|HACK|XXX)\b");
+    let mut rows = marked_rows(source, marks, Mark::Todo).filter(|&row| commented.test(source.all_lines()[row]));
+    let first = rows.next()?;
+    Some(Finding {
+        category: SecurityCategory::TodoFixme,
+        severity: SecuritySeverity::Low,
+        message: Cow::Owned(format!("{} TODO/FIXME comments found.", rows.count() + 1)),
+        line: first + 1,
+        snippet: cut_text(trim(source.all_lines()[first]), SNIPPET).to_string(),
+        cwe: None,
+    })
+}

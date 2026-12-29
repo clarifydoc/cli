@@ -1,0 +1,105 @@
+//! The rules, each with the mark that its matches have and the pattern that tells one.
+
+use js_regex::{js_regex, JsRegex};
+use model::{SecurityCategory, SecuritySeverity};
+
+use crate::Mark;
+
+pub(super) struct Rule {
+    pub mark: Mark,
+    pub category: SecurityCategory,
+    pub severity: SecuritySeverity,
+    /// Compiled when it is first asked for.
+    pub pattern: fn() -> &'static JsRegex,
+    pub message: &'static str,
+    pub cwe: &'static str,
+    /// It reads the text as it is written, comments too.
+    pub raw: bool,
+    /// It reads the text as a whole, not line by line.
+    pub across_lines: bool,
+}
+
+const HIGH: SecuritySeverity = SecuritySeverity::High;
+
+const fn secret(mark: Mark, pattern: fn() -> &'static JsRegex, message: &'static str, raw: bool) -> Rule {
+    Rule { mark, category: SecurityCategory::HardcodedSecret, severity: HIGH, pattern, message, cwe: "CWE-798", raw, across_lines: false }
+}
+
+const fn injection(mark: Mark, pattern: fn() -> &'static JsRegex, message: &'static str, across_lines: bool) -> Rule {
+    Rule { mark, category: SecurityCategory::SqlInjection, severity: HIGH, pattern, message, cwe: "CWE-89", raw: false, across_lines }
+}
+
+/// The credentials that their form tells, whatever they are called.
+pub(super) const FORMATS: [fn() -> &'static JsRegex; 8] = [
+    || js_regex!(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", "g"),
+    || js_regex!(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b", "g"),
+    || js_regex!(r"\bglpat-[A-Za-z0-9_-]{20,}\b", "g"),
+    || js_regex!(r"\b[sr]k_live_[A-Za-z0-9]{20,}\b", "g"),
+    || js_regex!(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b", "g"),
+    || js_regex!(r"\bAIza[0-9A-Za-z_-]{35}\b", "g"),
+    || js_regex!(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----", "g"),
+    || js_regex!(r#"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?|mssql|sqlserver):\/\/[^\s:@/'"`]+:[^\s@/'"`]{3,}@"#, "g"),
+];
+
+/// The place of the private key among them.
+pub(super) const PRIVATE_KEY: usize = 6;
+
+macro_rules! leaked {
+    ($name:literal) => {
+        concat!("Hardcoded ", $name, ". Revoke it, and load it from the environment or a secrets manager.")
+    };
+}
+
+// port: src/core/security-scanner.ts#(map)@72e87b0c77eb
+pub(super) static RULES: [Rule; 12] = [
+    secret(
+        Mark::Assignment,
+        || js_regex!(r#"(?:password|passwd|pwd|secret|api_key|apikey|token|auth_token|private_key)\s*[=:]\s*['"](?![\s./+])[^'"]{4,}['"]"#, "i"),
+        "Hardcoded secret detected. Use environment variables or a secrets manager.",
+        false,
+    ),
+    secret(Mark::CloudKey, FORMATS[0], leaked!("AWS access key"), true),
+    secret(Mark::CodeHostToken, FORMATS[1], leaked!("GitHub token"), true),
+    secret(Mark::CodeLabToken, FORMATS[2], leaked!("GitLab token"), true),
+    secret(Mark::PaymentKey, FORMATS[3], leaked!("Stripe live key"), true),
+    secret(Mark::ChatToken, FORMATS[4], leaked!("Slack token"), true),
+    secret(Mark::MapsKey, FORMATS[5], leaked!("Google API key"), true),
+    secret(Mark::PrivateKey, FORMATS[PRIVATE_KEY], leaked!("private key"), true),
+    secret(Mark::Connection, FORMATS[7], leaked!("database password in a connection URL"), true),
+    injection(
+        Mark::Query,
+        || {
+            js_regex!(
+                r#"\b(?:query|execute|executeQuery|executeUpdate|createQuery|createNativeQuery|prepareStatement|rawQuery|SqlCommand|FromSqlRaw|ExecuteSqlRaw)\s*\(\s*(["'`])(?=(?:\\.|(?!\1)[^\\])*?\b(?:SELECT|INSERT|UPDATE|DELETE|WHERE|FROM|INTO|VALUES|SET)\b)(?:\\.|(?!\1)[^\\])*\1\s*\+"#,
+                "gi"
+            )
+        },
+        "Possible SQL injection via string concatenation. Use parameterized queries.",
+        true,
+    ),
+    injection(
+        Mark::Statement,
+        || {
+            js_regex!(
+                r"\b(?:SELECT\s+[\w*,\s]+?\s*FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^`\n]*\$\{|\$\{[^}\n]*\}[^`\n]*\b(?:SELECT\s+[\w*,\s]+?\s*FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b",
+                "i"
+            )
+        },
+        "Possible SQL injection via template literal. Use parameterized queries.",
+        false,
+    ),
+    Rule {
+        mark: Mark::Eval,
+        category: SecurityCategory::EvalExec,
+        severity: SecuritySeverity::Medium,
+        pattern: || {
+            js_regex!(
+                r"(?:(?<![.\w$>:])(?<!\b(?:def|function|func|fun|fn|sub|private|public|protected|internal|static|async|override|abstract|readonly)\s+)|(?<=\b(?:window|globalThis|self|global|Kernel|builtins|binding)\.))eval\s*\("
+            )
+        },
+        message: "eval() executes arbitrary code. Avoid or validate input strictly.",
+        cwe: "CWE-95",
+        raw: false,
+        across_lines: false,
+    },
+];
