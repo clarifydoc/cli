@@ -2,7 +2,7 @@
 //! `IRequestHandler<GetClubQuery, …>`, and no call names it. The link goes from the function that sends to the handler of each
 //! type that it makes, gets from a call or has as a parameter.
 
-use super::classes::{each_class, ClassAt, Classes};
+use super::classes::{each_callable, each_class, Callable, ClassAt, Classes};
 use js_regex::js_regex;
 use link_api::{NumberMap, NumberSet, Res, Run, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
@@ -25,7 +25,7 @@ type Handlers = NumberMap<Text, Handled>;
 /// The links of `mediatr`.
 // port: src/extractors/plugins/csharp/dispatch.ts#CSharpMediatrResolver.resolve@62dc54cd516b
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
-    let (run, model, classes) = (cx.run, cx.run.model(), Classes::of(cx)?);
+    let (run, classes) = (cx.run, Classes::of(cx)?);
     let mut handlers = Handlers::default();
     for (at, _) in each_class(cx) {
         let Some((request, is_notification)) = handled_type(cx, &classes, at) else { continue };
@@ -39,22 +39,15 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     if handlers.is_empty() {
         return Ok(Vec::new());
     }
-    let functions = || {
-        cx.files().flat_map(|file| {
-            let methods = file.classes.of(model).iter().flat_map(|class| class.methods.of(model).iter().map(move |method| (Some(class), method)));
-            file.functions.of(model).iter().map(|function| (None, function)).chain(methods).map(move |(class, function)| (file.file_path, class, function))
-        })
-    };
     // The one type of a request that the functions of a name return (`Send(request.ToCreateCommand())`), nothing for several.
     let mut returned: NumberMap<Text, Option<Text>> = NumberMap::default();
-    for (_, _, function) in functions() {
+    for Callable { function, .. } in each_callable(cx) {
         let Some(request) = function.return_type.and_then(said).and_then(|written| request_of(run, run.text(written), &handlers)) else { continue };
         returned.entry(function.name.into()).and_modify(|other| *other = other.filter(|other| *other == request)).or_insert(Some(request));
     }
     let mut sent = Sent { run, handlers: &handlers, returned: &returned, links: Vec::new(), seen: NumberSet::default() };
-    for (file, class, function) in functions() {
-        let symbol = || class.map_or(function.name.into(), |class| run.texts.member(run.class_name(class), function.name));
-        sent.collect(file, &symbol, function);
+    for callable in each_callable(cx) {
+        sent.collect(callable);
     }
     Ok(sent.links)
 }
@@ -138,12 +131,13 @@ struct Sent<'a, 'r, 'm> {
 
 impl Sent<'_, '_, '_> {
     // port: src/extractors/plugins/csharp/dispatch.ts#collectDispatch@612e05956774
-    fn collect(&mut self, file: FileId, symbol: &dyn Fn() -> Text, function: &FunctionInfo) {
+    fn collect(&mut self, callable: Callable) {
+        let Callable { file, function, .. } = callable;
         let (run, handlers, returned) = (self.run, self.handlers, self.returned);
         let calls = function.calls.of(run.model());
         let made = || calls.iter().filter_map(|call| Some((call, request_of(run, made_type(run.text(call.name))?, handlers)?)));
         let or = |line: u32, other: u32| if line == 0 { other } else { line };
-        let mut link = |line: u32, request: Text| self.link(Spot { file, symbol: symbol(), line }, request);
+        let mut link = |line: u32, request: Text| self.link(Spot { file, symbol: callable.symbol(run), line }, request);
         // A notification is raised wherever it is made: a dispatcher that names no type publishes it later.
         for (call, request) in made().filter(|(_, request)| *request != Text::EMPTY && handlers.get(request).is_some_and(|handled| handled.is_notification)) {
             link(or(call.line, function.line), request);

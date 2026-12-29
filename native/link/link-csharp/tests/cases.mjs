@@ -2,6 +2,7 @@ import { FILES } from "../../link-plugins/tests/answers.mjs";
 import { IMPORT_SOURCES } from "../../link-plugins/tests/import-sources.mjs";
 import { SERVICE_CLASSES } from "../../link-plugins/tests/service-classes.mjs";
 import { MEDIATOR } from "./mediator.mjs";
+import { JOBS } from "./jobs.mjs";
 import { SCANS } from "./scans.mjs";
 import { FORMS, SHARED_TYPES, STEPS, TUPLES, VALUES } from "../../link-plugins/tests/written-types.mjs";
 
@@ -19,6 +20,7 @@ const EXCEPTIONS = ["Exception", "Club", "AuthenticationException", "toString", 
 export const worlds = [
   ...MEDIATOR,
   SCANS,
+  ...JOBS,
   { files: [{ path: "Kits.cs" }], ask: [["valueTakes", ["csharp"], STEPS, FORMS], ["collectionElementOf", ["csharp"], SHARED_TYPES, [null]], ["valueOf", ["csharp"], VALUES, STEPS, FORMS], ["tupleElementsOf", ["csharp"], TUPLES], ["overloadTypeKey", ["csharp"], DECLARED], ["refusesArgument", ["csharp"], KEYS, DECLARED], ["handedArguments", ["csharp"], [...SHARED_TYPES, ...COLLECTIONS, "System.Collections.List<Club>?", "List<Club, Kit>", "Dictionary<string, Club>"]], ["libraryAncestors", ["csharp"], EXCEPTIONS], ["importKey", ["nuget"], IMPORT_SOURCES]] },
   { files: [{ path: "Keepers.cs", classes: SERVICE_CLASSES }], ask: [["grpcServiceOf", FILES]] },
 ];
