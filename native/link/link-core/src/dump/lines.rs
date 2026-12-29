@@ -1,19 +1,14 @@
 //! What a line is made of, as `src/core/linker-tables.ts` spells it.
 
+pub(crate) use crate::written::list;
+use crate::written::two;
 use crate::ByFamily;
 use link_api::{NumberTable, Run, Text};
 use model::{ClassInfo, FileId, FunctionInfo, Id, Kind, List, Model, Value, Writer};
 
 /// A line of a Map: the key and what `value` writes.
 pub(crate) fn pair(key: &str, value: impl FnOnce(&mut Writer)) -> String {
-    alone(|line| {
-        line.open(Kind::List);
-        line.item();
-        line.text(key);
-        line.item();
-        value(line);
-        line.close(Kind::List);
-    })
+    alone(|line| two(line, |line| line.text(key), value))
 }
 
 /// A line of a Set, or of a list.
@@ -29,27 +24,11 @@ pub(crate) fn json(value: impl FnOnce(&mut Writer)) -> String {
     text.finish()
 }
 
-pub(crate) fn list<T>(line: &mut Writer, items: impl IntoIterator<Item = T>, mut value: impl FnMut(&mut Writer, T)) {
-    line.open(Kind::List);
-    for item in items {
-        line.item();
-        value(line, item);
-    }
-    line.close(Kind::List);
-}
-
 /// `{"$map": …}`: a Map that stands in a line.
 pub(crate) fn map<K: AsRef<str>, V>(line: &mut Writer, rows: impl IntoIterator<Item = (K, V)>, mut value: impl FnMut(&mut Writer, V)) {
     line.open(Kind::Object);
     line.key("$map");
-    list(line, rows, |line, (key, held)| {
-        line.open(Kind::List);
-        line.item();
-        line.text(key.as_ref());
-        line.item();
-        value(line, held);
-        line.close(Kind::List);
-    });
+    list(line, rows, |line, (key, held)| two(line, |line| line.text(key.as_ref()), |line| value(line, held)));
     line.close(Kind::Object);
 }
 
@@ -197,7 +176,7 @@ fn fields(object: &str) -> Vec<(String, String)> {
 }
 
 /// The same JSON with the keys of every object in the order of the alphabet.
-fn in_order(value: &str) -> String {
+pub(super) fn in_order(value: &str) -> String {
     match value.as_bytes()[0] {
         b'{' => {
             let mut fields = fields(value);

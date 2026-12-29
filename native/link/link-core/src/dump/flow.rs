@@ -3,9 +3,10 @@
 
 use super::lines::{alone, by_family, class_at, files, list, map, pair, texts, Record};
 use super::made;
-use crate::{CallSite, ClassEntry, Cx, FileSet, InvokeVerdict, LibraryTypes, Res};
+use crate::written::library_types;
+use crate::{CallSite, ClassEntry, Cx, FileSet, InvokeVerdict, Res};
 use link_api::{Run, Text};
-use model::{FileId, Key, Kind, Writer};
+use model::{FileId, Writer};
 
 pub(super) fn lines(cx: Cx, name: &str) -> Option<String> {
     let Cx { run, tables, .. } = cx;
@@ -20,7 +21,7 @@ pub(super) fn lines(cx: Cx, name: &str) -> Option<String> {
         "invokeSites" => made(tables.invoke_sites.as_ref(), |sites| {
             sites.sites.rows().iter().map(|(site, held)| pair(&site_key(run, site), |line| verdict(run, line, held))).collect()
         }),
-        "libraryTypes" => made(tables.library_types.as_ref(), |files| files.iter().map(|of| alone(|line| library_types(run, of).write(line))).collect()),
+        "libraryTypes" => made(tables.library_types.as_ref(), |files| files.iter().map(|of| alone(|line| library_types(line, cx, of))).collect()),
         _ => return memo(cx, name.strip_prefix("memo.")?),
     })
 }
@@ -96,18 +97,6 @@ fn verdict(run: &Run, line: &mut Writer, held: &InvokeVerdict) {
         }
         InvokeVerdict::Spans(spans) => list(line, spans, |line, span| Record::of(run, span.of(run.model())).write(line)),
     }
-}
-
-fn library_types<'r, 'm>(run: &'r Run<'m>, of: &LibraryTypes) -> Record<'r, 'm> {
-    let name = |line: &mut Writer, (name, reason): &(Text, model::LibraryNameReason)| {
-        line.open(Kind::List);
-        for text in [run.texts.get(*name), reason.text(run.model())] {
-            line.item();
-            line.text(text);
-        }
-        line.close(Kind::List);
-    };
-    Record::new(run).file("file", of.file).with("names", |line| list(line, &of.names, name))
 }
 
 #[cfg(test)]

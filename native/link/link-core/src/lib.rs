@@ -37,6 +37,7 @@ mod tail;
 mod tests;
 mod type_files;
 mod visible;
+pub mod written;
 
 pub use calls::{link_files, Looped};
 pub use calls::{AlsoAt, AlsoCall, Columns};

@@ -71,6 +71,7 @@ that need it are skipped without it. What the two sides hand each other has a nu
 | [calls/](link/link-core/src/calls/mod.rs) | what holds for one call while it is linked, the guards that put it back, and the loop over the files (`frame.rs`) |
 | [tail/](link/link-core/src/tail/mod.rs) | the steps behind that loop, which work on the list of the links as a whole: a step a file, or a folder where it is long. `solve/` is the solver of `value-flow.ts`, `overloads/` is `pickOverloads` |
 | [dispatch/](link/link-core/src/dispatch/mod.rs) | runs the dispatch resolvers of the languages, looks members up for them, and puts their links in |
+| [written.rs](link/link-core/src/written.rs) | the lines that a link and the types of libraries are written as, for the output of a run and for the comparison |
 | [basics/](link/link-core/src/basics/mod.rs) | what several folders need of a name, a call, its receiver, a caller, a package or overloads; the limits and names that TypeScript has once stand in `limits.rs`, the cuts of a written path or type in `names.rs`. Look here, in `groups.rs` (lists) and in `languages.rs` before you write a helper |
 | [dump.rs](link/link-core/src/dump.rs), `dump/` | the tables and the answers as text, for the comparison with the TypeScript only. So are the two `questions.rs` in `tail/overloads/` and `tail/solve/`, which need private parts of their folders |
 

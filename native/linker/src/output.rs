@@ -1,6 +1,7 @@
 //! The output as it goes out: JSON texts of a bounded length, written when they are asked for.
 
 use crate::written;
+use link_core::written::{also_at, library_types};
 use link_core::{LinkId, Tail};
 use model::{Kind, Writer};
 use std::collections::BTreeMap;
@@ -42,18 +43,18 @@ impl Output {
         output.list("patches", &cx.tables.patches, move |w, patch| written::patch(w, cx, patch));
         output.list("droppedRoutes", &tail.dropped_routes, |w, (file, route)| pair(w, file.index(), |w| w.whole((*route).into())));
         let folded: Vec<_> = pending.iter().enumerate().filter_map(|(at, link)| Some((at, tail.links.get(*link).also_at?))).collect();
-        output.list("pending", folded, move |w, (at, others)| pair(w, *at, |w| written::also_at(w, cx, *others)));
+        output.list("pending", folded, move |w, (at, others)| pair(w, *at, |w| also_at(w, cx, *others)));
         let numbers: BTreeMap<u32, usize> = pending.iter().enumerate().map(|(at, link)| (link.number(), at)).collect();
         output.list("links", tail.links.order(), move |w, link| match numbers.get(&link.number()) {
             Some(at) => w.whole(*at as i64),
-            None => written::link(w, cx, tail.links.get(*link)),
+            None => tail.links.get(*link).write(w, cx),
         });
         output.list("needs", &tail.needs, move |w, need| written::need(w, cx, need));
         if let Some(writes) = cx.caches.calls.attribute_writes.take() {
             output.list("attributeWrites", writes, move |w, write| written::attribute_write(w, cx, write));
         }
         if let Some(files) = &cx.tables.library_types {
-            output.list("libraryTypes", files, move |w, of| written::library_types(w, cx, of));
+            output.list("libraryTypes", files, move |w, of| library_types(w, cx, of));
         }
         output.list("dispatchLinks", [tail.dispatch_links], |w, count| w.whole((*count).into()));
         output
