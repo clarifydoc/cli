@@ -233,4 +233,47 @@ const twoStates = {
 const without = (...files) => ({ files, ask: asks("vuex-state-watch.typescript") });
 const unwatched = [without(self.files[0], { path: "x.js" }), without({ path: "store.js", facts: { storeShapes: { root: true }, storeWatch: { stateWrites: [writes("mutations.SET", 4, "open")] } } }), without(watches("page.js", ["open"])), without(watches("page.js", ["open"]), { path: "store.js", facts: { storeWatch: { stateWrites: [writes("mutations.SET", 4, "open")] } } })];
 
-export const storeWorlds = [written, built, above, nested, apps, alone, storeless, watched, self, chained, twoStates, ...unwatched];
+/** Elements of pages: each a line, what it runs and what else the facts say of it. */
+const element = (line, handler, more) => ({ element: "button", event: "onclick", handler, line, ...more });
+const loading = (...sources) => sources.map((source) => [source]);
+const markup = (path, sources, elements, more = {}) => ({ path, language: "html", imports: loading(...sources), ...more, facts: { interactiveElements: elements, ...more.facts } });
+const registered = (name, value, kind = "component") => ({ kind, name, line: 1, ...(value === undefined ? {} : { value }) });
+const inside = (scope, line, handler, more) => element(line, handler, { componentScope: scope, ...more });
+const PAGES = asks("scoped-handler.typescript");
+
+/** Elements in a component, and what a component is: a class, an object that a function gives back, or only that function. */
+const scoped = {
+  files: [
+    { path: "js/register.js", imports: [["./club-form", "clubForm"], renamed("./cup", "makeCup", "cup"), ["./gone", "gone"], ["lib/garage.js", "garage"], ["cars.js", "cars"]], functions: [at("inlineForm.save", 40), at("bare", 50), at("bare", 54), at("clubForm.save", 60)],
+      facts: { scopeRegistrations: [registered("clubForm", "clubForm"), registered("cupPage", "cup"), registered("gonePage", "gone"), registered("garagePage", "garage"), registered("carsPage", "cars"), registered("inline", "inlineForm"), registered("barePage", "bare"), registered("none"), registered("empty", ""),
+        registered("two", "inlineForm"), registered("two", "bare"),
+        registered("/views/club.html", "ClubCtrl", "template"), registered("~/views/cup.html?v=1", "CupCtrl", "template"), registered("../views/both.html", "ClubCtrl", "template"), registered("views/both.html", "CupCtrl", "template"), registered("views/twice.html", "ClubCtrl", "template"), registered("./views/twice.html", "ClubCtrl", "template"), registered("views/unbound.html", undefined, "template"), registered("?", "ClubCtrl", "template"), registered("iews/late.html", "ClubCtrl", "template")] } },
+    { path: "js/club-form.js", functions: [at("clubForm.save", 3), at("clubForm.save", 7), at("save", 11), at("clubForm.edit.save", 13)], classes: [cls("clubForm", 20, [at("save", 22), at("drop", 24)])] },
+    { path: "js/cup.js", functions: [at("cup", 3), at("cup", 9), at("makeCup.draw", 12)] },
+    { path: "js/cup-copy.js", functions: [at("cup", 3), at("cup.draw", 12)] },
+    { path: "src/lib/garage.js", functions: [at("garage.open", 3)] },
+    { path: "other/lib/garages.js", functions: [at("garage.open", 3)] },
+    { path: "src/cars.js", functions: [at("cars.wash", 3)] },
+    { path: "js/controllers.ts", classes: [cls("ClubCtrl", 3, [at("save", 5), at("load", 7)]), cls("CupCtrl", 30, [at("save", 32)])], functions: [at("ClubCtrl.save", 50)] },
+    markup("index.html", [], [inside("clubForm", 3, "save"), inside("clubForm", 3, "save"), inside("clubForm", 4, "vm.save"), inside("clubForm", 5, "drop"), inside("clubForm", 6, "missing"), inside("clubForm", 7, "save", { event: "submit" }), inside("clubForm", 8, null), inside("clubForm", 9, ""), inside("clubForm", 10, "save", { request: { method: "GET", target: "/clubs" } }), inside("clubForm", 11, "vm."),
+      inside("cupPage", 12, "draw"), inside("cupPage", 13, "anything"), inside("gonePage", 14, "save"), inside("garagePage", 15, "open"), inside("carsPage", 16, "wash"), inside("inline", 17, "save"), inside("inline", 18, "other"), inside("barePage", 19, "save"), inside("none", 20, "save"), inside("empty", 21, "save"), inside("two", 22, "save"), inside("two", 23, "drop"), inside("ClubCtrl", 24, "save"), inside("", 25, "save"), element(26, "save"), inside("nobody", 27, "save")]),
+    ...["views/club.html", "app/views/cup.html", "app/views/both.html", "app/views/twice.html", "views/unbound.html", "app/views/late.html", "myviews/club.html"].map((path) => markup(path, [], [element(3, "save"), inside("", 4, "save"), inside("CupCtrl", 5, "save"), element(6, "load")])),
+  ],
+  ask: PAGES,
+};
+
+/** Two apps with a component of one name: that of the page's own project counts. */
+const project = (name) => [
+  { path: `${name}/a.js`, project: name, functions: [at("form.save", 3)] },
+  markup(`${name}/page.html`, [], [inside("form", 4, "save")], { project: name }),
+];
+const twoForms = {
+  files: [...project("league"), ...project("garage"), { path: "garage/b.js", project: "garage", functions: [at("form.drop", 3)] }, { path: "garage/c.js", project: "garage", functions: [at("form.drop", 3)] }, { path: "league/d.js", project: "league", functions: [at("form.drop", 3)] },
+    markup("lib/page.html", [], [inside("form", 4, "save")], { project: "lib" }), markup("garage/drop.html", [], [inside("form", 4, "drop")], { project: "garage" }), markup("league/drop.html", [], [inside("form", 4, "drop")], { project: "league" })],
+  ask: PAGES,
+};
+/** No page says a component, though one is registered. */
+const unscoped = { files: [{ path: "a.js", functions: [at("form.save", 3)], facts: { scopeRegistrations: [registered("form", "form")] } }, markup("page.html", ["a.js"], [element(3, "save"), inside("", 4, "save")])], ask: PAGES };
+const scriptless = { files: [markup("page.html", ["a.js"], [inside("form", 4, "save"), element(3, "save", { selector: "button.save" })])], ask: PAGES };
+
+export const storeWorlds = [written, built, above, nested, apps, alone, storeless, watched, self, chained, twoStates, ...unwatched, scoped, twoForms, unscoped, scriptless];

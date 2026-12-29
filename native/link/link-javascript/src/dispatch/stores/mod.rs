@@ -6,6 +6,7 @@ mod factories;
 mod getters;
 pub mod lwc_template;
 mod names;
+mod pages;
 mod registry;
 pub mod scoped_handler;
 pub mod vuex_action;
