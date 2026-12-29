@@ -12,6 +12,9 @@ export const NATIVE_READERS = [
   { name: "rust-reader", reads: ".rs" },
 ];
 
+/** The linker's module and crate, which scripts/build-linker.mjs builds: not committed, so it may be missing. */
+export const LINKER = "linker";
+
 /** The target the modules are compiled for. */
 export const TARGET = "wasm32-wasip1";
 
@@ -155,7 +158,7 @@ export function sourcesHash(root, name) {
   const { linked, folders } = cratesOf(root, name);
   // What cargo and rustup read too where it is there, by its old name as well.
   const settings = [join(native, "rust-toolchain"), ...[root, native].flatMap((folder) => ["config", "config.toml"].map((file) => join(folder, ".cargo", file)))];
-  const files = [...folders.flatMap(crateFiles), join(root, "scripts", "build-native.mjs"), ...settings.filter((file) => existsSync(file))];
+  const files = [...folders.flatMap(crateFiles), join(root, "scripts", name === LINKER ? "build-linker.mjs" : "build-native.mjs"), ...settings.filter((file) => existsSync(file))];
   const inputs = files.map((file) => [posixFrom(root, file), textOf(file)]);
   for (const p of linked) inputs.push([`package ${p.name} ${p.version}`, `${p.source} ${p.checksum} ${p.dependsOn.map((d) => `${d.name} ${d.version}`).sort().join(", ")}`]);
   const shared = (file, counts) => {

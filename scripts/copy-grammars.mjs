@@ -16,7 +16,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NATIVE_READERS } from "./native-readers.mjs";
+import { LINKER, NATIVE_READERS } from "./native-readers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const strict = process.argv.includes("--strict");
@@ -81,7 +81,10 @@ for (const { name } of NATIVE_READERS) {
   }
   copyFileSync(from, join(nativeOut, wasm));
 }
-// The licences of every crate they link, which scripts/check-licences.mjs compares with the crates themselves.
+// The linker is there only where somebody built it (scripts/build-linker.mjs); the package leaves it out.
+const linker = join(root, "native", `${LINKER}.wasm`);
+if (existsSync(linker)) copyFileSync(linker, join(nativeOut, `${LINKER}.wasm`));
+// The licences of every crate the readers link, which scripts/check-licences.mjs compares with the crates themselves.
 const licences = join(root, "native", "licences");
 for (const licence of readdirSync(licences)) copyFileSync(join(licences, licence), join(nativeOut, licence));
 console.log(`copy-grammars: ${NATIVE_READERS.length} native reader(s) copied to dist/native/`);
