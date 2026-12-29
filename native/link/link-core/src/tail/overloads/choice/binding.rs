@@ -204,11 +204,13 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// Whether a construction from one value of the class runs the copy that the language gives every class: none of its
     /// constructors takes a value of the class, or of a type that nobody states. `maybe`: also where the text of the call does not
-    /// tell the class of the value (`copiesImplicitly`, symbol-linker.ts:3733). The list is not empty.
+    /// tell the class of the value (`copiesImplicitly`, symbol-linker.ts:3733). A list of none has nothing to say (a reference that
+    /// every constructor misfits).
     pub(in crate::tail::overloads) fn copies_implicitly(&self, list: &[OverloadId], site: &CallSite<'m>, link: LinkId, maybe: bool) -> Res<bool> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
         let texts = &run.texts;
-        let (first, own) = (self.overload(list[0]), self.link(link));
+        let Some(first) = list.first().map(|first| self.overload(*first)) else { return Ok(false) };
+        let own = self.link(link);
         // The link names the class itself, or its constructor.
         let symbol = texts.get(own.target_symbol);
         let on_class = self.constructors_of(own.target_file, own.target_symbol).is_some();

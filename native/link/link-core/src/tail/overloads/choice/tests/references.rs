@@ -33,6 +33,16 @@ fn a_reference_means_the_overload_that_takes_what_it_is_run_with() {
     assert_eq!(pass_of(&unknown, KEYS), [all, "101|102", "101|102", all, "103", all, all]);
 }
 
+/// `clubs.map(Club::new)` over a list of numbers, where no constructor takes a number: the one it means is written by a tool.
+#[test]
+fn a_reference_to_a_class_that_no_constructor_fits_ties_them_all() {
+    let calls = [handing(r#""count":1,"type":"int""#), handing(r#""count":1,"type":"Garage""#)];
+    let garage = class("Garage", [120, 121], &[], "");
+    let holds =
+        fields(&[&functions(&[play("Club", &calls, ""), takes("Club", 101, &["Garage"]), takes("Club", 102, &["Garage", "Stand"])]), &classes(&[garage])]);
+    assert_eq!(chosen_as(stating(KEYS, &[(CLUB, &holds)]), "Club", true), ["101|102", "101"]);
+}
+
 #[test]
 fn one_argument_more_ties_the_overloads_of_both_readings() {
     let more = [
