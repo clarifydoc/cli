@@ -1,10 +1,9 @@
 /** Worlds for the dispatch resolvers of Python. */
 
-/** A method: its name, its lines, its calls, and what else it states. */
-const method = (name, line, calls = [], rest = {}) => ({ name, line, endLine: line + 3, calls, ...rest });
+import { klass as classOf, method, route as api } from "../../link-plugins/tests/worlds.mjs";
+
 const params = (...names) => ({ params: names.map((name) => ({ name })) });
-const klass = (name, bases, line, methods = [], endLine = line + 40) => ({ name, extends: bases[0] ?? null, implements: bases.slice(1), line, endLine, methods });
-const api = (httpMethod, path, handler, rest = {}) => ({ path, httpMethod, kind: "api", handler, calls: [], middleware: [], line: 3, ...rest });
+const klass = (name, bases, line, methods = [], endLine = line + 40) => classOf(name, line, methods, { extends: bases[0] ?? null, implements: bases.slice(1), endLine });
 const view = (owner, data) => ({ kind: "dj:view-class", line: 1, owner, data });
 const fields = (owner, data) => ({ kind: "drf:serializer-fields", line: 1, owner, data: { methodFields: [], nested: [], fields: [], validators: [], ...data } });
 const read = (line, kind = "database") => ({ kind, name: "Club", target: null, calls: [], line });

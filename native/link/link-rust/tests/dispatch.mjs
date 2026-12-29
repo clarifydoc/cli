@@ -1,7 +1,7 @@
 /** Worlds for events that a client in Dart sends to a plugin in Rust: handlers by crate, declared twice, and registered twice. */
 
-const method = (name, line, calls = []) => ({ name, line, endLine: line + 3, calls });
-const klass = (name, line, methods) => ({ name, extends: null, implements: [], line, endLine: line + 40, methods });
+import { klass, method } from "../../link-plugins/tests/worlds.mjs";
+
 const registered = (message, handler, line = 1) => ({ message, handler, line });
 
 const plugins = [

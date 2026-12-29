@@ -1,9 +1,11 @@
 /** Elements and singletons of QML that C++ registers, calls of their methods, and names that nothing registers. */
-let line = 0;
-const type = (name, methods, ...names) => ({ name, kind: "class", line: ++line, methods: methods.map((own) => ({ name: own, isExported: true, line: ++line })), markers: names.map((qml) => `qml-element:${qml}`) });
+import { numbered } from "../../link-plugins/tests/worlds.mjs";
+
+const { next, type: typeOf } = numbered();
+const type = (name, methods, ...names) => typeOf(name, methods, { markers: names.map((qml) => `qml-element:${qml}`) });
 const code = (path, language, ...classes) => ({ path, language, classes });
-const element = (name, fields = {}) => ({ name, importSource: null, props: [], line: ++line, ...fields });
-const does = (name, ...calls) => ({ name, line: ++line, calls: calls.map((call) => ({ name: call, kind: "internal", line: ++line })) });
+const element = (name, fields = {}) => ({ name, importSource: null, props: [], line: next(), ...fields });
+const does = (name, ...calls) => ({ name, line: next(), calls: calls.map((call) => ({ name: call, kind: "internal", line: next() })) });
 const screen = (path, elements, ...functions) => ({ path, language: "qml", facts: { subComponents: elements }, functions });
 const ask = [["dispatch", ["qml-cpp.qml"]]];
 

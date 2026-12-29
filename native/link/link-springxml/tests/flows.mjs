@@ -1,11 +1,13 @@
 /** Flows of Spring Web Flow: beans, views, events and the states that they lead to, and what looks like one of them. */
-let line = 0;
-const call = (name, target = null) => ({ name, kind: "internal", target, line: ++line });
+import { numbered } from "../../link-plugins/tests/worlds.mjs";
+
+const { next, last, type: typeOf } = numbered();
+const call = (name, target = null) => ({ name, kind: "internal", target, line: next() });
 const on = (event, target) => call(`on:${event}`, target);
-const state = (name, kind, calls = [], fields = {}) => ({ name, line: ++line, calls, ...(kind === undefined ? {} : { markers: [kind] }), ...fields });
+const state = (name, kind, calls = [], fields = {}) => ({ name, line: next(), calls, ...(kind === undefined ? {} : { markers: [kind] }), ...fields });
 const view = (state, componentPath, fields = {}) => ({ path: `/club/${state.name}`, httpMethod: null, kind: "frontend", handler: state.name, calls: [], middleware: [], line: state.line, ...(componentPath === undefined ? {} : { componentPath }), ...fields });
-const element = (handler, fields = {}) => ({ element: "button", event: "click", handler, line: ++line, ...fields });
-const type = (name, ...methods) => ({ name, kind: "class", line: ++line, methods: methods.map((own) => ({ name: own, isExported: true, line: ++line })) });
+const element = (handler, fields = {}) => ({ element: "button", event: "click", handler, line: next(), ...fields });
+const type = (name, ...methods) => typeOf(name, methods);
 const file = (path, language, fields) => ({ path, language, ...fields });
 const jsp = (path, ...elements) => file(path, "jsp", { facts: { interactiveElements: elements } });
 const java = (path, ...classes) => file(path, "java", { classes });
@@ -35,7 +37,7 @@ const clubs = [
   flow("web/flows/league.wf.club.xml", FLOW_STATES, routes, { stringConstants: { clubAction: "com.league.ClubAction", boardAction: "com.league.OldBoardAction", steps: "Steps", near: "com.league.Near", constructor: "com.league.ClubAction" } }),
   beans("web/beans.xml", { boardAction: "com.league.BoardAction", $club: "com.league.ClubAction", emptyAction: "", missingAction: "com.league.Missing", pathless: "com.other.Pathless", shared: "com.league.Shared", kotlinAction: "com.league.KotlinAction" }),
   beans("web/empty.xml", {}), file("web/plain.xml", "springxml", {}),
-  flow("web/flows/league.board.XML", [state("<flow>", undefined, [on("approve", "vote")]), state("vote", "action-state", [call("boardAction.ask")]), state("<flow>", undefined, [on("reject", "vote")]), state("board", "view-state")], [view({ name: "board", line }, "board/show")]),
+  flow("web/flows/league.board.XML", [state("<flow>", undefined, [on("approve", "vote")]), state("vote", "action-state", [call("boardAction.ask")]), state("<flow>", undefined, [on("reject", "vote")]), state("board", "view-state")], [view({ name: "board", line: last() }, "board/show")]),
   flow("other/league.board.xml", [state("<flow>", undefined)]), flow("other/no-flow.xml", [state("vote", "action-state", [call("boardAction.ask")])]),
   jsp("web/views/club/show.jsp", ...["approve", "approve", "cancel", "nowhere", "empty", "lost", "save", "loop", "next", "end", "deep", "self", "twice", "bare", "again", "unknown", "last", "", null].map((event) => element(event)), element("save", { line: 5 }), element("save", { line: 5 }), element("end", { line: 5 })),
   jsp("web/views/club/details.jsp", element("approve"), element("back"), element("reject")), jsp("other/views/club/show.jsp", element("approve")), jsp("web/views/club/flow.jsp", element("cancel")), jsp("web/views/board/show.jsp", element("approve"), element("reject")), jsp("web/views/club/twin.jspx", element("cancel")), jsp("web/views/club/twin.tag.jsp", element("cancel")),

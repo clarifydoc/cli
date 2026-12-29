@@ -1,7 +1,9 @@
 /** Worlds for the dispatch resolvers of PHP. */
 
+import { klass as classOf, route } from "../../link-plugins/tests/worlds.mjs";
+
 const method = (name, line, calls = [], types = []) => ({ name, line, endLine: line + 3, calls, params: types.map((type, at) => ({ name: `p${at}`, type })) });
-const klass = (name, line, methods = [], base = null) => ({ name, extends: base, implements: [], line, endLine: line + 40, methods });
+const klass = (name, line, methods = [], base = null) => classOf(name, line, methods, { extends: base });
 const file = (path, namespace, imports, classes, functions = []) => ({ path, imports, classes, functions, facts: { declaredNamespace: namespace } });
 
 /** Each way to hand on an event or a job, and calls that only look like one. */
@@ -35,7 +37,6 @@ const events = [
 const nameless = [file("app/Jobs/Nameless.php", undefined, [], [klass("", 5, [method("handle", 6)])], [method("sign", 60, ["dispatch", "new \\"])])];
 
 const element = (event, handler, line, request, rest = {}) => ({ element: "form", event, handler, line, ...(request ? { request: { method: request[0], target: request[1] } } : {}), ...rest });
-const route = (httpMethod, path, handler, rest = {}) => ({ path, httpMethod, kind: "api", handler, calls: [], middleware: [], line: 3, ...rest });
 const controller = (path, namespace, name, methods, rest = {}) => ({ ...file(path, namespace, [], [klass(name, 5, methods)]), ...rest });
 const page = (path, elements, rest = {}) => ({ path, facts: { interactiveElements: elements }, ...rest });
 

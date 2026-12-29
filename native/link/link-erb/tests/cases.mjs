@@ -1,8 +1,8 @@
 /** Worlds for the dispatch resolver of ERB. */
 
-const method = (name, line) => ({ name, line, endLine: line + 3, calls: [] });
-const klass = (name, line, ...methods) => ({ name, extends: null, implements: [], line, endLine: line + 40, methods });
-const route = (httpMethod, path, handler, rest = {}) => ({ path, httpMethod, kind: "api", handler, calls: [], middleware: [], line: 3, ...rest });
+import { klass as classOf, method, route } from "../../link-plugins/tests/worlds.mjs";
+
+const klass = (name, line, ...methods) => classOf(name, line, methods);
 const element = (handler, line, method, target) => ({ element: "link", event: "click", handler, line, ...(method ? { request: { method, target } } : {}) });
 const page = (path, elements) => ({ path, facts: { interactiveElements: elements } });
 

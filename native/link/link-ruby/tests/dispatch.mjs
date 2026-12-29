@@ -1,7 +1,7 @@
 /** Worlds for the dispatch resolvers of Ruby. */
 
-const method = (name, line, calls = [], rest = {}) => ({ name, line, endLine: line + 3, calls, ...rest });
-const klass = (name, line, methods = [], rest = {}) => ({ name, extends: null, implements: [], line, endLine: line + 40, methods, ...rest });
+import { klass, method } from "../../link-plugins/tests/worlds.mjs";
+
 const render = (key, line = 2) => ({ name: "json.partial!", key: `rails-view:${key}`, line });
 const view = (path, ...calls) => ({ path, functions: [method("<setup>", 1, calls)] });
 

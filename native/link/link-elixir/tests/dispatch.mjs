@@ -1,7 +1,8 @@
 /** Worlds for the markup of Phoenix: events and requests of elements, the modules that answer them and the routes between. */
 
-const method = (name, line, calls = []) => ({ name, line, endLine: line + 3, calls });
-const klass = (name, line, endLine, methods = []) => ({ name, extends: null, implements: [], line, endLine, methods });
+import { klass as classOf, method } from "../../link-plugins/tests/worlds.mjs";
+
+const klass = (name, line, endLine, methods = []) => classOf(name, line, methods, { endLine });
 const clause = (event, line) => method(`handle_event("${event}")`, line);
 const click = (handler, line, rest = {}) => ({ element: "button", event: "phx-click", handler, line, ...rest });
 const asks = (method, target, line = 3, handler = `${method} ${target}`) => ({ element: "link", event: "click", handler, line, request: { method, target } });

@@ -1,9 +1,10 @@
 /** Handlers of MediatR in every form, and functions that send to them: by what they make, what they get from a call and what they are given. */
-let line = 100;
-const method = (name, fields = {}) => ({ name, isExported: true, line: ++line, ...fields });
+import { numbered } from "../../link-plugins/tests/worlds.mjs";
+
+const { last, method } = numbered(100);
 const handle = (...names) => names.map((name) => method(name));
 const typed = (...types) => types.map((type, n) => (type === null ? { name: `p${n}` } : { name: `p${n}`, type }));
-const sends = (name, calls, ...types) => method(name, { params: typed(...types), calls: calls.map((call, n) => (typeof call === "string" ? { name: call, line: line + n + 1 } : call)) });
+const sends = (name, calls, ...types) => method(name, { params: typed(...types), calls: calls.map((call, n) => (typeof call === "string" ? { name: call, line: last() + n + 1 } : call)) });
 const handler = (name, extends_, fields = {}) => ({ name, kind: "class", extends: extends_, methods: handle("Handle"), ...fields });
 
 const HANDLERS = [

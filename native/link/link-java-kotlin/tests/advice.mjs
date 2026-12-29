@@ -1,9 +1,10 @@
 /** An aspect with many pointcuts over a small league, and what else each can meet: other packages, names twice, aliases, tests. */
+import { numbered } from "../../link-plugins/tests/worlds.mjs";
+
 const LEAGUE = "com.example.league", SHARED = "com.example.shared";
 const ANNOTATION = "org.aspectj.lang.annotation";
 
-let line = 0;
-const method = (name, fields = {}) => ({ name, isExported: true, line: ++line, ...fields });
+const { method } = numbered();
 const params = (...types) => types.map((type, n) => (type === null ? { name: `p${n}` } : { name: `p${n}`, type }));
 const advice = (written, n) => method(`advice${n}`, { decorators: [`Before("${written}")`] });
 const aspect = (name, methods, fields = {}) => ({ name, kind: "class", decorators: ["Aspect"], methods, ...fields });

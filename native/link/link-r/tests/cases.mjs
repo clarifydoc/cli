@@ -1,7 +1,8 @@
 /** Worlds for the generic functions of R: a call of one reaches each method of its name, whatever file declares it. */
 
+import { klass } from "../../link-plugins/tests/worlds.mjs";
+
 const method = (name, line, calls = [], markers) => ({ name, line, endLine: line + 3, calls, ...(markers ? { markers } : {}) });
-const klass = (name, line, methods) => ({ name, extends: null, implements: [], line, endLine: line + 40, methods });
 
 const files = [
   { path: "R/generics.R", functions: [method("describe", 1, [], ["setGeneric"]), method("score", 5, [], ["export", "setGeneric"]), method("plain", 9, [], ["export"]), method("bare", 13), method("alone", 17, [], ["setGeneric"])] },

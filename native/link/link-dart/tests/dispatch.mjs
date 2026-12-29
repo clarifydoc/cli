@@ -1,7 +1,7 @@
 /** Worlds for the queries of `.drift` files: accessors by the name of the file, one name of two files, and calls that only look so. */
 
-const method = (name, line, calls = []) => ({ name, line, endLine: line + 3, calls });
-const klass = (name, line, methods) => ({ name, extends: null, implements: [], line, endLine: line + 40, methods });
+import { klass, method } from "../../link-plugins/tests/worlds.mjs";
+
 const queries = (path, ...names) => ({ path, language: "sql", functions: names.map((name, at) => method(name, at * 4 + 1)) });
 
 const files = [

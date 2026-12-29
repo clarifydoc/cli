@@ -1,7 +1,9 @@
 /** Worlds for the dispatch resolver of stored routines. */
 
+import { klass as classOf } from "../../link-plugins/tests/worlds.mjs";
+
 const method = (name, line, calls = [], endLine = line + 3) => ({ name, line, endLine, calls });
-const klass = (name, line, markers, ...methods) => ({ name, extends: null, implements: [], line, endLine: line + 40, methods, ...(markers ? { markers } : {}) });
+const klass = (name, line, markers, ...methods) => classOf(name, line, methods, markers && { markers });
 const routine = (target, line, rest = {}) => ({ kind: "database", name: "call", target, calls: [], line, routine: true, ...rest });
 const program = (path, functions, targets, rest = {}) => ({ path, functions, facts: { dataSources: targets.map((target, at) => (typeof target === "string" ? routine(target, at + 1) : target)) }, ...rest });
 /** A function for each target, so that no two links have the same ends. */

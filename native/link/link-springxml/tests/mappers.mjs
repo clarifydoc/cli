@@ -1,8 +1,10 @@
 /** Mappers of MyBatis: how the namespace is written, and interfaces that are at its path, elsewhere, twice or not there. */
-let line = 0;
-const statement = (name, ...markers) => ({ name, line: ++line, markers });
+import { numbered } from "../../link-plugins/tests/worlds.mjs";
+
+const { next, type: typeOf } = numbered();
+const statement = (name, ...markers) => ({ name, line: next(), markers });
 const mapper = (path, namespace, ...ids) => ({ path, language: "springxml", functions: ids.map((id) => statement(id, "select", `namespace = "${namespace}"`)) });
-const type = (name, kind, ...methods) => ({ name, kind, line: ++line, methods: methods.map((own) => ({ name: own, isExported: true, line: ++line })) });
+const type = (name, kind, ...methods) => typeOf(name, methods, { kind });
 const code = (path, language, ...classes) => ({ path, language, classes });
 const ask = [["dispatch", ["mybatis.springxml"]]];
 
@@ -12,7 +14,7 @@ const league = [
   {
     path: "web/Written.xml", language: "springxml",
     functions: [
-      statement("none"), { name: "findClub", line: ++line }, statement("findClub", 'namespace = ""', 'x namespace = "" namespace = "com.league.ClubMapper"'), statement("findClub", 'namespace="com.league.ClubMapper"'), statement("saveClub", "namespace = \"com.league.ClubMapper"),
+      statement("none"), { name: "findClub", line: next() }, statement("findClub", 'namespace = ""', 'x namespace = "" namespace = "com.league.ClubMapper"'), statement("findClub", 'namespace="com.league.ClubMapper"'), statement("saveClub", "namespace = \"com.league.ClubMapper"),
       statement("saveClub", 'namespace = "com.league.PlayerMapper"', 'namespace = "com.league.ClubMapper"'), statement("saveClub", 'namespace = "com.league.ClubMapper" namespace = "com.league.PlayerMapper"'),
     ],
   },
