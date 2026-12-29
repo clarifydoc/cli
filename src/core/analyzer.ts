@@ -9,7 +9,7 @@ import { discoverFiles, type DiscoveryOptions, type DiscoveredFile } from "./fil
 import { seedFromMainWorktree } from "./worktree-seed.js";
 import { runFingerprints } from "./run-fingerprint.js";
 import { featureStamp } from "./feature-flags.js";
-import { engineCheck } from "./engine-switch.js";
+import { engineCheck, requireEngine } from "./engine-switch.js";
 import {
   extractorStamp,
   loadManifest,
@@ -776,6 +776,7 @@ async function analyzeProject(options: AnalyzeOptions): Promise<AnalyzeResult> {
   // Held to the run's end, not the pool's: the passes after it fill this heap.
   const liftHeapBound = boundHeapGrowth();
   try {
+    requireEngine();
     const enginesAgree = engineCheck();
     const result = await runPipeline(options, enginesAgree);
     enginesAgree();

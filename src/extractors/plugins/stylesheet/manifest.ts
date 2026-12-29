@@ -8,6 +8,7 @@ import type { LanguagePluginManifest } from "../../../types/language-plugin.js";
 const shared = {
   family: "stylesheet",
   parsing: "regex",
+  readInRust: true,
   packageEcosystems: ["npm"],
   // `@import "mixins"` (and `@use … as *`) puts the file's mixins in scope by name.
   importsShareScope: true,

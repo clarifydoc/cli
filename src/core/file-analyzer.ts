@@ -4,8 +4,7 @@ import { parseErrorsOf } from "./coverage.js";
 import { readFile } from "fs/promises";
 import { readSourceText, readSourceTextSync } from "./read-text-file.js";
 import { isMainThread } from "worker_threads";
-import { computeRegexComplexity } from "./complexity-regex.js";
-import { splitLines } from "../extractors/shared/source-lines.js";
+import { countLines } from "../extractors/shared/source-lines.js";
 import type { DiscoveredFile } from "./file-discovery.js";
 import { serializeFileAnalysis, writeFileAnalysis, type OutputOptions } from "./output-writer.js";
 import { getGrammarParser, parseSource, readableTree } from "../parsers/parser-manager.js";
@@ -20,18 +19,18 @@ import { classifyCalls, extractTopLevelCalls } from "../extractors/shared/call-g
 import { hasDbRootTypes } from "../extractors/shared/call-patterns.js";
 import { patternBindings } from "../extractors/shared/destructuring.js";
 import { dirname, relative } from "path";
-import { applyAliases, type AliasMap, applyPackageImports, applySourceRoot, loadTsconfigAliasesForDir, packageImportsStamp, sourceRootStamp } from "../extractors/shared/tsconfig-aliases.js";
-import { applyWorkspacePackages, loadWorkspacePackages, type WorkspacePackage } from "../extractors/shared/workspace-packages.js";
+import { applyAliases, type AliasMap, applySourceRoot, loadTsconfigAliasesForDir, packageImportsStamp, sourceRootStamp } from "../extractors/shared/tsconfig-aliases.js";
+import { loadWorkspacePackages, type WorkspacePackage } from "../extractors/shared/workspace-packages.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
-import { pluginFor, preprocessFile, astHooksFor, inferFileFrameworks, ensureLanguagesLoaded, manifestFor, regexSpecFor } from "../extractors/registry.js";
+import { pluginFor, preprocessFile, astHooksFor, inferFileFrameworks, ensureLanguagesLoaded, manifestFor } from "../extractors/registry.js";
 import { computeComplexity } from "./complexity-analyzer.js";
 import { attachDocComments } from "./doc-comments.js";
 import { scanSecurity, isMinifiedSource, isVendoredSource, dropSecretConstants } from "./security-scanner.js";
-import { isSuppressed } from "./security-rules.js";
+import { mergeTaint } from "./taint-findings.js";
 import { isGeneratedSource, vendoredLibraryOf } from "./generated-file-detector.js";
 import { extractTypeReferences } from "./type-reference-extractor.js";
 import { enrichFileDataSources } from "./import-index.js";
-import { fragmentClaim } from "./fragment-files.js";
+import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
 import type { BuildMacros, ParsedStructure, VariableAliasBinding } from "../types/language-plugin.js";
 import { featureEnabled } from "./feature-flags.js";
 import type { CallInfo, ClassInfo, FunctionInfo, ImportInfo, RouteFact } from "../types/analysis.js";
@@ -213,48 +212,7 @@ function fallbackReason(err: unknown): "grammar-unavailable" | "null-tree" | "pa
   return "parser-error";
 }
 
-/** Physical line count of the raw source (a trailing newline does not add a line). */
-export function countLines(source: string): number {
-  if (source.length === 0) return 0;
-  let n = 1;
-  for (let i = 0; i < source.length; i++) if (source.charCodeAt(i) === 10) n++;
-  if (source.charCodeAt(source.length - 1) === 10) n--;
-  return n;
-}
-
 // ─── Single-file analysis ────────────────────────────────────────────────
-
-/**
- * Analyze a single file: read, parse, extract, write JSON.
- * Returns null on error (error is logged internally).
- */
-/**
- * A bare call to a name the file imports (`use crate::util::{is_hidden}` …
- * `is_hidden(p)`) is a call into the importing module — for a language whose
- * plugin resolves its own import paths (`resolveImport`), so the linker can
- * follow it. Names the file defines itself stay internal.
- */
-function importedNameCalls(analysis: FileAnalysis): void {
-  if (!pluginFor(analysis.language)?.resolveImport) return;
-  const imported = new Map<string, string>();
-  for (const imp of analysis.imports) if (!imp.isType) for (const s of imp.specifiers) if (!imported.has(s)) imported.set(s, imp.source);
-  if (imported.size === 0) return;
-  const own = new Set([...analysis.functions.map((f) => f.name), ...analysis.classes.map((c) => c.name)]);
-  const promote = (calls: CallInfo[]) => {
-    for (const c of calls) {
-      const source = c.kind === "internal" && !own.has(c.name) ? imported.get(c.name) : undefined;
-      if (source) {
-        c.kind = "cross-file";
-        c.target = source;
-        // The import names it — the same evidence as classifyCalls' exact specifier match.
-        c.confidence = "EXTRACTED";
-      }
-    }
-  };
-  for (const fn of analysis.functions) promote(fn.calls);
-  for (const cls of analysis.classes) for (const m of cls.methods) promote(m.calls);
-  for (const r of analysis.routes) promote(r.calls);
-}
 
 /** Serialized alias maps and workspace package tables, by identity: files share the same few maps. */
 const stampParts = new WeakMap<object, string>();
@@ -319,29 +277,6 @@ function computeImportRewriteStamp(file: Pick<DiscoveredFile, "absolutePath" | "
 }
 
 /**
- * The taint findings merged into a file's regex findings: one a suppression comment on the sink's line (or the line
- * before) silences is dropped, and the regex finding of the same kind on the same line it replaces is dropped too
- * (a silenced one must not come back as the regex finding); the rest replace the regex findings they cover.
- */
-function mergeTaint(raw: SecurityIssue[], sourceText: string, issues: SecurityIssue[], facts?: TaintFacts): SecurityIssue[] {
-  // A sink the flow analysis found guarded has no flow finding, and its regex finding of that kind goes too. The match is
-  // by (line, category): another sink of that category on the same line is covered as well.
-  const guarded = facts?.guarded;
-  if (facts) delete facts.guarded;
-  if (guarded?.length) {
-    const cleared = new Set(guarded.map((g) => `${g.line}\u0000${g.category}`));
-    issues = issues.filter((i) => !cleared.has(`${i.line}\u0000${i.category}`));
-  }
-  if (raw.length === 0) return issues;
-  const sourceLines = sourceText.split(/\r?\n/);
-  const key = (i: SecurityIssue) => `${i.line}\u0000${i.category}`;
-  const tainted = raw.filter((t) => !isSuppressed(t.category, sourceLines[t.line - 1] ?? "", sourceLines[t.line - 2] ?? ""));
-  // Both a silenced finding's line and a kept one's drop the regex finding there.
-  const replaced = new Set(raw.map(key));
-  return [...issues.filter((i) => !replaced.has(key(i))), ...tainted];
-}
-
-/**
  * A regex language's taint findings (`meta.regexTaint`): the file parsed with the plugin's tree-sitter grammar and
  * walked by its `handlerTaint` spec. Nothing for a file the gate does not match, a test or generated file, one past
  * the front ends' size limit, or a tree with syntax errors; a grammar that fails to load only costs the findings.
@@ -393,45 +328,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     return { json: new TextEncoder().encode(serializeFileAnalysis(a, outputOpts)) };
   };
 
-  const applyTsconfigAliasesToImports = (a: FileAnalysis): void => {
-    if (a.imports.length === 0) return; // nothing to rewrite — skip the tsconfig lookup
-    rewriteModuleSources(a.imports, a.language);
-  };
-
-  /** Module specifiers as the importing file writes them → as the project's aliases and packages name them. */
-  const rewriteModuleSources = (items: Array<{ source: string; commonJs?: boolean; rewritten?: true }>, language: string): void => {
-    const written = items.map((imp) => imp.source);
-    // Nearest tsconfig wins (the compiler's own rule): monorepo sub-projects
-    // define their own `paths` and the repo root often has NO tsconfig, so
-    // the task-level root map alone left whole SPAs' aliased imports — and
-    // with them every cross-file link in those SPAs — unresolved.
-    // `import { findClub } from "#db/clubs"`: the package's own `imports` map.
-    if (extensionFamily(file.relativePath) === "script") {
-      for (const imp of items) imp.source = applyPackageImports(imp.source, file.absolutePath, projectRoot);
-    }
-    const nearest = loadTsconfigAliasesForDir(dirname(file.absolutePath));
-    const aliases = nearest.size > 0 ? nearest : tsconfigAliases;
-    if (aliases.size > 0) {
-      for (const imp of items) imp.source = applyAliases(imp.source, aliases, projectRoot);
-    }
-    // A package of this repository imported by its name (`@league/sdk`) is a
-    // project file, not a dependency (workspace-packages.ts).
-    if (language === "typescript" || language === "javascript") {
-      const packages = loadWorkspacePackages(projectRoot);
-      if (packages.size > 0) {
-        for (const imp of items) imp.source = applyWorkspacePackages(imp.source, file.absolutePath, packages, projectRoot, imp.commonJs === true);
-      }
-    }
-    // `import { Rest } from "model/rest"`: a module under the package's `src/` its bundler resolves.
-    if (extensionFamily(file.relativePath) === "script") {
-      for (const imp of items) imp.source = applySourceRoot(imp.source, file.absolutePath, projectRoot);
-    }
-    items.forEach((imp, i) => {
-      // Only the spelling, from the file's bytes and the configuration: whether the path is a module of the project depends on
-      // other files, so the readers that know the file set ask `isResolvedProjectImport`.
-      if (imp.source !== written[i]) imp.rewritten = true;
-    });
-  };
+  const from: ImportingFile = { relativePath: file.relativePath, absolutePath: file.absolutePath, projectRoot, tsconfigAliases };
 
   /** A route's lazily imported component (`() => import('@/views/Home.vue')`), written as a module path: rewritten like an import. */
   const applyAliasesToComponentPaths = (a: FileAnalysis): void => {
@@ -460,6 +357,14 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       ? (isMainThread ? await readSourceText(file.absolutePath) : readSourceTextSync(file.absolutePath))
       : isMainThread ? await readFile(file.absolutePath, encoding) : readFileSync(file.absolutePath, encoding);
     const rawSource = task.sourceHead !== undefined && fullSource.length > task.sourceHead ? fullSource.slice(0, Math.max(fullSource.lastIndexOf("\n", task.sourceHead), 0)) : fullSource;
+    // A file that nothing but its patterns reads goes from its text to its JSON in one call.
+    if (filePlugin?.readInRust && rawSource.length <= GENERATED_MAX_CHARS) {
+      const { readRegexFile, readsInOneCall } = await import("./regex-file.js");
+      if (readsInOneCall(file.language, file.relativePath)) {
+        const { analysis, json } = readRegexFile({ source: rawSource, language: file.language, projectId, ...from, ...(task.deferWrite ? { json: outputOpts.pretty ? "indented" : "compact" } : {}) });
+        return { analysis, rawSource: null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...(json ? { json } : await store(analysis)) };
+      }
+    }
     // Flag minified/bundled artifacts once; every branch below stamps it on
     // the analysis so project-level detectors can exclude these files.
     let minified = isMinifiedSource(rawSource);
@@ -490,7 +395,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       if (vendored) analysis.vendored = true;
       if (vendoredLibrary) analysis.vendoredLibrary = vendoredLibrary;
       if (generated) analysis.generated = true;
-      applyTsconfigAliasesToImports(analysis);
+      rewriteModuleSources(analysis.imports, analysis.language, from);
       const customTypeRefs = extractTypeReferences(analysis, file.language);
       if (customTypeRefs.length > 0) analysis.typeReferences = customTypeRefs;
       return { analysis, rawSource: null, complexities: [], securityIssues: [], ...(await store(analysis)) };
@@ -509,43 +414,15 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       const regexSource = pre?.sourceText ?? rawSource;
       // A file handed to another language's reader (a WSDL saved as `.xml`): that plugin may not be loaded yet.
       if (pre?.language && pre.language !== file.language) await ensureLanguagesLoaded([pre.language]);
-      const { extractWithRegex } = await import("./regex-extractor.js");
-      const regexLines = splitLines(regexSource);
       const regexLanguage = pre?.language ?? file.language;
       const read = await readWithParser(regexLanguage, regexSource, file.relativePath, generated, task.buildMacros, pre?.language ? undefined : task.reading, file.absolutePath, task.includeDirs);
-      const analysis = extractWithRegex(regexSource, file.relativePath, regexLanguage, regexLines, read?.parsed);
-      if (read) analysis.frontEnd = read.frontEnd;
-      // A table of macro calls (`CLUB(Rovers, 1902)`) holds no function: nothing that parses out of it is one.
-      if (fragmentClaim(file.relativePath)?.dataOnly) {
-        analysis.functions = [];
-        analysis.classes = [];
-      }
-      const caseInsensitive = pluginFor(analysis.language)?.caseInsensitiveNames === true;
-      restoreTypedReceiverCalls(analysis, caseInsensitive);
-      importedNameCalls(analysis);
-      pre?.postExtract?.(analysis, rawSource);
-      if (pre?.restoreTypedCalls) restoreTypedReceiverCalls(analysis, caseInsensitive);
-      analysis.frameworks = inferFileFrameworks(analysis.imports, file.relativePath);
-      analysis.projectId = projectId;
-      analysis.lineCount = countLines(rawSource);
-      if (minified) analysis.minified = true;
-      if (vendored) analysis.vendored = true;
-      if (vendoredLibrary) analysis.vendoredLibrary = vendoredLibrary;
-      if (generated) analysis.generated = true;
-      applyTsconfigAliasesToImports(analysis);
-      attachDocComments(analysis, rawSource, manifestFor(analysis.language)?.docComments);
-      let fileSecurityIssues = scanSecurity(rawSource, file.relativePath, file.language);
-      const regexTaint = await regexTaintOf(regexLanguage, regexSource, file.relativePath, () => generated || minified || isTestFile(file.relativePath, regexLanguage));
-      if (regexTaint) {
-        fileSecurityIssues = mergeTaint(regexTaint.issues, regexSource, fileSecurityIssues, regexTaint.facts);
-        if (regexTaint.facts.summaries.length || regexTaint.facts.calls.length) analysis.taintFacts = regexTaint.facts;
-      }
-      if (fileSecurityIssues.length > 0) analysis.securityIssues = fileSecurityIssues;
-      const regexTypeRefs = extractTypeReferences(analysis, file.language);
-      if (regexTypeRefs.length > 0) analysis.typeReferences = regexTypeRefs;
-      const regexSpec = regexSpecFor(analysis.language);
-      const regexComplexities = regexSpec ? computeRegexComplexity(regexLines, analysis, regexSpec, caseInsensitive) : [];
-      if (regexComplexities.length > 0) analysis.complexities = regexComplexities;
+      const taint = await regexTaintOf(regexLanguage, regexSource, file.relativePath, () => generated || minified || isTestFile(file.relativePath, regexLanguage));
+      const { analyzeRegexFile } = await import("./regex-file.js");
+      const analysis = analyzeRegexFile(
+        { source: rawSource, language: file.language, projectId, ...from },
+        { minified, vendored, vendoredLibrary, generated },
+        { ...(pre ?? {}), language: regexLanguage, sourceText: regexSource, read, taint },
+      );
       const stored = await store(analysis);
       // Keep raw source for regex-path UI files that back a screen (HTML pages,
       // Blazor .razor) so buildScreen can recover the page caption + navigation.
@@ -553,7 +430,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
         analysis.routes.some((r) => r.kind === "frontend") ||
         analysis.subComponents.length > 0 ||
         analysis.interactiveElements.length > 0;
-      return { analysis, rawSource: isUiSource ? rawSource : null, complexities: regexComplexities, securityIssues: fileSecurityIssues, ...stored, ...(read?.reads ? { reads: read.reads } : {}) };
+      return { analysis, rawSource: isUiSource ? rawSource : null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...stored, ...(read?.reads ? { reads: read.reads } : {}) };
     }
 
     // Container-format preprocessing (e.g. Vue SFC → its <script> block)
@@ -603,7 +480,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       if (vendored) analysis.vendored = true;
       if (vendoredLibrary) analysis.vendoredLibrary = vendoredLibrary;
       if (generated) analysis.generated = true;
-      applyTsconfigAliasesToImports(analysis);
+      rewriteModuleSources(analysis.imports, analysis.language, from);
       attachDocComments(analysis, rawSource, manifestFor(analysis.language)?.docComments);
       const fileSecurityIssues = scanSecurity(rawSource, file.relativePath, file.language);
       if (fileSecurityIssues.length > 0) analysis.securityIssues = fileSecurityIssues;
@@ -631,7 +508,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // Rewrite tsconfig path aliases (e.g. "@/utils/foo" → "src/utils/foo")
     // BEFORE classifyCalls so the importMap it builds uses resolved paths.
     const writtenSources = analysis.imports.map((i) => i.source);
-    applyTsconfigAliasesToImports(analysis);
+    rewriteModuleSources(analysis.imports, analysis.language, from);
     // The modules this file names by a path of the project (relative, or an alias the project's own configuration rewrote).
     const projectSources = new Set(analysis.imports.filter((i, n) => i.source.startsWith(".") || i.source !== writtenSources[n]).map((i) => i.source));
     analysis.exports = extractExports(tree, sourceText, language, file.relativePath);
@@ -859,7 +736,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     const mocked = hooks?.mockedModules?.(tree, sourceText);
     if (mocked && mocked.length > 0) {
       const items = mocked.map((source) => ({ source }));
-      rewriteModuleSources(items, analysis.language);
+      rewriteModuleSources(items, analysis.language, from);
       analysis.mockedModules = items.map((m) => m.source);
     }
     const filePathReads = hooks?.filePathReads?.(tree, sourceText);

@@ -60,3 +60,12 @@ export function splitAllLines(sourceText: string): string[] {
 export function hasCarriageReturns(sourceText: string): boolean {
   return sourceText.includes("\r");
 }
+
+/** Physical line count of the raw source (a trailing newline does not add a line). */
+export function countLines(source: string): number {
+  if (source.length === 0) return 0;
+  let n = 1;
+  for (let i = 0; i < source.length; i++) if (source.charCodeAt(i) === 10) n++;
+  if (source.charCodeAt(source.length - 1) === 10) n--;
+  return n;
+}

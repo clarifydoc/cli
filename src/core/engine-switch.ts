@@ -43,16 +43,27 @@ export interface EngineUnit {
   require?: () => void;
 }
 
+/** Throws unless the module of a unit is there. Once it is, the disk is not asked again: a unit may run for every file. */
+function needsModule(name: string, what: string): () => void {
+  let there = false;
+  return () => {
+    there ||= hasNativeModule(name);
+    if (!there) throw new Error(`CLARIFYDOC_ENGINE asks for ${what} in Rust, and native/${name}.wasm is not built: run \`node scripts/build-engine.mjs\`, then build the CLI, or unset the variable`);
+  };
+}
+
 /** The units this build has two implementations of, by name (lower case, no comma, colon or plus). */
 export const ENGINE_UNITS: Record<string, EngineUnit> = {
+  files: {
+    description: "a file that nothing but patterns reads, from its text to its JSON (regex-file.ts)",
+    default: "ts",
+    require: needsModule("file-reader", "the file reader"),
+  },
   linker: {
     description: "the symbol links of a project (link-chain.ts)",
     default: "ts",
     shapes: LINKER_SHAPES,
-    require: () => {
-      if (hasNativeModule("linker")) return;
-      throw new Error("CLARIFYDOC_ENGINE asks for the linker in Rust, and native/linker.wasm is not built: run `node scripts/build-linker.mjs`, then build the CLI, or unset the variable");
-    },
+    require: needsModule("linker", "the linker"),
   },
 };
 
@@ -86,6 +97,12 @@ function unitNamed(name: string): EngineUnit {
 /** Which implementation of the unit runs. */
 export function engineOf(name: string): EngineChoice {
   return setting() ?? unitNamed(name).default;
+}
+
+/** Throws where the engine asked for needs something that is not there: said before a run, not once per file. */
+export function requireEngine(): void {
+  const chosen = setting();
+  for (const unit of Object.values(ENGINE_UNITS)) if ((chosen ?? unit.default) !== "ts") unit.require?.();
 }
 
 /**

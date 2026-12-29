@@ -2350,6 +2350,12 @@ export interface LanguagePluginManifest {
    * the web label a screen of no web file gets would be wrong.
    */
   screenFormLabel?: string;
+  /**
+   * native/file-reader reads whole files of this language, from the text to the JSON of the analysis, where
+   * `CLARIFYDOC_ENGINE` asks for Rust. Only for a regex language with nothing before or beside its patterns
+   * (`readsInOneCall` in core/regex-file.ts), and the module's own list has to name it.
+   */
+  readInRust?: true;
   /** How files of this language are parsed. */
   parsing: "tree-sitter" | "regex" | "custom";
   /**

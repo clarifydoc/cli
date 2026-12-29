@@ -888,7 +888,7 @@ export const FRAMEWORK_MARKER_CANDIDATES: readonly string[] = (() => {
 // ─── Framework hints ─────────────────────────────────────────────────────
 
 /** import source → framework id, aggregated from every plugin manifest. */
-const FRAMEWORK_IMPORT_HINTS: ReadonlyMap<string, string> = (() => {
+export const FRAMEWORK_IMPORT_HINTS: ReadonlyMap<string, string> = (() => {
   const map = new Map<string, string>();
   for (const manifest of ALL_MANIFESTS) {
     for (const [source, fwId] of Object.entries(manifest.frameworkImportHints ?? {})) {
