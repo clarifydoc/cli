@@ -14,6 +14,9 @@ use model::{trim, CallInfo, ClassInfo, ClassInfoKind, Confidence, FileId, Functi
 /// `recurringJob` or `RecurringJob`, which each of the calls has in its name.
 const RECURRING: &str = "ecurringJob";
 
+/// How the names of those calls end. That rules out most calls before anything else is read of them.
+const ENDINGS: [&str; 4] = ["Trigger", "TriggerJob", "AddOrUpdate", ">"];
+
 /// The links of `hangfire-trigger`.
 // port: src/extractors/plugins/csharp/hangfire-triggers.ts#CSharpHangfireTriggerResolver.resolve@5cea87686d5c
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
@@ -45,6 +48,9 @@ fn job_calls<'r, 'm>(run: &'r Run<'m>, function: &'m FunctionInfo, pattern: &'st
     let model = run.model();
     function.calls.of(model).iter().filter_map(move |call| {
         let name = run.text(call.name);
+        if !ENDINGS.iter().any(|ending| name.ends_with(ending)) {
+            return None;
+        }
         let arguments = call.args(model)?.of(model);
         (!arguments.is_empty() && name.contains(RECURRING) && pattern.test(name)).then_some((call, arguments))
     })
