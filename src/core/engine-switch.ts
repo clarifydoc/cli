@@ -149,23 +149,23 @@ export function engineCheck(): () => void {
   };
 }
 
-function differ(unit: string, what: string): never {
-  const message = `the two engines differ in unit "${unit}": ${what}`;
+function differ(where: string, what: string): never {
+  const message = `the two engines differ in ${where}: ${what}`;
   found.push(message);
   throw new EngineDifferenceError(message);
 }
 
 const shown = (value: unknown): string => shortened(value === undefined ? "nothing" : JSON.stringify(value), 80, 77, "...");
 
-function agree(unit: string, what: string, a: unknown, b: unknown, shape: Shape | undefined, table: ShapeTable = {}): void {
+function agree(where: string, what: string, a: unknown, b: unknown, shape: Shape | undefined, table: ShapeTable = {}): void {
   const comparison = attempt(() => compareJson(a, b, { limit: 1, table, ...(shape ? { shape } : {}) }));
-  if ("error" in comparison) differ(unit, `${what} cannot be compared (${messageOf(comparison.error)})`);
+  if ("error" in comparison) differ(where, `${what} cannot be compared (${messageOf(comparison.error)})`);
   const { differences, fields } = comparison.output;
   const [first] = differences;
   if (!first) return;
   const order = first.kind === "keys" ? "the order of the keys, " : first.kind === "length" ? "the length, " : "";
   const more = [...fields.values()].reduce((sum, n) => sum + n, 0) - 1;
-  differ(unit, `${what} at ${first.path}, ${order}${shown(first.a)} in TypeScript and ${shown(first.b)} in Rust${more > 0 ? `, and ${more} more` : ""}`);
+  differ(where, `${what} at ${first.path}, ${order}${shown(first.a)} in TypeScript and ${shown(first.b)} in Rust${more > 0 ? `, and ${more} more` : ""}`);
 }
 
 type Outcome<O> = { output: O } | { error: unknown };
@@ -186,9 +186,10 @@ function attempt<O>(run: () => O): Outcome<O> {
  * the message ends up in the output of an analysis.
  *
  * With a `warn`, a unit whose Rust implementation fails under `rust` is run by TypeScript, and `warn` is told why once.
- * Under `both` that failure is a difference all the same.
+ * Under `both` that failure is a difference all the same. `of` says which of many inputs this one is, a file's path: a
+ * difference names it behind the unit.
  */
-export function runUnit<I, O>(name: string, input: I, implementations: UnitImplementations<I, O>, warn?: (why: string) => void): O {
+export function runUnit<I, O>(name: string, input: I, implementations: UnitImplementations<I, O>, warn?: (why: string) => void, of?: string): O {
   const { shapes = {}, require } = unitNamed(name);
   const engine = engineOf(name);
   if (engine !== "ts") require?.();
@@ -202,18 +203,19 @@ export function runUnit<I, O>(name: string, input: I, implementations: UnitImple
     });
   }
 
+  const where = `unit "${name}"${of === undefined ? "" : `, ${of}`}`;
   const copy = attempt(() => structuredClone(input));
-  if ("error" in copy) differ(name, `its input is no plain data (${messageOf(copy.error)})`);
+  if ("error" in copy) differ(where, `its input is no plain data (${messageOf(copy.error)})`);
   const ts = attempt(() => recordCall(name, shapes, input, () => implementations.ts(input)));
   const rust = attempt(() => unrecorded(() => implementations.rust(copy.output)));
   if ("error" in ts) {
-    if (!("error" in rust)) differ(name, `only TypeScript fails (${messageOf(ts.error)})`);
+    if (!("error" in rust)) differ(where, `only TypeScript fails (${messageOf(ts.error)})`);
     const [mine, other] = [messageOf(ts.error), messageOf(rust.error)];
-    if (mine !== other) differ(name, `both fail, with ${shown(mine)} in TypeScript and ${shown(other)} in Rust`);
+    if (mine !== other) differ(where, `both fail, with ${shown(mine)} in TypeScript and ${shown(other)} in Rust`);
     throw ts.error;
   }
-  if ("error" in rust) differ(name, `only Rust fails (${messageOf(rust.error)})`);
-  agree(name, "its output", ts.output, rust.output, shapes.output, shapes.table);
-  agree(name, "what it did to its input,", input, copy.output, shapes.input, shapes.table);
+  if ("error" in rust) differ(where, `only Rust fails (${messageOf(rust.error)})`);
+  agree(where, "its output", ts.output, rust.output, shapes.output, shapes.table);
+  agree(where, "what it did to its input,", input, copy.output, shapes.input, shapes.table);
   return ts.output;
 }

@@ -77,8 +77,8 @@ export function readsInOneCall(language: Language, relativePath: string): boolea
 
 /** Reads such a file (`readsInOneCall`) with the implementation `CLARIFYDOC_ENGINE` picks. */
 export function readRegexFile(file: RegexFile, warn: (message: string) => void = console.warn): RegexReading {
-  return runUnit("files", file, { ts: readInTypeScript, rust: readWithModule }, (why) =>
-    warn(`  The file reader in Rust failed on ${visibleName(file.relativePath)}, so TypeScript reads it: ${why}`));
+  const path = visibleName(file.relativePath);
+  return runUnit("files", file, { ts: readInTypeScript, rust: readWithModule }, (why) => warn(`  The file reader in Rust failed on ${path}, so TypeScript reads it: ${why}`), path);
 }
 
 function readInTypeScript(file: RegexFile): RegexReading {

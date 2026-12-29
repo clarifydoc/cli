@@ -88,7 +88,9 @@ it("a language that the module does not list, and a module of another version, a
   expect(read("bay.scss").warnings).toEqual(["  The file reader in Rust failed on bay.scss, so TypeScript reads it: file-reader module is version 3, expected 2"]);
 });
 
-it("where both run, a trap is a difference that names the file's path", () => {
+it("where both run, a trap or another answer is a difference that names the file's path", () => {
   pit.read = trap;
-  expect(() => read("flat.scss", "both")).toThrow('the two engines differ in unit "files": only Rust fails (unreachable)');
+  expect(() => read("flat.scss", "both")).toThrow('the two engines differ in unit "files", flat.scss: only Rust fails (unreachable)');
+  pit.read = () => "";
+  expect(() => read("pit/bay.scss", "both")).toThrow(/^the two engines differ in unit "files", pit\/bay\.scss: its output at /);
 });
