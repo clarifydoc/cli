@@ -337,7 +337,8 @@ const pageFiles = (apps) => [
   file("src/free.ts", [["./bus", "emitter"]], [fn("on", 1, 2), fn("say", 3, 4)], bus(emits("'saved'", 4), hears("'saved'", "on"))),
 ];
 const otherPages = { files: pageFiles(["app1", "app2", "app3"]), ask: ask("event-bus") };
-const manyPages = { files: pageFiles(Array.from({ length: 31 }, (_, place) => `app${place}`)), ask: ask("event-bus") };
+/** The most apps that are told apart, and one more. */
+const [mostPages, manyPages] = [30, 31].map((length) => ({ files: pageFiles(Array.from({ length }, (_, place) => `app${place}`)), ask: ask("event-bus") }));
 
 /** Without a function that listens for others a call says nothing. */
 const wrapperless = {
@@ -422,4 +423,4 @@ const contracts = {
 const noContract = { files: [front("src/page.ts"), file("contracts/Empty.sol", [], [], {}, [contract("Empty", [])])], ask: ask("contract-call") };
 const noCaller = { files: [file("src/page.ts", [], [fn("load", 1, 9)], { contractCalls: [] }), file("contracts/Club.sol", [], [], { contractCalls: [abiCall("rosterOf", 1)] }, [contract("Club", [open("rosterOf", 3)])])], ask: ask("contract-call") };
 
-export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects, noListener, buses, otherPages, manyPages, wrapperless, jobs, noHandler, refs, noRefs, contracts, noContract, noCaller];
+export const flows = [propWatchers, vueProps, values, reactProps, paramTypes, noParamTypes, injected, nothingProvided, nothingInjected, stores, nuxtStores, composables, nothingWatched, subjects, noListener, buses, otherPages, mostPages, manyPages, wrapperless, jobs, noHandler, refs, noRefs, contracts, noContract, noCaller];
