@@ -38,7 +38,7 @@ impl Cx<'_, '_> {
     /// The file that the path of an import means. `None` for a package and where no analyzed file fits. `name` is what the
     /// import binds, where it is known: the last part of the path may be a file of that name.
     // port: src/core/import-index.ts#resolveImportSource@c18c39489417
-    pub(crate) fn resolve_import_source(self, file: FileId, source: &str, name: Option<&str>) -> Res<Option<FileId>> {
+    pub fn resolve_import_source(self, file: FileId, source: &str, name: Option<&str>) -> Res<Option<FileId>> {
         if source.is_empty() {
             return Ok(None);
         }

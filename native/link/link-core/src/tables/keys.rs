@@ -15,7 +15,7 @@ pub(crate) fn bare_class_name(written: &str) -> &str {
 /// The simple name of a supertype as written: `Base<T>`, `App.Domain.IRepo`, `\\App\\Repo\\IRepo`, `Mod::Name`, `Base(…)`. An empty
 /// last part is passed over.
 // port: src/core/typed-receivers.ts#bareSupertypeName@40b8ea2153f6
-pub(crate) fn bare_supertype_name(written: &str) -> &str {
+pub fn bare_supertype_name(written: &str) -> &str {
     let bare = before_brackets(written);
     let parts = model::trim(bare).split(['\\', '.']).flat_map(|part| part.split("::"));
     parts.filter(|part| !part.is_empty()).last().unwrap_or("")

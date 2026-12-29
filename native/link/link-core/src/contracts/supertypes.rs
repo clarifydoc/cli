@@ -89,7 +89,7 @@ impl Cx<'_, '_> {
     /// [`Told::Unsaid`]: the path decides nothing and the rules of the bare name stand: it is written bare, through a class
     /// (`Club.Kit`), an alias or a module, or beside a namesake whose file states no package.
     // port: src/core/written-supertypes.ts#createWrittenSupertypes@5b8bd79c007c
-    pub(crate) fn supertype_file(self, from: FileId, class: Option<Id<ClassInfo>>, written: &str) -> Res<Told<FileId>> {
+    pub fn supertype_file(self, from: FileId, class: Option<Id<ClassInfo>>, written: &str) -> Res<Told<FileId>> {
         let model = self.run.model();
         if !written.contains('.') && class.is_none_or(|class| class.of(model).supertype_paths(model).is_none()) {
             return Ok(Told::Unsaid);

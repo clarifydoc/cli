@@ -23,6 +23,7 @@ export const CRATES = [
           { file: "src/types/analysis.ts", type: "SubProject" },
           { file: "src/types/analysis.ts", type: "SymbolLink" },
           { file: "src/types/analysis.ts", type: "HandedNeed" },
+          { file: "src/types/analysis.ts", type: "ForeignBindingRule" },
         ],
       },
       {

@@ -86,7 +86,7 @@ pub(crate) fn family_of(run: &Run, language: Language) -> Text {
 /// Whether code of one file can name a type of the other one: they are of one family by their endings, or where a format
 /// has none, of one language.
 // port: src/core/typed-receivers.ts#sameTypeSpace@c880359ea408
-pub(crate) fn same_type_space(run: &Run, a: FileId, b: FileId) -> bool {
+pub fn same_type_space(run: &Run, a: FileId, b: FileId) -> bool {
     in_type_space(run, (a, run.language_of(a)), b)
 }
 

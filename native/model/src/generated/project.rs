@@ -134,6 +134,54 @@ crate::records! { [S: HasModel] S;
             line: u32 = "line",
         }
     }
+    ForeignBindingRule {
+        required {
+            tool: Str = "tool",
+            source: Str = "source",
+            source_extension: Str = "sourceExtension",
+            output: Str = "output",
+            output_extension: Str = "outputExtension",
+            rename: ForeignBindingRuleRename = "rename",
+        }
+        optional {
+            index_files: List<Str> = "indexFiles",
+            single: bool = "single",
+            import_prefix: Str = "importPrefix",
+            decorator: Id<ForeignBindingRuleDecorator> = "decorator",
+            import_module: Str = "importModule",
+            importer_extensions: List<Str> = "importerExtensions",
+            import_also: List<Str> = "importAlso",
+            module_dirs: List<Str> = "moduleDirs",
+            declared: Id<ForeignBindingRuleDeclared> = "declared",
+        }
+    }
+    ForeignBindingRuleDecorator {
+        required {
+            name: Str = "name",
+            required: bool = "required",
+        }
+        optional {
+            rename_argument: Str = "renameArgument",
+            skip_argument: Str = "skipArgument",
+            classes: bool = "classes",
+            constructor_argument: Str = "constructorArgument",
+            constructor_attribute: Str = "constructorAttribute",
+            class_derive: Str = "classDerive",
+        }
+    }
+    ForeignBindingRuleDeclared {
+        required {
+            functions: List<Str> = "functions",
+            classes: List<ForeignBindingRuleDeclaredClasses> = "classes",
+        }
+    }
+    ForeignBindingRuleDeclaredClasses {
+        required {
+            name: Str = "name",
+            methods: List<Str> = "methods",
+            constructors: List<Str> = "constructors",
+        }
+    }
 }
 
 crate::choices! { [S: HasModel] S;

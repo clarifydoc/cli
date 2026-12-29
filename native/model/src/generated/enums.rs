@@ -556,6 +556,10 @@ crate::literals! {
         Hands = Text("hands"),
         Other = Text("other"),
     }
+    ForeignBindingRuleRename {
+        Camel = Text("camel"),
+        Same = Text("same"),
+    }
     LibraryNameReason {
         Declared = Text("declared"),
         Imported = Text("imported"),

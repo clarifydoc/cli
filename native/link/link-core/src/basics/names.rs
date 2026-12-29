@@ -43,7 +43,7 @@ pub(crate) fn before_generics(written: &str) -> &str {
 
 /// A written supertype up to its first `<`, `[` or `(`: `Base` of `Base[T]` and of `Base(metaclass=M)`. Not trimmed. It is not
 /// `before_generics`, which leaves the marks of a list or a function type on the name.
-pub(crate) fn before_brackets(written: &str) -> &str {
+pub fn before_brackets(written: &str) -> &str {
     written.find(['<', '[', '(']).map_or(written, |at| &written[..at])
 }
 

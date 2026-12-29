@@ -80,7 +80,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The value of a key that the analyzed source chose. The facts hold no other keys than the written ones.
     // port: src/extractors/shared/own-value.ts#ownValue@73feddd85bf5
-    pub(crate) fn own_value(self, map: Option<Dict<Str>>, key: Text) -> Option<Text> {
+    pub fn own_value(self, map: Option<Dict<Str>>, key: Text) -> Option<Text> {
         self.run.at_key(map, key).map(|value| Text::from(*value))
     }
 
@@ -165,7 +165,7 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The file that the import rule of the language names, for who has seen that it has one. The same import is asked for
     /// at each call of a name, so what the rule said is kept here, for every language alike.
-    pub(crate) fn resolve_import(self, from: FileId, source: Text, name: Option<Text>) -> Res<Option<FileId>> {
+    pub fn resolve_import(self, from: FileId, source: Text, name: Option<Text>) -> Res<Option<FileId>> {
         let key = (from, source, name.map_or(0, |name| name.index() as u32 + 1));
         self.caches.imports.resolved_import.get_or_try(key, || {
             let rule = self.run.ask(self.run.language_of(from)).resolve_import()?.expect("the language has an import rule");

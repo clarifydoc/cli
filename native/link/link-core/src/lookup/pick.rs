@@ -28,7 +28,7 @@ pub(super) type Directories = OnceCell<FilesByText>;
 
 /// The one of the items whose file has the most directories in common with `near`; `None` for two that have as many.
 // port: src/core/definition-pick.ts#closestByDir@91c78ef5f528
-pub(crate) fn closest_by_dir<'i, 'p, T>(items: &'i [T], near: &str, path_of: impl Fn(&'i T) -> &'p str) -> Option<&'i T> {
+pub fn closest_by_dir<'i, 'p, T>(items: &'i [T], near: &str, path_of: impl Fn(&'i T) -> &'p str) -> Option<&'i T> {
     if let [one] = items {
         return Some(one);
     }

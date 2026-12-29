@@ -297,7 +297,7 @@ impl<'m> Run<'m> {
         ImportCx::new(self, false)
     }
 
-    pub(crate) fn declares(&self, file: FileId, name: Text) -> bool {
+    pub fn declares(&self, file: FileId, name: Text) -> bool {
         self.own_names.of(self, file, || self.names_of(self.analysis(file)).into()).binary_search_by_key(&name.index(), |own| own.index()).is_ok()
     }
 

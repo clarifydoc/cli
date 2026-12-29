@@ -34,7 +34,7 @@ impl Cx<'_, '_> {
     }
 
     /// The name that a file gives what it exports as its default.
-    pub(crate) fn default_export_name(self, file: FileId) -> Option<Text> {
+    pub fn default_export_name(self, file: FileId) -> Option<Text> {
         let exports = self.run.analysis(file).exports.of(self.run.model());
         exports.iter().find(|export| export.kind == ExportInfoKind::Default).and_then(|export| said(export.source_name)).map(Text::from)
     }

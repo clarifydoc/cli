@@ -31,7 +31,7 @@ pub(crate) fn is_type_part(run: &Run, class: &ClassInfo) -> bool {
 /// The supertypes that the class declares, as they are written. The facts list among its interfaces what an entity is related
 /// to, which is none.
 // port: src/core/typed-receivers.ts#declaredSupertypes@d3cc01fbd56d
-pub(crate) fn declared_supertypes(run: &Run, class: &ClassInfo, file: &FileAnalysis) -> Vec<Text> {
+pub fn declared_supertypes(run: &Run, class: &ClassInfo, file: &FileAnalysis) -> Vec<Text> {
     let (model, name) = (run.model(), run.class_name(class));
     let relations = file.entity_relations(model).unwrap_or_default().of(model);
     let of_class = relations.iter().filter(|relation| relation.from_entity == name && relation.from_line.is_none_or(|line| Num::get(line) == class.line));
