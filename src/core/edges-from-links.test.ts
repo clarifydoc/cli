@@ -368,6 +368,17 @@ describe("the calls through generated bindings", () => {
     ]);
   });
 
+  it("need a name, and a module that has a path", async () => {
+    const { importPrefix: _, ...relative } = FRB;
+    // In camel case nothing is left of `__`.
+    const unnamed = await read({ "bridge/src/api/clubs.rs": "pub fn __() -> u32 { 1 }\n", "desk.dart": "import './pkg/clubs.dart';\n\nvoid desk() {\n  other();\n}\n" });
+    unnamed.find((a) => a.filePath === "desk.dart")!.functions[0]!.calls[0]!.name = "";
+    expect(said((await agreed(unnamed, { rules: [{ ...relative, output: "pkg" }] })).links, "desk.dart")).toEqual([]);
+    // The index file of the root is the output itself, here the empty path.
+    const rootless = await read({ "bridge/src/api/lib.rs": "pub fn list_clubs() -> u32 { 1 }\n", "desk.dart": "import './.dart';\n\nvoid desk() {\n  listClubs();\n}\n" });
+    expect(said((await agreed(rootless, { rules: [{ ...relative, output: "" }] })).links, "desk.dart")).toEqual([]);
+  });
+
   it("of a package go by the attributes of the crate, or by what its declaration lists", async () => {
     const analyses = await read(Object.fromEntries(Object.entries(UNIFFI_FILES).filter(([path]) => /\.(rs|kt|swift)$/.test(path))));
     const rules = collectForeignBindingRules(tempTree("clarifydoc-edges-", UNIFFI_FILES), [{ root: "league" }, { root: "garage" }, { root: "ios/Kit" }], analyses);
@@ -660,8 +671,30 @@ describe("who works them out", () => {
       const ran = await run(engine, analyses, { between: enhanced });
       expect(ran.said).toEqual(["LSP may change the links", "bridged 0", "joining"]);
     }
-    expect(closed).toEqual(["LSP", "rust", "LSP", "both"]);
+    // The memory of the session is free before the servers start.
+    expect(closed).toEqual(["rust", "LSP", "both", "LSP"]);
     expect((await run("ts", analyses)).said).toEqual(["bridged 0", "joining"]);
+  });
+
+  it("is TypeScript where the files are not in path order, as the first or the last of several may decide", async () => {
+    const extending = await read({
+      "@spec/kit.cs": "public class Kit : Base { }\npublic class Cup : Other { }\n",
+      "api/base.cs": "public class Base { public void Rank() { } }\n",
+      "api/cup.cs": "public class Cup : Base { public void Rank() { } }\n",
+    });
+    const overrides: Given = { pendingLinks: [link("api/base.cs", "(reference)", "api/cup.cs", "Cup.Rank", { relation: "reference", sourceLine: 101 })] };
+    // Two modules end as the import does, and only the last one has the class.
+    const importing = await read({ "cup/club.dart": "", "kit/club.dart": "class Club {}\n", "squad/car.dart": "import 'league.club';\n\nclass Car implements Club {}\n" });
+    for (const [analyses, given] of [[extending, overrides], [importing, {}]] as const) {
+      const turned = [...analyses.slice(1), analyses[0]!];
+      const { said: _, ...ts } = await run("ts", turned, given);
+      for (const engine of ["rust", "both"]) {
+        const { said: told, ...rest } = await run(engine, turned, given);
+        expect(told).toEqual(["the files are not in the order of their paths", "bridged 0", "joining"]);
+        expect(rest).toEqual(ts);
+      }
+      await agreed(analyses, given);
+    }
   });
 
   it("is TypeScript after an error of the module, on graphs that nothing has touched, with one warning", async () => {

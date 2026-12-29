@@ -8,6 +8,7 @@ import { enrichGraphFromSymbolLinks, enrichLinkGraphFromComponentGraph } from ".
 import { enrichGraphFromInheritance } from "./inheritance-edges.js";
 import type { LinkerSession } from "./linker-module.js";
 import { SYMBOL_LINK_SHAPE } from "./linker-shapes.js";
+import { inOrdinalOrder } from "./ordinal.js";
 import { dropNameCollisionReferences } from "./symbol-dedup.js";
 
 /** What the steps read, and what they tell while they run. */
@@ -66,18 +67,24 @@ export interface JoinedEdges {
  * is read off the links.
  *
  * It is the unit `edges` of engine-switch.ts. The one in Rust runs on the session of the linker; without one TypeScript
- * does the work, and `inTypeScript` is told. So nothing between the linker and this function may change the analyses or
+ * does the work, and `inTypeScript` is told. The same holds where the analyses are not in path order, as with an API description
+ * from outside the project behind them: the session has them in that order, and the first or the last of several files
+ * decides in many of its tables. Nothing between the linker and this function may change the analyses or
  * the links, which is checked under `both`. The disk is asked before the unit runs.
  */
 export async function edgesFromLinks(input: EdgesFromLinks): Promise<EdgesJoined> {
-  const { analyses, session, componentGraph, linkGraph, enhanced } = input;
+  const { analyses, componentGraph, linkGraph, enhanced } = input;
+  const sorted = inOrdinalOrder(analyses, (a) => a.filePath) === analyses;
+  const session = enhanced || !sorted ? undefined : input.session;
+  // Without a use for the session its memory goes before the servers start.
+  if (!session) input.session?.close();
   try {
     const rules = input.rules();
     const importsOnly = Object.fromEntries(Object.entries(componentGraph).map(([file, deps]) => [file, [...deps]]));
     const embedded = await embeddedFiles(analyses, input.onDisk);
     const given: JoinInput = { rules, componentGraph, linkGraph, embedded };
 
-    if (session && !enhanced) {
+    if (session) {
       if (engineOf("edges") === "both") checkSession(session, input);
       const ts = (own: JoinInput): JoinedEdges => {
         const { links, bridges } = withBridges(input, own.rules);
@@ -90,7 +97,7 @@ export async function edgesFromLinks(input: EdgesFromLinks): Promise<EdgesJoined
       return { links, importsOnly, launches };
     }
 
-    if (engineOf("edges") !== "ts") input.inTypeScript(enhanced ? "LSP may change the links" : "the linker left no session");
+    if (engineOf("edges") !== "ts") input.inTypeScript(enhanced ? "LSP may change the links" : sorted ? "the linker left no session" : "the files are not in the order of their paths");
     const { links, bridges } = withBridges(input, rules);
     input.bridged(bridges);
     const final = enhanced ? await enhanced(links) : links;

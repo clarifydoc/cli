@@ -112,9 +112,14 @@ impl<'a> Modules<'a> {
         }
     }
 
+    /// A module whose path is empty is none that an import can name.
+    fn with_path(&self, module: Option<ModuleId>) -> Option<ModuleId> {
+        module.filter(|at| !self.all[*at].path.is_empty())
+    }
+
     /// The module, and the one name of it, that an import by the name of a package brings in.
     fn by_package<'s>(&self, importer: &str, source: &'s str) -> Option<(ModuleId, Option<&'s str>)> {
-        let named = |name: &str| (*self.packages.get(name)?).filter(|at| self.all[*at].rule.may_import(importer));
+        let named = |name: &str| self.with_path(*self.packages.get(name)?).filter(|at| self.all[*at].rule.may_import(importer));
         if let Some(whole) = named(source) {
             return Some((whole, None));
         }
@@ -124,18 +129,18 @@ impl<'a> Modules<'a> {
 
     /// The module that an import names by its spelling, or by a path with or without its ending.
     fn by_path(&self, importer: &str, source: &str) -> Option<ModuleId> {
-        if let Some(spelled) = self.spelled.get(source) {
-            return Some(*spelled);
+        if let Some(spelled) = self.with_path(self.spelled.get(source).copied()) {
+            return Some(spelled);
         }
         if !source.starts_with('.') {
             return None;
         }
         let path = normalize_join(dir_of(importer), source);
         if let Some(at) = self.by_path.get(&path) {
-            return Some(*at);
+            return self.with_path(Some(*at));
         }
         let dot = path.rfind('.').filter(|dot| !path[*dot..].contains('/'))?;
-        self.by_path.get(&path[..dot]).copied().filter(|at| self.all[*at].rule.output_extension() == &path[dot..])
+        self.with_path(self.by_path.get(&path[..dot]).copied()).filter(|at| self.all[*at].rule.output_extension() == &path[dot..])
     }
 
     fn name(&self, module: ModuleId, name: Text) -> Option<Bound> {

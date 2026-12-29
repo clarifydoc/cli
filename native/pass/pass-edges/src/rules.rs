@@ -112,7 +112,7 @@ impl<'a> Rule<'a> {
         Some(format!("{output}/{}", within.strip_suffix(source_ending).unwrap_or("")))
     }
 
-    /// The name that the rule binds a function under.
+    /// The name that the rule binds a function under. An empty one binds nothing.
     // port: src/core/foreign-bindings.ts#boundName@d9bca042903b
     pub fn bound_name<'d>(self, of: &Declared<'d>, in_class: Option<&str>) -> Option<Cow<'d, str>> {
         if !of.is_exported {
@@ -140,11 +140,11 @@ impl<'a> Rule<'a> {
                 rename = rename.or_else(|| decorator.named(self.said(spec.rename_argument)?));
             }
         }
-        match rename.filter(|rename| !rename.is_empty()) {
-            Some(rename) => Some(rename.into()),
-            None if self.of.rename == ForeignBindingRuleRename::Camel => Some(camel(of.name).into()),
-            None => Some(of.name.into()),
-        }
+        named(match rename.filter(|rename| !rename.is_empty()) {
+            Some(rename) => rename.into(),
+            None if self.of.rename == ForeignBindingRuleRename::Camel => camel(of.name).into(),
+            None => of.name.into(),
+        })
     }
 
     /// Whether the function is what constructing its class runs.
@@ -173,13 +173,18 @@ impl<'a> Rule<'a> {
     // port: src/core/foreign-bindings.ts#boundClassName@3739142b45c4
     pub fn bound_class_name<'d>(self, of: &Declared<'d>) -> Option<Cow<'d, str>> {
         if self.of.declared.is_some() {
-            return self.declared_class(of.name).map(|_| of.name.into());
+            return self.declared_class(of.name).and_then(|_| named(of.name.into()));
         }
         match self.decorator().and_then(|spec| self.said(spec.class_derive)) {
-            Some(derive) => of.decorators.iter().any(|written| derives(written, derive)).then(|| of.name.into()),
+            Some(derive) => of.decorators.iter().any(|written| derives(written, derive)).then(|| named(of.name.into())).flatten(),
             None => self.bound_name(of, None),
         }
     }
+}
+
+/// A name that says something.
+fn named(name: Cow<str>) -> Option<Cow<str>> {
+    Some(name).filter(|name| !name.is_empty())
 }
 
 /// The path of a file from the folder on.
