@@ -50,7 +50,7 @@ impl<'m> Members<'m> for LinkerMembers<'_, 'm> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{with_run, Given, PATH_HOOKS};
+    use crate::tests::{with_run, Given, BY_PATH, PATH_HOOKS};
     use link_shared::dispatch::Declared;
 
     #[test]
@@ -70,6 +70,40 @@ mod tests {
             assert_eq!(play.iter().map(|own: &Declared| cx.run.text(own.class.name)).collect::<Vec<_>>(), ["Team"; 2]);
             let group: Vec<_> = play.iter().map(|own| own.method).collect();
             assert_eq!([1, 2, 7].map(|count| members.fitting(&group, count)), [vec![0], vec![1], vec![0, 1]], "all of them where none fits");
+        });
+    }
+
+    #[test]
+    fn a_member_comes_from_an_imported_base_and_from_every_interface() {
+        let class = |name: &str, more: &str, methods: &[(&str, u32)]| {
+            let methods: Vec<_> = methods.iter().map(|(name, line)| format!(r#"{{"name":"{name}","line":{line}}}"#)).collect();
+            format!(r#"{{"name":"{name}","line":1{more},"methods":[{}]}}"#, methods.join(","))
+        };
+        let holds = |classes: &[String]| format!(r#""classes":[{}]"#, classes.join(","));
+        let import = |path: &str, names: &str| format!(r#"{{"source":"{path}","line":1,"specifiers":[{names}]}}"#);
+        let team = holds(&[class("Team", "", &[("play", 2), ("rest", 4), ("play", 5)])]);
+        let rules = holds(&[class("Paid", "", &[("pay", 2)]), class("Fair", r#","extends":"Paid""#, &[("whistle", 5)])]);
+        let imports = [import("b/team.ts", r#""Team""#), import("rules.ts", r#""Paid","Fair""#)].join(",");
+        let classes = holds(&[
+            class("Club", r#","extends":"Team","implements":["Seen","Fair"]"#, &[("win", 2)]),
+            class("Reserve", r#","extends":"Club""#, &[("play", 5)]),
+            class("Seen", "", &[("watch", 8)]),
+            class("Odd", r#","extends":"Even""#, &[]),
+            class("Even", r#","extends":"Odd""#, &[("turn", 13)]),
+            class("Lone", r#","extends":"Missing","implements":["Paid"]"#, &[]),
+        ]);
+        let (decoy, club) = (holds(&[class("Team", "", &[("play", 9)])]), format!(r#""imports":[{imports}],{classes}"#));
+        let files = [("a/team.ts", decoy.as_str()), ("b/team.ts", &team), ("rules.ts", &rules), ("club.ts", &club)];
+        with_run(Given::of(&PATH_HOOKS, BY_PATH, &files), |cx| {
+            let found = |class: &str, name: &str| {
+                let own = LinkerMembers(cx).declared(cx.run.texts.keep(class), cx.run.file("club.ts").unwrap(), cx.run.texts.keep(name)).unwrap();
+                own.iter().map(|own| format!("{} {}:{}", cx.run.path(own.file), cx.run.text(own.class.name), own.method.line)).collect::<Vec<_>>().join(", ")
+            };
+            assert_eq!(found("Club", "play"), "b/team.ts Team:2, b/team.ts Team:5", "every overload, of the imported class");
+            assert_eq!(["watch", "whistle", "pay"].map(|name| found("Club", name)), ["club.ts Seen:8", "rules.ts Fair:5", "rules.ts Paid:2"]);
+            assert_eq!(["play", "rest", "pay"].map(|name| found("Reserve", name)), ["club.ts Reserve:5", "b/team.ts Team:4", "rules.ts Paid:2"]);
+            assert_eq!([found("Odd", "turn"), found("Odd", "lose")], ["club.ts Even:13", ""], "two classes that extend each other");
+            assert_eq!([found("Lone", "pay"), found("Lone", "lose")], ["rules.ts Paid:2", ""], "a base that no file declares");
         });
     }
 }
