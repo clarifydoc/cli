@@ -1,6 +1,5 @@
 //! What a line is made of, as `src/core/linker-tables.ts` spells it.
 
-pub(crate) use crate::written::list;
 use crate::written::two;
 use crate::ByFamily;
 use link_api::{NumberTable, Run, Text};
@@ -28,7 +27,7 @@ pub(crate) fn json(value: impl FnOnce(&mut Writer)) -> String {
 pub(crate) fn map<K: AsRef<str>, V>(line: &mut Writer, rows: impl IntoIterator<Item = (K, V)>, mut value: impl FnMut(&mut Writer, V)) {
     line.open(Kind::Object);
     line.key("$map");
-    list(line, rows, |line, (key, held)| two(line, |line| line.text(key.as_ref()), |line| value(line, held)));
+    line.list(rows, |line, (key, held)| two(line, |line| line.text(key.as_ref()), |line| value(line, held)));
     line.close(Kind::Object);
 }
 
@@ -55,11 +54,11 @@ pub(crate) fn entry(line: &mut Writer, key: &str) {
 }
 
 pub(crate) fn texts(run: &Run, line: &mut Writer, names: impl IntoIterator<Item = Text>) {
-    list(line, names, |line, name| line.text(run.texts.get(name)));
+    line.list(names, |line, name| line.text(run.texts.get(name)));
 }
 
 pub(crate) fn files(run: &Run, line: &mut Writer, files: &[FileId]) {
-    list(line, files, |line, file| line.text(run.path(*file)));
+    line.list(files, |line, file| line.text(run.path(*file)));
 }
 
 /// The key of what a file holds under a name.

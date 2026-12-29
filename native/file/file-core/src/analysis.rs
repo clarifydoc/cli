@@ -112,76 +112,74 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
     let mut out = Writer::default();
     let mut places = Vec::new();
     out.open(Kind::Object);
-    text(&mut out, "filePath", file.path);
-    text(&mut out, "language", file.language);
-    list(&mut out, "frameworks", hints.of(imports.iter().map(|import| &*import.source)), |out, framework| out.text(framework));
-    text(&mut out, "projectId", file.project);
-    list(&mut out, "imports", &imports, |out, import| {
+    out.key("filePath").text(file.path);
+    out.key("language").text(file.language);
+    out.key("frameworks").list(hints.of(imports.iter().map(|import| &*import.source)), |out, framework| out.text(framework));
+    out.key("projectId").text(file.project);
+    out.key("imports").list(&imports, |out, import| {
         out.open(Kind::Object);
         out.key("source");
         let start = out.len();
         out.text(&import.source);
         let source = start..out.len();
-        list(out, "specifiers", &import.specifiers, |out, name| out.text(name));
-        flag(out, "isDefault", false);
-        flag(out, "isNamespace", false);
-        flag(out, "isType", false);
-        whole(out, "line", import.line);
+        out.key("specifiers").list(&import.specifiers, |out, name| out.text(name));
+        out.key("isDefault").boolean(false);
+        out.key("isNamespace").boolean(false);
+        out.key("isType").boolean(false);
+        out.key("line").whole(import.line.into());
         places.push(ImportPlace { source, end: out.len() });
         out.close(Kind::Object);
     });
     // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
-    list(&mut out, "exports", &functions[exported..], |out, function| {
+    out.key("exports").list(&functions[exported..], |out, function| {
         out.open(Kind::Object);
-        text(out, "name", function.name);
-        text(out, "kind", "function");
-        whole(out, "line", function.line);
+        out.key("name").text(function.name);
+        out.key("kind").text("function");
+        out.key("line").whole(function.line.into());
         out.close(Kind::Object);
     });
-    list(&mut out, "functions", functions.iter().enumerate(), |out, (n, function)| write_function(out, function, n >= exported));
+    out.key("functions").list(functions.iter().enumerate(), |out, (n, function)| write_function(out, function, n >= exported));
     for empty in ["classes", "routes", "dataSources", "dataMutations", "subComponents", "interactiveElements", "templateTree", "events", "screens"] {
-        list(&mut out, empty, [(); 0], |_, ()| ());
+        out.key(empty).list([(); 0], |_, ()| ());
     }
-    whole(&mut out, "lineCount", flags.lines as u32);
+    out.key("lineCount").whole(flags.lines as i64);
     for (key, is) in [("minified", flags.minified), ("vendored", flags.vendored), ("generated", flags.generated)] {
         if is {
-            flag(&mut out, key, true);
+            out.key(key).boolean(true);
         }
     }
-    some_list(&mut out, "securityIssues", &issues, |out, issue| {
+    out.some_list("securityIssues", &issues, |out, issue| {
         out.open(Kind::Object);
-        out.key("category");
-        issue.category.write(out, &());
-        out.key("severity");
-        issue.severity.write(out, &());
-        text(out, "message", &issue.message);
-        text(out, "filePath", file.path);
-        whole(out, "line", issue.line as u32);
-        text(out, "snippet", &issue.snippet);
+        issue.category.write(out.key("category"), &());
+        issue.severity.write(out.key("severity"), &());
+        out.key("message").text(&issue.message);
+        out.key("filePath").text(file.path);
+        out.key("line").whole(issue.line as i64);
+        out.key("snippet").text(&issue.snippet);
         if let Some(cwe) = issue.cwe {
-            text(out, "cwe", cwe);
+            out.key("cwe").text(cwe);
         }
         out.close(Kind::Object);
     });
-    some_list(&mut out, "typeReferences", &type_references(&functions), |out, reference| {
+    out.some_list("typeReferences", &type_references(&functions), |out, reference| {
         out.open(Kind::Object);
-        text(out, "rawType", reference.name);
-        text(out, "typeName", reference.name);
-        text(out, "usageKind", "instantiation");
-        text(out, "sourceFile", file.path);
-        whole(out, "sourceLine", reference.line);
-        text(out, "sourceSymbol", reference.function);
-        text(out, "confidence", "INFERRED");
+        out.key("rawType").text(reference.name);
+        out.key("typeName").text(reference.name);
+        out.key("usageKind").text("instantiation");
+        out.key("sourceFile").text(file.path);
+        out.key("sourceLine").whole(reference.line.into());
+        out.key("sourceSymbol").text(reference.function);
+        out.key("confidence").text("INFERRED");
         out.close(Kind::Object);
     });
-    some_list(&mut out, "complexities", &complexities, |out, complexity| {
+    out.some_list("complexities", &complexities, |out, complexity| {
         out.open(Kind::Object);
-        text(out, "functionName", complexity.function);
-        whole(out, "complexity", complexity.value);
-        whole(out, "line", complexity.line);
-        whole(out, "endLine", complexity.end_line);
-        whole(out, "paramCount", complexity.params as u32);
-        flag(out, "approximate", true);
+        out.key("functionName").text(complexity.function);
+        out.key("complexity").whole(complexity.value.into());
+        out.key("line").whole(complexity.line.into());
+        out.key("endLine").whole(complexity.end_line.into());
+        out.key("paramCount").whole(complexity.params as i64);
+        out.key("approximate").boolean(true);
         out.close(Kind::Object);
     });
     out.close(Kind::Object);
@@ -190,12 +188,11 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
 
 fn write_function(out: &mut Writer, function: &Function, exported: bool) {
     out.open(Kind::Object);
-    text(out, "name", function.name);
-    list(out, "params", &function.params, |out, Param { name, default }| {
+    out.key("name").text(function.name);
+    out.key("params").list(&function.params, |out, Param { name, default }| {
         out.open(Kind::Object);
-        text(out, "name", name);
-        out.key("type");
-        out.null();
+        out.key("name").text(name);
+        out.key("type").null();
         out.key("defaultValue");
         match default {
             Some(default) => out.text(default),
@@ -203,54 +200,20 @@ fn write_function(out: &mut Writer, function: &Function, exported: bool) {
         }
         out.close(Kind::Object);
     });
-    out.key("returnType");
-    out.null();
-    flag(out, "isAsync", false);
-    flag(out, "isExported", exported);
-    list(out, "decorators", [(); 0], |_, ()| ());
-    list(out, "calls", &function.calls, |out, call| {
+    out.key("returnType").null();
+    out.key("isAsync").boolean(false);
+    out.key("isExported").boolean(exported);
+    out.key("decorators").list([(); 0], |_, ()| ());
+    out.key("calls").list(&function.calls, |out, call| {
         out.open(Kind::Object);
-        text(out, "name", &call.name);
-        text(out, "kind", "internal");
-        out.key("target");
-        out.null();
-        whole(out, "line", call.line);
-        whole(out, "column", call.column);
+        out.key("name").text(&call.name);
+        out.key("kind").text("internal");
+        out.key("target").null();
+        out.key("line").whole(call.line.into());
+        out.key("column").whole(call.column.into());
         out.close(Kind::Object);
     });
-    whole(out, "line", function.line);
-    whole(out, "endLine", function.end_line);
+    out.key("line").whole(function.line.into());
+    out.key("endLine").whole(function.end_line.into());
     out.close(Kind::Object);
-}
-
-fn text(out: &mut Writer, key: &str, value: &str) {
-    out.key(key);
-    out.text(value);
-}
-
-fn whole(out: &mut Writer, key: &str, value: u32) {
-    out.key(key);
-    out.whole(i64::from(value));
-}
-
-fn flag(out: &mut Writer, key: &str, value: bool) {
-    out.key(key);
-    out.boolean(value);
-}
-
-fn list<T>(out: &mut Writer, key: &str, items: impl IntoIterator<Item = T>, mut write: impl FnMut(&mut Writer, T)) {
-    out.key(key);
-    out.open(Kind::List);
-    for item in items {
-        out.item();
-        write(out, item);
-    }
-    out.close(Kind::List);
-}
-
-/// A list that is not written where it is empty.
-fn some_list<T>(out: &mut Writer, key: &str, items: &[T], write: impl FnMut(&mut Writer, &T)) {
-    if !items.is_empty() {
-        list(out, key, items, write);
-    }
 }
