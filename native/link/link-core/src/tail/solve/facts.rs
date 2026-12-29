@@ -207,8 +207,19 @@ impl<'m> Solver<'_, '_, '_, 'm> {
         Some(made.and_then(|made| made.column.map(Num::get)).or_else(starts).unwrap_or(0))
     }
 
-    fn cell_of_fact(&mut self, scope: ScopeId, cell: Id<ValueCell>) -> Res<Option<Cell>> {
-        self.cell_of(scope, Named::of(self.cx.run.model(), cell))
+    /// The place that a name of a fact means, kept by the number of the name.
+    ///
+    /// Such a name belongs to one scope: it was read with its fact and no other fact refers to it, a fact is in the list of one
+    /// function, and the facts of a module go to one scope of its file. And [`Solver::cell_of`] says the same of it all through a
+    /// solve: the scopes and what they bind stand before the solve begins, a place keeps its number, and what the question notes
+    /// it notes once.
+    pub(super) fn cell_of_fact(&mut self, scope: ScopeId, cell: Id<ValueCell>) -> Res<Option<Cell>> {
+        if let Some(known) = self.fact_cells[cell.index()] {
+            return Ok(known);
+        }
+        let found = self.cell_of(scope, Named::of(self.cx.run.model(), cell))?;
+        self.fact_cells[cell.index()] = Some(found);
+        Ok(found)
     }
 
     /// The place that a fact writes to, which outlives a run where the fact says so.

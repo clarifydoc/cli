@@ -1,7 +1,8 @@
 //! Which place a name in a function means.
 //!
 //! The question has effects: it numbers the places that it meets, and notes what outlives a run and what an object is given. So
-//! it is asked in the order of the TypeScript, and as often.
+//! it is asked in the order of the TypeScript. Asked again in the same solve it says the same and notes nothing more:
+//! [`Solver::cell_of_fact`] rests on that.
 
 use super::arrivals::Lasting;
 use super::bindings::type_of_name;

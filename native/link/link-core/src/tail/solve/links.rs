@@ -4,7 +4,7 @@ use super::arrivals::{Arrivals, FlowGraph, Lasting};
 use super::graph::{FlowStep, TargetId};
 use super::handed::{HandedGraph, HandedNeeds};
 use super::keys::{Cell, SiteId};
-use super::scopes::{Named, Owner};
+use super::scopes::Owner;
 use super::solver::Solver;
 use crate::classes::Hit;
 use crate::tables::TypeRef;
@@ -177,9 +177,9 @@ impl Solver<'_, '_, '_, '_> {
                 let to = match fact {
                     ValueFlowFact::Arg(_) | ValueFlowFact::Invoke(_) => continue,
                     ValueFlowFact::Return(_) => Some(self.result_cell(scope)),
-                    ValueFlowFact::Seed(id) => self.cell_of(scope, Named::of(model, id.of(model).to))?,
-                    ValueFlowFact::Copy(id) => self.cell_of(scope, Named::of(model, id.of(model).to))?,
-                    ValueFlowFact::Result(id) => self.cell_of(scope, Named::of(model, id.of(model).to))?,
+                    ValueFlowFact::Seed(id) => self.cell_of_fact(scope, id.of(model).to)?,
+                    ValueFlowFact::Copy(id) => self.cell_of_fact(scope, id.of(model).to)?,
+                    ValueFlowFact::Result(id) => self.cell_of_fact(scope, id.of(model).to)?,
                 };
                 let Some(to) = to else { continue };
                 let from = match fact {
@@ -203,13 +203,13 @@ impl Solver<'_, '_, '_, '_> {
                         continue;
                     }
                 };
-                let from = Named::of(model, from);
-                if texts.get(from.name) == "<literal>" {
+                let name = Text::from(from.of(model).name);
+                if texts.get(name) == "<literal>" {
                     continue;
                 }
-                let cell = self.cell_of(scope, from)?;
+                let cell = self.cell_of_fact(scope, from)?;
                 match fact {
-                    ValueFlowFact::Copy(id) => values.get_or_set((to, id.of(model).line, named_as(from.name)), Value::default).from.extend(cell),
+                    ValueFlowFact::Copy(id) => values.get_or_set((to, id.of(model).line, named_as(name)), Value::default).from.extend(cell),
                     _ => written.values.push((to, cell.into_iter().collect())),
                 }
             }

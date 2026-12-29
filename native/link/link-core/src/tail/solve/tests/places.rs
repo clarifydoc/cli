@@ -2,9 +2,12 @@
 
 use super::super::keys::CellKey;
 use super::super::questions::FlowQuestions;
+use super::super::scopes::{Named, ScopeId};
 use super::*;
 use crate::dump::Params;
 use crate::{Answer, Arg};
+use link_api::NumberSet;
+use model::{Id, Model, ValueCell, ValueFlowFact};
 
 /// What `play` runs by this name, where `hold` puts `wash` into the field of `Club`.
 fn through(written: &str, play: &str, more: &str) -> Vec<String> {
@@ -139,6 +142,54 @@ fn the_facts_of_the_module_are_those_of_its_code_outside_functions() {
     assert_eq!(ran(&[]), ["play:2 held -> wash"]);
     let own = function("<setup>", [70, 79], &facts(&[copy("held", "kept", 72), runs("kept", 73)]));
     assert_eq!(ran(&[own]), ["play:2 held -> wash", "<setup>:73 kept -> wash"]);
+}
+
+/// The names of the fact whose places are kept. That of a call is asked for once.
+fn names_of(model: &Model, fact: &ValueFlowFact) -> Vec<Id<ValueCell>> {
+    match fact {
+        ValueFlowFact::Seed(id) => vec![id.of(model).to],
+        ValueFlowFact::Copy(id) => vec![id.of(model).from, id.of(model).to],
+        ValueFlowFact::Arg(id) => vec![id.of(model).from],
+        ValueFlowFact::Result(id) => vec![id.of(model).to],
+        ValueFlowFact::Return(id) => vec![id.of(model).from],
+        ValueFlowFact::Invoke(_) => Vec::new(),
+    }
+}
+
+#[test]
+fn a_name_of_a_fact_belongs_to_one_scope_and_means_the_same_place_when_the_solve_has_ended() {
+    // Two functions, a method and the code outside functions write the same names.
+    let written = |line: u32| {
+        let all = ["own", "club.kit", "home.kit", "home.club.kit", "this.kit", "Garage.club", "nobody.kit", "held", "kit.wash"];
+        let of_module = seed_in(&cell("held", r#""module":true"#), "wash", line, "");
+        let seeds = all.iter().map(|name| seed_in(&cell(name, r#""into":true"#), "wash", line, ""));
+        let read = [copy("club.kit", "own", line), arg("run", line, 0, "own"), gives("own", line), result("run", line, "own"), runs("home.kit", line)];
+        seeds.chain([of_module]).chain(read).collect::<Vec<_>>()
+    };
+    let typed_params = params(&[typed("home", "Garage"), param("job", "")]);
+    let club = class("Club", [40, 45], &[], &list("properties", &[param("kit", "")]));
+    let garage = class("Garage", [50, 65], &[with_facts("fire", 51, &written(52), "")], &list("properties", &[typed("club", "Club"), param("kit", "")]));
+    let own = functions(&[with_facts("play", 1, &written(2), &typed_params), with_facts("run", 20, &written(21), &typed_params), plain("wash", 80)]);
+    let file = fields(&[&own, &classes(&[club, garage]), &list("moduleValueFlow", &written(70))]);
+    Asked { files: &[(CLUB, &file)], links: &[("play", 2, "run", "run", 20)], ..Asked::default() }.ask(|host| {
+        let (ground, model) = (Ground::of(host.cx).expect("the facts"), host.cx.run.model());
+        let mut solver = Solver::new(host, &ground, Kind::default());
+        solver.solve(&mut Vec::new(), |_| ()).expect("a solve");
+        let names = |scope| ground.scopes.get(scope).facts.iter().flat_map(|fact| names_of(model, fact)).map(move |name| (scope, name));
+        let all: Vec<(ScopeId, Id<ValueCell>)> = ground.scopes.ids().flat_map(names).collect();
+        let mut met = NumberSet::default();
+        assert!(all.iter().all(|(_, name)| met.insert(*name)));
+        let noted = |solver: &Solver| {
+            let of = |key| (solver.cells.known(key).and_then(|cell| solver.lasting.get(&cell).copied()), solver.members.get(&key).map(Vec::len));
+            (solver.cells.keys().map(of).collect::<Vec<_>>(), solver.graph.steps().len())
+        };
+        let before = noted(&solver);
+        for (scope, name) in all {
+            let known = solver.fact_cells[name.index()].expect("a place that was asked for");
+            assert_eq!(solver.cell_of(scope, Named::of(model, name)).expect("a place"), known);
+        }
+        assert_eq!(noted(&solver), before);
+    });
 }
 
 #[test]

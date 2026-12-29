@@ -13,7 +13,7 @@ use crate::tail::values::host::HeldTarget;
 use crate::tail::{FlowHost, HandedNeed};
 use crate::{Cx, Link, Res};
 use link_api::{Cached, NumberMap, NumberSet, NumberTable, Text};
-use model::{FileId, Id, ValueFlowFactSeed};
+use model::{FileId, Id, Stored, ValueCell, ValueFlowFactSeed};
 
 /// What no solve changes: the functions with their facts, and what they bind.
 pub(super) struct Ground<'r, 'm> {
@@ -106,6 +106,8 @@ pub(super) struct Solver<'s, 'h, 'r, 'm> {
     budget: u64,
 
     pub(super) cells: Cells,
+    /// The place of each name of a fact that was asked for, by the number of the name ([`Solver::cell_of_fact`]).
+    pub(super) fact_cells: Vec<Option<Option<Cell>>>,
     pub(super) graph: Graph,
     /// The places of a function whose contents outlive its run.
     pub(super) lasting: NumberMap<Cell, Lasting>,
@@ -150,6 +152,7 @@ impl<'s, 'h, 'r, 'm> Solver<'s, 'h, 'r, 'm> {
             kind,
             budget: host.options.base_budget + scopes.count_facts() * host.options.budget_per_fact,
             cells: Cells::default(),
+            fact_cells: vec![None; ValueCell::arena(host.cx.run.model()).len()],
             graph: Graph::default(),
             lasting: NumberMap::default(),
             members: NumberMap::default(),
