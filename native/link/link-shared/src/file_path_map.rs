@@ -1,4 +1,5 @@
 use crate::extension_family;
+use crate::written::after_last;
 use js_regex::{js_regex, JsRegex};
 use link_api::{NotAnswered, Run};
 use lookup::{LookupMap, LookupSet};
@@ -34,6 +35,8 @@ pub struct FilePathMap<'r, 'm> {
 
 struct PerFile<'m> {
     family: Option<&'m str>,
+    /// The path without its source ending; empty for a file that is not held.
+    stripped: &'m str,
     /// The path without its source ending, in lower case.
     lower_stripped: OnceCell<String>,
 }
@@ -104,8 +107,10 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
         let mut map = FilePathMap::empty(run);
         for analysis in run.files() {
             let path = run.path(analysis.file_path);
-            map.per_file.push(PerFile { family: extension_family(path, run), lower_stripped: OnceCell::new() });
-            if !is_held(analysis) {
+            let holds = is_held(analysis);
+            let stripped = if holds { strip(path, run) } else { "" };
+            map.per_file.push(PerFile { family: extension_family(path, run), stripped, lower_stripped: OnceCell::new() });
+            if !holds {
                 continue;
             }
             map.add_declared_members(analysis);
@@ -124,7 +129,7 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
     fn add_names(&mut self, analysis: &FileAnalysis) {
         let (file, path) = (analysis.file_path, self.run.path(analysis.file_path));
         self.set(Cow::Borrowed(path), file);
-        let base = strip(path, self.run);
+        let base = self.per_file[file.index()].stripped;
         self.set_preferring(Cow::Borrowed(base), file);
         if let Some(folder) = base.strip_suffix("/index") {
             self.set_preferring(Cow::Borrowed(folder), file);
@@ -148,7 +153,7 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
         for analysis in self.run.files().iter().filter(|file| is_held(file)) {
             let suffixes = self.run.facts_for(analysis.language).and_then(|facts| facts.platform_suffixes);
             let Some(suffixes) = suffixes.map(|suffixes| suffixes.of(self.run.model())) else { continue };
-            let base = strip(self.run.path(analysis.file_path), self.run);
+            let base = self.per_file[analysis.file_path.index()].stripped;
             let found = suffixes.iter().enumerate().find_map(|(rank, suffix)| Some((rank, base.strip_suffix(self.run.text(*suffix))?)));
             let Some((rank, plain)) = found.filter(|(_, plain)| !self.places.contains_key(*plain)) else { continue };
             let place = *chosen.entry(plain).or_insert(names.len());
@@ -188,8 +193,8 @@ impl<'r, 'm> FilePathMap<'r, 'm> {
         // The files of a stem by their endings, those of one ending in the order of the map.
         files.sort_by_cached_key(|file| ext_priority(self.run.path(*file), self.run));
         for file in files {
-            let stem = stem_of(self.run.path(file), self.run).to_lowercase();
-            self.by_stem.entry(stem).or_default().push(file);
+            let stem = after_last(self.per_file[file.index()].stripped, "/");
+            self.by_stem.entry(stem.to_lowercase()).or_default().push(file);
         }
         for stem in ["__init__", "index"] {
             for &file in self.by_stem.get(stem).map_or(&[][..], Vec::as_slice) {
