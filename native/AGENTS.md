@@ -13,9 +13,9 @@ How one file works is in its own `//!` header; how one check works is in the hea
 | [lookup/](lookup/src/lib.rs) | `LookupMap` and `LookupSet`: hash maps that answer for a key and cannot be listed |
 | [model/](model/src/lib.rs), [model-output/](model-output/src/lib.rs) | the analysis as Rust types: the facts of a file, the sub-projects, the symbol links, what the linker takes and gives, and what the plugins state (`PluginFactsTable`); and, built on it, the summary and the report payload. `src/generated/` is written from the TypeScript types by [generate-model.mjs](../scripts/generate-model.mjs), never by hand. [recording.rs](model/src/recording.rs) reads a recorded run of the linker |
 | [link/link-api/](link/link-api/src/lib.rs) | what a language gives the linker (`Hooks`) and what the linker gives it back (`Run`, `ImportCx`, `Memo`, `Texts`) |
-| [link/link-shared/](link/link-shared/src/lib.rs) | what core and the languages share of the linker: paths, and the resolution of an import by path rules (`FilePathMap`) |
+| [link/link-shared/](link/link-shared/src/lib.rs) | what core and the languages share of the linker: paths, the resolution of an import by path rules (`FilePathMap`), and what a dispatch resolver is and is given ([dispatch/](link/link-shared/src/dispatch/mod.rs)) |
 | [link/link-core/](link/link-core/src/lib.rs) | the linker itself: which definition a call means. Nothing calls it yet: a build of the CLI links with the TypeScript |
-| `link/link-<folder>/` | the hooks of one plugin folder each, where it gives more than how an import names a package; `[workspace.metadata.languages]` in [Cargo.toml](Cargo.toml) names them |
+| `link/link-<folder>/` | the hooks of one plugin folder each, where it gives more than how an import names a package, and its dispatch resolvers in `src/dispatch/`; `[workspace.metadata.languages]` in [Cargo.toml](Cargo.toml) names them |
 | [link/link-import-keys/](link/link-import-keys/src/lib.rs) | the plugin folders that give nothing yet but how an import names a package, a file each; one that gives more gets a crate |
 | [link/link-plugins/](link/link-plugins/src/lib.rs) | `PLUGINS`: the languages with a crate or a file in one, and `RESOLVERS`: the dispatch resolvers of all plugins; its tests compare both with TypeScript |
 
@@ -65,6 +65,7 @@ modules is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-re
 | [body.rs](link/link-core/src/body.rs), `body/` | `resolveCallToDefinitionBody`: the order in which the rules are asked, a step a file |
 | [calls/](link/link-core/src/calls/mod.rs) | what holds for one call while it is linked, the guards that put it back, and the loop over the files (`frame.rs`) |
 | [tail/](link/link-core/src/tail/mod.rs) | the steps behind that loop, which work on the list of the links as a whole: a step a file, or a folder where it is long. `solve/` is the solver of `value-flow.ts`, `overloads/` is `pickOverloads` |
+| [dispatch/](link/link-core/src/dispatch/mod.rs) | runs the dispatch resolvers of the languages, looks members up for them, and puts their links in |
 | [basics/](link/link-core/src/basics/mod.rs) | what several folders need of a name, a call, its receiver, a caller, a package or overloads; the limits and names that TypeScript has once stand in `limits.rs`, the cuts of a written path or type in `names.rs`. Look here, in `groups.rs` (lists) and in `languages.rs` before you write a helper |
 | [dump.rs](link/link-core/src/dump.rs), `dump/` | the tables and the answers as text, for the comparison with the TypeScript only. So are the two `questions.rs` in `tail/overloads/` and `tail/solve/`, which need private parts of their folders |
 
@@ -95,7 +96,8 @@ list.
 - **What is ported in part keeps the shape of the answer.** A function that so far finds nothing or stops returns `Res<()>`;
   one that TypeScript answers with yes or no returns `Res<bool>`, so that its caller already reads as it will.
 - **A dispatch resolver has no flag.** All of them are rows of
-  [resolvers.rs](link/link-plugins/src/resolvers.rs), ported or not, in the order that the linker runs them in.
+  [resolvers.rs](link/link-plugins/src/resolvers.rs), ported or not, in the order that the linker runs them in. One that
+  is not ported stops with "not written".
 - **The run is given data only**: the model, the files, the sub-projects and the plugin table. It makes its look-ups
   (`run.shared()`) and the package roots itself.
 - **Who depends on whom:** `link-shared` on `link-api`; a language's crate on both, and on no other language's; only
@@ -108,8 +110,7 @@ list.
 
 To port a hook:
 
-1. Give it its form in [hooks.rs](link/link-api/src/hooks.rs) where that still says `Unwritten`, as now only the
-   `resolve` of a dispatch resolver does.
+1. Give it its form in [hooks.rs](link/link-api/src/hooks.rs).
 2. Write it in the crate of its plugin folder. A new crate is `link/link-<folder>`: a line in `[workspace.dependencies]`
    and one in `[workspace.metadata.languages]`, and a row in [PLUGINS](link/link-plugins/src/lib.rs). Its record states
    what is ported and ends with `..Hooks::NONE`.
@@ -121,6 +122,21 @@ To port a hook:
    names, `..` above the root, two files of one name, a name that nothing has.
    `CLARIFYDOC_LINK_CASES=<file>` compares one more file of questions, as those over a real repository.
    `cargo run -p link-plugins --example ported` prints the ported hooks of each language as JSON.
+
+To port a dispatch resolver, fill the function that its row names, in `src/dispatch/` of its crate:
+
+- **It is given a `DispatchCx`** and reads files, paths and routes through it. `files()` are those of its languages, not all
+  of the run; `sees(file)` stands for the `byPath.has(path)` of the TypeScript; `routes_of` leaves out the routes that the
+  linker has dropped, which `routes` of the record still has. It gives `DispatchLink`s and says neither its id nor that they
+  are dispatches.
+- **What several resolvers of the same languages make of the files** is made once for all of them, with `seen.once`.
+- **A resolver of JavaScript reads components through [`Children`](link/link-javascript/src/dispatch/children.rs)** or
+  `TagSources`, never `components` of the record: in the TypeScript each of them sees the tags of a namespace import
+  (`<Club.Card>`) with the file they come from. Handlers and how a target is drilled down to are in `targets.rs` beside it.
+- **`RouteFact.data` is read with a record of its own form**, through `facts_of` and `read_data`
+  ([route_data.rs](link/link-shared/src/dispatch/route_data.rs)). Data of another form is a stop, never an empty value.
+- **Its questions are `["dispatch", ["<id>.<first language>"]]`** in the `tests/cases.mjs` of its crate, over a world of
+  invented files. They have no member lookup: what a resolver asks of `members` is tested in `link-core`.
 
 ## The checks
 
