@@ -110,19 +110,11 @@ fn what_cannot_be_read_or_said_is_an_error() {
 
 #[test]
 fn a_long_list_comes_in_pieces() {
-    let given: Vec<_> = (0..9000).map(|at| pending(&format!("dry{at}"), 7, r#","confidence":"EXTRACTED""#)).collect();
-    // Nothing is folded, so only the numbers come back; a name that is told twice makes them long.
-    let twice: Vec<_> =
-        given.iter().chain(&given).enumerate().map(|(at, link)| link.replace(r#""sourceLine":7"#, &format!(r#""sourceLine":{}"#, at + 1))).collect();
-    let long: Vec<_> = twice
-        .iter()
-        .cycle()
-        .take(twice.len() * 3)
-        .cloned()
-        .enumerate()
-        .map(|(at, link)| link.replace(r#""confidence""#, &format!(r#""sourceColumn":{at},"confidence""#)))
-        .collect();
-    let pieces = output(REST, &long).unwrap();
+    // Nine thousand names, each told six times: the first link of a name stands for all, and the lines and columns of the others
+    // make the list long.
+    let sure = |column: u32| format!(r#","sourceColumn":{column},"confidence":"EXTRACTED""#);
+    let given: Vec<_> = (0..54_000).map(|at| pending(&format!("dry{}", at % 9000), at % 18_000 + 1, &sure(at))).collect();
+    let pieces = output(REST, &given).unwrap();
     let folded = items(&pieces, "pending");
     assert!(folded.len() > 1, "{}", folded.len());
     assert!(folded.iter().all(|piece| piece.starts_with('[') && piece.len() < (1 << 20) + 1000));

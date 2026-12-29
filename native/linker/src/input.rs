@@ -13,7 +13,7 @@ pub enum Part {
     Analyses,
     /// The table of `pluginFactsTable` for the languages of the analyses.
     PluginFacts,
-    /// `ChainInput` without its analyses and its pending links, both of them empty.
+    /// The rest of `ChainInput`: its `analyses` are empty, its `pendingLinks` are left out.
     Rest,
     /// `ChainInput.pendingLinks`.
     PendingLinks,
