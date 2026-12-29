@@ -10,6 +10,7 @@ use crate::lines::Line;
 use crate::spec::CallPattern;
 
 /// Words of a program that a name before a `(` is not a call of, in any case.
+// port: src/extractors/plugins/shared/regex-base.ts#CONTROL_FLOW_KEYWORDS@f19a517c5db8
 // port: src/extractors/plugins/shared/regex-base.ts#isControlFlowKeyword@6000176d08dc
 pub fn is_keyword(name: &str) -> bool {
     const LONGEST: usize = 12;
@@ -55,6 +56,7 @@ pub fn is_keyword(name: &str) -> bool {
 }
 
 /// Names that every library has: a call of one says nothing, unless its receiver is a type.
+// port: src/extractors/plugins/shared/regex-base.ts#CALL_NOISE@63b37241f0e1
 fn is_noise(leaf: &str) -> bool {
     matches!(
         leaf,
@@ -124,13 +126,20 @@ fn is_noise(leaf: &str) -> bool {
 /// The type that a call of a member names before the point, where what stands there is spelled as one: `Kit` of `Kit.map`,
 /// and nothing of `KIT.map` or `kit.map`.
 ///
+// port: src/extractors/shared/type-parser.ts#ABSENT_TYPES@bf6a80deec62
 // port: src/core/typed-receivers.ts#classReceiver@17466d725100
 fn type_receiver(name: &str) -> Option<&str> {
     let (head, leaf) = name.split_once('.')?;
-    let shaped = head.starts_with(|c: char| c.is_ascii_uppercase())
-        && head.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && head.bytes().any(|b| b.is_ascii_lowercase());
-    (shaped && !leaf.contains('.') && !matches!(head, "None" | "NoneType")).then_some(head)
+    (is_type_shaped(head) && !leaf.contains('.') && !matches!(head, "None" | "NoneType")).then_some(head)
+}
+
+/// Whether a name is spelled as a type is: it begins with a capital and has a small letter.
+///
+// port: src/core/typed-receivers.ts#TYPE_SHAPED@8688e6605a10
+fn is_type_shaped(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && name.bytes().any(|b| b.is_ascii_lowercase())
 }
 
 /// The calls of one body, each name once: where it stands first.
@@ -229,6 +238,7 @@ impl<'t> Seen<'t> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pieces::each_text;
 
     fn names(calls: Vec<Call>) -> Vec<String> {
         calls.into_iter().map(|call| call.name.to_string()).collect()
@@ -263,5 +273,14 @@ mod tests {
             calls.add(&Line::new(""), format!("goal{name}"), "goal", 0);
         }
         assert_eq!(calls.finish().len(), 100);
+    }
+
+    #[test]
+    fn a_type_is_spelled_as_the_pattern_says() {
+        const PIECES: [&str; 8] = ["K", "it", "_", "9", "-", "é", "T", "a"];
+        let pattern = js_regex::js_regex!(r"^[A-Z][A-Za-z0-9_]*[a-z][A-Za-z0-9_]*$");
+        each_text(&PIECES, 5, |code| {
+            assert_eq!(is_type_shaped(code), pattern.test(code), "{code:?}");
+        });
     }
 }

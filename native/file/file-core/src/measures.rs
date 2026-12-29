@@ -9,6 +9,9 @@ use crate::lines::Line;
 
 /// The complexity of each function: one, and one for each branch, logical operator and conditional value in its body.
 ///
+// port: src/extractors/shared/complexity-defaults.ts#REGEX_COMPLEXITY_DEFAULT@36d41261292a
+// port: src/core/control-flow-regex.ts#TERNARY@1d5d6b3c5ad2
+// port: src/core/control-flow-regex.ts#ternaryCount@312b3ef771d0
 // port: src/core/complexity-regex.ts#computeRegexComplexity@c87c793b9cea
 pub fn complexities<'t>(lines: &[Line], functions: &[Function<'t>], blanked: &mut Blanked) -> Vec<Complexity<'t>> {
     let mut found = Vec::new();
@@ -120,6 +123,8 @@ pub fn type_references<'f>(functions: &'f [Function]) -> Vec<TypeReference<'f>> 
 }
 
 /// `Kit` of `Kit.map`.
+///
+// port: src/core/type-reference-extractor.ts#DOT_CALL@8c2a6aca30b8
 fn named_type(call: &str) -> Option<&str> {
     let (head, member) = call.split_once('.')?;
     let named = head.starts_with(|c: char| c.is_ascii_uppercase()) && head.bytes().all(is_word);
@@ -129,6 +134,7 @@ fn named_type(call: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pieces::each_text;
 
     /// What the three patterns of the TypeScript count, one after the other.
     fn plain(code: &str) -> u32 {
@@ -146,15 +152,18 @@ mod tests {
             "@if", " ", " ", "and", "or", "else-if", "elseif", "&", "|", "&&", "?", " ? ", "end", "END", "if", "If", "_", "é", "\u{a0}", "for", "with",
             "select", "-", "loop", "(", "9",
         ];
-        let mut state = 7u64;
-        for _ in 0..200_000 {
-            let mut code = String::new();
-            for _ in 0..8 {
-                state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-                code.push_str(PIECES[(state >> 33) as usize % PIECES.len()]);
-            }
-            assert_eq!(decisions(&code), plain(&code), "{code:?}");
-        }
+        each_text(&PIECES, 8, |code| {
+            assert_eq!(decisions(code), plain(code), "{code:?}");
+        });
+    }
+
+    #[test]
+    fn a_type_is_named_where_the_pattern_finds_one() {
+        const PIECES: [&str; 9] = ["K", "it", ".", ".", "_", "9", "-", "é", "T"];
+        let pattern = js_regex!(r"^([A-Z][A-Za-z0-9_]*)\.[A-Za-z_]");
+        each_text(&PIECES, 5, |code| {
+            assert_eq!(named_type(code), pattern.exec(code, 0).and_then(|found| found.get(1)), "{code:?}");
+        });
     }
 
     #[test]

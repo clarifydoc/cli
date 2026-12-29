@@ -56,6 +56,8 @@ one are skipped without it. What the two sides hand each other has a number (`VE
 - **A function that stands for a TypeScript one says so** in a comment above it, with the hash of that function:
   `// port: src/core/car-linker.ts#linkCars@3f2a9c1d77e0` (`node scripts/ported-functions.mjs --hash <file>` prints it).
   So does what stands for a constant: a table or a pattern that is copied carries the mark of the constant it is from.
+  Under `file/`, a pattern that Rust matches by hand is written out in a Rust test that compares the two, and
+  `src/core/scan-patterns.test.ts` compares every pattern and word list with the TypeScript.
 - **A branch that is not ported states its TypeScript line**, `outside!(1204)` or `never!(test, "garage", 88)`. After adding
   one, and after the TypeScript moved, run `node scripts/ported-functions.mjs --fix-lines`: it records in
   [stops.txt](stops.txt) what each number stands for and writes the ones that moved. Never shift them by hand; a stop of

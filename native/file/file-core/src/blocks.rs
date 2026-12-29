@@ -70,12 +70,18 @@ const CLAUSES: [&str; 5] = ["extends", "implements", "with", "throws", "where"];
 // port: src/extractors/plugins/shared/regex-base.ts#declarationComplete@fd1b1a06f104
 fn is_complete(line: &Line) -> bool {
     let text = trim(line.text);
+    !text.is_empty() && !is_comment(text) && !goes_on(text)
+}
+
+/// Whether the end of a line carries over.
+///
+// port: src/extractors/plugins/shared/regex-base.ts#CONTINUES_RE@1930dbff3796
+fn goes_on(text: &str) -> bool {
     // `->` and `=>` end in a `>`, but a `>` alone ends a declaration.
-    let goes_on = text.ends_with([',', '=', '+', '-', '*', '/', '&', '|', '.', ':', '?', '<', '\\'])
+    text.ends_with([',', '=', '+', '-', '*', '/', '&', '|', '.', ':', '?', '<', '\\'])
         || text.ends_with("->")
         || text.ends_with("=>")
-        || CLAUSES.iter().any(|word| text.strip_suffix(word).is_some_and(|before| !before.ends_with(is_word)));
-    !text.is_empty() && !is_comment(text) && !goes_on
+        || CLAUSES.iter().any(|word| text.strip_suffix(word).is_some_and(|before| !before.ends_with(is_word)))
 }
 
 /// Whether the next line of code opens or continues the declaration.
@@ -127,6 +133,7 @@ pub fn inline_body(line: &str, from: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pieces::each_text;
 
     fn end(text: &str) -> usize {
         brace_end(&text.split('\n').map(Line::new).collect::<Vec<_>>(), 0)
@@ -180,5 +187,41 @@ mod tests {
         assert_eq!(inline_body("f == g >= h := i", 1), None);
         assert_eq!(inline_body("f)) {", 1), Some(5));
         assert_eq!(inline_body("f (", 1), None);
+    }
+
+    #[test]
+    fn a_line_goes_on_where_the_pattern_says_so() {
+        const PIECES: [&str; 26] = [
+            ",",
+            "=",
+            "+",
+            "-",
+            "*",
+            "/",
+            "&",
+            "|",
+            ".",
+            ":",
+            "?",
+            "<",
+            ">",
+            "\\",
+            "extends",
+            "implements",
+            "with",
+            "throws",
+            "where",
+            "kit",
+            "_",
+            "é",
+            " ",
+            "{",
+            ")",
+            "9",
+        ];
+        let pattern = js_regex!(r"(?:[,=+\-*\/&|.:?<]|->|=>|\\|\b(?:extends|implements|with|throws|where))\s*$");
+        each_text(&PIECES, 4, |code| {
+            assert_eq!(goes_on(trim(code)), pattern.test(trim(code)), "{code:?}");
+        });
     }
 }

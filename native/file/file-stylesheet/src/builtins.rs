@@ -21,10 +21,13 @@ pub fn is_builtin(name: &str) -> bool {
 }
 
 /// Whether `@use "sass:<name>"` gives a module of the language.
+///
+// port: src/extractors/plugins/stylesheet/index.ts#SASS_MODULES@fdff5273b55d
 pub fn is_module(name: &str) -> bool {
     matches!(name, "math" | "color" | "list" | "map" | "meta" | "selector" | "string" | "sass")
 }
 
+// port: src/extractors/plugins/stylesheet/index.ts#BUILTIN_FUNCTIONS@256f74029373
 const NAMES: [&str; 150] = [
     "%",
     "abs",

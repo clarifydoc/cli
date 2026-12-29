@@ -15,6 +15,8 @@ mod lines;
 mod marks;
 mod measures;
 mod params;
+#[cfg(test)]
+mod pieces;
 pub mod security;
 mod source;
 mod spec;

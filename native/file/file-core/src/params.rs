@@ -12,6 +12,7 @@ use crate::lines::{has, Line};
 pub type ParamParser = for<'a> fn(&'a str) -> Option<Param<'a>>;
 
 /// The lines a list may span.
+// port: src/extractors/plugins/shared/regex-base.ts#PARAM_LINES@43b76ff6dea4
 const PARAM_LINES: usize = 12;
 
 /// The parameters of the function `name` that is declared on the first of `lines`; its list may go on below. None where
@@ -60,10 +61,8 @@ fn list_start(line: &Line, name: &str) -> Option<usize> {
     while let Some(at) = text[from..].find(name).map(|at| from + at) {
         let in_word = text[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
         if !in_word {
-            let rest = &text[at + name.len()..];
-            let open = trim_start(rest.strip_prefix(']').unwrap_or(rest));
-            if open.starts_with('(') {
-                return Some(text.len() - open.len() + 1);
+            if let Some(list) = list_after_name(&text[at + name.len()..]) {
+                return Some(text.len() - list.len());
             }
         }
         from = at + text[at..].chars().next().map_or(1, char::len_utf8);
@@ -73,6 +72,13 @@ fn list_start(line: &Line, name: &str) -> Option<usize> {
     // A call behind the start of the body: `a = goal(1)`.
     let between = if at < start { text.get(at + name.len()..start).unwrap_or("") } else { "" };
     (!js_regex!(r"(?:(?<![=!<>])=(?![=>~])|;).*\w\s*$").test(between)).then_some(start + 1)
+}
+
+/// What stands behind the `(` that follows a name, with a `]` and blanks between them at most.
+///
+// port: src/extractors/plugins/shared/regex-base.ts#LIST_AFTER_NAME@cddea43f4c27
+fn list_after_name(behind: &str) -> Option<&str> {
+    trim_start(behind.strip_prefix(']').unwrap_or(behind)).strip_prefix('(')
 }
 
 fn trim_start(text: &str) -> &str {
@@ -114,6 +120,7 @@ fn pieces(text: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pieces::each_text;
 
     fn read(text: &str, name: &str) -> Vec<String> {
         let lines: Vec<Line> = text.split('\n').map(Line::new).collect();
@@ -145,5 +152,15 @@ mod tests {
         assert_eq!(read("kit == goal(1)", "kit"), ["1"]);
         assert_eq!(read("kit = (1)", "kit"), ["1"]);
         assert_eq!(read("kit { a: b; c: goal(1)", "kit"), [""; 0]);
+    }
+
+    #[test]
+    fn a_list_follows_a_name_where_the_pattern_says_so() {
+        const PIECES: [&str; 8] = ["]", "(", " ", "\t", "\u{a0}", "a", "[", ")"];
+        let pattern = js_regex!(r"\]?\s*\(", "y");
+        each_text(&PIECES, 5, |code| {
+            let found = pattern.exec(code, 0).map(|found| &code[found.end()..]);
+            assert_eq!(list_after_name(code), found, "{code:?}");
+        });
     }
 }

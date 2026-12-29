@@ -25,6 +25,7 @@ pub const SCSS: Spec = Spec {
 };
 
 /// `=button($c)` is a mixin and `+button` its call.
+// port: src/extractors/plugins/stylesheet/index.ts#SASS_MIXIN@880b206a85b1
 // port: src/extractors/plugins/stylesheet/index.ts#sassSpec@1933d7823550
 // port: src/extractors/plugins/stylesheet/index.ts#sassBlockEnds@7607ac70f18b
 pub const SASS: Spec = Spec {
@@ -42,6 +43,7 @@ pub const SASS: Spec = Spec {
     after_functions: None,
 };
 
+// port: src/extractors/plugins/stylesheet/index.ts#SASS_IMPORTS@c69ba6ae6ff5
 const USE: ImportPattern = ImportPattern {
     pattern: Pattern { starts: b"@", pattern: || js_regex!(r#"^\s*@(?:use|forward)\s+["']([^"']+)["'](?:\s+as\s+([\w*-]+))?"#) },
     source: path,
@@ -88,6 +90,7 @@ fn each_include<'t>(line: &Line<'t>, code: &str, pattern: &js_regex::JsRegex, ca
 ///
 /// It finds what `/(?<![\w$@.#%-])(?:([\w-]+)\.)?([a-zA-Z_][\w-]*)\(/g` does, by going back from each `(`.
 ///
+// port: src/extractors/plugins/stylesheet/index.ts#FUNCTION_CALL@f23cd244a416
 // port: src/extractors/plugins/stylesheet/index.ts#FUNCTION_CALL.buildName@7068f7461542
 const FUNCTION_CALL: CallPattern = CallPattern {
     may_be_in: |line| line.has(has::PAREN),
