@@ -12,6 +12,7 @@ pub mod inflection;
 mod jvm_library;
 mod paths;
 pub mod posix;
+mod reactive;
 mod resolve_target;
 pub mod services;
 mod split_top_level;
@@ -29,6 +30,7 @@ pub use external::{has_own_import_rules, is_external_import_source, is_external_
 pub use file_path_map::FilePathMap;
 pub use jvm_library::jvm_library_ancestors;
 pub use paths::*;
+pub use reactive::same_cell;
 pub use split_top_level::{split_top_level, Split, Tail};
 pub use stem_index::{stem_index, unique_other};
 pub use test_files::{in_fixture_folder, is_test_file, is_test_or_story, is_test_support};

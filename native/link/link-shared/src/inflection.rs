@@ -9,7 +9,7 @@ pub fn singularize(word: &str) -> Cow<'_, str> {
     if let Some(stem) = word.strip_suffix("ies") {
         return [stem, "y"].concat().into();
     }
-    if let Some(stem) = word.strip_suffix("es").filter(|stem| ["ss", "x", "z", "ch", "sh"].iter().any(|end| stem.ends_with(end))) {
+    if let Some(stem) = word.strip_suffix("es").filter(|stem| matches!(stem.as_bytes(), [.., b's', b's'] | [.., b'x' | b'z'] | [.., b'c' | b's', b'h'])) {
         return stem.into();
     }
     word.strip_suffix('s').filter(|stem| !stem.is_empty() && !stem.ends_with('s')).unwrap_or(word).into()

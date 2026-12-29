@@ -193,6 +193,16 @@ mod tests {
     }
 
     #[test]
+    fn a_story_is_told_by_its_name() {
+        with_stated("", "", |run| {
+            let stories = ["src/Club.stories.tsx", "Club.STORY.vue", "a/b.story.mjs"];
+            let none = ["stories/Club.tsx", "Club.stories", "stories.ts", "src/Club.tsx"];
+            judged(is_story, &stories, &none);
+            judged(|path| is_test_or_story(path, Language::Java, run), &[&stories[..], &["src/club.test.ts"]].concat(), &none);
+        });
+    }
+
+    #[test]
     fn doubles_and_test_data_support_tests_and_a_story_does_not() {
         with_stated("", "", |run| {
             let data = ["test/fixtures/a.java", "x\\tests\\fixtures\\a.java", "__fixtures__/a.java", "__mocks__/a.java", "go/testdata/a.java"];
