@@ -33,9 +33,6 @@ pub use values::FlowHost;
 use crate::{Cx, Made, Res, Stop};
 use model::FileId;
 
-/// Another name of [`Hit`](crate::Hit), for who measures the steps from outside.
-pub type MethodRef = crate::Hit;
-
 /// What the steps ask more than once. Only the steps behind the loop ask it, so nothing here can be made too early.
 #[derive(Default)]
 pub(crate) struct Cache {
