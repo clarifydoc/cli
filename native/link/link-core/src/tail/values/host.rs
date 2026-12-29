@@ -121,7 +121,7 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
 
     /// The lines of the overloads of its target that a tied link fits. `None` where they are not known.
     pub(in crate::tail) fn tied_overloads(&self, link: LinkId) -> Option<&[u32]> {
-        self.ties.0.iter().find(|(tied, _)| *tied == link).map(|(_, lines)| lines.as_slice())
+        self.ties.0.get(link).map(Vec::as_slice)
     }
 
     /// The declarations that a class of the file is written in, itself among them. One may come twice.
@@ -280,7 +280,7 @@ mod tests {
             let mut host = FlowHost::new(cx, &mut links, [&[], &[]], SolveOptions::default()).unwrap();
             assert_eq!((host.read_links(), host.links().get(first).target_line), (&[first][..], 2));
             assert_eq!(host.tied_overloads(first), None);
-            host.ties.0.push((first, vec![2, 7]));
+            host.ties.0.set(first, vec![2, 7]);
             assert_eq!(host.tied_overloads(first), Some(&[2, 7][..]));
         });
     }

@@ -34,7 +34,7 @@ impl<'m> Picking<'_, '_, 'm> {
                 for overload in tied.iter().filter(|overload| !self.overload(**overload).bodyless) {
                     lines.extend(self.bodies_of(*overload)?.iter().filter(|body| body.file == of.target_file).map(|body| body.line));
                 }
-                ties.0.push((*link, lines));
+                ties.0.set(*link, lines);
             }
         }
         let unfit = self.picks.unfit.borrow();

@@ -28,7 +28,7 @@ pub use questions::OverloadQuestions;
 use super::{LinkId, LinkSet, Links, Tail};
 use crate::{Cx, Link, Res};
 use chosen::{ArgumentKinds, Choice, Ranked, Taking};
-use link_api::NumberMap;
+use link_api::{NumberMap, NumberTable};
 use model::{CallFacts, CallFactsHas, FileId};
 use overload::{Body, Group, Line, Overload, OverloadId, Overloads, Param};
 use site::{CallSite, Sites};
@@ -36,8 +36,8 @@ use std::cell::RefCell;
 
 /// The lines of the overloads that the arguments of a call left, for each link that rests on such a tie, in the order in which
 /// they were left: what the inner pick of the value flow asks for.
-#[derive(Debug, Default)]
-pub struct Ties(pub Vec<(LinkId, Vec<u32>)>);
+#[derive(Default)]
+pub struct Ties(pub NumberTable<LinkId, Vec<u32>>);
 
 /// Says of an overload whether it takes what the calls pass. It may ask on.
 type Fits<'f> = &'f dyn Fn(OverloadId) -> Res<bool>;

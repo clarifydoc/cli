@@ -59,7 +59,7 @@ fn of_several_bodies_that_of_the_callers_own_file_is_meant() {
         let (mut links, ids) = listed(cx, &rows);
         let mut ties = Ties::default();
         super::super::super::pick_overloads(cx, &mut links, Some(&mut ties)).unwrap();
-        ties.0.into_iter().map(|(link, lines)| (ids.iter().position(|id| *id == link), lines)).collect::<Vec<_>>()
+        ties.0.rows().iter().map(|(link, lines)| (ids.iter().position(|id| id == link), lines.clone())).collect::<Vec<_>>()
     });
     assert_eq!(tied, [(Some(0), vec![13])], "a tie names the bodies in the file of the link");
 }
