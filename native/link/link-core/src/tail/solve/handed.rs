@@ -26,14 +26,14 @@ pub(super) trait HandedGraph: FlowGraph {
     /// Whether running `held` may run `target`: an override of the held method, another overload of its name.
     fn may_run(&self, held: TargetId, target: TargetId) -> Res<bool>;
     /// The function that the call is written in.
-    fn caller_of(&self, site: SiteId) -> Res<Owner>;
+    fn caller_of(&self, site: SiteId) -> Owner;
     /// Whether the function calls the same callee again with arguments that the solver did not bind.
     fn is_unread(&self, site: SiteId) -> bool;
     /// Whether every call of the function is one of these.
     fn is_every_call(&mut self, owner: Owner, sites: &NumberTable<SiteId, Vec<u32>>) -> bool;
     // port: src/core/handed-calls.ts#handedSite@74637c03cab4
     fn place_of(&self, site: SiteId) -> CallSiteKey;
-    fn symbol_of(&self, owner: Owner) -> Res<Hit>;
+    fn symbol_of(&self, owner: Owner) -> Hit;
 }
 
 /// What one call says of a function that its callee needs: it hands it over, hands something else, or hands what its own caller
@@ -227,7 +227,7 @@ impl<'n> HandedNeeds<'n> {
             return Ok(Some(*known));
         }
         let need = self.table.len() as u32;
-        self.table.push(HandedNeed { id: need, in_solve: need - self.first, owner: graph.symbol_of(owner)?, sites: Vec::new(), unknown: false });
+        self.table.push(HandedNeed { id: need, in_solve: need - self.first, owner: graph.symbol_of(owner), sites: Vec::new(), unknown: false });
         // It is kept before its sites are read: a function that hands its parameter on to itself needs what it needs.
         self.needs.insert(key, need);
         let (into, mut sites) = (self.inflow(), NumberTable::<SiteId, Vec<u32>>::default());
@@ -260,7 +260,7 @@ impl<'n> HandedNeeds<'n> {
         let steps: Vec<(Cell, Cell)> = arguments.iter().map(|step| graph.steps()[*step as usize]).map(|step| (step.from, step.to)).collect();
         let (mut says, mut entered) = (Vec::new(), NumberSet::default());
         for from in steps.iter().map(|(from, _)| *from).filter(|from| graph.held(*from).contains(&target)).collect::<Vec<_>>() {
-            says.push(match self.entries(graph, from, target, graph.caller_of(site)?) {
+            says.push(match self.entries(graph, from, target, graph.caller_of(site)) {
                 Entries::Parameters(formals) => self.need_of(graph, &formals, target)?.map(NeedSite::Need),
                 Entries::Within => Some(NeedSite::Hands),
                 Entries::TooFar => None,
@@ -274,7 +274,7 @@ impl<'n> HandedNeeds<'n> {
             return Ok(vec![None]);
         }
         for (from, _) in steps {
-            says.push(self.besides(graph, from, target, graph.caller_of(site)?)?);
+            says.push(self.besides(graph, from, target, graph.caller_of(site))?);
         }
         Ok(vec![among(&says)])
     }

@@ -154,8 +154,8 @@ impl HandedGraph for ByHand<'_, '_> {
         Ok(held == target || held == TargetId(3))
     }
 
-    fn caller_of(&self, site: SiteId) -> Res<Owner> {
-        Ok(self.owner(self.sites[site.index()].split(':').next().unwrap_or_default()))
+    fn caller_of(&self, site: SiteId) -> Owner {
+        self.owner(self.sites[site.index()].split(':').next().unwrap_or_default())
     }
 
     fn is_unread(&self, site: SiteId) -> bool {
@@ -171,8 +171,8 @@ impl HandedGraph for ByHand<'_, '_> {
         CallSiteKey { file: self.cx.file_of("src/club.ts"), line, call: self.cx.run.texts.keep("run") }
     }
 
-    fn symbol_of(&self, (file, symbol): Owner) -> Res<Hit> {
-        Ok(Hit { file, symbol, line: 1 })
+    fn symbol_of(&self, (file, symbol): Owner) -> Hit {
+        Hit { file, symbol, line: 1 }
     }
 }
 

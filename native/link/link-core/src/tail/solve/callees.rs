@@ -54,7 +54,11 @@ pub(super) struct RequirementCall {
     site: SiteId,
     /// The one whose arguments they are, which is a later call of the name for a repeated one.
     arguments: SiteId,
+    /// The function that writes that call.
+    caller: ScopeId,
     requirement: ScopeId,
+    /// The requirement by its own line, as the fan-outs name it.
+    method: Hit,
     offset: usize,
     receiver: Option<ReceiverId>,
 }
@@ -123,14 +127,17 @@ impl<'m> Solver<'_, '_, '_, 'm> {
     /// that a call fills.
     ///
     /// It is `calleeScope` of `solve`.
-    pub(super) fn callee_scopes(&self, symbol: Owner, lines: Option<&[u32]>, one: Option<ScopeId>) -> Vec<(ScopeId, usize)> {
+    pub(super) fn callee_scopes(&self, symbol: Owner, which: &Which) -> Vec<(ScopeId, usize)> {
         let (run, model, scopes) = (self.cx.run, self.cx.run.model(), self.scopes);
         let with_offset = |scope: ScopeId| (scope, usize::from(self.takes_receiver(scope)));
-        if let Some(one) = one {
-            return vec![with_offset(one)];
+        if let Which::One(one) = which {
+            return vec![with_offset(*one)];
         }
         if let Some(group) = scopes.overloads(symbol) {
-            let begins = |scope: &ScopeId| lines.is_none_or(|lines| scopes.function(model, *scope).is_some_and(|function| lines.contains(&function.line)));
+            let begins = |scope: &ScopeId| match which {
+                Which::Lines(lines) => scopes.function(model, *scope).is_some_and(|function| lines.contains(&function.line)),
+                Which::All | Which::One(_) => true,
+            };
             let chosen: Vec<_> = group.iter().copied().filter(begins).map(with_offset).collect();
             return if chosen.is_empty() { group.iter().copied().map(with_offset).collect() } else { chosen };
         }
@@ -154,8 +161,7 @@ impl<'m> Solver<'_, '_, '_, 'm> {
     }
 
     fn class_named(&self, (file, name): Owner) -> Option<Id<ClassInfo>> {
-        let (run, model) = (self.cx.run, self.cx.run.model());
-        run.analysis(file).classes.ids().find(|class| run.class_name(class.of(model)) == name)
+        self.cx.class_parts_named(file).of(name).next()
     }
 
     /// The place among the parameters of the function that the argument fills, `None` where none has its name.
@@ -231,18 +237,16 @@ impl<'m> Solver<'_, '_, '_, 'm> {
     ///
     /// It is `handToImplementers` of `solve`.
     pub(super) fn hand_to_implementers(&mut self, made: &RequirementCall) -> Res<()> {
-        let RequirementCall { site, arguments, requirement, offset, receiver } = *made;
+        let RequirementCall { site, arguments, caller, requirement, method, offset, receiver } = *made;
         let scopes = self.scopes;
-        let Some(asked) = self.method_of(requirement) else { outside!("value-flow", 998) };
-        let bodies = self.host.implementers_of(asked, receiver)?;
+        let bodies = self.host.implementers_of(method, receiver)?;
         if bodies.len() > MAX_IMPLEMENTERS {
             return Ok(());
         }
-        let Some(caller) = self.calls[arguments.index()].caller else { outside!("value-flow", 1057) };
         let caller = scopes.get(caller);
         let by_place = self.host.named_by_declared_type(caller.file);
         for body in bodies.iter() {
-            for (scope, skipped) in self.callee_scopes((body.file, body.symbol), Some(&[body.line]), None) {
+            for (scope, skipped) in self.callee_scopes((body.file, body.symbol), &Which::Lines([body.line].into())) {
                 if self.are_of_one_class(caller, scopes.get(scope))? {
                     continue;
                 }
@@ -286,20 +290,24 @@ impl<'m> Solver<'_, '_, '_, 'm> {
             return Ok(());
         }
         let Callee { symbol, which, receiver } = self.callee(callee).clone();
-        let (lines, one) = match which {
-            Which::All => (None, None),
-            Which::One(scope) => (None, Some(scope)),
+        let which = match which {
             Which::Lines(chosen) => {
-                let fitting = self.fitting(site, symbol, &chosen)?;
-                if fitting.len() == self.scopes.overloads(symbol).map_or(0, <[_]>::len) {
+                let group = self.scopes.overloads(symbol).expect("lines are chosen of a symbol with overloads only");
+                let fitting = self.fitting(site, symbol, group, &chosen)?;
+                if fitting.len() == group.len() {
                     // The call reaches the group as a whole: the callee that a call without a chosen overload has.
                     let whole = self.callee_of(symbol, Which::All, receiver);
                     return self.add_callee(site, whole, result_site);
                 }
-                (Some(fitting).filter(|fitting| !fitting.is_empty()), None)
+                if fitting.is_empty() {
+                    Which::All
+                } else {
+                    Which::Lines(fitting.into())
+                }
             }
+            which => which,
         };
-        let targets = self.callee_scopes(symbol, lines.as_deref(), one);
+        let targets = self.callee_scopes(symbol, &which);
         if targets.is_empty() {
             return self.fill_properties(site, symbol);
         }
@@ -311,12 +319,15 @@ impl<'m> Solver<'_, '_, '_, 'm> {
                 let place = self.place_of_argument(scope, offset, &argument);
                 self.bind_parameter(argument, scope, place, call)?;
             }
-            let method = self.method_of(scope).filter(|_| arguments > 0);
-            if method.map_or(Ok(false), |method| self.host.implementers_of(method, None).map(|bodies| !bodies.is_empty()))? {
-                let made = RequirementCall { site: call.site, arguments: site, requirement: scope, offset, receiver };
-                match &mut self.requirement_calls {
-                    Some(met) => met.push(made),
-                    None => self.hand_to_implementers(&made)?,
+            // Every fact of an argument states the caller.
+            let handed = self.method_of(scope).zip(self.calls[site.index()].caller).filter(|_| arguments > 0);
+            if let Some((method, caller)) = handed {
+                if !self.host.implementers_of(method, None)?.is_empty() {
+                    let made = RequirementCall { site: call.site, arguments: site, caller, requirement: scope, method, offset, receiver };
+                    match &mut self.requirement_calls {
+                        Some(met) => met.push(made),
+                        None => self.hand_to_implementers(&made)?,
+                    }
                 }
             }
             if has_results {
@@ -333,9 +344,8 @@ impl<'m> Solver<'_, '_, '_, 'm> {
 
     /// The lines of the overloads that the call may reach: those of the chosen ones that take the names of its arguments, and what
     /// cannot be told from them. Never a member of another class of the name: `new Match<Cup>(…)` binds no constructor of `Match`.
-    fn fitting(&mut self, site: SiteId, symbol: Owner, chosen: &[u32]) -> Res<Vec<u32>> {
+    fn fitting(&mut self, site: SiteId, symbol: Owner, group: &[ScopeId], chosen: &[u32]) -> Res<Vec<u32>> {
         let (cx, scopes, model) = (self.cx, self.scopes, self.cx.run.model());
-        let Some(group) = scopes.overloads(symbol) else { outside!("value-flow", 1027) };
         let of_group = || group.iter().filter_map(|scope| scopes.function(model, *scope)).map(|function| cx.fit_def(function)).collect();
         let defs = self.fits.entry(symbol).or_insert_with(of_group).clone();
         let picks: Vec<usize> = (0..group.len()).filter(|place| chosen.contains(&defs[*place].line)).collect();

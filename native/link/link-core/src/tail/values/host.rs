@@ -148,11 +148,6 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
         Ok(may_be_default_of(run, requirement, body, self.cx.same_of(file)?))
     }
 
-    /// The class that the file declares by the name.
-    pub(in crate::tail) fn class_at(&self, file: FileId, name: Text) -> Option<Id<ClassInfo>> {
-        self.cx.class_of(TypeRef { name, file })
-    }
-
     /// The class of the project that a declared type names, as the file sees it. One answer for each file and type.
     pub(in crate::tail) fn class_of_type(&self, file: FileId, written: Text) -> Res<Option<TypeRef>> {
         let cx = self.cx;
@@ -181,14 +176,27 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
         Ok(cx.locate_class(whole, file, project)?.map(|file| TypeRef { name: whole, file }))
     }
 
-    /// The class that a class of the file extends.
-    pub(in crate::tail) fn parent_of(&self, file: FileId, name: Text) -> Res<Option<TypeRef>> {
+    /// The class that a class extends.
+    pub(in crate::tail) fn parent_of(&self, class: TypeRef) -> Res<Option<TypeRef>> {
         let (cx, texts) = (self.cx, &self.cx.run.texts);
-        let Some(parent) = cx.parent_class_of(TypeRef { name, file })? else { return Ok(None) };
+        let Some(parent) = cx.parent_class_of(class)? else { return Ok(None) };
         let written = texts.get(parent.name);
         let twin = cx.class_of(parent).filter(|_| written.contains("@L"));
         let name = twin.map_or_else(|| texts.keep(&plain_symbol(written)), |class| cx.count_name_of(parent.file, class));
         Ok(Some(TypeRef { name, ..parent }))
+    }
+
+    /// The first answer of the class or of one above it, of at most so many of them.
+    pub(in crate::tail) fn climb<T>(&self, class: TypeRef, most: usize, mut says: impl FnMut(TypeRef) -> Res<Option<T>>) -> Res<Option<T>> {
+        let mut at = Some(class);
+        for _ in 0..most {
+            let Some(class) = at else { break };
+            if let Some(found) = says(class)? {
+                return Ok(Some(found));
+            }
+            at = self.parent_of(class)?;
+        }
+        Ok(None)
     }
 
     /// Where a name leads to that the file imports from one file of the project. An include binds no name: it never hides a
@@ -306,14 +314,16 @@ mod tests {
         let part = classes(&[class("Club", [1, 9], &[], r#""partial":true"#)]);
         asked("csharp", "", &[("club.cs", &club), ("part.cs", &part)], |host| {
             let (cx, file) = (host.cx, host.cx.file_of("club.cs"));
-            let parent = |name: &str| host.parent_of(file, cx.name(name)).unwrap().map(|class| shown(cx.run, class));
+            let parent = |name: &str| host.parent_of(at(cx, "club.cs", name)).unwrap().map(|class| shown(cx.run, class));
             assert_eq!([parent("Club"), parent("Side"), parent("Lone")], [Some("club.cs Side".to_owned()), None, None]);
-            let club = host.class_at(file, cx.name("Club")).unwrap();
-            assert_eq!(Some(club), cx.class_of(at(cx, "club.cs", "Club")));
-            assert_eq!(host.class_at(file, cx.name("Nobody")), None);
+            let climbed =
+                |most| host.climb(at(cx, "club.cs", "Club"), most, |class| Ok((class.name == cx.name("Side")).then(|| shown(cx.run, class)))).unwrap();
+            assert_eq!([climbed(1), climbed(2)], [None, Some("club.cs Side".to_owned())]);
+            let of = |file: &str, name: &str| cx.class_of(at(cx, file, name)).unwrap();
+            let club = of("club.cs", "Club");
             let parts = host.class_parts(file, club).unwrap();
-            assert!(parts.contains(&club) && parts.contains(&host.class_at(cx.file_of("part.cs"), cx.name("Club")).unwrap()));
-            assert_eq!(host.class_parts(file, host.class_at(file, cx.name("Side")).unwrap()).unwrap().len(), 1);
+            assert!(parts.contains(&club) && parts.contains(&of("part.cs", "Club")));
+            assert_eq!(host.class_parts(file, of("club.cs", "Side")).unwrap().len(), 1);
         });
     }
 

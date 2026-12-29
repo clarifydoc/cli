@@ -33,21 +33,16 @@ pub(super) fn is_receiver(name: &str) -> bool {
 impl<'m> Solver<'_, '_, '_, 'm> {
     /// The property that a class or the nearest one above it has by the name, with the class that declares it.
     fn property(&self, class: TypeRef, name: Text) -> Res<Option<(TypeRef, &'m PropertyInfo)>> {
-        let (model, mut at) = (self.cx.run.model(), Some(class));
-        for _ in 0..MOST_BASES {
-            let Some(class) = at else { break };
-            let declared = self.host.class_at(class.file, class.name);
-            if let Some(property) = declared.and_then(|class| class.of(model).properties.of(model).iter().find(|property| property.name == name)) {
-                return Ok(Some((class, property)));
-            }
-            at = self.host.parent_of(class.file, class.name)?;
-        }
-        Ok(None)
+        self.host.climb(class, MOST_BASES, |class| Ok(self.declared_property(class, name).map(|property| (class, property))))
+    }
+
+    fn declared_property(&self, class: TypeRef, name: Text) -> Option<&'m PropertyInfo> {
+        self.cx.class_info(class)?.properties.of(self.cx.run.model()).iter().find(|property| property.name == name)
     }
 
     fn declares_event(&self, class: TypeRef, name: Text) -> bool {
         let model = self.cx.run.model();
-        let events = self.host.class_at(class.file, class.name).and_then(|class| class.of(model).events(model));
+        let events = self.cx.class_info(class).and_then(|class| class.events(model));
         events.is_some_and(|events| events.of(model).iter().any(|event| *event == name))
     }
 
@@ -56,28 +51,26 @@ impl<'m> Solver<'_, '_, '_, 'm> {
     /// It is `fieldCell` of `solve`.
     pub(super) fn field_cell(&mut self, class: TypeRef, member: Text) -> Res<Cell> {
         let key = |class: TypeRef| CellKey::Field { file: class.file, class: class.name, member };
-        let (model, mut at) = (self.cx.run.model(), Some(class));
-        for _ in 0..MOST_BASES {
-            let Some(class) = at else { break };
-            let declared = self.host.class_at(class.file, class.name);
-            if declared.is_some_and(|class| class.of(model).properties.of(model).iter().any(|property| property.name == member)) {
-                return Ok(self.cells.of(key(class)));
+        let host = self.host;
+        let declared = host.climb(class, MOST_BASES, |class| {
+            if self.declared_property(class, member).is_some() {
+                return Ok(Some(self.cells.of(key(class))));
             }
-            if self.declares_event(class, member) {
-                let (own, mut above) = (self.cells.of(key(class)), self.host.parent_of(class.file, class.name)?);
-                for _ in 0..MOST_BASES {
-                    let Some(up) = above else { break };
-                    if self.declares_event(up, member) {
-                        let from = self.cells.of(key(up));
-                        self.graph.add_edge(from, own, None);
-                    }
-                    above = self.host.parent_of(up.file, up.name)?;
+            if !self.declares_event(class, member) {
+                return Ok(None);
+            }
+            let (own, mut above) = (self.cells.of(key(class)), host.parent_of(class)?);
+            for _ in 0..MOST_BASES {
+                let Some(up) = above else { break };
+                if self.declares_event(up, member) {
+                    let from = self.cells.of(key(up));
+                    self.graph.add_edge(from, own, None);
                 }
-                return Ok(own);
+                above = host.parent_of(up)?;
             }
-            at = self.host.parent_of(class.file, class.name)?;
-        }
-        Ok(self.cells.of(key(class)))
+            Ok(Some(own))
+        })?;
+        Ok(declared.unwrap_or_else(|| self.cells.of(key(class))))
     }
 
     /// The type that the property of the class, or of one above it, is declared with.
@@ -269,7 +262,7 @@ impl<'m> Solver<'_, '_, '_, 'm> {
         }
         let Some(owner) = self.host.class_of_type(self.scopes.get(scope).file, name)? else { return Ok(None) };
         let model = self.cx.run.model();
-        let class = self.host.class_at(owner.file, owner.name).map(|class| class.of(model)).filter(|class| class.field_order(model).is_some());
+        let class = self.cx.class_info(owner).filter(|class| class.field_order(model).is_some());
         let fields = class.map_or(&[][..], |class| class.properties.of(model));
         match fields.get(index as usize) {
             Some(field) if count as usize <= fields.len() => self.field_cell(owner, field.name.into()).map(Some),

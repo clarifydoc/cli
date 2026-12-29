@@ -117,23 +117,17 @@ impl HandedGraph for Solver<'_, '_, '_, '_> {
             return Ok(false);
         }
         let above = TypeRef { name: texts.keep(above), file };
-        if self.host.class_at(file, above.name).is_some_and(|class| class.of(self.cx.run.model()).kind == Some(ClassInfoKind::Interface)) {
+        if self.cx.class_info(above).is_some_and(|class| class.kind == Some(ClassInfoKind::Interface)) {
             return Ok(true);
         }
-        let mut at = Some(TypeRef { name: texts.keep(below), file: other.file });
-        for _ in 0..MOST_PARENTS {
-            let Some(class) = at else { break };
-            if class == above {
-                return Ok(true);
-            }
-            at = self.host.parent_of(class.file, class.name)?;
-        }
-        Ok(false)
+        let below = TypeRef { name: texts.keep(below), file: other.file };
+        Ok(self.host.climb(below, MOST_PARENTS, |class| Ok((class == above).then_some(())))?.is_some())
     }
 
-    fn caller_of(&self, site: SiteId) -> Res<Owner> {
-        let Some(caller) = self.calls[site.index()].caller else { outside!("value-flow", 1443) };
-        Ok(self.scopes.get(caller).owner())
+    fn caller_of(&self, site: SiteId) -> Owner {
+        // `add_facts` states the caller with each argument, and `bind_stated_calls` that of a later call with the first one.
+        let caller = self.calls[site.index()].caller.expect("a call that hands an argument over has a caller");
+        self.scopes.get(caller).owner()
     }
 
     fn is_unread(&self, site: SiteId) -> bool {
@@ -153,10 +147,10 @@ impl HandedGraph for Solver<'_, '_, '_, '_> {
         CallSiteKey { file: key.file, line: key.line, call: key.call }
     }
 
-    fn symbol_of(&self, owner: Owner) -> Res<Hit> {
-        let Some(scope) = self.scopes.by_owner(owner) else { outside!("value-flow", 1445) };
+    fn symbol_of(&self, owner: Owner) -> Hit {
+        let scope = self.scopes.by_owner(owner).expect("a place of a function is made with the owner of its scope");
         let of = self.scopes.get(scope);
-        Ok(Hit { file: of.file, symbol: of.symbol, line: self.scopes.function(self.cx.run.model(), scope).map_or(0, |function| function.line) })
+        Hit { file: of.file, symbol: of.symbol, line: self.scopes.function(self.cx.run.model(), scope).map_or(0, |function| function.line) }
     }
 }
 
@@ -261,16 +255,10 @@ impl Solver<'_, '_, '_, '_> {
     ///
     /// It is `callsByCallee` of `solve`.
     fn calls_by_callee(&self) -> NumberMap<Owner, Vec<SiteId>> {
-        use super::callees::Which;
         let mut calls: NumberMap<Owner, Vec<SiteId>> = NumberMap::default();
         for (site, call) in (0..).map(SiteId).zip(&self.calls) {
             for callee in call.linked.iter().map(|callee| self.callee(*callee)) {
-                let (lines, one) = match &callee.which {
-                    Which::All => (None, None),
-                    Which::Lines(lines) => (Some(&**lines), None),
-                    Which::One(scope) => (None, Some(*scope)),
-                };
-                for (scope, _) in self.callee_scopes(callee.symbol, lines, one) {
+                for (scope, _) in self.callee_scopes(callee.symbol, &callee.which) {
                     calls.entry(self.scopes.get(scope).owner()).or_default().push(site);
                 }
             }
