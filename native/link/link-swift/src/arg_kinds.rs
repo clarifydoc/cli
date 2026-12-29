@@ -3,7 +3,7 @@
 
 use js_regex::js_regex;
 use link_api::NamesInSight;
-use link_shared::written::{after_word, is_word, matching_paren};
+use link_shared::written::{after_last, after_word, is_word, matching_paren, without_spaces};
 use link_shared::{split_top_level, Split};
 use model::{is_space, trim};
 use std::borrow::Cow;
@@ -150,7 +150,7 @@ pub(crate) fn overload_type_key(written: &str) -> Cow<'_, str> {
         return if found.get(1) == Some("Array") { Cow::Owned(format!("{held}[]")) } else { held };
     }
     let name = bare.split_once('<').map_or(bare, |(name, _)| name);
-    let name = trim(name.rsplit_once('.').map_or(name, |(_, name)| name));
+    let name = trim(after_last(name, "."));
     Cow::Borrowed(value_key(name).unwrap_or(if name.is_empty() { "?" } else { name }))
 }
 
@@ -210,8 +210,7 @@ fn type_parts(written: &str) -> Option<TypeParts<'_>> {
         "Optional" => Cow::Borrowed("?"),
         "TimeInterval" | "Float64" => Cow::Borrowed("Double"),
         "Float32" => Cow::Borrowed("Float"),
-        _ if name.contains(is_space) => Cow::Owned(name.chars().filter(|c| !is_space(*c)).collect()),
-        _ => Cow::Borrowed(name),
+        _ => without_spaces(name),
     };
     over(head, &types_of(inner))
 }
@@ -322,7 +321,7 @@ pub(crate) fn refuses_argument(kind: &str, written: &str, names: &NamesInSight) 
     if let Some(function) = function_type_of(bare) {
         let [only] = function.params[..] else { return None };
         let only = js_regex!(r"^_\s+\w+\s*:\s*").replace(without_prefixes(only).0, "");
-        let name = only.rsplit_once('.').map_or(&*only, |(_, name)| name);
+        let name = after_last(&only, ".");
         let takes_any_number = only.starts_with('(') || matches!(&*only, "Void" | "Swift.Void") || (names.open)(name) || is_library_type_parameter(name);
         return takes_any_number.then_some(false);
     }
@@ -366,20 +365,16 @@ fn is_known(head: &str, names: &NamesInSight) -> bool {
     if is_form(head) {
         return true;
     }
-    if (names.open)(leaf(head)) || is_library_type_parameter(head) {
+    if (names.open)(after_last(head, ".")) || is_library_type_parameter(head) {
         return false;
     }
     is_value_type(head) || matches!(head, "Any" | "AnyObject" | "AnyHashable") || (names.declared)(head)
 }
 
-fn leaf(name: &str) -> &str {
-    name.rsplit_once('.').map_or(name, |(_, leaf)| leaf)
-}
-
 /// `Club` and `League.Club` may be one type.
 // port: src/extractors/plugins/swift/arg-kinds.ts#sameLeaf@128937986e08
 fn same_leaf(a: &str, b: &str) -> bool {
-    leaf(a) == leaf(b)
+    after_last(a, ".") == after_last(b, ".")
 }
 
 /// The function that a parameter is written with, escaping, optional or in brackets. Nothing for another type and for one that is

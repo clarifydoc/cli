@@ -3,7 +3,7 @@
 
 use js_regex::js_regex;
 use link_api::{AliasHolds, AliasedValue, ParameterBinding};
-use link_shared::written::{is_word, trim_end};
+use link_shared::written::{is_word, trim_end, without_spaces};
 use model::{is_space, trim, FunctionInfoTemplateParameterKinds as TemplateKind, ValueBinding};
 use std::borrow::Cow;
 
@@ -64,8 +64,10 @@ pub(crate) fn parameter_binding(written: &str) -> Option<ParameterBinding<'_>> {
         let without_front = js_regex!(r"^\s*(?:const\s+)?").replace(under, "");
         Cow::Owned(js_regex!(r"(?:\s|\b)const\s*$").replace(&*without_front, ""))
     };
-    let referent: String = referent.chars().filter(|c| !is_space(*c)).collect();
-    Some(ParameterBinding { binding: reference_binding(readonly, found.get(1).unwrap_or_default()), referent: Cow::Owned(referent) })
+    Some(ParameterBinding {
+        binding: reference_binding(readonly, found.get(1).unwrap_or_default()),
+        referent: Cow::Owned(without_spaces(&referent).into_owned()),
+    })
 }
 
 /// Whether what a pointer of the library that owns its value reaches is only read (`unique_ptr<const Kit>`). Nothing for any

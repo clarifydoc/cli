@@ -5,33 +5,13 @@ use crate::name_set::NameSet;
 use crate::Cx;
 use js_regex::js_regex;
 use link_api::{NumberMap, Run, Text};
-pub(crate) use link_shared::written::last_step;
+pub(crate) use link_shared::written::{after_last, before_last, last_step, without_spaces};
 use link_shared::{file_name, split_top_level, Split, Tail};
-use model::{is_space, trim, Language, Str};
+use model::{trim, Language, Str};
 use std::borrow::Cow;
 
 /// The keys that a language's types are compared by where they are values (the keys of `WIDENS_TO`).
 const VALUE_KEYS: [&str; 8] = ["byte", "short", "char", "int", "long", "float", "double", "boolean"];
-
-/// Where the last separator of a path begins. One of a single byte is looked for from behind without a searcher.
-fn last_separator(path: &str, separator: &str) -> Option<usize> {
-    match separator.as_bytes() {
-        [byte] => path.bytes().rposition(|at| at == *byte),
-        _ => path.rfind(separator),
-    }
-}
-
-/// What stands behind the last separator of a path, or all of a path without one: `written.split(separator).pop()`. For a
-/// name that `.` and `::` part alike take `last_step`.
-pub(crate) fn after_last<'t>(path: &'t str, separator: &str) -> &'t str {
-    last_separator(path, separator).map_or(path, |at| &path[at + separator.len()..])
-}
-
-/// What stands before the last separator of a path, or nothing for a path without one. `before_last_point` is another rule:
-/// it keeps what TypeScript's `slice` keeps of a symbol without a point.
-pub(crate) fn before_last<'t>(path: &'t str, separator: &str) -> &'t str {
-    last_separator(path, separator).map_or("", |at| &path[..at])
-}
 
 /// Whether the text is one name as JavaScript writes it: `/^[\w$]+$/`.
 pub(crate) fn is_name(text: &str) -> bool {
@@ -141,15 +121,6 @@ pub(crate) fn normalize_qualified_name(name: &str) -> String {
     name.strip_prefix("global::").map_or_else(|| name.to_string(), str::to_owned)
 }
 
-/// The text without its spaces; the text itself where it has none.
-pub(crate) fn without_spaces(text: &str) -> Cow<'_, str> {
-    if text.contains(is_space) {
-        Cow::Owned(text.chars().filter(|c| !is_space(*c)).collect())
-    } else {
-        Cow::Borrowed(text)
-    }
-}
-
 /// The kind of an argument that says where its type is to be looked up, and no type.
 // port: src/core/overload-args.ts#isDeferredKind@7809dd49f9ee
 pub(crate) fn is_deferred_kind(kind: &str) -> bool {
@@ -224,14 +195,6 @@ mod tests {
     #[test]
     fn a_written_type_stands_without_the_mark_of_a_missing_value() {
         assert_eq!([" Goal? ", "Goal", "Goal??", "?", ""].map(plain_param_type), ["Goal", "Goal", "Goal?", "", ""]);
-    }
-
-    #[test]
-    fn a_path_is_cut_at_its_last_separator() {
-        let cut = |path: &'static str, separator| (before_last(path, separator), after_last(path, separator));
-        assert_eq!([cut("league.Club.play", "."), cut(".play", "."), cut("Club.", ".")], [("league.Club", "play"), ("", "play"), ("Club", "")]);
-        assert_eq!([cut("league::kit::Shirt", "::"), cut("a:::b", "::")], [("league::kit", "Shirt"), ("a:", "b")]);
-        assert_eq!([cut("Club", "."), cut("Club", "::"), cut("", ".")], [("", "Club"), ("", "Club"), ("", "")]);
     }
 
     #[test]

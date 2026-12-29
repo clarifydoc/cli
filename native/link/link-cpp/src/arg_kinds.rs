@@ -1,6 +1,6 @@
 //! How a type as written folds to the key that the kind of an argument is compared with.
 
-use link_shared::written::{is_word, trim_end};
+use link_shared::written::{after_last, is_word, trim_end};
 use model::is_space;
 use std::borrow::Cow;
 
@@ -75,7 +75,7 @@ pub(crate) fn overload_type_key(written: &str) -> Cow<'_, str> {
     let name = words.join(" ");
     // `std::` goes first: of `std:::Club` it leaves `:Club`.
     let name = name.strip_prefix("::").unwrap_or(&name).strip_prefix("std::").unwrap_or(&name);
-    let name = name.rsplit_once("::").map_or(name, |(_, last)| last);
+    let name = after_last(name, "::");
     if let Some(arguments) = arguments {
         return Cow::Owned(format!("{name}{arguments}"));
     }

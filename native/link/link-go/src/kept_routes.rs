@@ -1,5 +1,6 @@
 use link_api::Run;
 use link_shared::dir_of;
+use link_shared::written::after_last;
 use model::{FileId, FunctionInfo};
 
 /// Whether another repository can call the function that registers the routes: it is exported, and no import of the project
@@ -7,7 +8,7 @@ use model::{FileId, FunctionInfo};
 // port: src/extractors/plugins/go/router-fn-resolver.ts#goKeepUncalledRoutes@7f9fecab3752
 pub(crate) fn keep_uncalled_routes(function: &FunctionInfo, file: FileId, run: &Run) -> bool {
     let name = run.text(function.name);
-    let leaf = name.rsplit_once('.').map_or(name, |(_, leaf)| leaf);
+    let leaf = after_last(name, ".");
     if !leaf.starts_with(|first: char| first.is_ascii_uppercase()) {
         return false;
     }

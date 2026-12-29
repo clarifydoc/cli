@@ -64,6 +64,15 @@ pub fn trim_end(text: &str) -> &str {
     text.trim_end_matches(is_space)
 }
 
+/// The text without its spaces; the text itself where it has none.
+pub fn without_spaces(text: &str) -> Cow<'_, str> {
+    if text.contains(is_space) {
+        Cow::Owned(text.chars().filter(|c| !is_space(*c)).collect())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 /// What stands behind a word and the white space that has to follow it (`readonly Club[]`: `Club[]`).
 pub fn after_word<'t>(text: &'t str, word: &str) -> Option<&'t str> {
     text.strip_prefix(word).filter(|rest| rest.starts_with(is_space)).map(trim_start)
@@ -116,6 +125,25 @@ pub fn last_step(path: &str) -> &str {
         }
     }
     &path[start..]
+}
+
+/// Where the last separator of a path begins. One of a single byte is looked for from behind without a searcher.
+fn last_separator(path: &str, separator: &str) -> Option<usize> {
+    match separator.as_bytes() {
+        [byte] => path.bytes().rposition(|at| at == *byte),
+        _ => path.rfind(separator),
+    }
+}
+
+/// What stands behind the last separator of a path, or all of a path without one: `written.split(separator).pop()`. For a
+/// name that `.` and `::` part alike take `last_step`.
+pub fn after_last<'t>(path: &'t str, separator: &str) -> &'t str {
+    last_separator(path, separator).map_or(path, |at| &path[at + separator.len()..])
+}
+
+/// What stands before the last separator of a path, or nothing for a path without one.
+pub fn before_last<'t>(path: &'t str, separator: &str) -> &'t str {
+    last_separator(path, separator).map_or("", |at| &path[..at])
 }
 
 /// Where the bracket at `open` ends, of `()`, `[]` and `{}` together. Text between two of the same of `quotes` is passed over.
@@ -258,6 +286,20 @@ mod tests {
     fn the_last_step_of_a_path_is_behind_a_dot_or_two_colons() {
         let last = ["league.Club", "league::kit::Shirt", "Club", "a:b", "a:::b", "a:b.c", "a.", ""].map(last_step);
         assert_eq!(last, ["Club", "Shirt", "Club", "a:b", ":b", "c", "", ""]);
+    }
+
+    #[test]
+    fn a_path_is_cut_at_its_last_separator() {
+        let cut = |path: &'static str, separator| (before_last(path, separator), after_last(path, separator));
+        assert_eq!([cut("league.Club.play", "."), cut(".play", "."), cut("Club.", ".")], [("league.Club", "play"), ("", "play"), ("Club", "")]);
+        assert_eq!([cut("league::kit::Shirt", "::"), cut("a:::b", "::")], [("league::kit", "Shirt"), ("a:", "b")]);
+        assert_eq!([cut("Club", "."), cut("Club", "::"), cut("", ".")], [("", "Club"), ("", "Club"), ("", "")]);
+    }
+
+    #[test]
+    fn a_text_goes_without_its_spaces() {
+        assert_eq!(["Map<Club, \t Boot>\n", "\u{a0}Clüb\u{2028}", " ", ""].map(without_spaces), ["Map<Club,Boot>", "Clüb", "", ""]);
+        assert!(matches!(without_spaces("Club"), Cow::Borrowed("Club")));
     }
 
     #[test]

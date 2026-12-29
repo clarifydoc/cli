@@ -3,6 +3,7 @@
 
 use js_regex::js_regex;
 use link_api::ValueForm;
+use link_shared::written::{after_last, without_spaces};
 use link_shared::{split_top_level, Split};
 use model::{is_space, trim};
 use std::borrow::Cow;
@@ -69,19 +70,16 @@ fn jdk_functional_key(name: &str) -> Option<&'static str> {
 // port: src/extractors/plugins/java-kotlin/arg-kinds.ts#simpleType@54c6cb8c176c
 fn simple_type(written: &str) -> String {
     let plain = if written.contains('@') { Cow::Owned(js_regex!(r"@[\w.]+(?:\([^)]*\))?\s*", "g").replace(written, "")) } else { Cow::Borrowed(written) };
-    let mut plain: String = plain.chars().filter(|c| !is_space(*c)).collect();
-    if plain.ends_with('?') {
-        plain.pop();
-    }
+    let plain = without_spaces(&plain);
+    let plain = plain.strip_suffix('?').unwrap_or(&plain);
     let without_brackets = |text: &str| {
         let bare = text.trim_end_matches("[]");
         bare.len()
     };
-    let array = &plain[without_brackets(&plain)..];
-    let base = plain.split_once('<').map_or(plain.as_str(), |(base, _)| base);
+    let array = &plain[without_brackets(plain)..];
+    let base = plain.split_once('<').map_or(plain, |(base, _)| base);
     let base = &base[..without_brackets(base)];
-    let base = base.strip_suffix("...").unwrap_or(base);
-    let name = base.rsplit_once('.').map_or(base, |(_, name)| name);
+    let name = after_last(base.strip_suffix("...").unwrap_or(base), ".");
     format!("{name}{array}")
 }
 

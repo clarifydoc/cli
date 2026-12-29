@@ -1,7 +1,7 @@
 //! How a type satisfies an interface that it does not name (`src/extractors/plugins/go/structural-match.ts`).
 
 use link_api::{NamedType, TypePlace};
-use model::is_space;
+use link_shared::written::without_spaces;
 use std::borrow::Cow;
 
 fn is_word(byte: u8) -> bool {
@@ -44,7 +44,7 @@ fn is_type_parameter(word: &[u8]) -> bool {
 /// parameter. The pointer of a result does not count, because the extractor does not always keep it.
 // port: src/extractors/plugins/go/structural-match.ts#goStructuralMatch.typeKey@7eaf11fb9796
 pub fn type_key(written: Option<&str>, place: TypePlace) -> Option<Cow<'_, str>> {
-    let without_blanks: String = written?.chars().filter(|c| !is_space(*c)).collect();
+    let without_blanks = without_spaces(written?);
     let key = without_qualifiers(&without_blanks).replace("interface{}", "any");
     let key = match key.strip_prefix('*') {
         Some(value) if place == TypePlace::Result => value.to_string(),

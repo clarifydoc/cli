@@ -1,7 +1,7 @@
 //! How a type as written folds to the key that the kind of an argument is compared with, what a value of a type can be applied
 //! to, and what the members of the library's wrappers give.
 
-use link_shared::written::is_word;
+use link_shared::written::{after_last, is_word};
 use link_shared::{split_top_level, Split, Tail};
 use model::trim;
 use std::borrow::Cow;
@@ -31,8 +31,7 @@ fn function_key(written: &str) -> Option<String> {
 
 /// The last name of a type without its arguments.
 fn simple_name(written: &str) -> &str {
-    let head = trim(written.split_once('[').map_or(written, |(head, _)| head));
-    head.rsplit_once('.').map_or(head, |(_, name)| name)
+    after_last(trim(written.split_once('[').map_or(written, |(head, _)| head)), ".")
 }
 
 /// `scala.Int` is `int`, `Either[Throwable, _]` is `Either` and `Club => Boot` is `->1:value`. One that is evaluated by name
@@ -139,7 +138,7 @@ fn applied_type(written: &str) -> Option<Applied<'_>> {
     let (head, rest) = trim(written).split_once('[').filter(|(head, _)| !head.is_empty())?;
     let head = trim(head);
     let arguments = split_top_level(rest.strip_suffix(']')?, Split { brackets: "()[]", quotes: "", trim: true, ..Split::default() });
-    Some(Applied { head, name: head.rsplit_once('.').map_or(head, |(_, name)| name), arguments })
+    Some(Applied { head, name: after_last(head, "."), arguments })
 }
 
 /// `F`: an effect that is passed in.

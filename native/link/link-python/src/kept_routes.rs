@@ -1,4 +1,5 @@
 use link_api::Run;
+use link_shared::written::after_last;
 use model::{FileId, FunctionInfo};
 
 /// The classes of an application, which a server outside of the project asks a function for (`gunicorn club:create_app()`).
@@ -10,6 +11,6 @@ const APPLICATIONS: [&str; 5] = ["Flask", "FastAPI", "Quart", "Sanic", "FlaskApp
 pub(crate) fn keep_uncalled_routes(function: &FunctionInfo, _file: FileId, run: &Run) -> bool {
     function.calls.of(run.model()).iter().any(|call| {
         let name = run.text(call.name);
-        name == "connexion.App" || APPLICATIONS.contains(&name.rsplit_once('.').map_or(name, |(_, leaf)| leaf))
+        name == "connexion.App" || APPLICATIONS.contains(&after_last(name, "."))
     })
 }

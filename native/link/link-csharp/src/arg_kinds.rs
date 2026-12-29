@@ -1,7 +1,7 @@
 //! How a type as written folds to the key that the kind of an argument is compared with, and what the language says of `null`.
 
-use link_shared::written::{generic_parts, trim_end};
-use model::{is_space, trim};
+use link_shared::written::{after_last, generic_parts, trim_end, without_spaces};
+use model::trim;
 use std::borrow::Cow;
 
 /// The key of a type of the language, by its keyword or by the name of its struct in `System`.
@@ -62,13 +62,10 @@ pub(crate) fn overload_type_key(written: &str) -> Cow<'_, str> {
     if written.starts_with("->") {
         return Cow::Borrowed(written);
     }
-    let mut plain: String = written.chars().filter(|c| !is_space(*c)).collect();
-    if plain.ends_with('?') {
-        plain.pop();
-    }
-    let base = plain.split_once('<').map_or(plain.as_str(), |(base, _)| base);
-    let base = base.rsplit_once('.').map_or(base, |(_, base)| base);
-    let arguments = type_arguments(&plain);
+    let plain = without_spaces(written);
+    let plain = plain.strip_suffix('?').unwrap_or(&plain);
+    let base = after_last(plain.split_once('<').map_or(plain, |(base, _)| base), ".");
+    let arguments = type_arguments(plain);
     Cow::Owned(match (base, &arguments[..]) {
         ("Expression", [function]) => overload_type_key(function).into_owned(),
         ("Action", _) => format!("->{}:void", arguments.len()),
