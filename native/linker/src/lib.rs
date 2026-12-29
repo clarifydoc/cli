@@ -2,7 +2,9 @@
 //!
 //! `src/core/linker-module.ts` is the other side. It hands the input over in pieces, a part after the other ([`Part`]), asks
 //! for the run and takes the output in pieces. An instance serves one run and is dropped with it, so what is read and built
-//! stays where it is until then. `src/core/graph-module.ts` asks an instance for the graph insights (`graph.rs`) in the same way. What the module cannot do is an error with its text; a panic ends the instance.
+//! stays where it is until then. What the module cannot do is an error with its text; a panic ends the instance.
+//!
+//! `src/core/graph-module.ts` asks an instance of its own for the graph insights ([`GraphInput`]), a step after the other.
 
 mod exports;
 mod graph;

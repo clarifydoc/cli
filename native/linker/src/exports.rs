@@ -1,8 +1,8 @@
 //! The exports of the module. Every one of them but `alloc` and `dealloc` works on the run that `linker_open` made, so
 //! nothing lies at module level.
 //!
-//! `take`, `finish` and `next_piece` answer with a status: 0 done, 1 there is a piece, -1 an error, whose text or whose
-//! piece lies at `result_ptr` until the next call.
+//! `take`, `finish`, `take_graph`, `graph_step` and `next_piece` answer with a status: 0 done, 1 there is a piece, -1 an
+//! error. The text of the error, or the piece, lies at `result_ptr` until the next call.
 
 use crate::{link, Done, Graph, GraphInput, GraphPart, Input, Output, Part, Step, VERSION};
 
