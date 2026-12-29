@@ -158,7 +158,7 @@ function joinedOn(session: LinkerSession, { rules, componentGraph, linkGraph, em
   const rows = Object.entries(componentGraph).map(([source, targets]) => [number(source), targets.map(number)]);
   const pairs = linkGraph.map(({ source, target }) => [number(source), number(target)]);
   const builtIn = embedded.map((pair) => pair.map(number));
-  const parts: EdgeParts = session.run("edges", [paths.slice(files), rows, pairs, builtIn, rules]);
+  const parts = session.run<EdgeParts>("edges", [paths.slice(files), rows, pairs, builtIn, rules]);
 
   for (const [source, targets] of parts.edges ?? []) {
     const file = paths[source]!;

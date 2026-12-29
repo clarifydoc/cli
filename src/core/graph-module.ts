@@ -1,14 +1,12 @@
 import type { BlastRadiusInfo, Confidence } from "../types/analysis.js";
 import type { GraphInput, GraphInsights, StepBegins } from "./graph-insights.js";
-import { openLinker } from "./linker-module.js";
+import { linkerPasses } from "./linker-module.js";
 import type { SuggestedQuestion } from "./topology-analyzer.js";
 
-/** The parts of the input (`GraphPart` in `native/linker/src/graph.rs`). */
-const PARTS = { names: 0, texts: 1, lines: 2, fileLinks: 3, imports: 4, references: 5, symbolUses: 6 };
-/** The numbers of the confidences (`CONFIDENCE` there). */
+/** The numbers of the confidences (`CONFIDENCE` in `native/linker/src/graph.rs`). */
 const CONFIDENCE = { EXTRACTED: 1, INFERRED: 2, AMBIGUOUS: 3 } as const satisfies Record<Confidence, number>;
 
-/** What the module gives of each step: its lists by name. A file is its number, and so is a symbol and a link between files. */
+/** What the pass of each step gives. A file is its number, and so is a symbol and a link between files. */
 interface CommunityParts {
   communities: Array<[files: number[], cohesion: number]>;
   groups: number[];
@@ -60,65 +58,61 @@ class Numbered {
 /** Does what `insightSteps` does, with the module of the linker. Nothing of the input is changed. */
 export function insightsWithModule({ files, linkGraph, componentGraph, fileReferences, symbolLinks }: GraphInput, begins: StepBegins): GraphInsights {
   begins(0);
-  const { exports: x, linker, calls } = openLinker();
-  const taken = (part: number) => (ptr: number, length: number) => x.take_graph(linker, part, ptr, length);
+  const run = linkerPasses();
   const [names, texts] = [new Numbered(), new Numbered()];
-
   // The analyzed files come first, so a number says whether a file is one of them.
   for (const { path } of files) names.of(path);
   if (names.texts.length !== files.length) throw new Error("a file is there twice");
-  calls.handNumbers((add) => files.forEach(({ lineCount }) => add(lineCount ?? -1)), taken(PARTS.lines));
-  calls.handNumbers((add) => {
-    for (const { source, target, proximity, confidence, reason } of linkGraph) {
-      add(names.of(source));
-      add(names.of(target));
-      add(proximity);
-      add(confidence === undefined ? 0 : CONFIDENCE[confidence]);
-      add(texts.of(reason));
-    }
-  }, taken(PARTS.fileLinks));
-  calls.handNumbers((add) => {
-    for (const [source, targets] of Object.entries(componentGraph)) {
-      add(names.of(source));
-      add(targets.length);
-      for (const target of targets) add(names.of(target));
-    }
-  }, taken(PARTS.imports));
-  calls.handNumbers((add) => {
-    for (const [source, references] of Object.entries(fileReferences ?? {})) {
-      add(names.of(source));
-      add(references.length);
-      for (const { to, resolved, construct } of references) {
-        add(names.of(to));
-        add((resolved ? 1 : 0) + (construct === "prerequisite" ? 2 : 0));
-      }
-    }
-  }, taken(PARTS.references));
-  calls.handNumbers((add) => {
-    for (const { sourceFile, sourceLine, targetFile, targetSymbol, navigational } of symbolLinks) {
-      if (sourceFile === targetFile) continue;
-      add(names.of(sourceFile));
-      add(sourceLine);
-      add(names.of(targetFile));
-      add(texts.of(targetSymbol));
-      add(navigational ? 1 : 0);
-    }
-  }, taken(PARTS.symbolUses));
-  calls.hand(names.texts, taken(PARTS.names));
-  calls.hand(texts.texts, taken(PARTS.texts));
 
-  const step = <T>(number: 0 | 1 | 2): T => {
-    calls.ask(() => x.graph_step(linker, number));
-    return calls.lists(() => x.next_piece(linker)) as T;
-  };
+  // The parts of `GraphPart` in `native/linker/src/graph.rs`. The names and the texts are whole once the others are written.
+  const found = run<CommunityParts>("communities", [
+    (add) => files.forEach(({ lineCount }) => add(lineCount ?? -1)),
+    (add) => {
+      for (const { source, target, proximity, confidence, reason } of linkGraph) {
+        add(names.of(source));
+        add(names.of(target));
+        add(proximity);
+        add(confidence === undefined ? 0 : CONFIDENCE[confidence]);
+        add(texts.of(reason));
+      }
+    },
+    (add) => {
+      for (const [source, targets] of Object.entries(componentGraph)) {
+        add(names.of(source));
+        add(targets.length);
+        for (const target of targets) add(names.of(target));
+      }
+    },
+    (add) => {
+      for (const [source, references] of Object.entries(fileReferences ?? {})) {
+        add(names.of(source));
+        add(references.length);
+        for (const { to, resolved, construct } of references) {
+          add(names.of(to));
+          add((resolved ? 1 : 0) + (construct === "prerequisite" ? 2 : 0));
+        }
+      }
+    },
+    (add) => {
+      for (const { sourceFile, sourceLine, targetFile, targetSymbol, navigational } of symbolLinks) {
+        if (sourceFile === targetFile) continue;
+        add(names.of(sourceFile));
+        add(sourceLine);
+        add(names.of(targetFile));
+        add(texts.of(targetSymbol));
+        add(navigational ? 1 : 0);
+      }
+    },
+    names.texts,
+    texts.texts,
+  ]);
+  begins(1);
+  const topology = run<TopologyParts>("topology", []);
+  begins(2);
+  const { blastRadius } = run<BlastParts>("blastRadius", []);
+
   const path = (file: number): string => names.texts[file]!;
   const paths = (list: number[]): string[] => list.map(path);
-
-  const found = step<CommunityParts>(0);
-  begins(1);
-  const topology = step<TopologyParts>(1);
-  begins(2);
-  const { blastRadius } = step<BlastParts>(2);
   return {
     communities: Object.fromEntries(found.communities.map(([members], id) => [id, paths(members)])),
     cohesion: Object.fromEntries(found.communities.map(([, cohesion], id) => [id, cohesion])),

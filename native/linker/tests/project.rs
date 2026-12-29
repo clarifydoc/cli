@@ -1,6 +1,6 @@
 //! A small project through the whole module: the input in pieces, the run, the output in pieces.
 
-use linker::{link, Input, Part};
+use linker::{Input, Left, Part, Pass};
 
 const SHARED: &str = r#"{"shared":{"sourceExtension":{"source":"\\.ts$","flags":""}},"manifests":{"typescript":{"has":{"standardImport":true,"importedFile":true}}},"loaded":{"typescript":{"hasLoaded":{}}}}"#;
 
@@ -26,18 +26,18 @@ fn project(rest: &str, pending: &[String]) -> Result<Input, String> {
     let mut input = Input::default();
     let line = |json: &str| json.replace('\n', "") + "\n";
     // Two lines in one piece, and two pieces of one part.
-    input.take(Part::Paths, "\"src/club.ts\"\n\"src/kit.ts\"\n")?;
-    input.take(Part::Analyses, &line(CLUB))?;
-    input.take(Part::Analyses, &line(KIT))?;
-    input.take(Part::PluginFacts, SHARED)?;
-    input.take(Part::Rest, rest)?;
-    input.take(Part::PendingLinks, &pending.join("\n"))?;
+    input.take(Part::Paths, b"\"src/club.ts\"\n\"src/kit.ts\"\n")?;
+    input.take(Part::Analyses, line(CLUB).as_bytes())?;
+    input.take(Part::Analyses, line(KIT).as_bytes())?;
+    input.take(Part::PluginFacts, SHARED.as_bytes())?;
+    input.take(Part::Rest, rest.as_bytes())?;
+    input.take(Part::PendingLinks, pending.join("\n").as_bytes())?;
     Ok(input)
 }
 
 /// What stands in the output, a piece a line.
 fn output(rest: &str, pending: &[String]) -> Result<Vec<String>, String> {
-    let (_, mut output) = link(project(rest, pending)?)?;
+    let mut output = project(rest, pending)?.run(&mut Left::default())?;
     Ok(std::iter::from_fn(|| output.next_piece()).collect())
 }
 
@@ -100,12 +100,12 @@ fn what_cannot_be_read_or_said_is_an_error() {
     assert!(why(pending("dry", 7, r#","boots":1"#)).starts_with("PendingLinks cannot be read: "));
 
     let mut input = project(REST, &[]).unwrap();
-    let why = input.take(Part::Analyses, r#"{"filePath":"src/club.ts","language":"typescript","boots":1}"#).unwrap_err();
+    let why = input.take(Part::Analyses, br#"{"filePath":"src/club.ts","language":"typescript","boots":1}"#).unwrap_err();
     assert!(why.starts_with("the analysis number 2 cannot be read: "), "{why}");
     let mut input = project(REST, &[]).unwrap();
-    input.take(Part::Paths, "\"src/car.ts\"").unwrap();
-    assert_eq!(link(input).err().unwrap(), "2 analyses came for 3 paths");
-    assert_eq!(link(Input::default()).err().unwrap(), "the input has no rest");
+    input.take(Part::Paths, b"\"src/car.ts\"").unwrap();
+    assert_eq!(input.run(&mut Left::default()).err().unwrap(), "2 analyses came for 3 paths");
+    assert_eq!(Input::default().run(&mut Left::default()).err().unwrap(), "the input has no rest");
 }
 
 #[test]

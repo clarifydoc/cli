@@ -1,6 +1,6 @@
 //! The input of the graph insights as it comes in: whole, in pieces, and wrong.
 
-use linker::{GraphInput, GraphPart, Step};
+use linker::{BlastRadius, GraphInput, GraphPart, Left, Pass, Topology};
 
 fn numbers(numbers: &[i32]) -> Vec<u8> {
     numbers.iter().flat_map(|number| number.to_le_bytes()).collect()
@@ -25,13 +25,9 @@ fn club(changed: Option<(GraphPart, &[i32])>) -> GraphInput {
 }
 
 fn lists(input: GraphInput) -> Result<Vec<String>, String> {
-    let mut graph = input.whole()?;
-    let mut pieces = Vec::new();
-    for step in [Step::Communities, Step::Topology, Step::BlastRadius] {
-        let mut output = graph.step(step)?;
-        pieces.extend(std::iter::from_fn(|| output.next_piece()));
-    }
-    Ok(pieces)
+    let mut left = Left::default();
+    let steps = [input.run(&mut left)?, Topology.run(&mut left)?, BlastRadius.run(&mut left)?];
+    Ok(steps.into_iter().flat_map(|mut output| std::iter::from_fn(move || output.next_piece())).collect())
 }
 
 #[test]
@@ -65,6 +61,6 @@ fn what_cannot_be_read_is_an_error() {
         assert_eq!(lists(club(Some((part, numbers)))).unwrap_err(), error);
     }
     assert!(GraphInput::default().take(GraphPart::Names, b"club.ts\n").unwrap_err().starts_with("Names cannot be read"));
-    assert_eq!(club(None).whole().unwrap().step(Step::Topology).err().unwrap(), "the communities are not known yet");
-    assert_eq!((GraphPart::of(7), Step::of(3)), (None, None));
+    assert!(GraphInput::default().take(GraphPart::Texts, b"\"\xff\"").unwrap_err().starts_with("Texts is no text: "));
+    assert_eq!(Topology.run(&mut Left::default()).err().unwrap(), "no graph is there yet");
 }

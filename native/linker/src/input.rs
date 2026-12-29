@@ -1,6 +1,7 @@
 //! The input as it comes in: JSON texts, a line each, the parts one behind the other.
 
-use crate::Done;
+use crate::pass::lines;
+use crate::{link, Done, Left, Output, Pass};
 use model::{read, FileAnalysis, LinkerInput, Model, PluginFactsTable, Reader, Stored, SymbolLink};
 
 /// The parts of the input, in the order in which they are handed over. A part of several lines may come in pieces, each of
@@ -17,13 +18,6 @@ pub enum Part {
     Rest,
     /// `ChainInput.pendingLinks`.
     PendingLinks,
-}
-
-impl Part {
-    /// The number of a part is its place in the order.
-    pub fn of(number: u32) -> Option<Self> {
-        [Part::Paths, Part::Analyses, Part::PluginFacts, Part::Rest, Part::PendingLinks].get(number as usize).copied()
-    }
 }
 
 /// What was read so far.
@@ -44,11 +38,13 @@ pub(crate) struct Facts {
     pub pending: Vec<SymbolLink>,
 }
 
-impl Input {
-    /// Reads a part, or a piece of one.
-    pub fn take(&mut self, part: Part, lines: &str) -> Done<()> {
+impl Pass for Input {
+    type Part = Part;
+    const PARTS: &'static [Part] = &[Part::Paths, Part::Analyses, Part::PluginFacts, Part::Rest, Part::PendingLinks];
+
+    fn take(&mut self, part: Part, piece: &[u8]) -> Done<()> {
         let model = &mut self.model;
-        for line in lines.lines() {
+        for line in lines(part, piece)? {
             match part {
                 Part::Paths => Reader::new(line).text().map(|path| model.list_files([path.as_ref()])),
                 Part::Analyses => read(model, line).map(|analysis| self.analyses.push(analysis)),
@@ -64,6 +60,14 @@ impl Input {
         Ok(())
     }
 
+    fn run(self, left: &mut Left) -> Done<Output> {
+        let (session, output) = link(self)?;
+        left.session = Some(session);
+        Ok(output)
+    }
+}
+
+impl Input {
     /// Nothing more comes.
     pub(crate) fn whole(self) -> Done<Facts> {
         let Input { mut model, analyses, plugins, rest, pending } = self;

@@ -1,9 +1,12 @@
-//! The graph insights of `src/core/graph-insights.ts`: their input as it comes in, and their three steps.
+//! The graph insights of `src/core/graph-insights.ts`: their input as it comes in, and their three steps, a pass each. They
+//! read no session. The first one takes the whole input and leaves it for the other two.
 //!
 //! `src/core/graph-module.ts` is the other side. A file and a text go over once each, and after that as the place they have
 //! in their list; what is a list of numbers goes over as such, four bytes each, the lowest first.
 
-use crate::{Done, Output};
+use crate::pass::lines;
+use crate::{Done, Left, Output, Pass};
+
 use model::{Confidence, Kind, Reader, Writer};
 use pass_graph::{blast_radius, communities, community_groups, god_nodes, suggest_questions, surprising_connections, with_reference_edges};
 use pass_graph::{Affected, Communities, File, FileLink, Level, Names, QuestionKind, Reference, Risk, Row, SymbolUse};
@@ -11,10 +14,6 @@ use pass_graph::{Affected, Communities, File, FileLink, Level, Names, QuestionKi
 /// The parts of the input. They may come in any order, and each in pieces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphPart {
-    /// The path of every file that anything names, a JSON text in a line each: the analyzed files first.
-    Names,
-    /// Every other text, in the same way: the reasons of the links between files, and the symbols.
-    Texts,
     /// The number of lines of each analyzed file, or -1 where it is not known.
     Lines,
     /// The links between files: source, target, proximity, confidence (its place in [`CONFIDENCE`]) and reason.
@@ -26,29 +25,10 @@ pub enum GraphPart {
     References,
     /// The links between symbols of two files: source, line, target, symbol, and 1 where the link is navigational.
     SymbolUses,
-}
-
-impl GraphPart {
-    const ALL: [Self; 7] = [Self::Names, Self::Texts, Self::Lines, Self::FileLinks, Self::Imports, Self::References, Self::SymbolUses];
-
-    /// The number of a part is its place among them.
-    pub fn of(number: u32) -> Option<Self> {
-        Self::ALL.get(number as usize).copied()
-    }
-}
-
-/// The steps, in their order: the last two need the first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    Communities,
-    Topology,
-    BlastRadius,
-}
-
-impl Step {
-    pub fn of(number: u32) -> Option<Self> {
-        [Step::Communities, Step::Topology, Step::BlastRadius].get(number as usize).copied()
-    }
+    /// The path of every file that anything names, a JSON text in a line each: the analyzed files first.
+    Names,
+    /// Every other text, in the same way: the reasons of the links between files, and the symbols.
+    Texts,
 }
 
 const CONFIDENCE: [Option<Confidence>; 4] = [None, Some(Confidence::Extracted), Some(Confidence::Inferred), Some(Confidence::Ambiguous)];
@@ -62,12 +42,17 @@ const LIMITS: [usize; 3] = [10, 5, 7];
 pub struct GraphInput {
     names: Vec<String>,
     texts: Vec<String>,
-    numbers: [Vec<i32>; GraphPart::ALL.len()],
+    numbers: [Vec<i32>; GraphInput::PARTS.len()],
 }
 
-impl GraphInput {
-    /// Reads a part, or a piece of one.
-    pub fn take(&mut self, part: GraphPart, piece: &[u8]) -> Done<()> {
+impl Pass for GraphInput {
+    type Part = GraphPart;
+    const PARTS: &'static [GraphPart] = {
+        use GraphPart::*;
+        &[Lines, FileLinks, Imports, References, SymbolUses, Names, Texts]
+    };
+
+    fn take(&mut self, part: GraphPart, piece: &[u8]) -> Done<()> {
         let list = match part {
             GraphPart::Names => &mut self.names,
             GraphPart::Texts => &mut self.texts,
@@ -76,19 +61,24 @@ impl GraphInput {
                 return Ok(());
             }
         };
-        let lines = std::str::from_utf8(piece).map_err(|why| format!("{part:?} is no text: {why}"))?;
-        for line in lines.lines() {
+        for line in lines(part, piece)? {
             list.push(Reader::new(line).text().map_err(|why| format!("{part:?} cannot be read: {why}"))?.into_owned());
         }
         Ok(())
     }
 
+    fn run(self, left: &mut Left) -> Done<Output> {
+        Ok(left.graph.insert(self.whole()?).communities())
+    }
+}
+
+impl GraphInput {
     fn read(&self, part: GraphPart) -> Numbers<'_> {
         Numbers { part, left: self.numbers[part as usize].iter(), files: self.names.len(), texts: self.texts.len() }
     }
 
     /// Nothing more comes.
-    pub fn whole(self) -> Done<Graph> {
+    fn whole(self) -> Done<Graph> {
         // It is never given back: the names and the links borrow from it.
         let own: &'static Self = Box::leak(Box::new(self));
         let texts: Vec<&'static str> = own.texts.iter().map(String::as_str).collect();
@@ -121,7 +111,8 @@ impl GraphInput {
             Ok(SymbolUse { source: row.file()?, line: row.next()?, target: row.file()?, symbol: row.text()? as u32, navigational: row.next()? != 0 })
         })?;
         let names = Names::new(own.names.iter().map(String::as_str).collect());
-        Ok(Graph { names, texts, files, links, imports, references, uses, communities: None })
+        let communities = communities(&names, &analyzed(&files), &links);
+        Ok(Graph { names, texts, files, links, imports, references, uses, communities })
     }
 }
 
@@ -162,7 +153,11 @@ impl Numbers<'_> {
     }
 }
 
-/// What the insights are read from, and the communities once they are known.
+fn analyzed(files: &[(File, Option<u32>)]) -> Vec<File> {
+    files.iter().map(|(file, _)| *file).collect()
+}
+
+/// What the insights are read from, and the communities that the last two steps ask for.
 pub struct Graph {
     names: Names<'static>,
     texts: Vec<&'static str>,
@@ -171,41 +166,63 @@ pub struct Graph {
     imports: Vec<Row>,
     references: Vec<(File, Vec<Reference>)>,
     uses: Vec<SymbolUse>,
-    communities: Option<Communities>,
+    communities: Communities,
 }
 
+/// The second step.
+#[derive(Default)]
+pub struct Topology;
+
+/// The third step.
+#[derive(Default)]
+pub struct BlastRadius;
+
+impl Pass for Topology {
+    type Part = ();
+    const PARTS: &'static [()] = &[];
+
+    fn run(self, left: &mut Left) -> Done<Output> {
+        Ok(Graph::of(left)?.topology())
+    }
+}
+
+impl Pass for BlastRadius {
+    type Part = ();
+    const PARTS: &'static [()] = &[];
+
+    fn run(self, left: &mut Left) -> Done<Output> {
+        Ok(Graph::of(left)?.blast_radius())
+    }
+}
+
+// port: src/core/graph-insights.ts#insightSteps@089582083894
 impl Graph {
-    /// What a step gives. The lists of each:
-    ///
-    /// - `communities`: `[[file, …], cohesion]`, and `groups`: the group of each community;
-    /// - `godNodes`: `[file, degree]`, `surprises`: `[link, score, reason]`, and `questions`: `[kind, question, why]`;
-    /// - `blastRadius`: the fields of [`Affected`] in their order, those of a symbol and of the burden as lists of their own.
-    // port: src/core/graph-insights.ts#insightSteps@089582083894
-    pub fn step(&mut self, step: Step) -> Done<Output> {
-        let Graph { names, texts, links, imports, .. } = self;
+    fn of(left: &Left) -> Done<&Self> {
+        left.graph.as_ref().ok_or_else(|| "no graph is there yet".into())
+    }
+
+    /// `communities`: `[[file, …], cohesion]`, and `groups`: the group of each community.
+    fn communities(&self) -> Output {
+        let found = &self.communities;
         let mut output = Output::default();
-        if step == Step::BlastRadius {
-            let graph = with_reference_edges(names, imports, &self.references);
-            output.list("blastRadius", blast_radius(names, &graph, &self.files, &self.uses, texts), affected);
-            return Ok(output);
-        }
-        let files: Vec<File> = self.files.iter().map(|(file, _)| *file).collect();
-        if step == Step::Communities {
-            let found = communities(names, &files, links);
-            output.list("groups", community_groups(names, links, &found), |w, group| w.whole((*group).into()));
-            let rows: Vec<_> = found.files.iter().cloned().zip(found.cohesion.iter().copied()).collect();
-            output.list("communities", rows, |w, (files, cohesion)| {
-                w.open(Kind::List);
-                file_list(w, files);
-                w.item();
-                w.fraction(*cohesion);
-                w.close(Kind::List);
-            });
-            self.communities = Some(found);
-            return Ok(output);
-        }
+        output.list("groups", community_groups(&self.names, &self.links, found), |w, group| w.whole((*group).into()));
+        let rows: Vec<_> = found.files.iter().cloned().zip(found.cohesion.iter().copied()).collect();
+        output.list("communities", rows, |w, (files, cohesion)| {
+            w.open(Kind::List);
+            file_list(w, files);
+            w.item();
+            w.fraction(*cohesion);
+            w.close(Kind::List);
+        });
+        output
+    }
+
+    /// `godNodes`: `[file, degree]`, `surprises`: `[link, score, reason]`, and `questions`: `[kind, question, why]`.
+    fn topology(&self) -> Output {
+        let Graph { names, links, imports, communities: known, .. } = self;
         let [most_nodes, most_surprises, most_questions] = LIMITS;
-        let known = self.communities.as_ref().ok_or("the communities are not known yet")?;
+        let files = analyzed(&self.files);
+        let mut output = Output::default();
         output.list("godNodes", god_nodes(names, &files, imports, most_nodes), |w, (file, degree)| whole_list(w, [file.0, *degree]));
         output.list("surprises", surprising_connections(names, links, known, imports, most_surprises), |w, surprise| {
             w.open(Kind::List);
@@ -225,7 +242,15 @@ impl Graph {
             }
             w.close(Kind::List);
         });
-        Ok(output)
+        output
+    }
+
+    /// `blastRadius`: the fields of [`Affected`] in their order, those of a symbol and of the burden as lists of their own.
+    fn blast_radius(&self) -> Output {
+        let graph = with_reference_edges(&self.names, &self.imports, &self.references);
+        let mut output = Output::default();
+        output.list("blastRadius", blast_radius(&self.names, &graph, &self.files, &self.uses, &self.texts), affected);
+        output
     }
 }
 

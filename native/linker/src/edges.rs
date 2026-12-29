@@ -1,7 +1,8 @@
 //! The pass that turns the links into edges ([`pass_edges`]): its input as it comes in, its output as it goes out.
 
+use crate::pass::lines;
 use crate::run::why;
-use crate::{Done, Output, Session};
+use crate::{Done, Left, Output, Pass, Session};
 use link_core::written::{two, Fields};
 use link_core::Link;
 use model::{read, Kind, Problem, Reader, Writer};
@@ -23,13 +24,6 @@ pub enum EdgesPart {
     Rules,
 }
 
-impl EdgesPart {
-    pub fn of(number: u32) -> Option<Self> {
-        use EdgesPart::*;
-        [Paths, ComponentGraph, LinkGraph, Embedded, Rules].get(number as usize).copied()
-    }
-}
-
 /// What was read so far.
 #[derive(Default)]
 pub struct EdgesInput {
@@ -38,12 +32,20 @@ pub struct EdgesInput {
     nodes: u32,
 }
 
-impl EdgesInput {
-    /// Reads a part, or a piece of one.
-    pub fn take(&mut self, part: EdgesPart, lines: &str) -> Done<()> {
-        lines.lines().try_for_each(|line| self.line(part, line).map_err(|why| format!("{part:?} cannot be read: {why}")))
+impl Pass for EdgesInput {
+    type Part = EdgesPart;
+    const PARTS: &'static [EdgesPart] = &[EdgesPart::Paths, EdgesPart::ComponentGraph, EdgesPart::LinkGraph, EdgesPart::Embedded, EdgesPart::Rules];
+
+    fn take(&mut self, part: EdgesPart, piece: &[u8]) -> Done<()> {
+        lines(part, piece)?.try_for_each(|line| self.line(part, line).map_err(|why| format!("{part:?} cannot be read: {why}")))
     }
 
+    fn run(self, left: &mut Left) -> Done<Output> {
+        edges(left.session.ok_or("nothing is linked yet")?, self)
+    }
+}
+
+impl EdgesInput {
     fn line(&mut self, part: EdgesPart, line: &str) -> Result<(), Problem> {
         let mut r = Reader::new(line);
         match part {
@@ -112,7 +114,7 @@ fn last(r: &mut Reader) -> Result<(), Problem> {
 /// - `edges`: `[source, [target, …]]`, what is new in the graph of the components;
 /// - `linkPairs`: `[source, target]`, what is new in the graph of the links;
 /// - `launches`: as `ComponentLaunch` has them.
-pub fn edges(session: Session, input: EdgesInput) -> Done<Output> {
+fn edges(session: Session, input: EdgesInput) -> Done<Output> {
     let (cx, EdgesInput { input, nodes }) = (session.cx, input);
     let known = cx.run.files().len() + input.paths.len();
     if nodes as usize > known {

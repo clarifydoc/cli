@@ -1,6 +1,6 @@
 //! The edges of the links, on the session that linking a small project leaves.
 
-use linker::{edges, link, EdgesInput, EdgesPart, Input, Part, Session};
+use linker::{EdgesInput, EdgesPart, Input, Left, Part, Pass};
 
 const SHARED: &str = r#"{"shared":{"sourceExtension":{"source":"\\.ts$","flags":""}},"manifests":{"typescript":{"has":{"standardImport":true,"importedFile":true}},"rust":{"has":{}}},"loaded":{"typescript":{"hasLoaded":{}},"rust":{"hasLoaded":{}}}}"#;
 
@@ -20,22 +20,24 @@ const PLAY: u32 = 1;
 const PLAYER: u32 = 2;
 const SQUAD: u32 = 3;
 
-fn session() -> Session {
+fn session() -> Left {
     let mut input = Input::default();
-    input.take(Part::Paths, "\"kit.ts\"\n\"play.ts\"\n\"player.ts\"\n\"squad/lib.rs\"\n").unwrap();
-    input.take(Part::Analyses, &FILES.join("\n")).unwrap();
-    input.take(Part::PluginFacts, SHARED).unwrap();
-    input.take(Part::Rest, r#"{"analyses":[],"testDirectories":[],"packageKeys":[]}"#).unwrap();
-    link(input).unwrap().0
+    input.take(Part::Paths, b"\"kit.ts\"\n\"play.ts\"\n\"player.ts\"\n\"squad/lib.rs\"\n").unwrap();
+    input.take(Part::Analyses, FILES.join("\n").as_bytes()).unwrap();
+    input.take(Part::PluginFacts, SHARED.as_bytes()).unwrap();
+    input.take(Part::Rest, br#"{"analyses":[],"testDirectories":[],"packageKeys":[]}"#).unwrap();
+    let mut left = Left::default();
+    input.run(&mut left).unwrap();
+    left
 }
 
 /// The lists that the pass gives, a piece a line.
-fn run(session: Session, parts: &[(EdgesPart, &str)]) -> Result<Vec<String>, String> {
+fn run(session: &mut Left, parts: &[(EdgesPart, &str)]) -> Result<Vec<String>, String> {
     let mut input = EdgesInput::default();
     for (part, lines) in parts {
-        input.take(*part, lines)?;
+        input.take(*part, lines.as_bytes())?;
     }
-    let mut output = edges(session, input)?;
+    let mut output = input.run(session)?;
     Ok(std::iter::from_fn(|| output.next_piece()).collect())
 }
 
@@ -53,20 +55,20 @@ fn the_graphs_get_what_the_links_the_supertypes_and_the_embedded_files_say() {
         (EdgesPart::Embedded, "[3,4]"),
         (EdgesPart::Rules, RULE),
     ];
-    let session = session();
-    let pieces = run(session, &parts).unwrap();
+    let mut session = session();
+    let pieces = run(&mut session, &parts).unwrap();
     assert_eq!(items(&pieces, "edges"), format!("[{PLAY},[{KIT},{SQUAD},{PLAYER}]],[{SQUAD},[4]]"));
     assert_eq!(items(&pieces, "linkPairs"), format!("[{PLAY},{KIT}],[{PLAY},{SQUAD}],[{PLAY},{PLAYER}],[{SQUAD},4]"));
     let bridge = items(&pieces, "bridge");
     assert_eq!(bridge.matches(r#""targetSymbol":"renew""#).count(), 1, "{bridge}");
     assert!(!bridge.contains("hidden"));
     // A session is there for more than one run, and a run leaves it as it was.
-    assert_eq!(run(session, &parts).unwrap(), pieces);
+    assert_eq!(run(&mut session, &parts).unwrap(), pieces);
 }
 
 #[test]
 fn a_project_without_any_of_it_gets_the_edges_of_its_links() {
-    let pieces = run(session(), &[]).unwrap();
+    let pieces = run(&mut session(), &[]).unwrap();
     assert_eq!(items(&pieces, "edges"), format!("[{PLAY},[{KIT},{PLAYER}]]"));
     for part in ["gone", "bridge", "launches"] {
         assert_eq!(items(&pieces, part), "", "{part}");
@@ -75,7 +77,7 @@ fn a_project_without_any_of_it_gets_the_edges_of_its_links() {
 
 #[test]
 fn what_it_cannot_read_is_an_error_with_its_part() {
-    let session = session();
+    let mut session = session();
     for (part, line, why) in [
         (EdgesPart::LinkGraph, "[1]", "LinkGraph cannot be read: a pair of one"),
         (EdgesPart::LinkGraph, "[1,2,3]", "LinkGraph cannot be read: a pair of more than two"),
@@ -84,8 +86,8 @@ fn what_it_cannot_read_is_an_error_with_its_part() {
         (EdgesPart::Rules, "[]", "Rules cannot be read: "),
         (EdgesPart::LinkGraph, "[1,9]", "the graphs name the path 9 of 4"),
     ] {
-        let error = run(session, &[(part, line)]).unwrap_err();
+        let error = run(&mut session, &[(part, line)]).unwrap_err();
         assert!(error.starts_with(why), "{error}");
     }
-    assert_eq!(EdgesPart::of(5), None);
+    assert_eq!(run(&mut Left::default(), &[]).unwrap_err(), "nothing is linked yet");
 }

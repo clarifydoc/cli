@@ -1,11 +1,11 @@
 import type { FileAnalysis, SymbolLink } from "../types/analysis.js";
 import { applyPatches, type AnalysisPatch } from "./analysis-patches.js";
 import type { ChainInput, ChainOutput } from "./linker-boundary.js";
-import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls } from "./native-module.js";
+import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls, type TextCall } from "./native-module.js";
 import { languagesOf, pluginFactsTable } from "./plugin-facts.js";
 
 /** The crate's `VERSION` (`native/linker/src/lib.rs`): what the two sides hand each other. */
-const LINKER_VERSION = 3;
+const LINKER_VERSION = 4;
 const LINKER = "linker";
 
 interface LinkerExports extends AnsweringExports {
@@ -14,13 +14,20 @@ interface LinkerExports extends AnsweringExports {
   begin(linker: number, pass: number): number;
   take(linker: number, part: number, ptr: number, len: number): number;
   finish(linker: number): number;
-  take_graph(linker: number, part: number, ptr: number, len: number): number;
-  graph_step(linker: number, step: number): number;
   next_piece(linker: number): number;
 }
 
-/** The passes, by their numbers (`pass` in `native/linker/src/exports.rs`). Each has parts of its own. */
-const PASSES = { linker: 0, edges: 1 };
+/** The passes, by their numbers (`PASSES` in `native/linker/src/pass.rs`). */
+const PASSES = { linker: 0, edges: 1, communities: 2, topology: 3, blastRadius: 4 };
+
+/** A part of the input of a pass: a list, each value of which goes over as a line of JSON, or what writes a list of whole numbers. */
+type PassPart = Iterable<unknown> | Parameters<NativeCalls["handNumbers"]>[0];
+
+/**
+ * Runs a pass: its parts in the order of their numbers, and its output as `T`, its lists by name. A part is read when its
+ * turn comes, so what the others fill while they are written stands behind them.
+ */
+export type RunPass = <T>(pass: keyof typeof PASSES, parts: readonly PassPart[]) => T;
 
 /** The output as the module gives it: its lists by name. A link is one, or the place of the pending link that stands there itself. */
 interface LinkedParts {
@@ -43,20 +50,30 @@ export interface LinkerSession {
   readonly analyses: readonly FileAnalysis[];
   /** The links it holds, by their places. */
   readonly links: readonly SymbolLink[];
-  /** Runs a pass on them: its input as a list for each part, in the order of their numbers, and its output by name. */
-  run(pass: Exclude<keyof typeof PASSES, "linker">, parts: PassInput): Record<string, unknown[]>;
+  /** Runs a pass on them. */
+  readonly run: RunPass;
   close(): void;
 }
 
 let compiled: WebAssembly.Module | undefined;
 
-/** A linker of its own in a new instance of the module, and the calls of it. */
-export function openLinker(): { exports: LinkerExports; linker: number; calls: NativeCalls } {
+/** A new instance of the module, which runs passes on one project, one after the other. */
+export function linkerPasses(): RunPass {
   const instance = nativeInstance<LinkerExports>(LINKER, (compiled ??= nativeModule(LINKER)));
-  const { exports } = instance;
-  checkNativeVersion(LINKER, exports.linker_version(), LINKER_VERSION);
-  const linker = exports.linker_open();
-  return { exports, linker, calls: nativeCalls(instance, linker) };
+  const { exports: x } = instance;
+  checkNativeVersion(LINKER, x.linker_version(), LINKER_VERSION);
+  const linker = x.linker_open();
+  const calls = nativeCalls(instance, linker);
+  return <T>(pass: keyof typeof PASSES, parts: readonly PassPart[]): T => {
+    calls.ask(() => x.begin(linker, PASSES[pass]));
+    parts.forEach((values, part) => {
+      const take: TextCall = (ptr, length) => x.take(linker, part, ptr, length);
+      if (typeof values === "function") calls.handNumbers(values, take);
+      else calls.hand(values, take);
+    });
+    calls.ask(() => x.finish(linker));
+    return calls.lists(() => x.next_piece(linker)) as T;
+  };
 }
 
 /**
@@ -65,31 +82,16 @@ export function openLinker(): { exports: LinkerExports; linker: number; calls: N
  * into `input` before the whole output is here, and only then `keep` gets the session.
  */
 export function linkWithModule(input: ChainInput, keep?: (session: LinkerSession) => void): ChainOutput {
-  const run = passes();
+  const run = linkerPasses();
   const output = applied(input, linked(run, input));
   keep?.(sessionOf(run, input.analyses, output.links));
   return output;
 }
 
-/** The parts of a pass, by their numbers: a list each, a value of it goes over as a line. */
-type PassInput = ReadonlyArray<Iterable<unknown>>;
-type RunPass = (pass: number, parts: PassInput) => Record<string, unknown[]>;
-
-/** A new instance of the module, which runs passes on one project, one after the other. */
-function passes(): RunPass {
-  const { exports: x, linker, calls } = openLinker();
-  return (pass, parts) => {
-    calls.ask(() => x.begin(linker, pass));
-    parts.forEach((values, part) => calls.hand(values, (ptr, length) => x.take(linker, part, ptr, length)));
-    calls.ask(() => x.finish(linker));
-    return calls.lists(() => x.next_piece(linker));
-  };
-}
-
 /** Its parts are those of `Part` in `native/linker/src/input.rs`. */
 function linked(run: RunPass, { analyses, pendingLinks, ...rest }: ChainInput): LinkedParts {
   const facts = [pluginFactsTable(languagesOf(analyses))];
-  return run(PASSES.linker, [analyses.map((a) => a.filePath), analyses, facts, [{ ...rest, analyses: [] }], pendingLinks]) as unknown as LinkedParts;
+  return run<LinkedParts>("linker", [analyses.map((a) => a.filePath), analyses, facts, [{ ...rest, analyses: [] }], pendingLinks]);
 }
 
 function sessionOf(run: RunPass, analyses: readonly FileAnalysis[], links: readonly SymbolLink[]): LinkerSession {
@@ -99,7 +101,7 @@ function sessionOf(run: RunPass, analyses: readonly FileAnalysis[], links: reado
     links,
     run(pass, parts) {
       if (!open) throw new Error("the session of the linker is closed");
-      return open(PASSES[pass], parts);
+      return open(pass, parts);
     },
     close: () => void (open = undefined),
   };
