@@ -78,12 +78,8 @@ pub(super) struct Cells(NumberTable<CellKey, Cell>);
 impl Cells {
     /// The place of the name, a new one where it was not met.
     pub(super) fn of(&mut self, key: CellKey) -> Cell {
-        if let Some(cell) = self.0.get(key) {
-            return *cell;
-        }
-        let cell = Cell(self.0.len() as u32);
-        self.0.set(key, cell);
-        cell
+        let next = Cell(self.0.len() as u32);
+        *self.0.get_or_set(key, || next)
     }
 
     pub(super) fn known(&self, key: CellKey) -> Option<Cell> {
