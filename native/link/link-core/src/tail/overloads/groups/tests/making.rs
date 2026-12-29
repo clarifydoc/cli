@@ -83,11 +83,11 @@ fn a_function_inside_another_is_that_scopes_own() {
         function("play", [11, 11], r#""column":7,"localTo":{"line":11,"endLine":12,"column":1,"endColumn":2}"#),
     ]);
     one_file(r#""calls":{"strictArity":true,"has":{}}"#, &[&holds], |picking| {
-        let (cx, state) = (picking.cx, &picking.groups);
+        let (cx, groups) = (picking.cx, &picking.groups);
         let file = cx.file_of(CLUB);
-        let bound = |name: &str, line, bound| state.scope_bound.contains(&(file, cx.name(name), line, bound));
+        let bound = |name: &str, line, bound| groups.scope_bound.contains(&(file, cx.name(name), line, bound));
         assert_eq!([group(picking, CLUB, "pass"), group(picking, CLUB, "play")], [["1"], ["11"]]);
-        assert_eq!(state.same_line_nested.get(&(file, cx.name("pass"), 2)), Some(&vec![Nested { min: 1, max: 1, receiver: false }]));
+        assert_eq!(groups.same_line_nested.get(&(file, cx.name("pass"), 2)), Some(&vec![Nested { min: 1, max: 1, receiver: false }]));
         assert_eq!([Bound::Line, Bound::At(4), Bound::SomeColumn].map(|of| bound("pass", 2, of)), [false, true, true]);
         assert_eq!([Bound::Line, Bound::At(7), Bound::SomeColumn, Bound::At(4)].map(|of| bound("play", 11, of)), [true, true, true, false]);
         assert!(!bound("pass", 1, Bound::Line) && !bound("pass", 1, Bound::SomeColumn));

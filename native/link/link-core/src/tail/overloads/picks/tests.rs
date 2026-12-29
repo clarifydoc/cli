@@ -11,7 +11,7 @@ mod settle;
 
 use super::*;
 use crate::classes::Hit;
-use crate::tail::Links;
+use crate::tail::{Links, ProjectGroups};
 use crate::tests::{link_shown, with_run, Given};
 use crate::Cx;
 use link_api::Hooks;
@@ -76,7 +76,7 @@ fn swift<'a>(files: &'a [(&'a str, &'a str)]) -> Given<'a> {
 fn asked<T>(given: Given, rows: &[Row], ask: impl FnOnce(&Picking, &[LinkId]) -> T) -> T {
     with_run(given, |cx| {
         let (mut links, ids) = listed(cx, rows);
-        let picking = Picking::new(cx, &mut links, true).unwrap();
+        let picking = Picking::new(cx, &mut links, &ProjectGroups::default(), true).unwrap();
         ask(&picking, &ids)
     })
 }
@@ -99,7 +99,7 @@ fn rest(picking: &Picking, link: LinkId) -> String {
 fn rests(given: Given, rows: &[Row]) -> Vec<String> {
     with_run(given, |cx| {
         let (mut links, _) = listed(cx, rows);
-        super::super::pick_overloads(cx, &mut links, None).unwrap();
+        super::super::pick_overloads(cx, &mut links, &ProjectGroups::default(), None).unwrap();
         links.iter().map(|(_, link)| rest_of(cx, link)).collect()
     })
 }

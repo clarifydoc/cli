@@ -104,7 +104,7 @@ impl<'m> Picking<'_, '_, 'm> {
             let part = self.overload(*other);
             let Ok(line) = u32::try_from(part.line.spelled()) else { outside!(4388) };
             let defined = Some(Body { file: part.file, line, symbol: None });
-            all.push(self.overloads.add(Overload { line: line_elsewhere(place), defined, ..part.clone() }));
+            all.push(self.groups.arena.add(Overload { line: line_elsewhere(place), defined, ..part.clone() }));
         }
         let Some(Choice::One { line, unconfirmed: false }) = self.choose(&all, link, class_link)? else { return Ok(false) };
         let Some(chosen) = (0..others.len()).find(|place| line_elsewhere(*place) == line) else { return Ok(false) };

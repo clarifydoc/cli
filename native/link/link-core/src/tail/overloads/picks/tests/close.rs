@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::tests::{call, class, classes, fields, function, functions, list, params, typed, TYPE_KEYS};
-use crate::Ties;
+use crate::{ProjectGroups, Ties};
 use link_api::CallHooks;
 use model::SymbolLinkRelation::Instantiates;
 use model::SymbolLinkStrategy::{Constructor, Injection, InterfaceRedirect};
@@ -58,7 +58,7 @@ fn of_several_bodies_that_of_the_callers_own_file_is_meant() {
     let tied = with_run(keyed("cpp", &files), |cx| {
         let (mut links, ids) = listed(cx, &rows);
         let mut ties = Ties::default();
-        super::super::super::pick_overloads(cx, &mut links, Some(&mut ties)).unwrap();
+        super::super::super::pick_overloads(cx, &mut links, &ProjectGroups::default(), Some(&mut ties)).unwrap();
         ties.0.rows().iter().map(|(link, lines)| (ids.iter().position(|id| id == link), lines.clone())).collect::<Vec<_>>()
     });
     assert_eq!(tied, [(Some(0), vec![13])], "a tie names the bodies in the file of the link");

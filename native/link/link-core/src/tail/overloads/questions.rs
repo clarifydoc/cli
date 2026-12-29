@@ -1,7 +1,7 @@
 //! The choice of overloads, to be asked about piece by piece.
 
 use super::chosen::Ranked;
-use super::{choice, ArgumentKinds, Body, Choice, Group, Line, Overload, OverloadId, Picking, RankedParams, Sites, VariadicTail};
+use super::{choice, ArgumentKinds, Body, Choice, Group, Line, Overload, OverloadId, Picking, ProjectGroups, RankedParams, Sites, VariadicTail};
 use crate::basics::arg_fit::{Fitness, Ranking};
 use crate::dump::lines::{list, texts, Record};
 use crate::dump::{Answer, Params};
@@ -25,7 +25,7 @@ pub struct OverloadQuestions<'a, 'r, 'm> {
 impl<'a, 'r, 'm> OverloadQuestions<'a, 'r, 'm> {
     pub fn new(cx: Cx<'r, 'm>, links: &'a mut Links) -> Res<Self> {
         let order = links.order().to_vec();
-        Ok(OverloadQuestions { picking: Picking::new(cx, links, false)?, order })
+        Ok(OverloadQuestions { picking: Picking::new(cx, links, &ProjectGroups::default(), false)?, order })
     }
 
     /// Answers the question of the name. `None`: there is none of it.

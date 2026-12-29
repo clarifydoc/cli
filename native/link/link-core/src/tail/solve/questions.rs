@@ -8,7 +8,7 @@ use crate::classes::Hit;
 use crate::dump::lines::{list, Record};
 use crate::dump::{Answer, Params};
 use crate::tail::values::host::HeldTarget;
-use crate::tail::{FlowHost, HandedNeed, LinkId, Links};
+use crate::tail::{FlowHost, HandedNeed, LinkId, Links, ProjectGroups};
 use crate::{Cx, Res};
 use model::{FunctionInfo, Id, Kind, Writer};
 use std::cell::OnceCell;
@@ -74,7 +74,7 @@ impl First {
 impl<'a, 'r, 'm> FlowQuestions<'a, 'r, 'm> {
     /// `fanouts` as for [`FlowHost::new`]. The list of the links stays as it is; copies of some of them come beside it.
     pub fn new(cx: Cx<'r, 'm>, links: &'a mut Links, fanouts: [&[LinkId]; 2], options: SolveOptions) -> Res<Self> {
-        Ok(FlowQuestions { host: FlowHost::new(cx, links, fanouts, options)?, first: OnceCell::new() })
+        Ok(FlowQuestions { host: FlowHost::new(cx, links, fanouts, &ProjectGroups::default(), options)?, first: OnceCell::new() })
     }
 
     /// Answers the question of the name. `None`: there is none of it.

@@ -9,7 +9,7 @@ mod making;
 mod sites;
 mod type_names;
 
-use super::{Group, Line, OverloadId, Picking};
+use super::{Group, Line, OverloadId, Overloads, Picking};
 use crate::{Cx, Res};
 use link_api::{Cached, NumberMap, NumberSet, NumberTable, Text};
 use model::{FileId, Language};
@@ -43,10 +43,14 @@ pub(super) enum Bound {
     SomeColumn,
 }
 
-/// The groups are made by [`State::new`] and then only read. What is read on demand (the sites of a file, the keys of types,
-/// the names of the project) is kept in fields beside them, each filled by the function that asks for it.
+/// The groups of the project and what hangs on its facts alone: no link has a say in it, so all passes of a run share one. The
+/// groups are made by [`Groups::new`] and then only read. The keys of types and the names of the project are read on demand and
+/// kept in fields beside them, each filled by the function that asks for it.
 #[derive(Default)]
-pub(super) struct State<'m> {
+pub(in crate::tail) struct Groups<'m> {
+    /// The overloads that the groups number, and the copies that a pass makes of them. A copy is in no group, so another pass
+    /// never meets it.
+    pub(super) arena: Overloads<'m>,
     /// By file and symbol, a group with one overload only where its count or its labels are checked.
     pub(super) overloads: NumberTable<(FileId, Text), Group>,
     pub(super) same_line_nested: NumberMap<(FileId, Text, u32), Vec<Nested>>,
@@ -58,22 +62,28 @@ pub(super) struct State<'m> {
     pub(super) whole_class: NumberTable<(FileId, Text), WholeClass>,
     /// The one constructor of a class, where the language copies a value of the class with none (`loneConstructors`).
     pub(super) lone_constructors: NumberTable<(FileId, Text), Group>,
-    /// How many numbers [`Picking::new_number`] gave out.
-    numbers: Cell<u32>,
     /// Each written type as a language compares it (`oncePerType`).
     type_keys: Cached<(Language, Text), Text>,
+    closures: closures::Closures,
+    names: type_names::Names,
+}
+
+/// What one pass reads of the calls of its links.
+#[derive(Default)]
+pub(super) struct State<'m> {
+    /// How many numbers [`Picking::new_number`] gave out.
+    numbers: Cell<u32>,
     /// The calls of each file of which one was asked for.
     calls: Cached<FileId, Rc<sites::FileCalls<'m>>>,
     reading: RefCell<sites::Reading<'m>>,
     /// Where the calls of each name start, by file (`columnsOf`).
     columns: Cached<FileId, Rc<sites::Columns>>,
-    /// The aliases of all files, read by the first question of [`Picking::key_in`].
+    /// The aliases of all files, read by the first question of [`Picking::key_in`]. They belong to the pass, though no link has a
+    /// say in them, because [`Picking::is_alias`] knows none before that question.
     aliases: OnceCell<Option<aliases::Aliases>>,
-    closures: closures::Closures,
-    names: type_names::Names,
 }
 
-impl State<'_> {
+impl Groups<'_> {
     /// The written type as the language compares it, or the text itself where it compares none.
     pub(super) fn type_key(&self, cx: Cx, language: Language, written: Text) -> Res<Text> {
         self.type_keys.get_or_try((language, written), || {
@@ -101,8 +111,8 @@ impl Picking<'_, '_, '_> {
 
     /// A number that no site and no reading of a caller has yet, for a changed copy of one.
     pub(super) fn new_number(&self) -> u32 {
-        self.groups.numbers.set(self.groups.numbers.get() + 1);
-        self.groups.numbers.get()
+        self.asked.numbers.set(self.asked.numbers.get() + 1);
+        self.asked.numbers.get()
     }
 
     /// The overload of the list that is told by the line.

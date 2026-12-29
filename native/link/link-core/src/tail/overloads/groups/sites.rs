@@ -63,7 +63,7 @@ impl<'m> Reader<'_, '_, '_, 'm> {
         for id in declared.calls.ids() {
             let call = id.of(model);
             let key = (call.line, Text::from(call.name));
-            self.picking.groups.reading.borrow_mut().rows.insert(id);
+            self.picking.asked.reading.borrow_mut().rows.insert(id);
             if call.read.is_none() {
                 let same = |known: &CallInfo| {
                     known.receiver_type == call.receiver_type
@@ -152,7 +152,7 @@ impl<'m> Reader<'_, '_, '_, 'm> {
         for (key, sites) in self.references.rows() {
             self.out.references.insert(*key, sites.iter().cloned().collect());
         }
-        let mut reading = self.picking.groups.reading.borrow_mut();
+        let mut reading = self.picking.asked.reading.borrow_mut();
         for (call, site) in self.of_call {
             reading.site_of_call.insert(call, made[site].clone());
         }
@@ -219,7 +219,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// hook. It may state less than the function's own row, so its site is found by the column it begins at, else by what it
     /// passes (`secondReading`).
     fn is_second_reading(&self, link: LinkId, call: Id<CallInfo>) -> bool {
-        self.cx.run.texts.get(self.link(link).source_symbol).starts_with("route:") || !self.groups.reading.borrow().rows.contains(&call)
+        self.cx.run.texts.get(self.link(link).source_symbol).starts_with("route:") || !self.asked.reading.borrow().rows.contains(&call)
     }
 
     /// Whether the language of the file says that a call whose arguments could not be counted may mean any overload.
@@ -229,7 +229,7 @@ impl<'m> Picking<'_, '_, 'm> {
 
     /// The calls of the file, read when one of them is first asked for.
     fn calls_of(&self, file: FileId) -> Res<Rc<FileCalls<'m>>> {
-        self.groups.calls.get_or_try(file, || {
+        self.asked.calls.get_or_try(file, || {
             let run = self.cx.run;
             let analysis = run.analysis(file);
             let mut calls = Reader {
@@ -283,7 +283,7 @@ impl<'m> Picking<'_, '_, 'm> {
             return Ok(one(exact));
         }
         if !is_second {
-            let own = self.groups.reading.borrow().site_of_call.get(&id).cloned();
+            let own = self.asked.reading.borrow().site_of_call.get(&id).cloned();
             return Ok(own.map_or(all, |own| one(&own)));
         }
         let own = all.iter().find(at_column).or_else(|| all.iter().find(|site| passes_alike(run, site.call.of(model), call)));
@@ -299,7 +299,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// Where the calls of the name start on the line, each column once.
     pub(in crate::tail::overloads) fn columns_at(&self, file: FileId, line: u32, name: Text) -> Res<Rc<[u32]>> {
         let model = self.cx.run.model();
-        let known = self.groups.columns.get_or(file, || {
+        let known = self.asked.columns.get_or(file, || {
             let analysis = self.cx.run.analysis(file);
             let methods = analysis.classes.of(model).iter().flat_map(|class| class.methods.of(model));
             let mut columns = Columns::default();

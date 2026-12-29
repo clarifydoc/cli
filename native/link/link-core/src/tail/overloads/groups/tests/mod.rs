@@ -6,7 +6,7 @@ mod making;
 mod sites;
 mod type_names;
 
-use super::super::{Line, LinkId, OverloadId, Picking};
+use super::super::{Line, LinkId, OverloadId, Picking, ProjectGroups};
 use crate::tail::links::Links;
 use crate::tests::{with_run, Given, TYPE_KEYS};
 use crate::{CallRef, Link};
@@ -19,7 +19,7 @@ pub(in crate::tail::overloads) const HOOKS: Hooks = Hooks { calls: &TYPE_KEYS, .
 pub(in crate::tail::overloads) fn picking<T>(given: Given, ask: impl FnOnce(&Picking) -> T) -> T {
     with_run(given, |cx| {
         let mut links = Links::default();
-        let picking = Picking::new(cx, &mut links, false).unwrap();
+        let picking = Picking::new(cx, &mut links, &ProjectGroups::default(), false).unwrap();
         ask(&picking)
     })
 }

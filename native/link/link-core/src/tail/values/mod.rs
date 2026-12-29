@@ -33,7 +33,7 @@ pub(super) fn value_flow_links(tail: &mut Tail) -> Res<()> {
     if tail.cx.tables.invoke_sites.is_none() {
         return Ok(());
     }
-    let host = FlowHost::new(tail.cx, &mut tail.links, [&tail.fanout, &tail.overrides], SolveOptions::default())?;
+    let host = FlowHost::new(tail.cx, &mut tail.links, [&tail.fanout, &tail.overrides], &tail.groups, SolveOptions::default())?;
     let found = solve_value_flow(&host, &mut tail.needs)?;
     for link in found {
         tail.links.add(link);

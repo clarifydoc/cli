@@ -3,7 +3,7 @@
 use super::super::bound_type::BoundType;
 use super::*;
 use crate::tests::{class, classes, imports, method, param, with_shared};
-use crate::{Link, Links};
+use crate::{Link, Links, ProjectGroups};
 use link_api::{CallHooks, Hooks, ResultApplication};
 
 /// A `Row` of the library takes a list, a `Unit` none, whatever the project calls so.
@@ -114,7 +114,7 @@ fn bound(own: &str, more: &str) -> Option<(String, bool)> {
         |_, _| (),
         |cx| {
             let mut links = Links::default();
-            let picking = &Picking::new(cx, &mut links, false).unwrap();
+            let picking = &Picking::new(cx, &mut links, &ProjectGroups::default(), false).unwrap();
             let link = link_on(picking, 5, "pass");
             let site = picking.sites_of_link(link).unwrap()[0].clone();
             let link = Link { source_symbol: picking.cx.name("play"), ..picking.link(link) };

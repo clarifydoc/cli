@@ -55,7 +55,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
                 }
             }
         }
-        let known = once_or_try(&self.groups.aliases, || Res::Ok(Aliases::of(run)))?;
+        let known = once_or_try(&self.asked.aliases, || Res::Ok(Aliases::of(run)))?;
         // A pointer keeps its stars, and the alias under it stands for what it stands for alone. A pointer to a class of the
         // project is that class.
         let pointer = pointer_parts(texts.get(whole)).map(|(element, stars)| (texts.keep(element), stars));

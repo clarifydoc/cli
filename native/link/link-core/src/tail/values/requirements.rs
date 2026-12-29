@@ -162,7 +162,7 @@ impl Cx<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tail::SolveOptions;
+    use crate::tail::{ProjectGroups, SolveOptions};
     use crate::tests::{at, class, classes, fields, function, list, locals, method, params, typed, with_run, Given};
     use crate::Link;
 
@@ -184,7 +184,7 @@ mod tests {
                 };
                 of.iter().map(link).collect::<Vec<_>>()
             });
-            ask(&FlowHost::new(cx, &mut links, [&interfaces, &classes], SolveOptions::default()).unwrap(), &calls)
+            ask(&FlowHost::new(cx, &mut links, [&interfaces, &classes], &ProjectGroups::default(), SolveOptions::default()).unwrap(), &calls)
         })
     }
 

@@ -1,10 +1,10 @@
 //! How the groups are made: every definition of every file under its symbol, then one overload for each declaration, then the
 //! groups of the classes that several files hold.
 
-use super::super::overload::{Applied, Body, EnclosingSpan, Line, Overload, OverloadId, Overloads, Param};
+use super::super::overload::{Applied, Body, EnclosingSpan, Line, Overload, OverloadId, Param};
 use super::super::Group;
 use super::enclosed::{enclosed_methods, enclosing_spans};
-use super::{Bound, Nested, State, WholeClass};
+use super::{Bound, Groups, Nested, WholeClass};
 use crate::basics::arg_fit::Ranking;
 use crate::basics::fit::{passed_params, stated_params};
 use crate::basics::names::{before_last_point, without_spaces};
@@ -29,7 +29,8 @@ type Draft = usize;
 /// The groups while they are made. A draft that several lists hold is one, so what the merging writes into it is in all of them.
 struct Making<'s, 'r, 'm> {
     cx: Cx<'r, 'm>,
-    state: &'s mut State<'m>,
+    /// What is finished of them.
+    made: &'s mut Groups<'m>,
     drafts: Vec<Overload<'m>>,
     groups: NumberTable<(FileId, Text), Vec<Draft>>,
     /// By the group of a part of a class: which files declare its methods, each once, and the methods with no known declaration.
@@ -78,17 +79,17 @@ impl<'m> Defined<'_, 'm> {
     }
 }
 
-impl<'m> State<'m> {
-    /// Reads every file. The overloads go into `overloads`, which nothing asks before.
-    pub(in crate::tail::overloads) fn new(cx: Cx<'_, 'm>, overloads: &Overloads<'m>) -> Res<Self> {
-        let mut state = State::default();
-        let mut making = Making { cx, state: &mut state, drafts: Vec::new(), groups: NumberTable::default(), parts: NumberTable::default() };
+impl<'m> Groups<'m> {
+    /// Reads every file.
+    pub(in crate::tail::overloads) fn new(cx: Cx<'_, 'm>) -> Res<Self> {
+        let mut made = Groups::default();
+        let mut making = Making { cx, made: &mut made, drafts: Vec::new(), groups: NumberTable::default(), parts: NumberTable::default() };
         for file in cx.run.files() {
             making.read(file.file_path)?;
         }
         making.merge()?;
-        making.finish(overloads);
-        Ok(state)
+        making.finish();
+        Ok(made)
     }
 }
 
@@ -159,18 +160,18 @@ impl<'m> Making<'_, '_, 'm> {
             let (name, line, is_nested) = (Text::from(function.name), function.line, nested.contains(&id));
             let of_scope = function.local_to(model).is_some();
             if of_scope {
-                self.state.scope_bound.insert((file, name, line, Bound::Line));
+                self.made.scope_bound.insert((file, name, line, Bound::Line));
             }
             // On a line that several share the column says which one is meant.
             if let Some(column) = function.column(model).filter(|_| of_scope || is_nested) {
-                self.state.scope_bound.insert((file, name, line, Bound::At(column.get())));
-                self.state.scope_bound.insert((file, name, line, Bound::SomeColumn));
+                self.made.scope_bound.insert((file, name, line, Bound::At(column.get())));
+                self.made.scope_bound.insert((file, name, line, Bound::SomeColumn));
             }
             if is_nested {
                 let own = stated_params(model, function.params);
                 let (min, max) = arity_of(model, own, function.variadic(model) == Some(true));
                 let receiver = rules.receiver_passed && receiver_of(model, function).is_some();
-                self.state.same_line_nested.entry((file, name, line)).or_default().push(Nested { min, max, receiver });
+                self.made.same_line_nested.entry((file, name, line)).or_default().push(Nested { min, max, receiver });
                 continue;
             }
             self.add(rules, file, name, Defined::of(function, None, labelled));
@@ -234,7 +235,7 @@ impl<'m> Making<'_, '_, 'm> {
             };
             let copies = match (only, rules.type_key) {
                 (Some(only), Some(language)) if is_constructor(run, method, class) => {
-                    self.state.type_key(self.cx, language, only.into())? == self.state.type_key(self.cx, language, class_name)?
+                    self.made.type_key(self.cx, language, only.into())? == self.made.type_key(self.cx, language, class_name)?
                 }
                 _ => false,
             };
@@ -242,7 +243,7 @@ impl<'m> Making<'_, '_, 'm> {
             self.drafts[draft].copies = copies;
         }
         if let Some(constructor) = methods.iter().find(|method| is_constructor(run, method, class)) {
-            self.state.constructors.set((file, class_name), run.texts.member(class_name, constructor.name));
+            self.made.constructors.set((file, class_name), run.texts.member(class_name, constructor.name));
         }
         Ok(())
     }
@@ -379,7 +380,7 @@ impl<'m> Making<'_, '_, 'm> {
             }
             let written = param.type_as_written.filter(|written| run.text(*written).contains('*')).or(param.r#type);
             match (said(param.r#type).and(said(written)), overload.type_key) {
-                (Some(written), Some(language)) => types += run.texts.get(self.state.type_key(self.cx, language, written.into())?),
+                (Some(written), Some(language)) => types += run.texts.get(self.made.type_key(self.cx, language, written.into())?),
                 (Some(written), None) => types += run.text(written),
                 (None, _) => types.push('?'),
             }
@@ -404,10 +405,10 @@ impl<'m> Making<'_, '_, 'm> {
     }
 
     /// The groups as they stay: those of the whole classes, the constructors that are alone, then all that have a choice in them.
-    fn finish(self, overloads: &Overloads<'m>) {
-        let Making { cx, state, drafts, groups, parts } = self;
+    fn finish(self) {
+        let Making { cx, made, drafts, groups, parts } = self;
         let mut numbers: Vec<Option<OverloadId>> = vec![None; drafts.len()];
-        let mut number = |at: Draft| *numbers[at].get_or_insert_with(|| overloads.add(drafts[at].clone()));
+        let mut number = |at: Draft| *numbers[at].get_or_insert_with(|| made.arena.add(drafts[at].clone()));
         // A link onto the body of a part chooses among what the class declares, the bodies of its other parts among them, and the
         // part's own methods whose declaration is not known. These stand past every line of the declaring file.
         for ((of, symbol), Part { declaring, unpaired }) in parts.rows() {
@@ -421,9 +422,9 @@ impl<'m> Making<'_, '_, 'm> {
             list.extend(unpaired.iter().map(|at| {
                 let part = &drafts[*at];
                 let line = Line { past: part.line.past + 1, line: part.line.line };
-                overloads.add(Overload { line, defined: Some(Body { file: part.file, line: part.line.line, symbol: None }), ..part.clone() })
+                made.arena.add(Overload { line, defined: Some(Body { file: part.file, line: part.line.line, symbol: None }), ..part.clone() })
             }));
-            state.whole_class.set((*of, *symbol), WholeClass { file, list: list.into() });
+            made.whole_class.set((*of, *symbol), WholeClass { file, list: list.into() });
         }
         // One definition is a group only where its count is checked, where its labels bind, or where a call outside the method
         // around it does not reach it. One that the file only declares has no body there that a link rests on.
@@ -433,15 +434,15 @@ impl<'m> Making<'_, '_, 'm> {
             (!first.strict && first.within.is_none() && !first.labelled) || first.defined.is_some()
         };
         let mut group = |list: &[Draft]| -> Group { list.iter().map(|at| number(*at)).collect() };
-        for ((file, _), constructor) in state.constructors.rows() {
+        for ((file, _), constructor) in made.constructors.rows() {
             let key = (*file, *constructor);
             let copied = || cx.run.states_of_calls(cx.run.language_of(*file), |calls| calls.implicit_copies);
             if let Some(list) = groups.get(key).filter(|list| is_lone(list) && copied()) {
-                state.lone_constructors.set(key, group(list));
+                made.lone_constructors.set(key, group(list));
             }
         }
         for (key, list) in groups.rows().iter().filter(|(_, list)| !is_lone(list)) {
-            state.overloads.set(*key, group(list));
+            made.overloads.set(*key, group(list));
         }
     }
 }

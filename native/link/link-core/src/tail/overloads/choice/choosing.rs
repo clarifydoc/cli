@@ -185,7 +185,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let receiver = own.receiver_param.map(Param::Declared);
         let Some(first) = receiver.or_else(|| instance.filter(|_| !own.on_class).map(Param::Instance)) else { return overload };
         self.choice.handed.get_or((overload, receiver.map_or(instance, |_| None)), || {
-            self.overloads.add(Overload {
+            self.groups.arena.add(Overload {
                 params: std::iter::once(first).chain(own.params.iter().copied()).collect(),
                 min: own.min + 1,
                 max: own.max.saturating_add(1),

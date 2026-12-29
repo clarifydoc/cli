@@ -150,7 +150,7 @@ fn a_target_in_one_of_two_classes_of_a_name_is_the_members_of_that_class() {
     let told = |stated: &str| {
         with_run(Given { stated, files: &[(CLUB, &file)], ..Given::default() }, |cx| {
             let mut links = Links::default();
-            let host = FlowHost::new(cx, &mut links, [&[], &[]], SolveOptions::default()).expect("a host");
+            let host = FlowHost::new(cx, &mut links, [&[], &[]], &ProjectGroups::default(), SolveOptions::default()).expect("a host");
             let ground = Ground::of(cx).expect("the facts");
             let solver = Solver::new(&host, &ground, Kind::default());
             let run = (cx.file_of(CLUB), cx.name("Club.run"));

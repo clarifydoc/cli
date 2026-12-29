@@ -108,7 +108,7 @@ fn visible_seed_overload(cx: Cx, file: FileId, symbol: Text, link: &Link) -> u32
 mod tests {
     use super::super::FlowHost;
     use super::*;
-    use crate::tail::{Links, SolveOptions};
+    use crate::tail::{Links, ProjectGroups, SolveOptions};
     use crate::tests::{class, classes, fields, function, functions, import, imports, lines, method, with_run, Given, BY_PATH, PATH_HOOKS};
 
     /// Where the name leads that `symbol` of `club.ts` writes on the line: `club.ts save:3`, with the column behind it. `within` is
@@ -116,7 +116,7 @@ mod tests {
     fn seeds(stated: &str, files: &[(&str, &str)], asked: &[(&str, &str, u32, Option<usize>)]) -> Vec<String> {
         with_run(Given::of(&PATH_HOOKS, &fields(&[BY_PATH, stated]), files), |cx| {
             let mut links = Links::default();
-            let host = FlowHost::new(cx, &mut links, [&[], &[]], SolveOptions::default()).unwrap();
+            let host = FlowHost::new(cx, &mut links, [&[], &[]], &ProjectGroups::default(), SolveOptions::default()).unwrap();
             let file = cx.file_of("club.ts");
             let ask = |(symbol, name, line, within): &(&str, &str, u32, Option<usize>)| {
                 let within = within.map(|at| cx.functions_named(file, cx.name(symbol)).nth(at).unwrap());

@@ -26,7 +26,7 @@ mod values;
 pub use fanouts::{Instances, LoneBody};
 pub use links::{LinkId, LinkSet, Links};
 pub use needs::{CallSiteKey, HandedNeed, NeedSite};
-pub use overloads::{pick_overloads, OverloadQuestions, RankedParams, Ties, VariadicTail};
+pub use overloads::{pick_overloads, OverloadQuestions, ProjectGroups, RankedParams, Ties, VariadicTail};
 pub use solve::{solve_value_flow, FlowLink, FlowQuestions, SolveOptions};
 pub use values::FlowHost;
 
@@ -60,6 +60,8 @@ pub struct Tail<'r, 'm> {
     pub instances: Instances,
     /// The table that [`Link::handed`](crate::Link::handed) numbers (`LinkerOutput.needs`). `09-values` fills it.
     pub needs: Vec<HandedNeed>,
+    /// The groups of the overloads. `09-values` makes them where it chooses any, `12-overloads` takes them.
+    pub groups: ProjectGroups<'m>,
     /// The links whose line tells which overload they reach. `12-overloads` fills it.
     pub overloaded: LinkSet,
     /// The links that somebody else made and that are folded into the finished ones (`ChainInput.pendingLinks`). `14-merged` takes them.
@@ -78,6 +80,7 @@ impl<'r, 'm> Tail<'r, 'm> {
             overrides: Vec::new(),
             instances: Instances::default(),
             needs: Vec::new(),
+            groups: ProjectGroups::default(),
             overloaded: LinkSet::default(),
             pending: Vec::new(),
             dropped_routes: Vec::new(),

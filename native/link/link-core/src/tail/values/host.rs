@@ -7,7 +7,7 @@ use crate::classes::plain_symbol;
 use crate::flow::has_value_flow_facts;
 use crate::tables::written_twice;
 use crate::tail::fanouts::requirement::may_be_default_of;
-use crate::tail::{pick_overloads, LinkId, LinkSet, Links, SolveOptions, Ties};
+use crate::tail::{pick_overloads, LinkId, LinkSet, Links, ProjectGroups, SolveOptions, Ties};
 use crate::visible::packages::project_of;
 use crate::{Cx, Res, TypeRef};
 use js_regex::js_regex;
@@ -78,12 +78,13 @@ pub(in crate::tail) struct ImportedBinding {
 impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
     /// Makes the copies that the solver reads, has their overloads chosen with [`pick_overloads`](crate::tail::pick_overloads) on
     /// a list of its own, and puts the list of the run back as it was. `fanouts` are the links from the requirements to what
-    /// answers them: [`Tail::fanout`](crate::tail::Tail::fanout) and [`Tail::overrides`](crate::tail::Tail::overrides).
+    /// answers them: [`Tail::fanout`](crate::tail::Tail::fanout) and [`Tail::overrides`](crate::tail::Tail::overrides), `groups` is
+    /// [`Tail::groups`](crate::tail::Tail::groups).
     ///
     /// A copy knows no call of its own: the solver's arguments are stated for a line and a name, so the calls of one name on a
     /// line bind together. Only the links into a name that the file declares more than once are copied.
     // port: src/core/symbol-linker.ts#valueFlowLinks@8a66d7c6f644
-    pub fn new(cx: Cx<'r, 'm>, links: &'h mut Links, fanouts: [&[LinkId]; 2], options: SolveOptions) -> Res<Self> {
+    pub fn new(cx: Cx<'r, 'm>, links: &'h mut Links, fanouts: [&[LinkId]; 2], groups: &ProjectGroups<'m>, options: SolveOptions) -> Res<Self> {
         let requirements = Requirements::of(links, fanouts);
         let overloaded_targets = overloaded_targets(cx);
         let held_calls = HeldCalls::of(cx, links);
@@ -100,7 +101,7 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
             }
             copies.extend(&held_calls.copies);
             let all = links.replace(copies);
-            let chosen = pick_overloads(cx, links, Some(&mut ties));
+            let chosen = pick_overloads(cx, links, groups, Some(&mut ties));
             let copies = links.replace(all);
             overloaded = chosen?;
             overloaded.iter().for_each(|link| links.change(link).mark_overload());
@@ -247,7 +248,7 @@ mod tests {
     /// Asks a host without links about files that find each other by their paths.
     fn asked<T>(language: &str, stated: &str, files: &[(&str, &str)], ask: impl FnOnce(&FlowHost) -> T) -> T {
         with_run(Given { language, hooks: &PATH_HOOKS, stated: &fields(&[BY_PATH, stated]), files, ..Given::default() }, |cx| {
-            ask(&FlowHost::new(cx, &mut Links::default(), [&[], &[]], SolveOptions::default()).unwrap())
+            ask(&FlowHost::new(cx, &mut Links::default(), [&[], &[]], &ProjectGroups::default(), SolveOptions::default()).unwrap())
         })
     }
 
@@ -277,7 +278,7 @@ mod tests {
             let file = cx.file_of("club.go");
             let mut links = Links::default();
             let first = links.add(Link { target_symbol: cx.name("save"), target_line: 2, ..Link::blank(file) });
-            let mut host = FlowHost::new(cx, &mut links, [&[], &[]], SolveOptions::default()).unwrap();
+            let mut host = FlowHost::new(cx, &mut links, [&[], &[]], &ProjectGroups::default(), SolveOptions::default()).unwrap();
             assert_eq!((host.read_links(), host.links().get(first).target_line), (&[first][..], 2));
             assert_eq!(host.tied_overloads(first), None);
             host.ties.0.set(first, vec![2, 7]);
@@ -368,7 +369,7 @@ mod tests {
         let of = |stated: &str, loaded: &str| {
             with_run(Given { language: "swift", hooks: &Hooks::NONE, stated, loaded, files: &[("club.swift", &own)], ..Given::default() }, |cx| {
                 let mut links = Links::default();
-                let host = FlowHost::new(cx, &mut links, [&[], &[]], SolveOptions::default()).unwrap();
+                let host = FlowHost::new(cx, &mut links, [&[], &[]], &ProjectGroups::default(), SolveOptions::default()).unwrap();
                 let file = cx.file_of("club.swift");
                 let all = cx.run.analysis(file).functions.of(cx.run.model());
                 assert_eq!(host.named_by_declared_type(file), !stated.is_empty());

@@ -7,7 +7,7 @@
 //! The closures of the TypeScript are methods of [`Picking`], in three folders. `groups` makes the groups before the first
 //! link and answers for the calls of a link and the keys of types. `choice` holds the arguments against the overloads and
 //! changes no link but in [`Picking::settle`]. `picks` visits the links and moves them. Each folder has a `State` with what
-//! only its own functions write.
+//! only its own functions write. The groups are the same for every pass of a run ([`ProjectGroups`]), the rest is that of one.
 //!
 //! No borrow is held across a question: a link is read as a copy ([`Picking::link`]) and written by [`Picking::change`], and an
 //! overload never changes once it is made.
@@ -28,11 +28,13 @@ pub use questions::OverloadQuestions;
 use super::{LinkId, LinkSet, Links, Tail};
 use crate::{Cx, Link, Res};
 use chosen::{ArgumentKinds, Choice, Ranked, Taking};
-use link_api::{NumberMap, NumberTable};
+use groups::Groups;
+use link_api::{once_or_try, NumberMap, NumberTable};
 use model::{CallFacts, CallFactsHas, FileId};
 use overload::{Body, Group, Line, Overload, OverloadId, Overloads, Param};
 use site::{CallSite, Sites};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
 
 /// The lines of the overloads that the arguments of a call left, for each link that rests on such a tie, in the order in which
 /// they were left: what the inner pick of the value flow asks for.
@@ -42,32 +44,40 @@ pub struct Ties(pub NumberTable<LinkId, Vec<u32>>);
 /// Says of an overload whether it takes what the calls pass. It may ask on.
 type Fits<'f> = &'f dyn Fn(OverloadId) -> Res<bool>;
 
+/// The groups of the overloads of the project, made by the first pass that asks for them. Where making them stops, nothing is
+/// kept, and the next pass stops there too.
+#[derive(Default)]
+pub struct ProjectGroups<'m>(OnceCell<Rc<Groups<'m>>>);
+
+impl<'m> ProjectGroups<'m> {
+    fn get(&self, cx: Cx<'_, 'm>) -> Res<Rc<Groups<'m>>> {
+        once_or_try(&self.0, || Groups::new(cx).map(Rc::new)).cloned()
+    }
+}
+
 /// One pass over a list of links.
 struct Picking<'a, 'r, 'm> {
     cx: Cx<'r, 'm>,
     links: RefCell<&'a mut Links>,
     /// The links that rest on a line past every line, with how often that line is past it. `target_line` is then the rest.
     past: RefCell<NumberMap<LinkId, u32>>,
-    overloads: Overloads<'m>,
     /// Somebody asks for the ties (`ties`).
     keeps_ties: bool,
-    groups: groups::State<'m>,
+    groups: Rc<Groups<'m>>,
+    asked: groups::State<'m>,
     choice: choice::State,
     picks: picks::State,
 }
 
 impl<'a, 'r, 'm> Picking<'a, 'r, 'm> {
-    /// Makes the groups of the project.
-    fn new(cx: Cx<'r, 'm>, links: &'a mut Links, keeps_ties: bool) -> Res<Self> {
-        let overloads = Overloads::default();
-        let groups = groups::State::new(cx, &overloads)?;
+    fn new(cx: Cx<'r, 'm>, links: &'a mut Links, groups: &ProjectGroups<'m>, keeps_ties: bool) -> Res<Self> {
         Ok(Picking {
             cx,
             links: RefCell::new(links),
             past: RefCell::default(),
-            overloads,
             keeps_ties,
-            groups,
+            groups: groups.get(cx)?,
+            asked: groups::State::default(),
             choice: choice::State::default(),
             picks: picks::State::default(),
         })
@@ -109,12 +119,12 @@ impl<'a, 'r, 'm> Picking<'a, 'r, 'm> {
     }
 
     fn overload(&self, overload: OverloadId) -> &Overload<'m> {
-        self.overloads.get(overload)
+        self.groups.arena.get(overload)
     }
 
     fn overloads_in<'s>(&'s self, list: &'s [OverloadId]) -> impl Iterator<Item = &'s Overload<'m>> + 's {
-        let overloads = &self.overloads;
-        list.iter().map(|overload| overloads.get(*overload))
+        let arena = &self.groups.arena;
+        list.iter().map(|overload| arena.get(*overload))
     }
 }
 
@@ -123,8 +133,8 @@ impl<'a, 'r, 'm> Picking<'a, 'r, 'm> {
 ///
 /// It works on the list as it is, so whoever asks it of some links alone makes those the list first ([`Links::replace`]).
 // port: src/core/symbol-linker.ts#pickOverloads@fe1dc2dce3dc
-pub fn pick_overloads(cx: Cx, links: &mut Links, ties: Option<&mut Ties>) -> Res<LinkSet> {
-    let picking = Picking::new(cx, links, ties.is_some())?;
+pub fn pick_overloads<'m>(cx: Cx<'_, 'm>, links: &mut Links, groups: &ProjectGroups<'m>, ties: Option<&mut Ties>) -> Res<LinkSet> {
+    let picking = Picking::new(cx, links, groups, ties.is_some())?;
     if picking.groups.is_empty() {
         return Ok(LinkSet::default());
     }
@@ -132,7 +142,9 @@ pub fn pick_overloads(cx: Cx, links: &mut Links, ties: Option<&mut Ties>) -> Res
 }
 
 pub(super) fn overloads_picked(tail: &mut Tail) -> Res<()> {
-    tail.overloaded = pick_overloads(tail.cx, &mut tail.links, None)?;
+    // No later step asks for the groups.
+    let groups = std::mem::take(&mut tail.groups);
+    tail.overloaded = pick_overloads(tail.cx, &mut tail.links, &groups, None)?;
     Ok(())
 }
 
@@ -146,16 +158,7 @@ mod tests {
         with_run(Given { files: &[("src/club.ts", "")], ..Given::default() }, |cx| {
             let mut links = Links::default();
             let link = links.keep(Link::blank(cx.file_of("src/club.ts")), None);
-            let picking = Picking {
-                cx,
-                links: RefCell::new(&mut links),
-                past: RefCell::default(),
-                overloads: Overloads::default(),
-                keeps_ties: false,
-                groups: groups::State::default(),
-                choice: choice::State::default(),
-                picks: picks::State::default(),
-            };
+            let picking = Picking::new(cx, &mut links, &ProjectGroups::default(), false).unwrap();
             picking.rest_at(link, Line { past: 2, line: 7 });
             picking.change(link, |link| link.chosen = true);
             assert_eq!((picking.line_of(link), picking.link(link).target_line), (Line { past: 2, line: 7 }, 7));

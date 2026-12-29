@@ -7,7 +7,7 @@ mod places;
 
 use super::solver::{Ground, Kind, Solver};
 use super::{solve_value_flow, SolveOptions};
-use crate::tail::{FlowHost, HandedNeed, LinkId, Links, Made};
+use crate::tail::{FlowHost, HandedNeed, LinkId, Links, Made, ProjectGroups};
 use crate::tests::{
     call, calls, class, classes, fields, function, functions, import, imports, list, object, param, params, typed, typed_with, with_run, Given, BY_PATH,
     PATH_HOOKS,
@@ -119,7 +119,7 @@ impl Asked<'_> {
                 links.add_made(Made { link, call: None });
             }
             let fanouts: Vec<LinkId> = self.fanouts.iter().map(|link| links.keep(link_of(cx, *link), None)).collect();
-            test(&FlowHost::new(cx, &mut links, [&fanouts, &[]], self.options).expect("a host"))
+            test(&FlowHost::new(cx, &mut links, [&fanouts, &[]], &ProjectGroups::default(), self.options).expect("a host"))
         })
     }
 

@@ -134,6 +134,20 @@ fn a_variable_of_an_alias_that_stands_for_nothing_known_is_known_by_its_spelling
     });
 }
 
+#[test]
+fn a_pass_over_groups_that_another_made_knows_no_alias_before_its_own_first_key() {
+    let holds = list("typeAliases", &[alias("Kit", "Shirt", 1)]);
+    with_run(stating(KEYS, &[(CLUB, &fields(&[&holds]))]), |cx| {
+        let (mut links, groups) = (Links::default(), ProjectGroups::default());
+        for _ in 0..2 {
+            let picking = Picking::new(cx, &mut links, &groups, false).unwrap();
+            assert!(!picking.is_alias("Kit").unwrap());
+            picking.key_in(GO, cx.file_of(CLUB), cx.name("Kit"), Ranking::default(), None).unwrap();
+            assert!(picking.is_alias("Kit").unwrap());
+        }
+    });
+}
+
 /// Three functions `pass` with these parameters.
 fn passing(first: &[String], second: &[String]) -> String {
     functions(&[
