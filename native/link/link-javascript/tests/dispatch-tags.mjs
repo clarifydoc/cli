@@ -1,0 +1,322 @@
+/** Worlds for the resolvers that follow what a component hands to the component of a tag: events, functions in props, slots and what it provides. */
+
+const lines = (line, endLine = line) => ({ line, endLine });
+/** A function with its lines; `more` are its parameters by their names, its calls and other facts. */
+const fn = (name, line, endLine, { params = [], ...more } = {}) => ({ name, ...lines(line, endLine), params: params.map((param) => (typeof param === "string" ? { name: param, type: null, defaultValue: null } : param)), ...more });
+const call = (name, line, more) => ({ name, line, ...more });
+const tag = (name, importSource, line = 1, more) => ({ name, importSource, props: [], line, ...more });
+/** An attribute of a tag that names a function: `<ClubDialog onSave={saveClub} />`. */
+const on = (component, event, handler, line, more) => ({ element: "custom", component, event, handler, line, ...more });
+const button = (handler, line, more) => ({ element: "button", event: "onClick", handler, line, ...more });
+const reExport = (name, source, sourceName) => ({ name, kind: "re-export", line: 1, source, ...(sourceName ? { sourceName } : {}) });
+const handed = (component, prop, handler, line, more) => ({ component, prop, handler, line, ...more });
+/** A prop that a component hands on from its own. */
+const handedOn = (component, prop, name, line) => ({ component, prop, line, origin: { kind: "prop", name } });
+const uses = (...tags) => ({ subComponents: tags });
+const ask = (...resolvers) => [["dispatch", resolvers.map((id) => `${id}.typescript`)]];
+
+const propCallback = [
+  {
+    // A dialog that calls its props in every way, and the pages that bind them.
+    files: [
+      {
+        path: "src/ClubDialog.tsx",
+        functions: [
+          fn("ClubDialog", 1, 20, {
+            params: ["props"],
+            calls: [
+              ...[call("props.onSave", 3), call("props.onSave", 3), call("this.props.onSave", 4), call("onSave", 5), call("this.onSave", 6), call("save", 7), call("props.onSaved", 7)],
+              ...[call("props.onSave", 8, { passed: "argument" }), call("props.onSave", 9, { read: "getter" }), call("props.onClose", 10), call("props.onReset", 11), call("props.onCancel", 12)],
+              ...[call("props.onPick", 13), call("props.onInline", 14), call("props.onHeld", 15), call("props.onPackage", 16), call("props.onEmpty", 17), call("props.onRooted", 18), call("props.onHidden", 19)],
+            ],
+          }),
+          fn("onKick", 13, 14, { calls: [call("props.onSave", 13)] }),
+        ],
+        classes: [
+          { name: "ClubForm", methods: [fn("submit", 30, 40, { calls: [call("this.props.onSave", 31)] }), fn("onCancel", 42, 43)] },
+          { name: "DialogProps", kind: "interface", methods: [fn("onSave", 50, 50)] },
+        ],
+      },
+      {
+        path: "src/ClubPage.tsx",
+        imports: [["./ClubDialog", "ClubDialog"], ["./bench", "resetBench"], ["lodash", "noop"], { source: "src/bench.ts", specifiers: ["clearBench"], rewritten: true }, { source: "src/stand.ts", specifiers: ["clearStand"], rewritten: true }],
+        functions: [fn("ClubPage", 1, 60, { params: ["{ onHidden: resetBench2, resetBench }"] }), fn("saveClub", 5, 7), fn("saveClub", 8, 9), fn("<ClubDialog:onHeld@26>", 26, 26), fn("Row", 70, 80)],
+        classes: [{ name: "PageStore", methods: [fn("closeAll", 40, 42)] }, { name: "PageProps", kind: "interface", methods: [fn("pick", 44, 44)] }],
+        facts: {
+          ...uses(tag("ClubDialog", "./ClubDialog"), tag("Chart", "charts"), tag("Row", "./nowhere")),
+          interactiveElements: [
+            ...[on("ClubDialog", "onSave", "saveClub", 20), on("ClubDialog", "onSave", "saveClub(club)", 21), on("ClubDialog", "onClose", "store.closeAll", 22), on("ClubDialog", "onReset", "resetBench", 63)],
+            ...[on("ClubDialog", "onReset", "resetBench", 23), on("ClubDialog", "onCancel", "saveClub", 24), on("ClubDialog", "onPick", "pick", 25), on("ClubDialog", "onHeld", "<ClubDialog:onHeld@26>", 26), on("ClubDialog", "onHeld", "<ClubDialog:onHeld@99>", 26)],
+            ...[on("ClubDialog", "onInline", "() => saveClub()", 27), on("ClubDialog", "onPackage", "noop", 28), on("ClubDialog", "onEmpty", "store.", 29), on("ClubDialog", "onRooted", "clearBench", 65), on("ClubDialog", "onRooted", "clearStand", 65), on("ClubDialog", "onHidden", "resetBench2", 66)],
+            ...[on("ClubDialog", "save", "saveClub", 30), on("ClubDialog", "onSave", null, 31), on("ClubDialog", "onSave", "", 31), on("Chart", "onSave", "saveClub", 32), on("Missing", "onSave", "saveClub", 33), on("Row", "onSave", "saveClub", 34)],
+            ...[on(undefined, "onSave", "saveClub", 35), button("saveClub", 36, { component: "ClubDialog" })],
+          ],
+        },
+      },
+      { path: "src/bench.ts", functions: [fn("resetBench", 2, 3), fn("clearBench", 5, 6)] },
+      { path: "node_modules/lodash/noop.ts", functions: [fn("noop", 1, 1)] },
+    ],
+    ask: ask("prop-callback"),
+  },
+  {
+    // Props that a component hands on from its own users: by another name, under a circle, and too many components up.
+    files: [
+      { path: "src/Button.tsx", functions: [fn("Button", 1, 9, { params: ["{ onPress, follow, act, order }"], calls: [call("onPress", 2), call("follow", 3), call("act", 4), call("order", 5)] })] },
+      ...[1, 2, 3, 4, 5].map((level) => ({
+        path: `src/Level${level}.tsx`,
+        functions: [fn(`Level${level}`, 1, 9, { params: ["{ onPress }"] }), fn(`press${level}`, 20, 21)],
+        facts: {
+          ...uses(tag(level === 1 ? "Button" : `Level${level - 1}`, level === 1 ? "./Button" : `./Level${level - 1}`), tag("Level5", "./Level5")),
+          interactiveElements: [on(level === 1 ? "Button" : `Level${level - 1}`, "onPress", "onPress", 5), on(level === 1 ? "Button" : `Level${level - 1}`, "onPress", `press${level}`, 6), ...(level === 2 ? [on("Level5", "onPress", "onPress", 7)] : [])],
+        },
+      })),
+      {
+        path: "src/FollowBar.tsx",
+        functions: [fn("FollowBar", 1, 20, { params: ["{ onFollow, onAct: act2, onPress: press }"], calls: [call("mapToProps.onFollow", 5), call("mapToProps.onAct", 6), call("otherProps.onAct", 6), call("mapToProps.onOrder", 7, { passed: "argument" })] }), fn("mapToProps.onFollow", 30, 31), fn("mapToProps.onAct", 32, 33), fn("otherProps.onAct", 34, 35)],
+        classes: [{ name: "Bar", methods: [fn("render", 40, 50, { calls: [call("Bar.onOrder", 42), call("Bar.onOrder", 43, { read: "getter" })] }), fn("onOrder", 51, 52)] }],
+        facts: {
+          ...uses(tag("Button", "./Button")),
+          interactiveElements: [on("Button", "onPress", "press", 8)],
+          propBindings: [handedOn("Button", "follow", "onFollow", 5), handedOn("Button", "act", "onAct", 6), handedOn("Button", "order", "onOrder", 42), handedOn("Button", "order", "onOrder", 43), handedOn("Button", "onFollow", "onFollow", 5), handedOn("Button", "order", "order", 7), { component: "Button", prop: "act", line: 5, origin: { kind: "literal", value: "onAct" } }],
+        },
+      },
+      {
+        path: "src/FollowPage.tsx",
+        functions: [fn("FollowPage", 1, 20), fn("actNow", 22, 23), fn("pressNow", 24, 25)],
+        facts: { ...uses(tag("FollowBar", "./FollowBar")), interactiveElements: [on("FollowBar", "onAct", "actNow", 3), on("FollowBar", "onPress", "pressNow", 4)] },
+      },
+      // A component beside its user: it is found by its name, and only its own calls count.
+      {
+        path: "src/Table.tsx",
+        functions: [fn("Row", 1, 5, { calls: [call("props.onPress", 2)] }), fn("Table", 7, 20, { calls: [call("props.onPress", 8)] }), fn("press", 22, 23), fn("row", 24, 25)],
+        facts: { interactiveElements: [on("Row", "onPress", "press", 9), on("row", "onPress", "press", 10), on("Cell", "onPress", "press", 11), on("Row", "onPick", "press", 12), button("onPick", 3), button("onPick", 14)] },
+      },
+      { path: "src/Loop.tsx", functions: [fn("Loop", 1, 5, { calls: [call("props.onPress", 2)] })], facts: { ...uses(tag("Loop", "./Loop")), interactiveElements: [on("Loop", "onPress", "onPress", 3)] } },
+    ],
+    ask: ask("prop-callback"),
+  },
+  {
+    // A handler that comes from a mixin or from what a function of the project returns.
+    files: [
+      { path: "src/Dialog.tsx", functions: [fn("Dialog", 1, 40, { calls: ["Save", "Load", "Twice", "Deep", "TooDeep", "Hidden", "Release", "Renamed", "Object", "Gone", "Two", "Torn", "Context", "Other", "Behind", "Far"].map((name, at) => call(`props.on${name}`, at + 1)) })] },
+      {
+        path: "src/page.js",
+        imports: [
+          { source: "./clubMixin", specifiers: [], inScope: { module: "./clubMixin" } },
+          { source: "./carMixin", specifiers: [], inScope: { module: "./carMixin", names: ["twice", "load"] } },
+          { source: "./gone", specifiers: [], inScope: { module: "./gone" } },
+          { source: "./clubMixin", specifiers: [], inScope: { module: "./clubMixin" } },
+        ],
+        functions: [
+          fn("Page", 1, 50, {
+            calls: [
+              ...[call("release", 2, { via: "useSquad", target: "./hooks" }), call("release", 3, { via: "useSquad", target: "./hooks" }), call("drop", 4, { via: "useSquad", target: "./hooks", member: "release" })],
+              ...[call("squad", 5, { via: "useSquad", target: "./hooks" }), call("gone", 6, { via: "useSquad", target: "./hooks" }), call("two", 7, { via: "useSquad", target: "./hooks" }), call("torn", 8, { via: "useSquad", target: "./hooks" }), call("torn", 9, { via: "useCars", target: "./hooks" })],
+              ...[call("sign", 10, { via: "useLeague", target: "./hooks" }), call("other", 11, { via: "useOther", target: "./hooks" }), call("other", 11, { via: "useOther" }), call("other", 12, { target: "./hooks" }), call("behind", 13, { via: "useBench", target: "./barrel" }), call("far", 14, { via: "useFar", target: "./far1" })],
+            ],
+          }),
+        ],
+        facts: {
+          ...uses(tag("Dialog", "./Dialog")),
+          interactiveElements: [
+            ...[["Save", "save"], ["Load", "load"], ["Twice", "twice"], ["Deep", "deep"], ["TooDeep", "tooDeep"], ["Hidden", "hidden"], ["Release", "release"], ["Renamed", "drop"], ["Object", "squad"], ["Gone", "gone"], ["Two", "two"], ["Torn", "torn"], ["Context", "sign"], ["Other", "other"], ["Behind", "behind"], ["Far", "far"]]
+              .map(([event, handler], at) => on("Dialog", `on${event}`, handler, at + 20)),
+          ],
+        },
+      },
+      { path: "src/clubMixin.js", imports: [{ source: "./mixin1", specifiers: [], inScope: { module: "./mixin1" } }, { source: "./page", specifiers: [], inScope: { module: "./page" } }], functions: [fn("save", 1, 2), fn("twice", 3, 4)] },
+      { path: "src/carMixin.js", functions: [fn("save", 1, 2), fn("twice", 3, 4), fn("load", 5, 6), fn("hidden", 7, 8)] },
+      { path: "src/mixin1.js", imports: [{ source: "./mixin2", specifiers: [], inScope: { module: "./mixin2" } }], functions: [fn("save", 9, 9)] },
+      { path: "src/mixin2.js", imports: [{ source: "./mixin3", specifiers: [], inScope: { module: "./mixin3" } }], functions: [fn("Club.deep", 1, 2)] },
+      { path: "src/mixin3.js", imports: [{ source: "./mixin4", specifiers: [], inScope: { module: "./mixin4" } }], functions: [fn("deep", 1, 2)] },
+      { path: "src/mixin4.js", functions: [fn("tooDeep", 1, 2)] },
+      {
+        path: "src/hooks.ts",
+        functions: [
+          fn("useSquad", 10, 30, {
+            returnedMembers: [{ key: "release", kind: "function", local: "doRelease" }, { key: "squad", kind: "object" }, { key: "two", kind: "function" }, { key: "torn", kind: "function" }],
+          }),
+          ...[fn("doRelease", 5, 6), fn("doRelease", 12, 13), fn("two", 14, 15), fn("two", 16, 17), fn("torn", 18, 19), fn("squad", 20, 21), fn("gone", 22, 23)],
+          fn("useCars", 31, 32, { returnedMembers: [{ key: "torn", kind: "function" }] }),
+          fn("useLeague", 40, 41, { returnedFrom: ["useContext()"], calls: [call("useContext", 40, { args: ["LeagueContext"] }), call("useContext", 40, { args: ["LeagueContext", "cup"] }), call("useMemo", 40, { args: ["cup"] })] }),
+          fn("LeagueProvider", 50, 70), fn("sign", 45, 46), fn("sign", 55, 56), fn("other", 57, 58),
+          fn("useOther", 80, 81, { returnedFrom: ["React.useContext()"], calls: [call("React.useContext", 80, { args: ["OtherContext"] })] }),
+        ],
+        facts: uses(tag("LeagueContext.Provider", null, 60), tag("OtherContext.Provider", null, 61), tag("OtherContext.Provider", null, 62)),
+      },
+      { path: "src/barrel.ts", facts: { exports: [reExport("*", "./hooks"), reExport("useBench", "./nowhere"), reExport("useBench", "./bench", "useTheBench"), { name: "useBench", kind: "function", line: 1 }] } },
+      { path: "src/bench.ts", functions: [fn("useTheBench", 1, 9, { returnedMembers: [{ key: "behind", kind: "function" }] }), fn("behind", 2, 3)] },
+      ...[1, 2, 3, 4].map((step) => ({ path: `src/far${step}.ts`, facts: { exports: [reExport("*", `./far${step + 1}`), reExport("*", "./nowhere")] } })),
+      { path: "src/far5.ts", functions: [fn("useFar", 1, 9, { returnedMembers: [{ key: "far", kind: "function" }] }), fn("far", 2, 3)] },
+    ],
+    ask: ask("prop-callback"),
+  },
+  {
+    // Hooks that read a context in a way that names no provider.
+    files: [
+      { path: "src/Dialog.tsx", functions: [fn("Dialog", 1, 20, { calls: ["One", "Two", "Three", "Four", "Five", "Six"].map((name, at) => call(`props.on${name}`, at + 1)) })] },
+      {
+        path: "src/page.tsx",
+        functions: [fn("Page", 1, 50, { calls: ["One", "Two", "Three", "Four", "Five", "Six"].map((name, at) => call(`do${name}`, at + 1, { via: `use${name}`, target: "./hooks" })) })],
+        facts: { ...uses(tag("Dialog", "./Dialog")), interactiveElements: ["One", "Two", "Three", "Four", "Five", "Six"].map((name, at) => on("Dialog", `on${name}`, `do${name}`, at + 10)) },
+      },
+      {
+        path: "src/hooks.ts",
+        functions: [
+          fn("useOne", 1, 2, { returnedFrom: ["useContext()", "useMemo()"], calls: [call("useContext", 1, { args: ["OneContext"] })] }),
+          fn("useTwo", 3, 4, { calls: [call("useContext", 3, { args: ["OneContext"] })] }),
+          fn("useThree", 5, 6, { returnedFrom: ["useStore()"], calls: [call("useContext", 5, { args: ["OneContext"] })] }),
+          fn("useFour", 7, 8, { returnedFrom: ["useContext()"], calls: [call("useContext", 7, { args: ["OneContext"] }), call("useContext", 8, { args: ["TwoContext"] })] }),
+          fn("useFive", 9, 10, { returnedFrom: ["useContext()"], calls: [call("useContext", 9, { args: ["league.cup"] }), call("useContext", 9)] }),
+          fn("useSix", 11, 12, { returnedFrom: ["useContext()"], calls: [call("useContext", 11, { args: ["LooseContext"] })] }),
+          ...["One", "Two", "Three", "Four", "Five", "Six"].map((name, at) => fn(`do${name}`, at + 21, at + 21)), fn("Provider", 20, 40),
+        ],
+        facts: uses(tag("OneContext.Provider", null, 35), tag("LooseContext.Provider", null, 60)),
+      },
+    ],
+    ask: ask("prop-callback"),
+  },
+  {
+    // How a component names its props, and the calls that are then theirs.
+    files: [
+      {
+        path: "src/Row.tsx",
+        functions: [
+          fn("Row", 1, 30, {
+            params: ["{ order, sell: remove, club: { id }, onDrop: drop = noop, actions, pair: [first, , third], ...rest }"],
+            calls: [
+              ...[call("order", 2), call("sell", 3), call("remove", 3), call("club", 4), call("id", 4), call("drop", 5), call("onDrop", 5), call("actions.run", 6), call("actions.sell", 7), call("props.actions.run", 8)],
+              ...[call("rest.table.nextPage", 9), call("rest.table", 9), call("restless.table.nextPage", 9), call("table.nextPage", 10), call("first", 11), call("second", 11), call("third.run", 12), call("third", 12), call("action.run", 14), call("action.run", 40)],
+              ...[call("pick", 16), call("rest.pick", 17), call("order", 18)],
+            ],
+          }),
+          fn("order2", 18, 19, { params: ["{ order: other }"], calls: [call("order", 18), call("other", 19)] }),
+        ],
+        facts: { propElements: [{ source: "actions", local: "action", ...lines(13, 15) }, { source: "props.actions", local: "item", ...lines(13, 15) }] },
+      },
+      {
+        path: "src/Whole.tsx",
+        functions: [fn("Whole", 1, 30, { params: ["props"], calls: [call("order", 2), call("onDrop", 3), call("item.run", 4), call("action.run", 5), call("item.run", 30), call("table.nextPage", 6), call("pick", 7), call("one", 8)] })],
+        facts: { propElements: [{ source: "props.actions", local: "item", ...lines(4, 5) }, { source: "this.props.actions", local: "action", ...lines(4, 5) }, { source: "actions", local: "one", ...lines(1, 30) }], declaredProps: ["pick", "table"] },
+      },
+      {
+        path: "src/page.tsx",
+        functions: [fn("Page", 1, 50), ...["order", "remove", "club", "drop", "run", "sell", "next", "first", "second", "third", "pick"].map((name, at) => fn(`do.${name}`, at + 60, at + 60))],
+        facts: {
+          ...uses(tag("Row", "./Row"), tag("Whole", "./Whole")),
+          interactiveElements: [on("Row", "onDrop", "drop", 9), on("Whole", "onDrop", "drop", 9)],
+          functionProps: ["Row", "Whole"].flatMap((name) => [
+            ...[handed(name, "order", "order", 1), handed(name, "sell", "remove", 2), handed(name, "club", "club", 3), handed(name, "actions.run", "run", 4), handed(name, "actions.sell", "sell", 5), handed(name, "table.nextPage", "next", 6)],
+            ...[handed(name, "pair.0", "first", 7), handed(name, "pair.1", "second", 7), handed(name, "pair.2.run", "third", 7), handed(name, "pair.99999999999999999999999", "third", 7), handed(name, "pick", "pick", 8)],
+          ]),
+        },
+      },
+    ],
+    ask: ask("prop-callback"),
+  },
+  {
+    // Vue: attributes with their inline functions, listeners, and templates that call what no script calls.
+    files: [
+      { path: "src/ClubCard.vue", functions: [fn("<setup>", 1, 5, { calls: [call("props.updateClub", 2), call("options.onClick", 3), call("pick", 4)] })], facts: { interactiveElements: [button("saveClub", 7), button("onRefresh", 8), button("extra.run", 9)] } },
+      { path: "src/ClubMenu.vue", facts: { interactiveElements: [button(null, 1), button("a + b", 2), button("saveClub()", 3), button("x.run(club)", 4, { scope: [{ name: "x", fromProp: "extra" }] }), button("y.run()", 5, { scope: [{ name: "y", fromProp: "other" }] }), button("run", 5, { scope: [{ name: "z", fromProp: "extra" }] })] } },
+      {
+        path: "src/Tools.vue",
+        functions: [fn("setup", 1, 9, { params: ["{ tools, sell, buy: purchase }"] })],
+        facts: { interactiveElements: [button("sell", 3), button("buy", 3), button("purchase", 4), button("run", 5, { handlerObject: "tools" }), button("walk", 20, { handlerObject: "props.tools" }), button("jump", 21, { handlerObject: "this.props.tools" }), button("kick", 22, { handlerObject: "tools" }), button("kick", 23, { handlerObject: "other" })] },
+      },
+      { path: "src/Open.svelte", functions: [fn("close", 40, 41)], facts: { propLocals: { onClose: "shut", onOpen: "onOpen" }, interactiveElements: [button("onClose", 1), button("shut", 2), button("onPick", 3), button("onOpen", 4)] } },
+      { path: "src/Shut.svelte", functions: [fn("<script>", 1, 9, { calls: [call("shut", 2), call("shut.run", 3), call("onClose", 4), call("onPick", 5)] })], facts: { propLocals: { onClose: "shut", tools: "" } } },
+      { path: "src/Plain.jsx", functions: [fn("Plain", 1, 9, { params: ["props"] }), fn("Taken", 11, 19, { params: ["{ size }"] })], facts: { interactiveElements: [button("order", 12), button("order", 3), button("onPick", 12)] } },
+      {
+        path: "src/page.vue",
+        imports: [["./bench", "saveBench"]],
+        functions: [fn("<setup>", 1, 5), ...["<ClubCard:update-club@10>", "<ClubCard:options.onClick@11>", "<ClubCard@refresh@12>", "<ClubCard@save-club.once@13>", "save", "run"].map((name, at) => fn(name, at + 10, at + 10))],
+        facts: {
+          ...uses(tag("club-card", "./ClubCard.vue"), tag("ClubMenu", "./ClubMenu.vue"), tag("Tools", "./Tools.vue"), tag("Open", "./Open.svelte"), tag("Shut", "./Shut.svelte"), tag("Plain", "./Plain.jsx")),
+          interactiveElements: [
+            ...[on("ClubCard", ":update-club", "(club) => save(club)", 10), on("ClubCard", ":options.onClick", "() => save()", 11), on("ClubCard", "@refresh", "save()", 12), on("ClubCard", "@save-club.once", "save", 13), on("ClubCard", ":pick", "saveBench", 14), on("ClubCard", "@update:club", "save", 15)],
+            ...[on("ClubMenu", ":save-club", "save", 20), on("Open", "onClose", "save", 21), on("Open", "onPick", "save", 21), on("Open", "onOpen", "run", 21), on("Shut", "onClose", "save", 22), on("Shut", "onPick", "save", 23)],
+          ],
+          functionProps: [
+            ...[handed("ClubCard", "extra.run", "run", 16), handed("ClubMenu", "extra.run", "run", 17), handed("Plain", "order", "save", 24), handed("Plain", "onPick", "save", 24)],
+            ...["sell", "buy", "tools.run", "tools.walk", "tools.jump", "tools.kick"].map((prop, at) => handed("Tools", prop, "save", at + 30)),
+          ],
+        },
+      },
+    ],
+    ask: ask("prop-callback"),
+  },
+  {
+    // Functions that a tag hands down by name: with the module of the component, with that of the function, and those of an object that a module holds.
+    files: [
+      { path: "src/Table.vue", facts: { declaredProps: ["actions", "confirm", "close"], interactiveElements: [button("actions.save", 2)] }, functions: [fn("<setup>", 1, 9, { calls: [call("confirm", 2), call("close", 3), call("actions.save", 4), call("actions.drop", 5), call("actions.sell", 6), call("actions.play", 7)] })] },
+      {
+        path: "src/page.vue",
+        imports: [["./bench", "clear"]],
+        functions: [fn("<setup>", 1, 5), fn("confirmSale", 7, 8)],
+        facts: {
+          ...uses(tag("Table", "./nowhere")),
+          functionProps: [
+            ...[handed("Table", "confirm", "confirmSale", 11, { importSource: "./Table.vue" }), handed("Table", "close", "clear", 12, { importSource: "./Table.vue", handlerImport: { source: "./bench", name: "clearBench" } }), handed("Table", "confirm", "confirmSale", 13), handed("Page", "confirm", "confirmSale", 14, { importSource: "" })],
+            ...[handed("Table", "close", "other", 15, { importSource: "./Table.vue", handlerImport: { source: "./bench", name: "gone" } }), handed("Table", "close", "other", 15, { importSource: "./Table.vue", handlerImport: { source: "./gone", name: "clearBench" } })],
+            ...["./maps", "./bench", "./gone"].map((source, at) => handed("Table", "actions", "ACTIONS", at + 16, { importSource: "./Table.vue", mapImport: { source, name: "ACTIONS" } })),
+          ],
+        },
+      },
+      { path: "src/maps.ts", facts: { exports: [reExport("*", "./empty"), reExport("*", "./actions"), reExport("ACTIONS", "./actions", "CLUB_ACTIONS")] } },
+      { path: "src/empty.ts", functions: [fn("other", 1, 1)] },
+      {
+        path: "src/actions.ts",
+        imports: [{ source: "./cars", specifiers: ["sellCar"], isType: true }, { source: "./cars", specifiers: ["sellCar"], isDefault: true }, { source: "./cars", specifiers: ["sellCar"], isNamespace: true }, { source: "./cars", specifiers: ["sellCar"], executes: true }, { source: "./cars", specifiers: ["sellCar", "play"], aliases: { sellCar: "sell" } }],
+        functions: [
+          fn("<setup>", 1, 1, {
+            calls: [
+              ...[["saveClub", "CLUB_ACTIONS.save"], ["saveClub", "CLUB_ACTIONS.save"], ["dropClub", "CLUB_ACTIONS.drop"], ["sellCar", "CLUB_ACTIONS.sell"], ["play", "CLUB_ACTIONS.play"], ["saveCar", "CAR_ACTIONS.save"], ["saveClub", "CLUB_ACTIONS[].save"], ["club.save", "CLUB_ACTIONS.save"]].map(([name, returnedAs], at) => call(name, at + 2, { passed: "property", returnedAs })),
+              ...[call("runClub", 20, { passed: "property", returnedAs: "CLUB_ACTIONS.save", libraryOption: "onSave" }), call("runClub", 21, { passed: "argument", returnedAs: "CLUB_ACTIONS.save" }), call("runClub", 22, { passed: "property" }), call("saveClub", 23, { passed: "property", returnedAs: "ACTIONS.save" })],
+            ],
+          }),
+          fn("<setup>", 2, 2, { calls: [call("saveClub", 2, { passed: "property", returnedAs: "CLUB_ACTIONS.other" })] }),
+          ...[fn("saveClub", 30, 31), fn("dropClub", 32, 33), fn("saveCar", 34, 35), fn("runClub", 36, 37)],
+        ],
+      },
+      { path: "src/cars.ts", functions: [fn("sell", 1, 2), fn("play", 3, 4), fn("sellCar", 5, 6)] },
+      { path: "src/bench.ts", functions: [fn("clearBench", 1, 2), fn("clear", 3, 4)] },
+    ],
+    ask: ask("prop-callback"),
+  },
+  {
+    // A prop that the component declares hides the import of its name, and is what its own users bind.
+    files: [
+      { path: "src/Row.vue", functions: [fn("<setup>", 1, 9, { calls: [call("props.onSell", 2), call("actions.save", 3), call("props.onSign", 4)] })], facts: { declaredProps: ["actions"] } },
+      {
+        path: "src/Table.vue",
+        imports: [["./bench", "handleSell", "handleSign"]],
+        functions: [fn("<setup>", 1, 15, { calls: [call("sign", 2, { via: "useLeague", target: "./hooks" })] })],
+        facts: {
+          ...uses(tag("Row", "./Row.vue")),
+          declaredProps: ["handleSell"],
+          interactiveElements: [on("Row", "onSell", "handleSell", 10), on("Row", "onSign", "sign", 11)],
+          functionProps: [handed("Row", "actions", "ACTIONS", 12, { mapImport: { source: "./maps", name: "ACTIONS" } })],
+          propBindings: [handedOn("Row", "sell", "onSell", 30)],
+        },
+      },
+      { path: "src/page.vue", functions: [fn("sellCar", 3, 4)], facts: { ...uses(tag("Table", "./Table.vue")), functionProps: [handed("Table", "handleSell", "sellCar", 10)] } },
+      { path: "src/bench.ts", functions: [fn("handleSell", 1, 2), fn("handleSign", 3, 4)] },
+      { path: "src/maps.ts", facts: { exports: [reExport("*", "./bench"), reExport("CAR_ACTIONS", "./bench"), reExport("*", "./actions")] } },
+      { path: "src/actions.ts", functions: [fn("<setup>", 1, 1, { calls: [call("saveClub", 1, { passed: "property", returnedAs: "ACTIONS.save" })] }), fn("saveClub", 5, 6)] },
+      {
+        path: "src/hooks.ts",
+        functions: [fn("useLeague", 1, 2, { returnedFrom: ["useContext()"], calls: [call("useContext", 1, { args: ["LeagueContext"] })] }), fn("LeagueProvider", 10, 30), fn("sign", 11, 12), fn("sign", 13, 14)],
+        facts: uses(tag("LeagueContext.Provider", null, 20)),
+      },
+    ],
+    ask: ask("prop-callback"),
+  },
+  {
+    // Tags of components that no file of the project declares.
+    files: [{ path: "src/page.tsx", functions: [fn("Page", 1, 9), fn("saveClub", 10, 11)], facts: { ...uses(tag("Chart", "charts")), interactiveElements: [on("Chart", "onSave", "saveClub", 2)] } }],
+    ask: ask("prop-callback"),
+  },
+];
+
+export const worlds = [...propCallback];
