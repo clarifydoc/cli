@@ -61,6 +61,7 @@ model::records! { [] Output;
             type_only_edges: Dict<List<Str>> = "typeOnlyEdges",
             dynamic_import_edges: Dict<List<Str>> = "dynamicImportEdges",
             community_names: Dict<CommunityName> = "communityNames",
+            extractor_version: Str = "extractorVersion",
             screen_flow: Id<ScreenFlow> = "screenFlow",
             entry_points: List<ReportPayloadEntryPoints> = "entryPoints",
             api_calls_linked: bool = "apiCallsLinked",

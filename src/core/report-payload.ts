@@ -151,6 +151,8 @@ export interface ReportPayload {
   projectName: string;
   projectRoot: string;
   analyzedAt: string;
+  /** The stamp of the engine that made the analysis (`extractorStamp`: the version, then what ran otherwise than by default, `1.874.0+rust:linker`). */
+  extractorVersion?: string;
   frameworks: Array<{ name: string; confidence: string }>;
   files: string[];
   interactiveElements: ProjectAnalysis["interactiveElements"];
@@ -474,6 +476,7 @@ export function buildReportPayload(summary: ProjectAnalysis): ReportPayload {
     // another machine can point at that machine's checkout.
     projectRoot: (summary.projectRoot ?? "").replace(/\\/g, "/"),
     analyzedAt: summary.analyzedAt,
+    ...(summary.provenance?.extractorVersion ? { extractorVersion: summary.provenance.extractorVersion } : {}),
     frameworks: summary.detectedFrameworks.map((f) => ({ name: f.name, confidence: f.confidence })),
     files: summary.files,
     interactiveElements: s.interactiveElements ?? [],

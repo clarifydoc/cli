@@ -272,3 +272,13 @@ describe("buildReportPayload — the route each api-call reaches", () => {
     expect(payload.apiCalls.map((c: { route?: { path: string } }) => c.route?.path)).toEqual(["/api/a", "/api/c"]);
   });
 });
+
+describe("buildReportPayload — which engine made the analysis", () => {
+  const made = (provenance?: unknown) => buildReportPayload({ ...summary, ...(provenance ? { provenance } : {}) } as unknown as ProjectAnalysis);
+
+  it("carries the whole stamp, and nothing for a summary without one", () => {
+    expect(made({ extractorVersion: "2.0.0+rust:linker" }).extractorVersion).toBe("2.0.0+rust:linker");
+    expect(made()).not.toHaveProperty("extractorVersion");
+    expect(made({ signals: {} })).not.toHaveProperty("extractorVersion");
+  });
+});
