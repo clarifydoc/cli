@@ -67,6 +67,13 @@ pub fn shapes_of<'m>(cx: &DispatchCx<'_, 'm>, file: FileId) -> Option<&'m StoreS
     cx.run.analysis(file).store_shapes(cx.run.model()).map(|shapes: Id<StoreShapes>| shapes.of(cx.run.model()))
 }
 
+/// Whether a module says `namespaced: true` of itself: only then its getters and actions answer to its name alone.
+pub fn is_namespaced(cx: &DispatchCx, module: Module) -> bool {
+    let shapes = shapes_of(cx, module.file);
+    let named = shapes.and_then(|shapes| shapes.namespaced).unwrap_or_default().of(cx.run.model());
+    !named.is_empty() && [module.exported, local_name(cx, module.file, module.exported)].iter().any(|name| named.iter().any(|named| *named == *name))
+}
+
 /// The tables that a table of the file spreads in (`mutations: { ...baseMutations }`).
 pub fn spread_in<'m>(cx: &DispatchCx<'_, 'm>, file: FileId, table: Text) -> impl Iterator<Item = Text> + use<'m> {
     let spreads = shapes_of(cx, file).and_then(|shapes| at_key(cx.run, shapes.spreads, table));
@@ -149,6 +156,11 @@ impl<'c, 'r, 'm> Stores<'c, 'r, 'm> {
         &self.registry.roots
     }
 
+    /// Whether some store registers a module of the file.
+    pub fn is_registered(&self, file: FileId) -> bool {
+        self.registry.registered.contains(&file)
+    }
+
     /// The modules of a root by their namespace.
     pub fn tree(&self, root: Root) -> &NumberTable<Text, Module> {
         &self.registry.trees[root]
@@ -166,7 +178,7 @@ impl<'c, 'r, 'm> Stores<'c, 'r, 'm> {
 
     /// Those without the files of other modules, which it imports to register them.
     pub fn own_files_of(&self, module: FileId) -> Result<impl Iterator<Item = FileId> + use<'_, 'c, 'r, 'm>, NotAnswered> {
-        Ok(self.files_of(module)?.iter().copied().filter(move |file| *file == module || !self.registry.registered.contains(file)))
+        Ok(self.files_of(module)?.iter().copied().filter(move |file| *file == module || !self.is_registered(*file)))
     }
 
     /// The root stores that the app of a file uses: those that the file which mounts it reaches, where that reaches the file too, or else
@@ -249,5 +261,48 @@ impl<'c, 'r, 'm> Stores<'c, 'r, 'm> {
             Some(value) => factory_actions(self.cx, module.file, value, section),
             None => Ok(FactoryActions::default()),
         }
+    }
+
+    /// The tables and functions of other files that the mutations of a module are made of.
+    ///
+    /// A helper file that several modules import holds mutations only for those whose table takes them in: to import the file is not to
+    /// register what it declares.
+    // port: src/extractors/plugins/javascript/vuex.ts#foreignMutations@1fc4b4324f80
+    pub fn foreign_mutations(&self, module: Module) -> Res<ForeignMutations> {
+        let mut foreign = ForeignMutations::default();
+        let mutations = self.cx.run.texts.keep(Section::Mutations.name());
+        for file in self.own_files_of(module.file)? {
+            for table in spread_in(self.cx, file, mutations) {
+                foreign.take(self.cx, file, table, 0)?;
+            }
+        }
+        for (_, actions) in self.built_by_factory(module, Section::Mutations, 285)?.rows() {
+            foreign.functions.extend(actions.iter().filter_map(|action| action.function()).map(|(file, function)| (file, function.name.into())));
+        }
+        Ok(foreign)
+    }
+}
+
+/// What the mutations of a module are made of that stands in other files.
+#[derive(Default)]
+pub struct ForeignMutations {
+    /// The tables that they spread in, by file and name.
+    pub tables: NumberSet<(FileId, Text)>,
+    pub functions: Vec<(FileId, Text)>,
+}
+
+impl ForeignMutations {
+    /// A table that is spread in, and those that this one spreads in.
+    fn take(&mut self, cx: &DispatchCx, file: FileId, name: Text, depth: u32) -> Result<(), NotAnswered> {
+        let (file, table) = match imported_name(cx, file, name)? {
+            Some((module, exported)) => (module, local_name(cx, module, exported)),
+            None => (file, name),
+        };
+        if self.tables.insert((file, table)) && depth < super::MAX_TABLES {
+            for inner in spread_in(cx, file, table) {
+                self.take(cx, file, inner, depth + 1)?;
+            }
+        }
+        Ok(())
     }
 }

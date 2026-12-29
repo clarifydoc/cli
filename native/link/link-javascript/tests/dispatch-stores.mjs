@@ -158,4 +158,79 @@ const alone = {
 };
 const storeless = { files: [loads("club.js"), page("page.js", [], "store.dispatch", ["load", "club/load"])], ask: asks("vuex-action.typescript") };
 
-export const storeWorlds = [written, built, above, nested, apps, alone, storeless];
+/** State that a page watches, by its path from the root or through a getter, and what the mutations of a file write. */
+const reads = (...paths) => paths.map((path) => ({ factory: "$vuex", path }));
+const watcher = (name, paths, more) => ({ reads: reads(...paths), function: name, line: 9, ...more });
+const writes = (name, line, path, more) => ({ path, function: name, line, spelling: `state.${path || "all"}`, ...more });
+const getter = (name, paths, more) => ({ name, table: "getters", paths, ...more });
+/** A page with a watcher for each path, named after it. */
+const watches = (path, paths, more = {}) => ({ path, functions: paths.map((read, place) => at(`on ${read}`, place + 3)), ...more, facts: { storeWatch: { watchers: paths.map((read) => watcher(`on ${read}`, [read])) }, ...more.facts } });
+
+const watched = {
+  files: [
+    { path: "src/store/index.js", imports: ["club", "cup", "league", "built", "dotted"].map((name) => byDefault(`./${name}`, name)).concat([["./root-mutations", "rootMutations"], ["./helper", "helper"]]), functions: [at("mutations.START", 30), at("mutations.RESET", 34), at("helper.touch", 38)],
+      facts: { storeModules: [...modules("club", "cup", "league", "built"), { name: "car.park", ref: "dotted", line: 9 }], storeShapes: { spreads: { mutations: ["rootMutations"] } },
+        storeWatch: { stateWrites: [writes("mutations.START", 31, "started", { falsy: false }), writes("mutations.START", 32, "started"), writes("mutations.RESET", 35, ""), writes("mutations.STOP", 36, "started", { falsy: true })],
+          getterReads: [getter("isOn", ["started"]), getter("whole", ["started"], { getters: ["isOn", "whole"], rootGetters: ["club/total"] }), getter("shared", ["started"])] } } },
+    { path: "src/store/root-mutations.js", functions: [at("rootMutations.SEASON", 3), at("other.SEASON", 6), at("SEASON", 9)], facts: { exports: [exported("rootMutations")], storeWatch: { stateWrites: [writes("rootMutations.SEASON", 4, "season"), writes("other.SEASON", 7, "season"), writes("SEASON", 10, "season")] } } },
+    { path: "src/store/helper.js", functions: [at("helper.touch", 3), at("mutations.TOUCH", 6), at("deep.mutations.TOUCH", 9), at("permutations.TOUCH", 12)], facts: { storeWatch: { stateWrites: [writes("helper.touch", 4, "started"), writes("mutations.TOUCH", 7, "started"), writes("deep.mutations.TOUCH", 10, "started"), writes("permutations.TOUCH", 13, "started")] } } },
+    { path: "src/store/club.js", imports: [["./club-base", "baseMutations"], byDefault("./players", "players"), ["./club-getters", "getters"]], functions: [at("mutations.SET", 20), at("mutations.CLEAR", 24)],
+      facts: { storeModules: modules("players"), storeShapes: { namespaced: ["default"], spreads: { mutations: ["baseMutations"] } },
+        storeWatch: { stateWrites: [writes("mutations.SET", 21, "players"), writes("mutations.CLEAR", 25, "", { spelling: "" }), writes("mutations.SET", 22, "coach.name", { spelling: "" })],
+          getterReads: [getter("total", ["players", "coach.name"], { getters: ["first", "players/best"], rootPaths: ["season"], rootGetters: ["isOn", "cup/round"] }), getter("first", ["ground"]), { ...getter("loose", ["ground"]), table: "computed" }] } } },
+    { path: "src/store/club-base.js", imports: [["./club-deep", "deepMutations"]], functions: [at("baseMutations.KEEP", 3), at("mine.KEEP", 6)], facts: { exports: [exported("baseMutations")], storeShapes: { spreads: { baseMutations: ["deepMutations", "baseMutations"] } }, storeWatch: { stateWrites: [writes("baseMutations.KEEP", 4, "ground"), writes("mine.KEEP", 7, "ground")] } } },
+    { path: "src/store/club-deep.js", functions: [at("deepMutations.KEEP", 3)], facts: { exports: [exported("deepMutations")], storeWatch: { stateWrites: [writes("deepMutations.KEEP", 4, "ground")] } } },
+    { path: "src/store/club-getters.js", facts: { exports: [exported("getters")], storeWatch: { getterReads: [getter("captain", ["players"]), { ...getter("reader", ["players"]), table: "readers" }] } } },
+    { path: "src/store/players.js", functions: [at("mutations.RANK", 3)], facts: { storeWatch: { stateWrites: [writes("mutations.RANK", 4, "best")], getterReads: [getter("best", ["best"]), getter("captain", ["best"])] } } },
+    // Neither says `namespaced`: their getters answer to the bare name, where only one has it.
+    { path: "src/store/cup.js", functions: [at("mutations.DRAW", 3)], facts: { storeWatch: { stateWrites: [writes("mutations.DRAW", 4, "round")], getterReads: [getter("round", ["round"]), getter("shared", ["round"]), getter("two", ["round"])] } } },
+    { path: "src/store/league.js", functions: [at("mutations.RANK", 3)], facts: { storeWatch: { stateWrites: [writes("mutations.RANK", 4, "table")], getterReads: [getter("two", ["table"])] } } },
+    { path: "src/store/dotted.js", functions: [at("mutations.PARK", 3)], facts: { storeWatch: { stateWrites: [writes("mutations.PARK", 4, "cars")] } } },
+    // Mutations that a function of the project makes, and one that is written in place in the call.
+    { path: "src/store/built.js", imports: [["./make", "addTo", "make"]], facts: { storeShapes: { values: { default: object(key("mutations", object(key("ADD", ref("addTo")), key("PUT", calls(ref("make"), inline(4)))))) } } } },
+    { path: "src/store/make.js", functions: [at("addTo", 3), at("make", 7), at("dropFrom", 12)], facts: { exports: [exported("addTo"), exported("make")], storeWatch: { stateWrites: [writes("addTo", 4, "items"), writes("make", 8, "items"), writes("dropFrom", 13, "items")] } } },
+    { path: "src/lib/nobody.js", functions: [at("mutations.SET", 3)], facts: { storeWatch: { stateWrites: [writes("mutations.SET", 4, "started")] } } },
+    watches("src/views/Paths.vue", ["started", "started*", "started.at", "season", "club", "club*", "club.players", "club.players.first", "club.coach", "club.coach*", "club.ground", "club.players.best", "clubs", "cup.round", "league.table", "built.items", "car.park.cars", "", "*", "@getter:"]),
+    watches("src/views/Getters.vue", ["isOn", "whole", "shared", "total", "club/total", "club/first", "club/loose", "club/captain", "club/reader", "club/players/best", "club/best", "players/best", "round", "cup/round", "two", "league/two", "gone/two", "gone", "/", "//club//total/"].map((name) => `@getter:${name}`)),
+    // A watcher that runs for true values only, two reads in one, a watcher in a class, one of no function and one of another store.
+    { path: "src/views/More.vue", functions: [at("onTrue", 3), at("onTwo", 6), at("onOther", 9), at("Page.onClass", 12)], classes: [cls("Page", 40, [at("onClass", 42), at("onMethod", 44)])],
+      facts: { storeWatch: { watchers: [watcher("onTrue", ["started"], { truthyOnly: true }), watcher("onTwo", ["started", "started*", "club.players"]), watcher("onTwo", ["started"]), { reads: [{ factory: "useClub", path: "started" }], function: "onOther", line: 9 }, { reads: [{ factory: "useClub", path: "started" }, ...reads("season")], function: "onOther", line: 9 }, watcher("Page.onClass", ["started"]), watcher("Page.onMethod", ["started"]), watcher("onNothing", ["started"])] } } },
+    // A file of the store that watches what it writes itself.
+    { path: "src/store/club-watch.js", facts: { storeWatch: { watchers: [] } } },
+  ],
+  ask: asks("vuex-state-watch.typescript"),
+};
+/** A root store that watches its own state. */
+const self = {
+  files: [
+    { path: "store.js", functions: [at("mutations.SET", 3), at("mutations.CLEAR", 6)], facts: { storeShapes: { root: true }, storeWatch: { watchers: [watcher("mutations.SET", ["open"])], stateWrites: [writes("mutations.SET", 4, "open"), writes("mutations.CLEAR", 7, "open")] } } },
+  ],
+  ask: asks("vuex-state-watch.typescript"),
+};
+/** Getters that read one another, one more than are followed. */
+const chained = {
+  files: [
+    { path: "store.js", functions: [at("mutations.SET", 3)], facts: { storeShapes: { root: true }, storeWatch: {
+      stateWrites: [23, 24, 25, 26].map((depth) => writes("mutations.SET", depth, `at${depth}`)), getterReads: Array.from({ length: 28 }, (_, depth) => getter(`g${depth}`, [`at${depth}`], { getters: [`g${depth + 1}`] })) } } },
+    watches("page.js", ["@getter:g0", "@getter:g1"]),
+  ],
+  ask: asks("vuex-state-watch.typescript"),
+};
+/** Two apps: a page sees the state of its own store, and one that belongs to neither sees none. */
+const stateOf = (app) => [
+  { path: `src/${app}/store/index.js`, imports: [byDefault("../../shared/kit", "kit"), ["../../shared/free", "free"]], functions: [at("mutations.SET", 3)], facts: { storeModules: modules("kit"), storeWatch: { stateWrites: [writes("mutations.SET", 4, "open")] } } },
+  watches(`src/${app}/views/Page.vue`, ["open", "kit.size"]),
+];
+const twoStates = {
+  files: [
+    ...stateOf("league"), ...stateOf("garage"),
+    { path: "src/shared/kit.js", functions: [at("mutations.SIZE", 3)], facts: { storeWatch: { stateWrites: [writes("mutations.SIZE", 4, "size")] } } },
+    { path: "src/shared/free.js", functions: [at("mutations.FREE", 3)], facts: { storeWatch: { stateWrites: [writes("mutations.FREE", 4, "open")] } } },
+    watches("lib/Page.vue", ["open"]),
+  ],
+  ask: asks("vuex-state-watch.typescript"),
+};
+const without = (...files) => ({ files, ask: asks("vuex-state-watch.typescript") });
+const unwatched = [without(self.files[0], { path: "x.js" }), without({ path: "store.js", facts: { storeShapes: { root: true }, storeWatch: { stateWrites: [writes("mutations.SET", 4, "open")] } } }), without(watches("page.js", ["open"])), without(watches("page.js", ["open"]), { path: "store.js", facts: { storeWatch: { stateWrites: [writes("mutations.SET", 4, "open")] } } })];
+
+export const storeWorlds = [written, built, above, nested, apps, alone, storeless, watched, self, chained, twoStates, ...unwatched];

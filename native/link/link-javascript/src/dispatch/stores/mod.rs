@@ -3,6 +3,7 @@
 mod actions;
 pub mod dom_binding;
 mod factories;
+mod getters;
 pub mod lwc_template;
 mod names;
 mod registry;

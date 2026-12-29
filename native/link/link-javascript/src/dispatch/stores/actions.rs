@@ -2,7 +2,7 @@
 
 use super::factories::{FactoryAction, FactoryActions, Section};
 use super::names::{imported_name, local_name, own_export};
-use super::registry::{spread_in, Module, Root, Stores};
+use super::registry::{is_namespaced, spread_in, Module, Root, Stores};
 use crate::prop_values::constant_value;
 use js_regex::js_regex;
 use link_api::{Cached, NotAnswered, NumberSet, PerFile, Res, Text};
@@ -330,12 +330,6 @@ fn distinct(hits: Vec<Hit>) -> Vec<Hit> {
         }
     }
     distinct
-}
-
-fn is_namespaced(cx: &DispatchCx, module: Module) -> bool {
-    let shapes = super::registry::shapes_of(cx, module.file);
-    let named = shapes.and_then(|shapes| shapes.namespaced).unwrap_or_default().of(cx.run.model());
-    !named.is_empty() && [module.exported, local_name(cx, module.file, module.exported)].iter().any(|name| named.iter().any(|named| *named == *name))
 }
 
 /// The method of the class that a name of a file stands for: of a class, or of an instance that another file exports

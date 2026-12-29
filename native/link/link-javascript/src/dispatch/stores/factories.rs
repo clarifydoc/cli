@@ -50,6 +50,16 @@ pub enum FactoryAction<'m> {
     Unknown,
 }
 
+impl<'m> FactoryAction<'m> {
+    /// The function of the project that it runs.
+    pub fn function(&self) -> Option<(FileId, &'m FunctionInfo)> {
+        match self {
+            FactoryAction::Helper { file, function, .. } | FactoryAction::Function(file, function) => Some((*file, function)),
+            FactoryAction::Inline { .. } | FactoryAction::Unknown => None,
+        }
+    }
+}
+
 /// The actions of a module by their name. One has several where the branches of the factory give each their own.
 pub type FactoryActions<'m> = NumberTable<Text, Vec<FactoryAction<'m>>>;
 
