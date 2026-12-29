@@ -47,6 +47,11 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     Ok(links)
 }
 
+/// Whether an attribute of a tag stands for a prop that a function may be bound to.
+pub fn is_prop(event: &str) -> bool {
+    bindings::PropOf::event(event).is_some()
+}
+
 /// Whether React's convention makes a name that of a callback: `onPress`, `onModalClose`.
 fn is_callback_name(name: &str) -> bool {
     js_regex!(r"^on[A-Z]\w*$").test(name)

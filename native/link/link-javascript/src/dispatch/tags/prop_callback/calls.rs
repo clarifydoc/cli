@@ -11,9 +11,9 @@ use link_shared::written::first_part;
 use model::{trim, FileAnalysis, InteractiveElementInfo};
 
 /// A question about one prop of one component. A prop can be a member of an object that is handed on (`table.nextPage`).
-pub struct PropCalls<'q, 'm> {
+pub struct PropCalls<'q, 'r, 'm> {
     run: &'q Run<'m>,
-    script: &'q Script<'m>,
+    script: &'q Script<'r, 'm>,
     file: &'m FileAnalysis,
     /// Where the component stands, if it has no file of its own.
     within: Option<Span>,
@@ -30,8 +30,8 @@ pub struct PropCalls<'q, 'm> {
     by_name: bool,
 }
 
-impl<'q, 'm> PropCalls<'q, 'm> {
-    pub fn of(scripts: &'q Scripts<'_, '_, 'm>, (file, name): Component, prop: &'q str) -> Self {
+impl<'q, 'r, 'm> PropCalls<'q, 'r, 'm> {
+    pub fn of(scripts: &'q Scripts<'_, 'r, 'm>, (file, name): Component, prop: &'q str) -> Self {
         let (run, script) = (scripts.cx.run, scripts.read(file));
         let (path, file) = (run.path(file), run.analysis(file));
         let (head, member) = prop.split_at(prop.find('.').unwrap_or(prop.len()));

@@ -60,8 +60,7 @@ impl Walk<'_, '_, '_, '_> {
             return Ok(Some(own.at(parent)));
         }
         let Some(name) = clean_handler(written) else { return Ok(None) };
-        let is_named = |symbol: &str| symbol.strip_suffix(name).is_some_and(|before| before.is_empty() || before.ends_with('.'));
-        if let Some(own) = script.spans.iter().find(|span| is_named(run.texts.get(span.symbol)) && !script.is_signature(span.symbol)) {
+        if let Some(own) = script.spans.iter().find(|span| script.is_named(**span, name) && !script.is_signature(span.symbol)) {
             return Ok(Some(own.at(parent)));
         }
         let name = run.texts.keep(name);

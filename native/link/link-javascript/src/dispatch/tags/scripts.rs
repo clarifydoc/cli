@@ -5,9 +5,9 @@ use crate::dispatch::children::Children;
 use crate::dispatch::targets::{innermost_at, spans_of, Span};
 use link_api::{NotAnswered, NumberSet, PerFile, Run, Text};
 use link_shared::dispatch::DispatchCx;
-use link_shared::written::after_last;
 use link_shared::{destructured_array_props, destructured_props, destructured_rest};
 use model::{trim, ClassInfoKind, FileAnalysis, FileId, FunctionInfo};
+use std::cell::OnceCell;
 
 /// What stands at the end of a link where only the template of a component is.
 pub const TEMPLATE: &str = "<template>";
@@ -16,7 +16,7 @@ pub const TEMPLATE: &str = "<template>";
 pub struct Scripts<'c, 'r, 'm> {
     pub cx: &'c DispatchCx<'r, 'm>,
     pub children: Children<'c, 'r, 'm>,
-    read: PerFile<Script<'m>>,
+    read: PerFile<Script<'r, 'm>>,
 }
 
 impl<'c, 'r, 'm> Scripts<'c, 'r, 'm> {
@@ -24,9 +24,12 @@ impl<'c, 'r, 'm> Scripts<'c, 'r, 'm> {
         Ok(Scripts { cx, children: Children::of(cx)?, read: PerFile::default() })
     }
 
-    pub fn read(&self, file: FileId) -> &Script<'m> {
+    pub fn read(&self, file: FileId) -> &Script<'r, 'm> {
         let run = self.cx.run;
-        self.read.of(run, file, || Script::read(run, run.analysis(file)))
+        self.read.of(run, file, || {
+            let file = run.analysis(file);
+            Script { run, file, spans: spans_of(run, file), signatures: OnceCell::new(), components: OnceCell::new() }
+        })
     }
 
     /// The function around a line, or the template where none is.
@@ -40,13 +43,16 @@ impl<'c, 'r, 'm> Scripts<'c, 'r, 'm> {
     }
 }
 
-pub struct Script<'m> {
+/// What several resolvers read of a file. Only the resolver of props asks what the functions take apart.
+pub struct Script<'r, 'm> {
+    run: &'r Run<'m>,
+    file: &'m FileAnalysis,
     pub spans: Vec<Span>,
     /// The members that the interfaces of the file state without a body: types, never functions that anybody runs.
-    signatures: NumberSet<Text>,
+    signatures: OnceCell<NumberSet<Text>>,
     /// The functions that take their first parameter apart, the shortest first, so that of those around a line the first is the
     /// innermost.
-    components: Vec<Component<'m>>,
+    components: OnceCell<Vec<Component<'m>>>,
 }
 
 /// What a function takes apart of its first parameter.
@@ -58,8 +64,9 @@ struct Component<'m> {
     rest: Option<&'m str>,
 }
 
-impl<'m> Script<'m> {
-    fn read(run: &Run<'m>, file: &FileAnalysis) -> Self {
+impl<'m> Script<'_, 'm> {
+    fn signatures(&self) -> NumberSet<Text> {
+        let (run, file) = (self.run, self.file);
         let interfaces = file.classes.of(run.model()).iter().filter(|class| class.kind == Some(ClassInfoKind::Interface));
         let mut signatures = NumberSet::default();
         for class in interfaces {
@@ -67,14 +74,19 @@ impl<'m> Script<'m> {
                 signatures.insert(run.texts.member(run.class_name(class), method.name));
             }
         }
-        let mut components: Vec<Component> = functions_of(run, file).filter_map(|function| Component::read(run, function)).collect();
+        signatures
+    }
+
+    fn components(&self) -> Vec<Component<'m>> {
+        let functions = functions_of(self.run, self.file);
+        let mut components: Vec<Component> = functions.filter_map(|function| Component::read(self.run, function)).collect();
         components.sort_by_key(|component| component.end_line.saturating_sub(component.line));
-        Script { spans: spans_of(run, file), signatures, components }
+        components
     }
 
     // port: src/extractors/plugins/javascript/dispatch.ts#signaturesOf@35488621d0cf
     pub fn is_signature(&self, symbol: Text) -> bool {
-        self.signatures.contains(&symbol)
+        self.signatures.get_or_init(|| self.signatures()).contains(&symbol)
     }
 
     /// The first function of the very name, that of a method with its class.
@@ -83,8 +95,13 @@ impl<'m> Script<'m> {
     }
 
     /// The first function or method of a name, without the class of the method.
-    pub fn function_named(&self, run: &Run, name: &str) -> Option<Span> {
-        self.spans.iter().find(|span| after_last(run.texts.get(span.symbol), ".") == name).copied()
+    pub fn function_named(&self, name: &str) -> Option<Span> {
+        self.spans.iter().find(|span| self.is_named(**span, name)).copied()
+    }
+
+    /// Whether a function has a name, or is a method of it (`ClubPage.save` is `save`).
+    pub fn is_named(&self, span: Span, name: &str) -> bool {
+        self.run.texts.get(span.symbol).strip_suffix(name).is_some_and(|before| before.is_empty() || before.ends_with('.'))
     }
 
     pub fn innermost_at(&self, line: u32) -> Option<Span> {
@@ -93,7 +110,7 @@ impl<'m> Script<'m> {
 
     // port: src/extractors/plugins/javascript/dispatch.ts#enclosingFunctions@716d5bf2682f
     fn around(&self, line: u32) -> impl Iterator<Item = &Component<'m>> {
-        self.components.iter().filter(move |component| (component.line..=component.end_line).contains(&line))
+        self.components.get_or_init(|| self.components()).iter().filter(move |component| (component.line..=component.end_line).contains(&line))
     }
 
     /// The name that the component around a line binds a prop to: `remove` of `{ onRemove: remove }`. `Some(None)` where a pattern
@@ -130,7 +147,7 @@ impl<'m> Script<'m> {
 
     /// Whether some component of the file takes a prop under its own name.
     pub fn destructures(&self, prop: &str) -> bool {
-        self.components.iter().any(|component| component.local_of(prop) == Some(Some(prop)))
+        self.components.get_or_init(|| self.components()).iter().any(|component| component.local_of(prop) == Some(Some(prop)))
     }
 }
 

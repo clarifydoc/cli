@@ -64,7 +64,7 @@ impl<'m> Walk<'_, '_, '_, 'm> {
             }
             for handler in [binding.handler].iter().chain(binding.calls) {
                 let Some(name) = clean_handler(run.text(*handler)) else { continue };
-                if let Some(function) = script.function_named(run, name) {
+                if let Some(function) = script.function_named(name) {
                     self.targets.push(target(function.at(parent)));
                 } else if let Some(method) = self.method_of_field(binding, *handler)? {
                     self.targets.push(target(method));

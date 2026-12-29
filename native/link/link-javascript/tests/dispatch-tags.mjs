@@ -520,4 +520,44 @@ const componentEmit = [
   },
 ];
 
-export const worlds = [...propCallback, ...componentEmit];
+const spread = { props: ["club", "...spread"] };
+const renders = [
+  {
+    // Users of components: only those whose tags anybody binds something on are told, and a tag that hands on everything apart.
+    files: [
+      ...["event", "listener", "callback", "prop", "function"].map((name) => ({ path: `src/bound/club-${name}.vue`, functions: [fn("other", 1, 2), fn("Shown", 3, 4), fn("Club-Listener", 5, 6)] })),
+      { path: "src/Free.vue", functions: [fn("open", 1, 2)] },
+      { path: "src/Empty.vue" },
+      { path: "src/First.vue", functions: [fn("open", 1, 2)] },
+      { path: "src/Second.vue", functions: [fn("open", 1, 2)] },
+      { path: "src/Wide.vue", functions: [fn("open", 1, 2)] },
+      { path: "src/NoEnding.", functions: [fn("open", 1, 2), fn("NoEnding.", 3, 4)] },
+      { path: "src/kit/index.ts", classes: [{ name: "Kit", methods: [fn("show", 1, 2)] }] },
+      { path: "src/main.js", facts: uses(tag("WideDialog", "./Wide.vue", 1, { global: true })) },
+      {
+        path: "src/binder.vue",
+        functions: [fn("save", 1, 2)],
+        facts: {
+          ...uses(tag("ClubEvent", "./bound/club-event.vue", 3), tag("ClubListener", "./bound/club-listener.vue", 4), tag("ClubCallback", "./bound/club-callback.vue", 5), tag("ClubProp", "./bound/club-prop.vue", 6), tag("Free", "./Free.vue", 7), tag("Chart", "charts", 8), tag("First", "./First.vue", 9), tag("Second", "./Second.vue", 10), tag("Empty", "./Empty.vue"), tag("NoEnding", "src/NoEnding.", 11), tag("Kit", "./kit/index", 12)),
+          interactiveElements: [
+            ...[on("ClubEvent", "@update:club", "save", 20), on("ClubListener", "@save.once", "save", 20), on("ClubCallback", "onSave", "save", 20), on("ClubProp", ":save", "save", 20), on("Free", "click", "save", 20), on("Free", "@save", null, 20), on("Free", "@save", "", 20), button("save", 20, { component: "Free", event: "@save" })],
+            ...[on("component", "@save", "save", 21, { componentCandidates: ["First", "Second", "Nothing"] }), on("Free", "@save", "save", 22, { componentCandidates: [] }), on(undefined, "@save", "save", 23), on("Chart", "@save", "save", 24), on("Empty", "@save", "save", 25), on("wide-dialog", "@save", "save", 26), on("NoEnding", "@save", "save", 27), on("Kit", "@save", "save", 28)],
+          ],
+        },
+      },
+      { path: "src/hander.vue", functions: [fn("save", 1, 2)], facts: { ...uses(tag("ClubFunction", "./bound/club-function.vue", 3), tag("ClubFunction", "./bound/club-function.vue", 4)), functionProps: [handed("ClubFunction", "club", "save", 5)] } },
+      {
+        path: "src/page.vue",
+        facts: uses(
+          ...[tag("Shown", "./bound/club-event.vue", 3), tag("ClubListener", "./bound/club-listener.vue", 4, spread), tag("Dialog", "./bound/club-callback.vue", 5), tag("Free", "./Free.vue", 6), tag("Chart", "charts", 7), tag("First", "./First.vue", 8, spread), tag("WideDialog", null, 9), tag("Wide", "./Wide.vue", 10, { global: true }), tag("Second", null, 11)],
+        ),
+      },
+      { path: "src/Second.vue2", facts: uses(tag("Second", "./Second.vue", 1)) },
+      { path: "src/bound/club-prop.ts", facts: uses(tag("ClubProp", "./club-prop.vue", 2)) },
+      { path: "src/Self.vue", functions: [fn("open", 1, 2)], facts: { ...uses(tag("Self", "./Self.vue", 3)), interactiveElements: [on("Self", "@save", "open", 4)] } },
+    ],
+    ask: ask("renders", "renders-open"),
+  },
+];
+
+export const worlds = [...propCallback, ...componentEmit, ...renders];

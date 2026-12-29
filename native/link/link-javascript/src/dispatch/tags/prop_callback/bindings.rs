@@ -193,7 +193,7 @@ fn imported(import: &FunctionPropBindingHandlerImport) -> Imported {
 }
 
 /// The prop that an attribute of a tag stands for.
-struct PropOf {
+pub struct PropOf {
     name: String,
     /// The attribute is one of a Vue template, whose inline function has a name made of the attribute and its line.
     in_template: bool,
@@ -203,7 +203,7 @@ impl PropOf {
     /// `onSave` is a prop as it is. Vue's `:update-club` is `updateClub`, `:options.onClick` is `options.onClick`, and the listener
     /// `@save-club.once` is the prop `onSaveClub`. All else is no function in a prop.
     // port: src/extractors/plugins/javascript/dispatch.ts#listenerProp@ff9176e81ea1
-    fn event(event: &str) -> Option<Self> {
+    pub fn event(event: &str) -> Option<Self> {
         let name = if js_regex!(r"^:[a-zA-Z][\w-]*(?:\.[A-Za-z_$][\w$]*)*$").test(event) {
             let (prop, member) = event[1..].split_at(event[1..].find('.').unwrap_or(event.len() - 1));
             [&camel_prop(prop), member].concat()
