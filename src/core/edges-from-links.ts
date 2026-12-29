@@ -8,6 +8,7 @@ import { enrichGraphFromSymbolLinks, enrichLinkGraphFromComponentGraph } from ".
 import { enrichGraphFromInheritance } from "./inheritance-edges.js";
 import type { LinkerSession } from "./linker-module.js";
 import { SYMBOL_LINK_SHAPE } from "./linker-shapes.js";
+import { addGraph, Numbered } from "./numbered.js";
 import { inOrdinalOrder } from "./ordinal.js";
 import { dropNameCollisionReferences } from "./symbol-dedup.js";
 
@@ -145,28 +146,31 @@ interface EdgeParts {
 
 /** The same on the session of the linker. The graphs change once the whole output is here. */
 function joinedOn(session: LinkerSession, { rules, componentGraph, linkGraph, embedded }: JoinInput): JoinedEdges {
-  // A path goes over as its number: that of a file of the session, and behind those the others that the graphs name.
-  const paths = session.analyses.map((a) => a.filePath);
-  const files = paths.length;
-  const numbers = new Map(paths.map((path, number) => [path, number]));
-  const number = (path: string): number => {
-    const known = numbers.get(path);
-    if (known !== undefined) return known;
-    numbers.set(path, paths.length);
-    return paths.push(path) - 1;
-  };
-  const rows = Object.entries(componentGraph).map(([source, targets]) => [number(source), targets.map(number)]);
-  const pairs = linkGraph.map(({ source, target }) => [number(source), number(target)]);
-  const builtIn = embedded.map((pair) => pair.map(number));
-  const parts = session.run<EdgeParts>("edges", [paths.slice(files), rows, pairs, builtIn, rules]);
+  const paths = new Numbered(session.analyses.map((a) => a.filePath));
+  // The parts of `EdgesPart` in `native/linker/src/edges.rs`. The other paths are whole once the graphs are written.
+  const parts = session.run<EdgeParts>("edges", [
+    (add) => addGraph(add, paths, componentGraph),
+    (add) => {
+      for (const { source, target } of linkGraph) {
+        add(paths.of(source));
+        add(paths.of(target));
+      }
+    },
+    (add) => {
+      for (const pair of embedded) for (const path of pair) add(paths.of(path));
+    },
+    paths.behind(session.analyses.length),
+    rules,
+  ]);
+  const path = (number: number): string => paths.texts[number]!;
 
   for (const [source, targets] of parts.edges ?? []) {
-    const file = paths[source]!;
+    const file = path(source);
     const deps = ownValue(componentGraph, file) ?? (componentGraph[file] = []);
-    for (const target of targets) deps.push(paths[target]!);
+    for (const target of targets) deps.push(path(target));
   }
   for (const [source, target] of parts.linkPairs ?? []) {
-    linkGraph.push({ source: paths[source]!, target: paths[target]!, proximity: 3 as LinkProximity, reason: "import dependency", calls: [] });
+    linkGraph.push({ source: path(source), target: path(target), proximity: 3 as LinkProximity, reason: "import dependency", calls: [] });
   }
   const gone = new Set(parts.gone);
   const bridges = parts.bridge ?? [];

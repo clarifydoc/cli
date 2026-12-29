@@ -4,6 +4,7 @@
 //! `src/core/graph-module.ts` is the other side. A file and a text go over once each, and after that as the place they have
 //! in their list; what is a list of numbers goes over as such, four bytes each, the lowest first.
 
+use crate::numbers::{numbers_in, Numbers};
 use crate::pass::lines;
 use crate::{Done, Left, Output, Pass};
 
@@ -57,7 +58,7 @@ impl Pass for GraphInput {
             GraphPart::Names => &mut self.names,
             GraphPart::Texts => &mut self.texts,
             _ => {
-                self.numbers[part as usize].extend(piece.as_chunks().0.iter().map(|bytes| i32::from_le_bytes(*bytes)));
+                self.numbers[part as usize].extend(numbers_in(piece));
                 return Ok(());
             }
         };
@@ -73,83 +74,39 @@ impl Pass for GraphInput {
 }
 
 impl GraphInput {
-    fn read(&self, part: GraphPart) -> Numbers<'_> {
-        Numbers { part, left: self.numbers[part as usize].iter(), files: self.names.len(), texts: self.texts.len() }
-    }
-
     /// Nothing more comes.
     fn whole(self) -> Done<Graph> {
         // It is never given back: the names and the links borrow from it.
         let own: &'static Self = Box::leak(Box::new(self));
+        let read = |part: GraphPart| Numbers::of(part, &own.numbers[part as usize]);
         let texts: Vec<&'static str> = own.texts.iter().map(String::as_str).collect();
+        let file = |row: &mut Numbers| row.below(own.names.len()).map(File);
+
         let files = (0..).map(File).zip(&own.numbers[GraphPart::Lines as usize]).map(|(file, lines)| (file, u32::try_from(*lines).ok())).collect::<Vec<_>>();
         if files.len() > own.names.len() {
             return Err(format!("{} files came for {} names", files.len(), own.names.len()));
         }
-        let links = own.read(GraphPart::FileLinks).rows(|row| {
+        let links = read(GraphPart::FileLinks).rows(|row| {
             Ok(FileLink {
-                source: row.file()?,
-                target: row.file()?,
+                source: file(row)?,
+                target: file(row)?,
                 proximity: row.next()?,
-                confidence: CONFIDENCE[row.below(CONFIDENCE.len())?],
-                reason: texts[row.text()?],
+                confidence: CONFIDENCE[row.below(CONFIDENCE.len())? as usize],
+                reason: texts[row.below(texts.len())? as usize],
             })
         })?;
-        let imports = own.read(GraphPart::Imports).rows(|row| {
-            let source = row.file()?;
-            Ok((source, (0..row.next()?).map(|_| row.file()).collect::<Done<_>>()?))
-        })?;
-        let references = own.read(GraphPart::References).rows(|row| {
-            let source = row.file()?;
-            let reference = |row: &mut Numbers| {
-                let (to, flags) = (row.file()?, row.next()?);
-                Ok(Reference { to, resolved: flags & 1 != 0, prerequisite: flags & 2 != 0 })
-            };
-            Ok((source, (0..row.next()?).map(|_| reference(row)).collect::<Done<_>>()?))
-        })?;
-        let uses = own.read(GraphPart::SymbolUses).rows(|row| {
-            Ok(SymbolUse { source: row.file()?, line: row.next()?, target: row.file()?, symbol: row.text()? as u32, navigational: row.next()? != 0 })
+        let imports = read(GraphPart::Imports).rows(|row| Ok((file(row)?, row.list(file)?)))?;
+        let reference = |row: &mut Numbers| {
+            let (to, flags) = (file(row)?, row.next()?);
+            Ok(Reference { to, resolved: flags & 1 != 0, prerequisite: flags & 2 != 0 })
+        };
+        let references = read(GraphPart::References).rows(|row| Ok((file(row)?, row.list(reference)?)))?;
+        let uses = read(GraphPart::SymbolUses).rows(|row| {
+            Ok(SymbolUse { source: file(row)?, line: row.next()?, target: file(row)?, symbol: row.below(texts.len())?, navigational: row.next()? != 0 })
         })?;
         let names = Names::new(own.names.iter().map(String::as_str).collect());
         let communities = communities(&names, &analyzed(&files), &links);
         Ok(Graph { names, texts, files, links, imports, references, uses, communities })
-    }
-}
-
-/// The numbers of a part, read one after the other.
-struct Numbers<'a> {
-    part: GraphPart,
-    left: std::slice::Iter<'a, i32>,
-    files: usize,
-    texts: usize,
-}
-
-impl Numbers<'_> {
-    /// All of them, as records.
-    fn rows<T>(mut self, mut row: impl FnMut(&mut Self) -> Done<T>) -> Done<Vec<T>> {
-        let mut rows = Vec::new();
-        while !self.left.as_slice().is_empty() {
-            rows.push(row(&mut self)?);
-        }
-        Ok(rows)
-    }
-
-    fn next(&mut self) -> Done<u32> {
-        let number = self.left.next().ok_or_else(|| format!("{:?} ends within a record", self.part))?;
-        u32::try_from(*number).map_err(|_| format!("{:?} holds {number}", self.part))
-    }
-
-    fn below(&mut self, count: usize) -> Done<usize> {
-        let number = self.next()? as usize;
-        (number < count).then_some(number).ok_or_else(|| format!("{:?} holds {number}, and there are {count}", self.part))
-    }
-
-    fn file(&mut self) -> Done<File> {
-        self.below(self.files).map(|number| File(number as u32))
-    }
-
-    fn text(&mut self) -> Done<usize> {
-        self.below(self.texts)
     }
 }
 

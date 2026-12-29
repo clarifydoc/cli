@@ -1,110 +1,77 @@
 //! The pass that turns the links into edges ([`pass_edges`]): its input as it comes in, its output as it goes out.
 
+use crate::numbers::{numbers_in, Numbers};
 use crate::pass::lines;
 use crate::run::why;
 use crate::{Done, Left, Output, Pass, Session};
 use link_core::written::{two, Fields};
 use link_core::Link;
-use model::{read, Kind, Problem, Reader, Writer};
-use pass_edges::{edges_from_links, Edges, Input, Node};
+use model::{read, Reader, Writer};
+use pass_edges::{edges_from_links, Edges, Node, Rules};
 
-/// The parts of the input. A path is a number in all of them: that of a file of the linker's input, or behind those the
-/// place in `Paths`. One that is empty may be left out.
+/// The parts of the input. A path is a number in them: that of a file of the linker's input, or behind those the place in
+/// `Paths`. One that is empty may be left out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EdgesPart {
-    /// The paths of the graphs that are no files of the linker's input.
-    Paths,
-    /// `[path, [path, …]]`, a row of the graph of the components, as the object lists them.
+    /// The graph of the components, its rows as the object lists them: a file, how many it depends on, and those.
     ComponentGraph,
-    /// `[source, target]`, a pair of the graph of the links.
+    /// The pairs of the graph of the links: source and target.
     LinkGraph,
-    /// `[file, embedded]`, a file that is built into another one.
+    /// Each file with one that is built into it.
     Embedded,
-    /// A `ForeignBindingRule`.
+    /// The paths of the graphs that are no files of the linker's input, a JSON text in a line each.
+    Paths,
+    /// A `ForeignBindingRule` in a line each.
     Rules,
 }
 
 /// What was read so far.
 #[derive(Default)]
 pub struct EdgesInput {
-    input: Input,
-    /// How many paths the numbers so far ask for.
-    nodes: u32,
+    paths: Vec<String>,
+    rules: Rules,
+    numbers: [Vec<i32>; EdgesInput::PARTS.len()],
 }
 
 impl Pass for EdgesInput {
     type Part = EdgesPart;
-    const PARTS: &'static [EdgesPart] = &[EdgesPart::Paths, EdgesPart::ComponentGraph, EdgesPart::LinkGraph, EdgesPart::Embedded, EdgesPart::Rules];
+    const PARTS: &'static [EdgesPart] = &[EdgesPart::ComponentGraph, EdgesPart::LinkGraph, EdgesPart::Embedded, EdgesPart::Paths, EdgesPart::Rules];
 
     fn take(&mut self, part: EdgesPart, piece: &[u8]) -> Done<()> {
-        lines(part, piece)?.try_for_each(|line| self.line(part, line).map_err(|why| format!("{part:?} cannot be read: {why}")))
-    }
-
-    fn run(self, left: &mut Left) -> Done<Output> {
-        edges(left.session.ok_or("nothing is linked yet")?, self)
-    }
-}
-
-impl EdgesInput {
-    fn line(&mut self, part: EdgesPart, line: &str) -> Result<(), Problem> {
-        let mut r = Reader::new(line);
-        match part {
-            EdgesPart::Paths => self.input.paths.push(r.text()?.into()),
-            EdgesPart::ComponentGraph => {
-                r.open(Kind::List)?;
-                let source = self.item(&mut r)?;
-                next(&mut r)?;
-                r.open(Kind::List)?;
-                let mut targets = Vec::new();
-                while r.more(Kind::List)? {
-                    targets.push(self.node(&mut r)?);
-                }
-                last(&mut r)?;
-                self.input.component_graph.push((source, targets));
+        if !matches!(part, EdgesPart::Paths | EdgesPart::Rules) {
+            self.numbers[part as usize].extend(numbers_in(piece));
+            return Ok(());
+        }
+        for line in lines(part, piece)? {
+            match part {
+                EdgesPart::Paths => Reader::new(line).text().map(|path| self.paths.push(path.into())),
+                _ => read(&mut self.rules.model, line).map(|rule| self.rules.of.push(rule)),
             }
-            EdgesPart::LinkGraph => {
-                let pair = self.pair(&mut r)?;
-                self.input.link_graph.push(pair);
-            }
-            EdgesPart::Embedded => {
-                let pair = self.pair(&mut r)?;
-                self.input.embedded.push(pair);
-            }
-            EdgesPart::Rules => {
-                let rule = read(&mut self.input.rules.model, line)?;
-                self.input.rules.of.push(rule);
-            }
+            .map_err(|why| format!("{part:?} cannot be read: {why}"))?;
         }
         Ok(())
     }
 
-    fn node(&mut self, r: &mut Reader) -> Result<Node, Problem> {
-        let number = r.whole(0, i32::MAX.into())? as u32;
-        self.nodes = self.nodes.max(number + 1);
-        Ok(Node(number))
-    }
-
-    fn item(&mut self, r: &mut Reader) -> Result<Node, Problem> {
-        next(r)?;
-        self.node(r)
-    }
-
-    fn pair(&mut self, r: &mut Reader) -> Result<(Node, Node), Problem> {
-        r.open(Kind::List)?;
-        let pair = (self.item(r)?, self.item(r)?);
-        last(r)?;
-        Ok(pair)
+    fn run(self, left: &mut Left) -> Done<Output> {
+        let session = left.session.ok_or("nothing is linked yet")?;
+        edges(session, self.whole(session.cx.run.files().len())?)
     }
 }
 
-/// The list has one more item.
-fn next(r: &mut Reader) -> Result<(), Problem> {
-    r.more(Kind::List)?.then_some(()).ok_or_else(|| r.problem("a pair of one"))
-}
-
-/// The list has no further item.
-fn last(r: &mut Reader) -> Result<(), Problem> {
-    (!r.more(Kind::List)?).then_some(()).ok_or_else(|| r.problem("a pair of more than two"))
+impl EdgesInput {
+    /// Nothing more comes. The linker's input has so many files.
+    fn whole(self, files: usize) -> Done<pass_edges::Input> {
+        let EdgesInput { paths, rules, numbers } = self;
+        let read = |part: EdgesPart| Numbers::of(part, &numbers[part as usize]);
+        let node = |row: &mut Numbers| row.below(files + paths.len()).map(Node);
+        Ok(pass_edges::Input {
+            component_graph: read(EdgesPart::ComponentGraph).rows(|row| Ok((node(row)?, row.list(node)?)))?,
+            link_graph: read(EdgesPart::LinkGraph).rows(|row| Ok((node(row)?, node(row)?)))?,
+            embedded: read(EdgesPart::Embedded).rows(|row| Ok((node(row)?, node(row)?)))?,
+            paths,
+            rules,
+        })
+    }
 }
 
 /// The lists of the output:
@@ -114,12 +81,8 @@ fn last(r: &mut Reader) -> Result<(), Problem> {
 /// - `edges`: `[source, [target, …]]`, what is new in the graph of the components;
 /// - `linkPairs`: `[source, target]`, what is new in the graph of the links;
 /// - `launches`: as `ComponentLaunch` has them.
-fn edges(session: Session, input: EdgesInput) -> Done<Output> {
-    let (cx, EdgesInput { input, nodes }) = (session.cx, input);
-    let known = cx.run.files().len() + input.paths.len();
-    if nodes as usize > known {
-        return Err(format!("the graphs name the path {} of {known}", nodes - 1));
-    }
+fn edges(session: Session, input: pass_edges::Input) -> Done<Output> {
+    let cx = session.cx;
     let links: Vec<&Link> = session.links.order().iter().map(|link| session.links.get(*link)).collect();
     let Edges { gone, bridge, added, link_pairs, launches } =
         edges_from_links(cx, &links, input, link_plugins::LAUNCHES).map_err(|stop| why("the edges of the links", stop))?;

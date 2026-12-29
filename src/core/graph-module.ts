@@ -1,6 +1,7 @@
 import type { BlastRadiusInfo, Confidence } from "../types/analysis.js";
 import type { GraphInput, GraphInsights, StepBegins } from "./graph-insights.js";
 import { linkerPasses } from "./linker-module.js";
+import { addGraph, Numbered } from "./numbered.js";
 import type { SuggestedQuestion } from "./topology-analyzer.js";
 
 /** The numbers of the confidences (`CONFIDENCE` in `native/linker/src/graph.rs`). */
@@ -40,29 +41,11 @@ interface BlastParts {
   >;
 }
 
-/** Gives each text a number, in the order in which they come. */
-class Numbered {
-  readonly texts: string[] = [];
-  readonly #numbers = new Map<string, number>();
-
-  of(text: string): number {
-    let number = this.#numbers.get(text);
-    if (number === undefined) {
-      number = this.texts.push(text) - 1;
-      this.#numbers.set(text, number);
-    }
-    return number;
-  }
-}
-
 /** Does what `insightSteps` does, with the module of the linker. Nothing of the input is changed. */
 export function insightsWithModule({ files, linkGraph, componentGraph, fileReferences, symbolLinks }: GraphInput, begins: StepBegins): GraphInsights {
   begins(0);
   const run = linkerPasses();
-  const [names, texts] = [new Numbered(), new Numbered()];
-  // The analyzed files come first, so a number says whether a file is one of them.
-  for (const { path } of files) names.of(path);
-  if (names.texts.length !== files.length) throw new Error("a file is there twice");
+  const [names, texts] = [new Numbered(files.map(({ path }) => path)), new Numbered()];
 
   // The parts of `GraphPart` in `native/linker/src/graph.rs`. The names and the texts are whole once the others are written.
   const found = run<CommunityParts>("communities", [
@@ -76,13 +59,7 @@ export function insightsWithModule({ files, linkGraph, componentGraph, fileRefer
         add(texts.of(reason));
       }
     },
-    (add) => {
-      for (const [source, targets] of Object.entries(componentGraph)) {
-        add(names.of(source));
-        add(targets.length);
-        for (const target of targets) add(names.of(target));
-      }
-    },
+    (add) => addGraph(add, names, componentGraph),
     (add) => {
       for (const [source, references] of Object.entries(fileReferences ?? {})) {
         add(names.of(source));

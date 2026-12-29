@@ -1,5 +1,8 @@
 //! The edges of the links, on the session that linking a small project leaves.
 
+mod common;
+
+use common::numbers;
 use linker::{EdgesInput, EdgesPart, Input, Left, Part, Pass};
 
 const SHARED: &str = r#"{"shared":{"sourceExtension":{"source":"\\.ts$","flags":""}},"manifests":{"typescript":{"has":{"standardImport":true,"importedFile":true}},"rust":{"has":{}}},"loaded":{"typescript":{"hasLoaded":{}},"rust":{"hasLoaded":{}}}}"#;
@@ -32,10 +35,10 @@ fn session() -> Left {
 }
 
 /// The lists that the pass gives, a piece a line.
-fn run(session: &mut Left, parts: &[(EdgesPart, &str)]) -> Result<Vec<String>, String> {
+fn run(session: &mut Left, parts: &[(EdgesPart, Vec<u8>)]) -> Result<Vec<String>, String> {
     let mut input = EdgesInput::default();
-    for (part, lines) in parts {
-        input.take(*part, lines.as_bytes())?;
+    for (part, piece) in parts {
+        input.take(*part, piece)?;
     }
     let mut output = input.run(session)?;
     Ok(std::iter::from_fn(|| output.next_piece()).collect())
@@ -49,11 +52,11 @@ fn items<'a>(pieces: &'a [String], part: &str) -> &'a str {
 #[test]
 fn the_graphs_get_what_the_links_the_supertypes_and_the_embedded_files_say() {
     let parts = [
-        (EdgesPart::Paths, "\"banner.txt\"\n"),
-        (EdgesPart::ComponentGraph, "[1,[4]]\n[4,[]]"),
-        (EdgesPart::LinkGraph, "[1,4]"),
-        (EdgesPart::Embedded, "[3,4]"),
-        (EdgesPart::Rules, RULE),
+        (EdgesPart::ComponentGraph, numbers(&[1, 1, 4, 4, 0])),
+        (EdgesPart::LinkGraph, numbers(&[1, 4])),
+        (EdgesPart::Embedded, numbers(&[3, 4])),
+        (EdgesPart::Paths, b"\"banner.txt\"\n".into()),
+        (EdgesPart::Rules, RULE.into()),
     ];
     let mut session = session();
     let pieces = run(&mut session, &parts).unwrap();
@@ -78,15 +81,17 @@ fn a_project_without_any_of_it_gets_the_edges_of_its_links() {
 #[test]
 fn what_it_cannot_read_is_an_error_with_its_part() {
     let mut session = session();
-    for (part, line, why) in [
-        (EdgesPart::LinkGraph, "[1]", "LinkGraph cannot be read: a pair of one"),
-        (EdgesPart::LinkGraph, "[1,2,3]", "LinkGraph cannot be read: a pair of more than two"),
-        (EdgesPart::ComponentGraph, "[1,[2],3]", "ComponentGraph cannot be read: a pair of more than two"),
-        (EdgesPart::Embedded, "[-1,2]", "Embedded cannot be read: "),
-        (EdgesPart::Rules, "[]", "Rules cannot be read: "),
-        (EdgesPart::LinkGraph, "[1,9]", "the graphs name the path 9 of 4"),
+    for (part, piece, why) in [
+        (EdgesPart::LinkGraph, numbers(&[1]), "LinkGraph ends within a record"),
+        (EdgesPart::LinkGraph, numbers(&[1, 2, 3]), "LinkGraph ends within a record"),
+        (EdgesPart::LinkGraph, numbers(&[1, 9]), "LinkGraph holds 9, and there are 4"),
+        (EdgesPart::ComponentGraph, numbers(&[1, 2, 3]), "ComponentGraph ends within a record"),
+        (EdgesPart::Embedded, numbers(&[-1, 2]), "Embedded holds -1"),
+        (EdgesPart::Paths, "banner.txt".into(), "Paths cannot be read: "),
+        (EdgesPart::Rules, "[]".into(), "Rules cannot be read: "),
+        (EdgesPart::Rules, b"\xff".into(), "Rules is no text: "),
     ] {
-        let error = run(&mut session, &[(part, line)]).unwrap_err();
+        let error = run(&mut session, &[(part, piece)]).unwrap_err();
         assert!(error.starts_with(why), "{error}");
     }
     assert_eq!(run(&mut Left::default(), &[]).unwrap_err(), "nothing is linked yet");

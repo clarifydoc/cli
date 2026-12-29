@@ -1,10 +1,9 @@
 //! The input of the graph insights as it comes in: whole, in pieces, and wrong.
 
-use linker::{BlastRadius, GraphInput, GraphPart, Left, Pass, Topology};
+mod common;
 
-fn numbers(numbers: &[i32]) -> Vec<u8> {
-    numbers.iter().flat_map(|number| number.to_le_bytes()).collect()
-}
+use common::numbers;
+use linker::{BlastRadius, GraphInput, GraphPart, Left, Pass, Topology};
 
 /// Two files of a club that link to each other.
 fn club(changed: Option<(GraphPart, &[i32])>) -> GraphInput {
