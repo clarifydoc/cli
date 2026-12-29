@@ -30,6 +30,7 @@ const fn injection(mark: Mark, pattern: fn() -> &'static JsRegex, message: &'sta
 }
 
 /// The credentials that their form tells, whatever they are called.
+// port: src/core/security-scanner.ts#SECRET_FORMATS@35c15cacda10
 pub(super) const FORMATS: [fn() -> &'static JsRegex; 8] = [
     || js_regex!(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", "g"),
     || js_regex!(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b", "g"),
@@ -51,6 +52,8 @@ macro_rules! leaked {
 }
 
 // port: src/core/security-scanner.ts#(map)@72e87b0c77eb
+// port: src/core/security-scanner.ts#GENERIC_RULES@89cad8d8e5ac
+// port: src/core/security-scanner.ts#CATEGORY_CWE@62c2a600b330
 pub(super) static RULES: [Rule; 12] = [
     secret(
         Mark::Assignment,

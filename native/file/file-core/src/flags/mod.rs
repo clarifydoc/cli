@@ -47,6 +47,7 @@ fn count_lines(source: &Source) -> usize {
 }
 
 // port: src/core/security-scanner.ts#isMinifiedSource@1cd07e265c02
+// port: src/core/security-scanner.ts#BUNDLE_MARKER_RE@76b0c97ad113
 fn is_minified(source: &Source, marks: &Marks) -> bool {
     let text = source.text();
     let whole = text.as_str();
@@ -84,11 +85,14 @@ fn marked_head<'t>(text: &'t str, marks: &Marks, mark: Mark) -> Option<&'t str> 
 }
 
 // port: src/core/security-scanner.ts#isVendoredSource@e02d7b45a960
+// port: src/core/security-scanner.ts#LIBRARY_BANNER_RE@11f70a72b709
 fn is_vendored(text: &str, marks: &Marks) -> bool {
     text.trim_start_matches(is_space).starts_with("/*!") && js_regex!(r"^\s*\/\*!\s*[A-Za-z][\w.\- ]*?\s(?:-\s*)?v\d+\.\d+").test(head(text, BANNER))
         || marked_head(text, marks, Mark::Licence).is_some_and(is_licensed)
 }
 
+// port: src/core/security-scanner.ts#LICENSE_FIELD_RE@f5ab0091b533
+// port: src/core/security-scanner.ts#THIRD_PARTY_LICENSE_RE@6da921fd33e2
 fn is_licensed(head: &str) -> bool {
     let own = if head.contains("License:") {
         Cow::Owned(js_regex!(r"^[^\S\n]*(?:(?:\/\/|#|\*|--)[^\S\n]*)?License:[^\n]*$", "gm").replace(head, ""))
@@ -108,6 +112,8 @@ fn is_generated(text: &str, marks: &Marks) -> bool {
 }
 
 /// What only a generator writes, though it does not say that it did.
+// port: src/core/generated-file-detector.ts#GENERATOR_BOILERPLATE_RE@110c42e72537
+// port: src/core/generated-file-detector.ts#TREE_SITTER_PARSER_RE@a70107f1b046
 fn is_boilerplate(head: &str) -> bool {
     js_regex!(
         r"The following schema fragment specifies the expected content contained within this class|This object contains factory methods for each\s*(?:\*\s*)?Java content interface and Java element interface|\b[Aa]uto[ -]?[Gg]enerated by (?:the )?(?:[Ss]wagger [Cc]ode [Gg]enerator [Pp]rogram|OpenAPI Generator)\b|\bstatic const unsigned char llparse_blob\d+\[\]"
@@ -121,6 +127,8 @@ fn is_boilerplate(head: &str) -> bool {
 }
 
 /// What a generator says of itself.
+// port: src/core/generated-file-detector.ts#GENERATED_HEADER_RES@537bdfd4e553
+// port: src/core/generated-file-detector.ts#GENERATED_NOTICE_RE@2448a2f6259e
 fn is_signed(head: &str) -> bool {
     let signatures = [
         js_regex!(r"\bCode generated\b[^\n]*\bDO NOT EDIT\b"),

@@ -5,7 +5,9 @@ use std::borrow::Cow;
 use js_regex::{js_regex, units, Text};
 
 /// The longest run of white space and the longest line that a reader of lines is given, in UTF-16 units.
+// port: src/extractors/shared/source-lines.ts#MAX_READ_RUN@658d99568156
 const MAX_READ_RUN: usize = 256;
+// port: src/extractors/shared/source-lines.ts#MAX_READ_LINE@d9271c87e085
 const MAX_READ_LINE: usize = 100_000;
 
 /// A file's text, whole and in lines.
@@ -92,6 +94,7 @@ impl<'t> Source<'t> {
     }
 }
 
+// port: src/extractors/shared/source-lines.ts#LONG_RUN@765c2036471a
 fn read_line(line: &str) -> Cow<'_, str> {
     if line.len() <= MAX_READ_RUN || units(line) <= MAX_READ_RUN {
         return Cow::Borrowed(line);

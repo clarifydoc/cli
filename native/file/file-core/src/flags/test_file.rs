@@ -19,6 +19,8 @@ fn lies_in(path: &str, directory: &str) -> bool {
         && slashed(path.as_bytes()[directory.len()]) == b'/'
 }
 
+// port: src/core/test-file-detector.ts#GENERIC_TEST_PATTERNS@c01a9d949a16
+// port: src/core/test-file-detector.ts#FOLDER_TEST_PATTERN@a7ca3d80a600
 fn in_test_folder(path: &str) -> bool {
     let is = |name: &str, texts: &[&str]| texts.iter().any(|text| name.eq_ignore_ascii_case(text));
     let mut parts = path.split(['/', '\\']).peekable();

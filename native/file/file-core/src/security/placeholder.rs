@@ -37,6 +37,7 @@ pub(super) fn is_placeholder(text: &str) -> bool {
 
 /// Whether the quoted value is prose or a name with parts (`club.token`), and has no form of a credential.
 // port: src/core/security-scanner.ts#isKeyShapedValue@38b03ac51648
+// port: src/core/security-scanner.ts#NAMESPACED_NAME@fb4212547182
 pub(super) fn is_key_shaped(text: &str) -> bool {
     let Some((_, value)) = quoted(text) else { return false };
     let value = trim(value);

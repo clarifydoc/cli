@@ -6,9 +6,11 @@
  *
  *   // port: src/core/car-linker.ts#linkCars@3f2a9c1d77e0
  *
+ * A constant at the top of a file, a pattern or a table of words, is named the same way. No list asks for one.
+ *
  * Listed are
  *   stale  the TypeScript function changed since the comment was written,
- *   gone   there is no such function (or file) any more,
+ *   gone   there is no such function or constant (or file) any more,
  *   new    a function of a file that has Rust partners, without one of its own.
  *
  * Where a branch is not ported, the Rust code states the line of the TypeScript it would stand for: `outside!(1204)`,
@@ -27,7 +29,7 @@
  *                                                          changed as it stands: its lines were read again, after
  *                                                          a run with --fix-lines (repeatable)
  *   node scripts/ported-functions.mjs --file <path.ts>     that file as well, though no comment names it yet (repeatable)
- *   node scripts/ported-functions.mjs --hash <path.ts>[#name]   the comments to write for a file, or for one function
+ *   node scripts/ported-functions.mjs --hash <path.ts>[#name]   the comments to write for a file, or for one function or constant
  *   node scripts/ported-functions.mjs --unported           every analysis file of src/ that no comment names
  *   node scripts/ported-functions.mjs --json               the same as JSON
  *   … --rust <dir>                                         where the Rust sources are (default: native)
@@ -39,7 +41,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { BUILT, CLI_ROOT, filesEndingWith, isMain, posixFrom } from "./lib/files.mjs";
 import { stopLines, writeStops } from "./lib/stop-lines.mjs";
-import { functionsOf } from "./lib/ts-functions.mjs";
+import { constantsOf, functionsOf } from "./lib/ts-functions.mjs";
 
 const PORT = /^[ \t]*\/\/+!?[ \t]*port:[ \t]*(\S+?)#(\S+)@([0-9a-f]+)[ \t]*$/;
 /** A comment line that begins as such a comment does, whatever is wrong with the rest. */
@@ -71,11 +73,18 @@ export function portComments(root, rust = "native") {
 
 /** Gives the functions of a TypeScript file by name, without those inside another, or null where there is no such file. Each file is read once. */
 function functionsReader(root) {
+  const outer = async (source) => new Map((await functionsOf(source)).filter((f) => !f.nested).map((f) => [f.name, f]));
+  return reader(root, outer);
+}
+
+/** The same for its constants. */
+const constantsReader = (root) => reader(root, constantsOf);
+
+function reader(root, of) {
   const read = new Map();
-  const outer = async (path) => (existsSync(path) ? new Map((await functionsOf(readFileSync(path, "utf8"))).filter((f) => !f.nested).map((f) => [f.name, f])) : null);
   return (file) => {
     const path = resolve(root, file);
-    if (!read.has(path)) read.set(path, outer(path));
+    if (!read.has(path)) read.set(path, existsSync(path) ? of(readFileSync(path, "utf8")) : null);
     return read.get(path);
   };
 }
@@ -86,6 +95,7 @@ export async function ledger({ root = CLI_ROOT, rust = "native", files = [], fun
   const result = { ported: 0, stale: [], gone: [], new: [], unreadable: comments.filter((c) => c.unreadable) };
   const named = Map.groupBy(comments.filter((c) => !c.unreadable), (c) => c.file);
   for (const file of files) if (!named.has(file)) named.set(file, []);
+  const constantsAt = constantsReader(root);
   for (const [file, ported] of [...named].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const functions = await functionsAt(file);
     if (!functions) {
@@ -93,8 +103,8 @@ export async function ledger({ root = CLI_ROOT, rust = "native", files = [], fun
       continue;
     }
     for (const c of ported) {
-      const f = functions.get(c.name);
-      if (!f) result.gone.push({ ...c, why: "no function of this name" });
+      const f = functions.get(c.name) ?? (await constantsAt(file)).get(c.name);
+      if (!f) result.gone.push({ ...c, why: "no function or constant of this name" });
       else if (f.hash !== c.hash) result.stale.push({ ...c, line: f.line, now: f.hash });
       else result.ported++;
     }
@@ -170,8 +180,10 @@ async function main(argv) {
   if (asked) {
     // A private method has a # of its own.
     const [, file, name] = /^([^#]*)(?:#(.*))?$/.exec(asked);
-    const functions = (await functionsOf(readFileSync(resolve(CLI_ROOT, file), "utf8"))).filter((f) => !f.nested && (!name || f.name === name));
-    if (functions.length === 0) throw new Error(`${file} has no function ${name ?? "at all"}`);
+    const source = readFileSync(resolve(CLI_ROOT, file), "utf8");
+    const functions = (await functionsOf(source)).filter((f) => !f.nested && (!name || f.name === name));
+    if (name && functions.length === 0) functions.push(...[(await constantsOf(source)).get(name)].filter(Boolean));
+    if (functions.length === 0) throw new Error(`${file} has ${name ? `no function or constant ${name}` : "no function at all"}`);
     for (const f of functions) console.log(`// port: ${file}#${f.name}@${f.hash}`);
     return 0;
   }
