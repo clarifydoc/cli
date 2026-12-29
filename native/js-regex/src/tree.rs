@@ -8,13 +8,15 @@ pub struct Set {
     pub ascii: u128,
     pub other: bool,
     pub all_other: bool,
+    /// Whether one past U+FFFF may be in it, or half of one.
+    pub pairs: bool,
 }
 
 impl Set {
-    pub const ALL: Set = Set { ascii: u128::MAX, other: true, all_other: true };
-    pub const NONE: Set = Set { ascii: 0, other: false, all_other: false };
+    pub const ALL: Set = Set { ascii: u128::MAX, other: true, all_other: true, pairs: true };
+    pub const NONE: Set = Set { ascii: 0, other: false, all_other: false, pairs: false };
     /// Characters outside ASCII, not all of them.
-    pub const SOME_OTHER: Set = Set { ascii: 0, other: true, all_other: false };
+    pub const SOME_OTHER: Set = Set { ascii: 0, other: true, all_other: false, pairs: false };
 
     pub fn word() -> Set {
         Set::range('0', '9').or(Set::range('A', 'Z')).or(Set::range('a', 'z')).or(Set::of('_'))
@@ -25,7 +27,7 @@ impl Set {
     }
 
     pub fn range(from: char, to: char) -> Set {
-        let mut set = if to.is_ascii() { Set::NONE } else { Set::SOME_OTHER };
+        let mut set = if to.is_ascii() { Set::NONE } else { Set { pairs: to >= '\u{d7ff}', ..Set::SOME_OTHER } };
         for c in from as u32..=(to as u32).min(127) {
             set.ascii |= 1 << c;
         }
@@ -33,17 +35,17 @@ impl Set {
     }
 
     pub fn or(self, with: Set) -> Set {
-        Set { ascii: self.ascii | with.ascii, other: self.other || with.other, all_other: self.all_other || with.all_other }
+        Set { ascii: self.ascii | with.ascii, other: self.other || with.other, all_other: self.all_other || with.all_other, pairs: self.pairs || with.pairs }
     }
 
     pub fn and(self, with: Set) -> Set {
-        Set { ascii: self.ascii & with.ascii, other: self.other && with.other, all_other: self.all_other && with.all_other }
+        Set { ascii: self.ascii & with.ascii, other: self.other && with.other, all_other: self.all_other && with.all_other, pairs: self.pairs && with.pairs }
     }
 
     /// The characters outside the set. The set must be known, no character too many: a set that is wider than the
     /// pattern's would lose characters here.
     pub fn inverted(self) -> Set {
-        Set { ascii: !self.ascii, other: !self.all_other, all_other: !self.other }
+        Set { ascii: !self.ascii, other: !self.all_other, all_other: !self.other, pairs: true }
     }
 
     /// Both cases of the letters. With `u` a few characters outside ASCII fold to a letter (the Kelvin sign to `k`), so
@@ -123,6 +125,8 @@ pub struct Tree {
     pub names: Vec<(String, usize)>,
     /// The choices with more than `MANY` arms.
     pub wide: Vec<Wide>,
+    /// A repetition with a count takes characters past U+FFFF, and there is no `u`: each is two of its rounds.
+    pub counts: bool,
 }
 
 /// Where a choice of very many arms stands, in characters: from its first arm to the end of its last, and the `|` after
@@ -158,7 +162,33 @@ pub fn read(source: &str, flags: &str) -> Option<Tree> {
         wide: Vec::new(),
     };
     let arms = reading.arms(0)?;
-    (reading.at == reading.chars.len()).then(|| Tree { items: one_of(arms), groups, names: reading.names, wide: reading.wide })
+    if reading.at < reading.chars.len() {
+        return None;
+    }
+    let items = one_of(arms);
+    let counts = !reading.unicode && counts_pairs(&items);
+    Some(Tree { items, groups, names: reading.names, wide: reading.wide, counts })
+}
+
+/// Whether a repetition with a least above 1, or with a most above 1, has a part in its rounds that takes half a pair.
+fn counts_pairs(items: &[Item]) -> bool {
+    items.iter().any(|item| match item {
+        Item::Arms(arms) | Item::Look { arms, .. } => arms.iter().any(|arm| counts_pairs(arm)),
+        Item::Loop { least, most, body, .. } => {
+            let counted = *least > 1 || (*most > 1 && *most < usize::MAX);
+            counts_pairs(body) || (counted && takes_pairs(body))
+        }
+        _ => false,
+    })
+}
+
+fn takes_pairs(items: &[Item]) -> bool {
+    items.iter().any(|item| match item {
+        Item::One { set, .. } => set.pairs,
+        Item::Arms(arms) => arms.iter().any(|arm| takes_pairs(arm)),
+        Item::Loop { body, .. } => takes_pairs(body),
+        _ => false,
+    })
 }
 
 /// How many capturing groups there are, and the names: a `(` outside a class that is not `(?` or is `(?<name>`.
@@ -247,7 +277,8 @@ impl Reading {
                 items.extend(atom);
                 continue;
             };
-            if self.is_place(from) {
+            // Without `u` only the second half of a character past U+FFFF is repeated: `(?:🏆)+` says what is meant.
+            if self.is_place(from) || (!self.unicode && self.chars[sign - 1] > '\u{ffff}') {
                 return None;
             }
             let greedy = !self.eat("?");

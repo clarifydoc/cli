@@ -116,6 +116,7 @@ fn judge(source: &Source, rule: &Rule, row: usize, column: usize, found: &str) -
     })
 }
 
+// port: src/core/security-scanner.ts#TRAILING_COMMENT_RE@8e6f92506d89
 fn is_comment(line: &str, column: usize) -> bool {
     let own = line.trim_start_matches(is_space);
     ["//", "#", "*", "/*", "<!--"].iter().any(|opener| own.starts_with(opener)) || js_regex!(r"(?:^|\s)(?:\/\/|#(?=\s|$)|<!--)").test(&line[..column])
@@ -132,6 +133,7 @@ fn is_configured(line: &str, column: usize) -> bool {
 }
 
 /// One finding for all the notes in comments: a word in a text is data.
+// port: src/core/security-scanner.ts#TODO_IN_COMMENT_RE@182880660f86
 fn notes(source: &Source, marks: &Marks) -> Option<Finding> {
     let commented = js_regex!(r"(?:\/\/|\/\*|(?:^|\s)#|<!--|(?:^|\s)--|^\s*\*|^\s*;|^\s*'|\(\*)[^\n]*?\b(?:TODO|FIXME|HACK|XXX)\b");
     let mut rows = marked_rows(source, marks, Mark::Todo).filter(|&row| commented.test(source.all_lines()[row]));

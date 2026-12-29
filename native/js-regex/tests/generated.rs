@@ -20,7 +20,7 @@ impl Dice {
     }
 }
 
-const CHARACTERS: [&str; 20] = [
+const CHARACTERS: [&str; 21] = [
     "a",
     "b",
     "g",
@@ -41,10 +41,11 @@ const CHARACTERS: [&str; 20] = [
     r"[\t-\r]",
     r"[\0-\x7fé]",
     r"[^\0-\x7fé]",
+    "🏆",
 ];
 const COUNTS: [&str; 10] = ["?", "??", "{1,2}", "{0,2}?", "{2}", "*", "+", "*?", "+?", "{2,}"];
 const PLACES: [&str; 8] = ["^", "$", r"\b", r"\B", "(?=a)", "(?![gb])", "(?<=a)", "(?<![a,])"];
-const TEXTS: [&str; 13] = ["a", "b", "g", "goal", "car", "Car", " ", "  ", ",", "(", "\n", "é", "ş"];
+const TEXTS: [&str; 14] = ["a", "b", "g", "goal", "car", "Car", " ", "  ", ",", "(", "\n", "é", "ş", "🏆"];
 
 /// A part of a pattern, `deep` groups at most in each other. `closed` groups can be asked for by number.
 fn part(dice: &mut Dice, deep: usize, opened: &mut usize, closed: &mut Vec<usize>, out: &mut String) {
@@ -85,7 +86,7 @@ fn places(m: Match) -> Vec<Option<std::ops::Range<usize>>> {
 
 #[test]
 fn the_modules_own_searches_find_what_the_engine_finds() {
-    let mut dice = Dice(0x5eed_0f90);
+    let mut dice = Dice(0x5eed_0f93);
     let (mut patterns, mut walked, mut matches) = (0, 0, 0);
     // Without optimization a pattern takes 30 times as long to compile.
     let enough = if cfg!(debug_assertions) { 1000 } else { 6000 };

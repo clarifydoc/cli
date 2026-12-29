@@ -1,6 +1,6 @@
 /**
- * The functions of a TypeScript source: what `scripts/ported-functions.mjs` compares with the Rust ones, and what a
- * coverage reading is asked about.
+ * The functions of a TypeScript source, and its constants: what `scripts/ported-functions.mjs` compares with the Rust
+ * ones, and what a coverage reading is asked about.
  */
 import { createHash } from "node:crypto";
 import { typescriptParser } from "./parsers.mjs";
@@ -73,6 +73,25 @@ function functionsIn(tree, line) {
     for (const child of node.namedChildren) walk(child, scope, inside);
   };
   walk(tree.rootNode, "", false);
+  return out;
+}
+
+/**
+ * The variables at the top of a source that hold no function, by name, each with a hash of its tokens: a list of
+ * patterns, a table of words. The hash covers the whole of `NAME: Type = value`.
+ */
+export async function constantsOf(source) {
+  const tree = (await typescriptParser()).parse(source);
+  const out = new Map();
+  for (const statement of tree.rootNode.namedChildren) {
+    const declaration = statement.type === "export_statement" ? statement.childForFieldName("declaration") : statement;
+    if (!["lexical_declaration", "variable_declaration"].includes(declaration?.type)) continue;
+    for (const variable of declaration.namedChildren) {
+      const [name, value] = ["name", "value"].map((field) => variable.childForFieldName?.(field));
+      if (name?.type === "identifier" && value && !FUNCTIONS.has(value.type)) out.set(name.text, { name: name.text, line: variable.startPosition.row + 1, hash: tokensOf(variable, 1).hash });
+    }
+  }
+  tree.delete();
   return out;
 }
 

@@ -103,6 +103,8 @@ fn a_pattern_that_is_not_sure_to_run_as_in_javascript_is_refused() {
         (r"(?i:goal)", ""),
         (r"[\w-x]", ""),
         (r"\ud83d", "i"),
+        (r"[^\ud83d]{2}", ""),
+        ("🏆+", ""),
         (r"(?:(?:car||bus)?)+?x", ""),
         (r"(\w+\1)+\d", ""),
         (r"(?<own>\w(goal)?\k<own>)", ""),

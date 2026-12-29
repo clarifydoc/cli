@@ -66,6 +66,30 @@ const cases = [
   exec(/{home}|a{,2}|\{(\d)\}/, "a{,2}"),
   exec(/\0/, "a\0"),
 
+  // a count counts UTF-16 units
+  test(/'[^']{4,}'/, "'🏆🏆'"),
+  test(/'[^']{4,}'/, "'🏆a'"),
+  exec(/'([^']{4,})'/, "'🏆' 'é🏆c'"),
+  exec(/=\s*(\S{3})@/, "é = a🏆@"),
+  exec(/([^\s@]{3,})@/i, "Bay:🏆Ş@"),
+  exec(/"(.{0,4})"/, '"🏆🏆🏆" "🏆🏆"'),
+  exec(/"([\s\S]{2,3}?)"/, '"🏆🏆" "🏆"'),
+  exec(/(?:\\.|[^"]){4}"/, "é🏆🏆\""),
+  exec(/^(?:[^,]*,){2}(.)/, "🏆,🏆,c"),
+  exec(/(?<=[^,]{3})b/, "🏆b 🏆ab"),
+  exec(/[^,]+[^,]{2}b/, "🏆gb"),
+  exec(/🏆[^a-z]{2}a/, "🏆🏆a"),
+  exec(/([^,]{2,}),\1/, "a🏆,a🏆"),
+  exec(/[^🏆]{2}/, "🏆ab"),
+  exec(/'[^']{3,}'/u, "'🏆🏆' '🏆🏆🏆'"),
+  exec(/[^,]{4}/y, "a🏆🏆🏆", 3),
+  exec(/\s{2,}\w{1,2}/, "🏆\u2003\u2003cup"),
+  all(/[^,]{2,},/g, "🏆,é,a,🏆🏆,ab,"),
+  all(/([^,]{1,2})(,)?/g, "🏆,é,🏆🏆"),
+  replace(/[^,]{4,}/g, "🏆🏆,a🏆,b🏆c", "<$&>"),
+  split(/[^a-z]{2}/, "ab🏆🏆cd"),
+  split(/([^a-z]{4,})/, "ab🏆🏆cd"),
+
   // choices the next character does not decide: more, fewer, or another way
   exec(/^\s*([\w\s]+?)\s*=(?!=)/, "  goals per match == 2; goals per match = 3"),
   exec(/^\s*([\w\s]+?)\s*=(?!=)/, "  goals per match = 3"),
@@ -264,6 +288,8 @@ const cases = [
 
   // where the module answers otherwise: a character past U+FFFF is one character to a pattern without `u`
   { ...all(/[^\n]/g, "a🏆"), module: [{ at: 0, end: 1, groups: [] }, { at: 1, end: 3, groups: [] }] },
+  // and a match that ends in the middle of one reaches over it
+  { ...exec(/\b[^,]{2}/, "🏆, b🏆"), module: { at: 4, end: 7, groups: [] } },
   { ...exec(/'(?:\\.|[^\\'\n])'/, "card = '🏆'"), module: { at: 7, end: 11, groups: [] } },
   { ...exec(/^.$/, "🏆"), module: { at: 0, end: 2, groups: [] } },
   { ...split(/(?:)/, "a🏆"), module: ["a", "🏆"] },

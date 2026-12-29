@@ -2,6 +2,7 @@
 
 use crate::facts::{after_start, facts, Whole};
 use crate::fold::without_case;
+use crate::halves::{halved, Halved};
 use crate::repeat::without_counts;
 use crate::scan::{ByteSet, Needles};
 use crate::text::Text;
@@ -119,6 +120,8 @@ pub struct JsRegex {
     sticky: bool,
     names: Vec<(String, usize)>,
     groups: usize,
+    /// `Tree::counts`: a text with characters past U+FFFF is searched in halves.
+    counts: bool,
     /// What `regress` is given: the pattern and its flags, without the forms it runs otherwise than JavaScript.
     given: (Box<str>, Box<str>),
     /// The pattern, searched for by `regress`; made when it is first needed.
@@ -250,6 +253,7 @@ impl JsRegex {
             sticky: flags.contains('y'),
             names: tree.names,
             groups: tree.groups,
+            counts: tree.counts,
             given,
             searched: OnceLock::new(),
             anchored: OnceLock::new(),
@@ -317,8 +321,22 @@ impl JsRegex {
         if self.sticky {
             self.exec_at(text, from)
         } else {
-            self.search(text, from)
+            self.search(text, self.halved(text).as_ref(), from)
         }
+    }
+
+    /// The text in halves, when this pattern has to be run on it so.
+    pub(crate) fn halved(&self, text: Text) -> Option<Halved> {
+        (self.counts && !text.is_ascii()).then(|| Halved::new(text.as_str())).flatten()
+    }
+
+    /// `exec` where `halved` was asked before.
+    pub(crate) fn exec_in<'t>(&self, text: Text<'t>, halves: Option<&Halved>, from: usize) -> Option<Match<'t>> {
+        if !self.sticky {
+            return self.search(text, halves, from);
+        }
+        let at = text.boundary(from)?;
+        self.may_match(text, at).then(|| self.try_at(text, halves, at)).flatten()
     }
 
     /// `re.test(text)`, from the start.
@@ -341,28 +359,50 @@ impl JsRegex {
     pub fn exec_at<'t>(&self, text: impl Into<Text<'t>>, at: usize) -> Option<Match<'t>> {
         let text = text.into();
         let at = text.boundary(at)?;
-        if self.plan.never || !self.plan.may_begin(text.as_str().as_bytes(), at) {
+        if !self.may_match(text, at) {
             return None;
         }
-        self.try_at(text, at)
+        self.walked(text, at).unwrap_or_else(|| self.run(Search::Anchored, text, self.halved(text).as_ref(), at))
+    }
+
+    fn may_match(&self, text: Text, at: usize) -> bool {
+        !self.plan.never && self.plan.may_begin(text.as_str().as_bytes(), at)
     }
 
     fn walk_for(&self, text: Text) -> Option<&Walk> {
         self.plan.walk.as_ref().filter(|walk| walk.reads(text.is_ascii()))
     }
 
-    fn try_at<'t>(&self, text: Text<'t>, at: usize) -> Option<Match<'t>> {
-        if let Some(walk) = self.walk_for(text) {
-            match walk.from(text.as_str().as_bytes(), at) {
-                Walked::Match(end, spans) => {
-                    let groups = if self.groups == 0 { Groups::None(0) } else { Groups::Few(self.groups, spans) };
-                    return Some(Match { text: text.as_str(), range: at..end, groups });
-                }
-                Walked::No => return None,
-                Walked::Open => {}
+    /// What the module's own matcher says of `at`; None when `regress` has to be asked.
+    #[inline]
+    fn walked<'t>(&self, text: Text<'t>, at: usize) -> Option<Option<Match<'t>>> {
+        match self.walk_for(text)?.from(text.as_str().as_bytes(), at) {
+            Walked::Match(end, spans) => {
+                let groups = if self.groups == 0 { Groups::None(0) } else { Groups::Few(self.groups, spans) };
+                Some(Some(Match { text: text.as_str(), range: at..end, groups }))
             }
+            Walked::No => Some(None),
+            Walked::Open => None,
         }
-        found(self.anchored.get_or_init(|| self.compile(Search::Anchored).expect("the pattern compiled before")), text, at)
+    }
+
+    #[inline]
+    fn try_at<'t>(&self, text: Text<'t>, halves: Option<&Halved>, at: usize) -> Option<Match<'t>> {
+        self.walked(text, at).unwrap_or_else(|| self.run(Search::Anchored, text, halves, at))
+    }
+
+    /// The match that `regress` finds, at `from` alone or there and later.
+    fn run<'t>(&self, search: Search, text: Text<'t>, halves: Option<&Halved>, from: usize) -> Option<Match<'t>> {
+        let kept = if matches!(search, Search::Anchored) { &self.anchored } else { &self.searched };
+        let regex = kept.get_or_init(|| self.compile(search).expect("the pattern compiled before"));
+        let source = text.as_str();
+        let Some(halved) = halves else {
+            let found = if text.is_ascii() { regex.find_from_ascii(source, from).next() } else { regex.find_from(source, from).next() };
+            return found.map(|m| Match { text: source, range: m.range, groups: Groups::of(&m.captures) });
+        };
+        let found = regex.find_from(&halved.text, halved.place(from)).next()?;
+        let captures: Vec<_> = found.captures.into_iter().map(|own| own.map(|range| halved.range(range))).collect();
+        Some(Match { text: source, range: halved.range(found.range), groups: Groups::of(&captures) })
     }
 
     /// `search` for a pattern that matches a few texts or single characters.
@@ -378,7 +418,7 @@ impl JsRegex {
                 Whole::One if bytes[at] < 128 => Some(at + 1),
                 Whole::One if set.all_other => Some(text.step(at)),
                 // Not every character outside ASCII is one of the set.
-                Whole::One => self.try_at(text, at).map(|found| found.end()),
+                Whole::One => self.try_at(text, None, at).map(|found| found.end()),
                 Whole::Texts(texts) => {
                     let stands = |own: &&String| {
                         bytes
@@ -396,22 +436,32 @@ impl JsRegex {
     }
 
     /// The first match at or after `from`, whatever the `y` flag says.
-    pub(crate) fn search<'t>(&self, text: Text<'t>, from: usize) -> Option<Match<'t>> {
+    pub(crate) fn search<'t>(&self, text: Text<'t>, halves: Option<&Halved>, from: usize) -> Option<Match<'t>> {
         let from = text.boundary(from)?;
         let (plan, bytes) = (&self.plan, text.as_str().as_bytes());
         if plan.never || bytes.len() - from < plan.least {
             return None;
+        }
+        if halves.is_some() {
+            // A match may begin inside a character, where the plan does not look.
+            if from == 0 && plan.opening.is_some() {
+                if let Some(found) = self.run(Search::Anchored, text, halves, 0) {
+                    return Some(found);
+                }
+            }
+            let needed = plan.needles.as_ref().is_none_or(|needles| needles.find(bytes, from).is_some());
+            return if needed { self.run(self.start_search(), text, halves, from) } else { None };
         }
         if plan.start == Start::Text {
             let short = bytes.len() <= SHORT;
             if from > 0 || !plan.may_begin(bytes, 0) || (short && plan.needles.as_ref().is_some_and(|n| n.find(bytes, 0).is_none())) {
                 return None;
             }
-            return self.try_at(text, 0);
+            return self.try_at(text, None, 0);
         }
         let mut from = from;
         if from == 0 && plan.opening.is_some() {
-            if let Some(found) = plan.may_begin(bytes, 0).then(|| self.try_at(text, 0)).flatten() {
+            if let Some(found) = plan.may_begin(bytes, 0).then(|| self.try_at(text, None, 0)).flatten() {
                 return Some(found);
             }
             from = text.step(0);
@@ -429,7 +479,7 @@ impl JsRegex {
             loop {
                 let at = needles.find(bytes, from)? - distance;
                 if plan.may_begin(bytes, at) {
-                    if let Some(found) = self.try_at(text, at) {
+                    if let Some(found) = self.try_at(text, None, at) {
                         return Some(found);
                     }
                 }
@@ -445,7 +495,7 @@ impl JsRegex {
             if let Some((_, first)) = &plan.first {
                 from = first.find(bytes, from)?;
             }
-            return found(self.searched.get_or_init(|| self.compile(self.start_search()).expect("the pattern compiled before")), text, from);
+            return self.run(self.start_search(), text, None, from);
         }
         // The next text a match can begin close to.
         let mut near = None;
@@ -467,7 +517,7 @@ impl JsRegex {
                 needle = needles.find(bytes, from)?;
             }
             if plan.may_begin(bytes, from) {
-                if let Some(found) = self.try_at(text, from) {
+                if let Some(found) = self.try_at(text, None, from) {
                     return Some(found);
                 }
             }
@@ -493,12 +543,6 @@ fn line_start(text: Text, from: usize) -> Option<usize> {
     Some(from + at + end.len_utf8())
 }
 
-fn found<'t>(regex: &regress::Regex, text: Text<'t>, from: usize) -> Option<Match<'t>> {
-    let source = text.as_str();
-    let found = if text.is_ascii() { regex.find_from_ascii(source, from).next() } else { regex.find_from(source, from).next() };
-    found.map(|m| Match { text: source, range: m.range, groups: Groups::of(&m.captures) })
-}
-
 /// How `regress` finds the places to try.
 enum Search {
     /// As it chooses itself.
@@ -521,7 +565,8 @@ fn tree_of(source: &str, flags: &str) -> Result<Tree, Error> {
         Err(wrong) => Error(wrong.to_string()),
         Ok(_) => Error(
             "a repeated `\\b` is wrong; the `v` flag, `\\c`, an octal escape, an escaped letter or number that means nothing (`\\a`, `\\x4`, `\\p` \
-             without `u`), a flag inside the pattern, a range with a class in it and a group that asks for its own text are not read: write it otherwise"
+             without `u`), a flag inside the pattern, a range with a class in it, a character past U+FFFF that is repeated \
+             without `u` and a group that asks for its own text are not read: write it otherwise"
                 .into(),
         ),
     })
@@ -531,6 +576,11 @@ fn tree_of(source: &str, flags: &str) -> Result<Tree, Error> {
 fn given(source: &str, flags: &str, tree: &Tree) -> Result<(Box<str>, Box<str>), Error> {
     let source = without_counts(source, &tree.items, &tree.wide)
         .ok_or_else(|| Error("a repetition inside another one has a choice in it and is counted, or can be empty: write it otherwise".into()))?;
+    let source = if tree.counts {
+        halved(&source).ok_or_else(|| Error("half a surrogate pair is not read where a repetition is counted: write it otherwise".into()))?
+    } else {
+        source
+    };
     if !flags.contains('i') || flags.contains(['u', 'v']) {
         return Ok((source.into(), flags.into()));
     }

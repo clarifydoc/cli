@@ -24,6 +24,7 @@ fn covers(names: &str, category: SecurityCategory) -> bool {
 
 /// The rule that a word names, with or without the name of the tool before it and signs behind it.
 // port: src/core/security-rules.ts#ruleCategory@612a0b614349
+// port: src/core/security-rules.ts#SECURITY_CATEGORIES@abe586419370
 fn category_named(word: &str) -> Option<SecurityCategory> {
     let name = word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && !"_/-".contains(c));
     let name = name.strip_prefix("clarifydoc/").unwrap_or(name);

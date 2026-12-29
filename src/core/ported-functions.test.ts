@@ -17,7 +17,8 @@ const { fullLedger, ledger, unported } = (await import(/* @vite-ignore */ ledger
 };
 const stopsPath = "../../scripts/lib/stop-lines.mjs";
 const { writeStops } = (await import(/* @vite-ignore */ stopsPath)) as { writeStops: (stops: Stops) => void };
-const { functionsOf } = (await import(/* @vite-ignore */ functionsPath)) as {
+const { constantsOf, functionsOf } = (await import(/* @vite-ignore */ functionsPath)) as {
+  constantsOf: (source: string) => Promise<Map<string, { line: number; hash: string }>>;
   functionsOf: (source: string) => Promise<Array<{ name: string; line: number; nested: boolean; hash: string | null }>>;
 };
 
@@ -73,14 +74,34 @@ function wash(car: Car) {
     expect(await hashOf("function park(car: Car) { return car.bay + 2; }", "park")).not.toBe(plain);
     expect(await hashOf("function park(car: Car) { return car.bay + `1`; }", "park")).not.toBe(plain);
   });
+
+  it("reads the constants at the top, each by what it holds", async () => {
+    const source = `export const COLOURS: readonly RegExp[] = [/red/i, /blue/]; // of a car
+const wash = () => 1, BAYS = 4;
+let { lift } = hoist;
+function park() { const inner = 1; return inner; }
+`;
+    const found = await constantsOf(source);
+    expect([...found].map(([name, { line }]) => [name, line])).toEqual([["COLOURS", 1], ["BAYS", 2]]);
+    const changed = async (from: string, to: string) => {
+      const now = await constantsOf(source.replace(from, to));
+      return [...found].filter(([name, { hash }]) => now.get(name)?.hash !== hash).map(([name]) => name);
+    };
+    expect(await changed("of a car", "of a bus")).toEqual([]);
+    expect(await changed("/blue/]", "/blue/, /green/]")).toEqual(["COLOURS"]);
+    expect(await changed("/red/i", "/red/")).toEqual(["COLOURS"]);
+    expect(await changed("/blue/", "/blue|green/")).toEqual(["COLOURS"]);
+    expect(await changed("BAYS = 4", "BAYS = 5")).toEqual(["BAYS"]);
+  });
 });
 
 describe("scripts/ported-functions.mjs", () => {
   let root: string;
-  const GARAGE = "export function park() { return 1; }\nexport function wash() { return 2; }\nexport function fuel() { return 3; }\nexport function tow() { const hook = () => 4; return hook; }\n";
+  const GARAGE = "export const BAYS = [1, 2];\nexport function park() { return 1; }\nexport function wash() { return 2; }\nexport function fuel() { return 3; }\nexport function tow() { const hook = () => 4; return hook; }\n";
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), "clarifydoc-ported-"));
     const hash = async (name: string) => await hashOf(GARAGE, name);
+    const bays = (await constantsOf(GARAGE)).get("BAYS")!.hash;
     const files: Record<string, string> = {
       "src/core/garage.ts": GARAGE,
       "src/core/pit-stop.ts": "export function change() {}\n",
@@ -97,6 +118,8 @@ describe("scripts/ported-functions.mjs", () => {
         "// port: src/core/garage.ts tow", "fn tow() {}",
         `/* port: src/core/garage.ts#fuel@${await hash("fuel")} */`, "fn fuel() {}",
         "// the port: 80", 'let gate = ("http://garage", port: 80);',
+        `// port: src/core/garage.ts#BAYS@${bays}`, "const BAYS: [i32; 2] = [1, 2];",
+        `// port: src/core/garage.ts#BAYS@${"0".repeat(12)}`, "const LIFTS: [i32; 2] = [1, 2];",
         "",
       ].join("\n"),
       "native/target/debug/build.rs": "// port: src/core/pit-stop.ts#change@123456789abc\n",
@@ -110,10 +133,14 @@ describe("scripts/ported-functions.mjs", () => {
 
   it("lists what changed, what is gone and what has no partner in a file that has some", async () => {
     const result = await ledger({ root });
-    expect(result.ported).toBe(1);
-    expect(result.stale).toEqual([expect.objectContaining({ name: "wash", line: 2, rust: "native/garage/src/lib.rs:3", now: await hashOf(GARAGE, "wash") })]);
+    // A function and a constant.
+    expect(result.ported).toBe(2);
+    expect(result.stale).toEqual([
+      expect.objectContaining({ name: "wash", line: 3, rust: "native/garage/src/lib.rs:3", now: await hashOf(GARAGE, "wash") }),
+      expect.objectContaining({ name: "BAYS", line: 1, rust: "native/garage/src/lib.rs:17" }),
+    ]);
     expect(result.gone.map((c) => [c.file, c.name, c.why])).toEqual([
-      ["src/core/garage.ts", "repaint", "no function of this name"],
+      ["src/core/garage.ts", "repaint", "no function or constant of this name"],
       ["src/core/showroom.ts", "sell", "the file is gone"],
     ]);
     expect(result.new.map((f) => f.name)).toEqual(["fuel", "tow"]);
