@@ -8,3 +8,7 @@ publish = false
 js_regex = { workspace = true }
 lookup = { workspace = true }
 model = { workspace = true }
+
+[features]
+# What the tests of a language use too.
+testing = []

@@ -128,20 +128,15 @@ fn word_start(bytes: &[u8], end: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use file_core::pieces::each_text;
 
     #[test]
     fn a_call_is_found_where_the_pattern_finds_it() {
         const PIECES: [&str; 16] = ["kit", ".", "(", "(", "-", "$", "@", "#", "%", "2", " ", ")", "é", "_a", "Shade", "{"];
         let pattern = js_regex!(r"(?<![\w$@.#%-])(?:([\w-]+)\.)?([a-zA-Z_][\w-]*)\(", "g");
-        let mut state = 3u64;
-        for _ in 0..200_000 {
-            let mut code = String::new();
-            for _ in 0..9 {
-                state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-                code.push_str(PIECES[(state >> 33) as usize % PIECES.len()]);
-            }
-            let plain: Vec<_> = pattern.match_all(code.as_str()).filter_map(|m| m.span(2).map(|leaf| (m.start(), leaf.start, leaf.end))).collect();
-            assert_eq!(function_calls(&code).collect::<Vec<_>>(), plain, "{code:?}");
-        }
+        each_text(&PIECES, 9, |code| {
+            let plain: Vec<_> = pattern.match_all(code).filter_map(|m| m.span(2).map(|leaf| (m.start(), leaf.start, leaf.end))).collect();
+            assert_eq!(function_calls(code).collect::<Vec<_>>(), plain, "{code:?}");
+        });
     }
 }

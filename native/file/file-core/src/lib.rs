@@ -15,8 +15,8 @@ mod lines;
 mod marks;
 mod measures;
 mod params;
-#[cfg(test)]
-mod pieces;
+#[cfg(any(test, feature = "testing"))]
+pub mod pieces;
 pub mod security;
 mod source;
 mod spec;
