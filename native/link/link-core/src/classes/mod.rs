@@ -18,7 +18,9 @@ pub(crate) use nesting::ClassNesting;
 use std::cell::{OnceCell, RefCell};
 pub(crate) use twins::plain_symbol;
 
-/// A definition by its place: a method that a class or an ancestor of it declares, and the target of a link.
+/// A definition by its place, which is what the TypeScript joins to a text to ask for it (`methodKey`): a method that a class or
+/// an ancestor of it declares, and either end of a link. A member of a class has the symbol `Class.member`.
+// port: src/core/symbol-linker.ts#methodKey@c7eee865447a
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Hit {
     pub file: FileId,

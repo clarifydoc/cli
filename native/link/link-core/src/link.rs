@@ -61,6 +61,9 @@ pub struct Link {
     pub resolved_by_text: bool,
 }
 
+/// A call by where it stands, which is the function that makes it and the line, and by its name.
+pub(crate) type CallKey = (Hit, Text);
+
 impl Link {
     /// A link within the file that says nothing yet, for who fills it field by field: a recorded one that is read, a test.
     pub fn blank(file: FileId) -> Self {
@@ -74,11 +77,12 @@ impl Link {
     }
 
     /// The same where no call is linked, but a row that names what it means. The source is its file, its symbol and its line.
-    pub(crate) fn between((source_file, source_symbol, source_line): (FileId, Text, u32), call_name: Text, target: Hit) -> Self {
+    pub(crate) fn between(source: impl Into<Hit>, call_name: Text, target: Hit) -> Self {
+        let source = source.into();
         Self {
-            source_file,
-            source_symbol,
-            source_line,
+            source_file: source.file,
+            source_symbol: source.symbol,
+            source_line: source.line,
             call_name,
             target_file: target.file,
             target_symbol: target.symbol,
@@ -109,6 +113,21 @@ impl Link {
             also_at: None,
             resolved_by_text: false,
         }
+    }
+
+    /// Where the link starts.
+    pub(crate) fn source(&self) -> Hit {
+        Hit { file: self.source_file, symbol: self.source_symbol, line: self.source_line }
+    }
+
+    /// What it means.
+    pub(crate) fn target(&self) -> Hit {
+        Hit { file: self.target_file, symbol: self.target_symbol, line: self.target_line }
+    }
+
+    /// The call that it stands for.
+    pub(crate) fn call_key(&self) -> CallKey {
+        (self.source(), self.call_name)
     }
 
     /// The number of the need (`handed`), which is 0 for the first one.

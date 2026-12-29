@@ -3,6 +3,7 @@
 
 use super::super::{Choice, Group, Line, LinkId, OverloadId, Picking};
 use crate::basics::names::{after_last, before_last_point, last_step, without_parameters};
+use crate::classes::Hit;
 use crate::tables::TypeRef;
 use crate::{Link, Res};
 use link_api::{once_or_try, NumberMap, NumberTable, Text};
@@ -14,7 +15,7 @@ use std::rc::Rc;
 struct FannedOut {
     lines: Vec<Line>,
     /// The method of an interface, by its file and symbol, and the line of it.
-    from: Vec<(FileId, Text, u32)>,
+    from: Vec<Hit>,
 }
 
 impl Picking<'_, '_, '_> {
@@ -32,7 +33,7 @@ impl Picking<'_, '_, '_> {
                 let line = self.line_of(link);
                 let group = fanned.get_or_set((of.target_file, of.target_symbol), FannedOut::default);
                 group.lines.push(line);
-                group.from.push((of.source_file, of.source_symbol, of.source_line));
+                group.from.push(of.source());
             }
             let mut exposed: NumberMap<(FileId, Text), Option<Rc<[Line]>>> = NumberMap::default();
             for ((file, symbol), group) in fanned.rows() {
@@ -59,7 +60,7 @@ impl Picking<'_, '_, '_> {
                     continue;
                 }
                 let of_interface = run.texts.find(&[run.texts.get(name), ".", method].concat());
-                let is_linked = |line: u32| of_interface.is_some_and(|symbol| group.from.contains(&(file, symbol, line)));
+                let is_linked = |line: u32| of_interface.is_some_and(|symbol| group.from.contains(&Hit { file, symbol, line }));
                 if class.kind != Some(ClassInfoKind::Interface) || !own.all(|own| is_linked(own.line)) {
                     return Ok(false);
                 }

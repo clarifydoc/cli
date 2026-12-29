@@ -18,10 +18,12 @@ mod tests;
 pub use questions::FlowQuestions;
 
 use super::{FlowHost, HandedNeed};
+use crate::classes::Hit;
 use crate::flow::has_value_flow_facts;
+use crate::link::CallKey;
 use crate::{Link, Res};
-use link_api::{NumberMap, Text};
-use model::{FileId, Num};
+use link_api::NumberMap;
+use model::Num;
 use solver::{Ground, Kind, Solved, Solver};
 
 /// A link that the solver makes: from who calls a value to a function that the value can hold. It is `resolved_by_text`, and
@@ -88,12 +90,9 @@ pub fn solve_value_flow(host: &FlowHost, needs: &mut Vec<HandedNeed>) -> Res<Vec
 }
 
 /// What the solves are merged by: the call of a link with its column, and the target with its own.
-type LinkKey = ((FileId, Text, u32, Text, Option<Num>), (FileId, Text, u32, Option<Num>));
+type LinkKey = ((CallKey, Option<Num>), (Hit, Option<Num>));
 
 // port: src/core/value-flow.ts#linkKey@9d7376ce3349
 fn key_of(link: &Link) -> LinkKey {
-    (
-        (link.source_file, link.source_symbol, link.source_line, link.call_name, link.source_column),
-        (link.target_file, link.target_symbol, link.target_line, link.target_column),
-    )
+    ((link.call_key(), link.source_column), (link.target(), link.target_column))
 }

@@ -6,9 +6,10 @@ use super::handed::{HandedGraph, HandedNeeds};
 use super::keys::{Cell, SiteId};
 use super::scopes::{Named, Owner};
 use super::solver::Solver;
+use crate::classes::Hit;
 use crate::tables::TypeRef;
 use crate::tail::values::host::HeldTarget;
-use crate::tail::{CallSiteKey, HandedNeed, MethodRef};
+use crate::tail::{CallSiteKey, HandedNeed};
 use crate::{Link, LinkForm, Res};
 use link_api::{NumberMap, NumberSet, NumberTable, Text};
 use model::{ClassInfoKind, Confidence, FileId, Num, SymbolLinkStrategy, ValueFlowFact};
@@ -152,10 +153,10 @@ impl HandedGraph for Solver<'_, '_, '_, '_> {
         CallSiteKey { file: key.file, line: key.line, call: key.call }
     }
 
-    fn symbol_of(&self, owner: Owner) -> Res<MethodRef> {
+    fn symbol_of(&self, owner: Owner) -> Res<Hit> {
         let Some(scope) = self.scopes.by_owner(owner) else { outside!("value-flow", 1445) };
         let of = self.scopes.get(scope);
-        Ok(MethodRef { file: of.file, symbol: of.symbol, line: self.scopes.function(self.cx.run.model(), scope).map_or(0, |function| function.line) })
+        Ok(Hit { file: of.file, symbol: of.symbol, line: self.scopes.function(self.cx.run.model(), scope).map_or(0, |function| function.line) })
     }
 }
 

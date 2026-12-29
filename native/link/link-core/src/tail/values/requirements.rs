@@ -3,7 +3,8 @@
 use super::type_identity::TypeIdentity;
 use super::FlowHost;
 use crate::basics::names::before_last_point;
-use crate::tail::{LinkId, Links, MethodRef};
+use crate::classes::Hit;
+use crate::tail::{LinkId, Links};
 use crate::{Cx, Res, TypeRef};
 use link_api::{NumberMap, NumberSet, NumberTable, Text};
 use std::cell::RefCell;
@@ -15,18 +16,18 @@ use std::rc::Rc;
 pub(in crate::tail) struct ReceiverId(u32);
 
 /// A requirement and who it is called on.
-type Asked = (MethodRef, Option<ReceiverId>);
+type Asked = (Hit, Option<ReceiverId>);
 
 /// The fan-outs by where they begin, and what was asked of them.
 #[derive(Default)]
 pub(super) struct Requirements {
     /// What the links of a requirement name, in the order of the links.
-    pub(super) next: NumberTable<MethodRef, Vec<MethodRef>>,
+    pub(super) next: NumberTable<Hit, Vec<Hit>>,
     /// The receivers by their numbers.
     pub(super) receivers: RefCell<Vec<Rc<ReceiverFacts>>>,
     /// Their numbers.
     pub(super) numbers: RefCell<NumberMap<Rc<ReceiverFacts>, ReceiverId>>,
-    pub(super) answers: RefCell<NumberMap<Asked, Rc<[MethodRef]>>>,
+    pub(super) answers: RefCell<NumberMap<Asked, Rc<[Hit]>>>,
 }
 
 /// What a call says of its receiver. Two that are equal are one receiver.
@@ -44,18 +45,17 @@ impl Requirements {
     pub(super) fn of(links: &Links, fanouts: [&[LinkId]; 2]) -> Self {
         let mut made = Requirements::default();
         for link in fanouts.into_iter().flatten().map(|link| links.get(*link)) {
-            let from = MethodRef { file: link.source_file, symbol: link.source_symbol, line: link.source_line };
-            made.next.get_or_set(from, Vec::new).push(target_of(link));
+            made.next.get_or_set(link.source(), Vec::new).push(link.target());
         }
         made
     }
 
     /// The methods below a requirement: an abstract class that implements the interface may leave the method to its own
     /// subclasses.
-    fn below(&self, requirement: MethodRef) -> Vec<MethodRef> {
-        let right_below = |method: MethodRef| self.next.get(method).into_iter().flatten().copied();
-        let mut found: NumberTable<MethodRef, ()> = NumberTable::default();
-        let mut queue: Vec<MethodRef> = right_below(requirement).collect();
+    fn below(&self, requirement: Hit) -> Vec<Hit> {
+        let right_below = |method: Hit| self.next.get(method).into_iter().flatten().copied();
+        let mut found: NumberTable<Hit, ()> = NumberTable::default();
+        let mut queue: Vec<Hit> = right_below(requirement).collect();
         let mut at = 0;
         while let Some(&method) = queue.get(at) {
             at += 1;
@@ -79,13 +79,9 @@ impl Requirements {
     }
 }
 
-fn target_of(link: &crate::Link) -> MethodRef {
-    MethodRef { file: link.target_file, symbol: link.target_symbol, line: link.target_line }
-}
-
 /// The class that the symbol of a member names (`Club` of `Club.save`).
 // port: src/core/symbol-linker.ts#ownerOfMember@19d942afd4e1
-pub(super) fn owner_of_member(cx: Cx, member: MethodRef) -> TypeRef {
+pub(super) fn owner_of_member(cx: Cx, member: Hit) -> TypeRef {
     let texts = &cx.run.texts;
     TypeRef { name: texts.keep(before_last_point(texts.get(member.symbol))), file: member.file }
 }
@@ -93,7 +89,7 @@ pub(super) fn owner_of_member(cx: Cx, member: MethodRef) -> TypeRef {
 impl FlowHost<'_, '_, '_> {
     /// The methods that a call which rests on the requirement may run, each with its own line. With a receiver only those that a
     /// value of it can have. Empty where the function is no requirement.
-    pub(in crate::tail) fn implementers_of(&self, requirement: MethodRef, receiver: Option<ReceiverId>) -> Res<Rc<[MethodRef]>> {
+    pub(in crate::tail) fn implementers_of(&self, requirement: Hit, receiver: Option<ReceiverId>) -> Res<Rc<[Hit]>> {
         let Requirements { next, receivers, answers, .. } = &self.requirements;
         if !next.contains(requirement) {
             return Ok(Rc::new([]));
@@ -119,7 +115,7 @@ impl FlowHost<'_, '_, '_> {
             }
             found = kept;
         }
-        let found: Rc<[MethodRef]> = found.into();
+        let found: Rc<[Hit]> = found.into();
         answers.borrow_mut().insert((requirement, receiver), found.clone());
         Ok(found)
     }
@@ -127,7 +123,7 @@ impl FlowHost<'_, '_, '_> {
     /// What the call of a link says of the value that it runs a requirement on. `None` where it says nothing.
     pub(in crate::tail) fn receiver_of(&self, link: LinkId) -> Res<Option<ReceiverId>> {
         let link = self.links.get(link);
-        let requirement = target_of(link);
+        let requirement = link.target();
         if !self.requirements.next.contains(requirement) {
             return Ok(None);
         }
@@ -175,8 +171,8 @@ mod tests {
     use crate::tests::{at, class, classes, fields, function, list, locals, method, params, typed, with_run, Given};
     use crate::Link;
 
-    fn member(cx: Cx, symbol: &str, line: u32) -> MethodRef {
-        MethodRef { file: cx.file_of("club.ts"), symbol: cx.name(symbol), line }
+    fn member(cx: Cx, symbol: &str, line: u32) -> Hit {
+        Hit { file: cx.file_of("club.ts"), symbol: cx.name(symbol), line }
     }
 
     /// Asks a host whose fan-outs are these, each a requirement and what is below it. The second list is that of the abstract
@@ -197,7 +193,7 @@ mod tests {
         })
     }
 
-    fn told(host: &FlowHost, requirement: MethodRef, receiver: Option<ReceiverId>) -> Vec<String> {
+    fn told(host: &FlowHost, requirement: Hit, receiver: Option<ReceiverId>) -> Vec<String> {
         let found = host.implementers_of(requirement, receiver).unwrap();
         found.iter().map(|body| format!("{}:{}", host.cx.run.texts.get(body.symbol), body.line)).collect()
     }

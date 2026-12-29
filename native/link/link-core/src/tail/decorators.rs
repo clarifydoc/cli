@@ -20,8 +20,7 @@ const MAX_TEXT: usize = 200;
 pub(super) fn decorator_links(tail: &mut Tail) -> Res<()> {
     let mut imported = NumberMap::default();
     for (_, link) in tail.links.iter().filter(|(_, link)| link.relation == SymbolLinkRelation::Reference) {
-        let target = Hit { file: link.target_file, symbol: link.target_symbol, line: link.target_line };
-        imported.entry((link.source_file, link.call_name)).or_insert(target);
+        imported.entry((link.source_file, link.call_name)).or_insert(link.target());
     }
     for analysis in tail.cx.run.files() {
         for link in links_of(tail, analysis, |name| imported.get(&(analysis.file_path, name)).copied()) {

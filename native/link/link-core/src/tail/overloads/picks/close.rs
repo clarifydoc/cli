@@ -4,17 +4,11 @@ use super::super::groups::keys::leaf_of;
 use super::super::{Body, Line, LinkId, LinkSet, OverloadId, Picking, Sites, Ties};
 use super::climb::Taken;
 use super::{all_of, Refusal};
-use crate::{Fit, Link, Res};
+use crate::link::CallKey;
+use crate::{Fit, Res};
 use link_api::{NumberTable, Text};
 use model::{Confidence, FileId, SymbolLinkStrategy};
 use std::rc::Rc;
-
-/// The caller, the line and the name of a call.
-type CallKey = (FileId, Text, u32, Text);
-
-fn call_key(of: &Link) -> CallKey {
-    (of.source_file, of.source_symbol, of.source_line, of.call_name)
-}
 
 impl<'m> Picking<'_, '_, 'm> {
     /// Visits every link of the list and closes the pass: the links that no argument confirms, the redirects, the bodies of
@@ -153,7 +147,7 @@ impl<'m> Picking<'_, '_, 'm> {
         for link in self.picks.touched.borrow().iter() {
             let of = self.link(link);
             if of.strategy != SymbolLinkStrategy::InterfaceRedirect && !is_unfit(link) {
-                by_call.get_or_set(call_key(&of), Vec::new).push(link);
+                by_call.get_or_set(of.call_key(), Vec::new).push(link);
             }
         }
         let texts = &self.cx.run.texts;
@@ -167,7 +161,7 @@ impl<'m> Picking<'_, '_, 'm> {
                 let is_named = leaf_of(texts.get(self.link(*link).target_symbol)) == leaf_of(texts.get(of.target_symbol));
                 is_named && self.own_call(*link).zip(call).is_none_or(|(one, other)| one == other)
             };
-            let links = by_call.get(call_key(&of)).into_iter().flatten().copied();
+            let links = by_call.get(of.call_key()).into_iter().flatten().copied();
             let declared: Vec<LinkId> = links.filter(is_declared).collect();
             let [declared] = declared[..] else { continue };
             let to = self.link(declared);

@@ -1,6 +1,7 @@
 //! What a generic handler calls on the value that its caller hands it.
 
 use crate::calls::Receiver;
+use crate::classes::Hit;
 use crate::classes::MemberSide;
 use crate::tables::{InterfaceEntry, InterfaceId, SymbolDef};
 use crate::tail::{LinkId, Tail};
@@ -58,8 +59,7 @@ pub(in crate::tail) fn parameter_dispatch_links(tail: &mut Tail) -> Res<()> {
                 args.get(index)
             });
             let literal = arg.and_then(|arg| js_regex!(r"^&?([\w.]+)\{").first_group(run.text(*arg)));
-            let source = (link.source_file, link.source_symbol, link.source_line);
-            found.dispatch(source, dispatch, literal.unwrap_or(&mentioned))?;
+            found.dispatch(link.source(), dispatch, literal.unwrap_or(&mentioned))?;
         }
     }
 
@@ -91,7 +91,7 @@ pub(in crate::tail) fn parameter_dispatch_links(tail: &mut Tail) -> Res<()> {
                         continue;
                     };
                     for dispatch in of_target {
-                        found.dispatch((file.file_path, symbol, route.line), dispatch, &mentioned)?;
+                        found.dispatch((file.file_path, symbol, route.line).into(), dispatch, &mentioned)?;
                     }
                 }
                 frontier = next;
@@ -208,7 +208,7 @@ struct Found<'r, 'm> {
 
 impl Found<'_, '_> {
     /// The links of a caller to what the handler calls on the parameter, where the text names one implementation.
-    fn dispatch(&mut self, source: (FileId, Text, u32), dispatch: &Dispatch, mentioned: &str) -> Res<()> {
+    fn dispatch(&mut self, source: Hit, dispatch: &Dispatch, mentioned: &str) -> Res<()> {
         let (cx, texts) = (self.cx, &self.cx.run.texts);
         let mut only = None;
         for class in &dispatch.interface.impls {
@@ -220,11 +220,11 @@ impl Found<'_, '_> {
         let owner = cx.count_twin_key(class.class, class.twin_key);
         for method in &dispatch.methods {
             let Some(target) = cx.find_method_in_class(owner, class.file, *method, None, MemberSide::Instance, false)? else { continue };
-            if !self.seen.insert(((source.0, source.1), (target.file, target.symbol))) {
+            if !self.seen.insert(((source.file, source.symbol), (target.file, target.symbol))) {
                 continue;
             }
             let call_name = texts.member(dispatch.param.into(), *method);
-            let link = Link::between(source, call_name, crate::classes::Hit { symbol: cx.plain(target.symbol), ..target });
+            let link = Link::between(source, call_name, Hit { symbol: cx.plain(target.symbol), ..target });
             self.links.push(Link { confidence: Some(Confidence::Inferred), ..link.by(SymbolLinkStrategy::InterfaceRedirect) });
         }
         Ok(())

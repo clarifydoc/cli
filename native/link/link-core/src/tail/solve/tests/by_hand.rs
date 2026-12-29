@@ -4,12 +4,13 @@
 //! outlives a run of the function, a `?` that it may, and a `!` that something without a name may be in it. A place of the
 //! function `kit` lies in another file. A call is written `caller:line`, with a `~` where a later one stands behind it.
 
+use crate::classes::Hit;
 use crate::tail::solve::arrivals::{Arrivals, FlowGraph, Lasting};
 use crate::tail::solve::graph::{FlowStep, StepCall, TargetId};
 use crate::tail::solve::handed::{HandedGraph, HandedNeeds};
 use crate::tail::solve::keys::{Cell, SiteId};
 use crate::tail::solve::scopes::Owner;
-use crate::tail::{CallSiteKey, HandedNeed, MethodRef, NeedSite};
+use crate::tail::{CallSiteKey, HandedNeed, NeedSite};
 use crate::tests::{with_run, Given};
 use crate::{Cx, Res};
 use link_api::NumberTable;
@@ -170,8 +171,8 @@ impl HandedGraph for ByHand<'_, '_> {
         CallSiteKey { file: self.cx.file_of("src/club.ts"), line, call: self.cx.run.texts.keep("run") }
     }
 
-    fn symbol_of(&self, (file, symbol): Owner) -> Res<MethodRef> {
-        Ok(MethodRef { file, symbol, line: 1 })
+    fn symbol_of(&self, (file, symbol): Owner) -> Res<Hit> {
+        Ok(Hit { file, symbol, line: 1 })
     }
 }
 

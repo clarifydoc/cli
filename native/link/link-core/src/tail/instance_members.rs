@@ -1,6 +1,6 @@
 //! The calls of an interface's method that has one body, which is a member of an anonymous instance.
 
-use super::{MethodRef, Tail};
+use super::Tail;
 use crate::{Link, Res};
 use model::{Confidence, SymbolLinkRelation, SymbolLinkStrategy};
 
@@ -30,7 +30,7 @@ fn link_instance_members(tail: &mut Tail) {
         if of.navigational {
             continue;
         }
-        let target = MethodRef { file: of.target_file, symbol: of.target_symbol, line: of.target_line };
+        let target = of.target();
         if of.relation == SymbolLinkRelation::Passes {
             if of.declared && of.source_file == of.target_file && instances.members.contains(target) {
                 links.change(link).own_instance = true;
@@ -69,6 +69,7 @@ fn link_instance_members(tail: &mut Tail) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::classes::Hit;
     use crate::tail::{Links, LoneBody};
     use crate::tests::{function, functions, with_run, Given};
     use crate::Cx;
@@ -79,11 +80,11 @@ mod tests {
         let files = [("src/club.ts", member.as_str()), ("src/car.ts", ""), ("src/car.test.ts", "")];
         with_run(Given { language: "typescript", files: &files, ..Given::default() }, |cx| {
             let file = cx.file_of("src/club.ts");
-            let method = MethodRef { file, symbol: cx.name("Club.play"), line: 3 };
+            let method = Hit { file, symbol: cx.name("Club.play"), line: 3 };
             let body = LoneBody { file, symbol: cx.name("lone.play"), member: cx.run.analysis(file).functions.id(0).unwrap(), test_has_own };
             let mut tail = Tail::new(cx, Links::default());
             tail.instances.lone_body.set(method, body);
-            tail.instances.members.set(MethodRef { file, symbol: body.symbol, line: 12 }, ());
+            tail.instances.members.set(Hit { file, symbol: body.symbol, line: 12 }, ());
             let of = Link::between((cx.file_of("src/car.ts"), cx.name("drive"), 5), cx.name("play"), method);
             for link in from(cx, of) {
                 tail.links.add(link);

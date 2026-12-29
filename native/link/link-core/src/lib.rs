@@ -40,6 +40,7 @@ pub use calls::{AlsoAt, AlsoCall, Columns};
 pub use calls::{AttributeWrite, CallAt, CallRef, Calls, ChainSite, Dropped, Made, Place, Site, TwinKey, TypeArguments, Usage, Usages};
 pub use calls::{Entry, Fit, Initializer, Literals, Segment};
 pub use catalogs::LineTwins;
+pub use classes::Hit;
 pub(crate) use classes::MemberSide;
 pub use context::{Caches, ClassIndex, Cx, ProjectWide, Res, Stop, Told};
 pub use contracts::ArityTwins;

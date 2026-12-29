@@ -31,10 +31,8 @@ pub use values::FlowHost;
 use crate::{Cx, Made, Res, Stop};
 use model::FileId;
 
-/// A definition by its place, which is what the TypeScript joins to a text to ask for it (`methodKey`): its file, its symbol and
-/// its line. A member of a class has the symbol `Class.member`.
-// port: src/core/symbol-linker.ts#methodKey@c7eee865447a
-pub type MethodRef = crate::classes::Hit;
+/// Another name of [`Hit`](crate::Hit), for who measures the steps from outside.
+pub type MethodRef = crate::Hit;
 
 /// What the steps ask more than once. Only the steps behind the loop ask it, so nothing here can be made too early.
 #[derive(Default)]

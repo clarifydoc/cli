@@ -1,7 +1,7 @@
 use super::requirement::states_parameters_of;
 use crate::classes::Hit;
 use crate::tables::InterfaceId;
-use crate::tail::{MethodRef, Tail};
+use crate::tail::Tail;
 use crate::visible::packages::project_of;
 use crate::{Cx, Res, TypeRef};
 use link_api::{NumberMap, NumberSet, NumberTable, Text};
@@ -13,9 +13,9 @@ use model::{FileId, FunctionInfo, Id};
 #[derive(Clone, Default)]
 pub struct Instances {
     /// The one body that a method of an interface has: a member of the only instance, where no class implements the interface.
-    pub lone_body: NumberTable<MethodRef, LoneBody>,
+    pub lone_body: NumberTable<Hit, LoneBody>,
     /// Every member of an instance.
-    pub members: NumberTable<MethodRef, ()>,
+    pub members: NumberTable<Hit, ()>,
 }
 
 /// The body of a requirement that has one.
@@ -103,7 +103,7 @@ fn fan_out(tail: &mut Tail, id: InterfaceId, built: &Built) -> Res<()> {
 
 impl Cx<'_, '_> {
     /// The instances that the files build, and into `members` each member of one.
-    fn instances_built(self, members: &mut NumberTable<MethodRef, ()>) -> Res<Built> {
+    fn instances_built(self, members: &mut NumberTable<Hit, ()>) -> Res<Built> {
         let (run, model) = (self.run, self.run.model());
         let mut built = Built::default();
         for analysis in run.files() {

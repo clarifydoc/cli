@@ -9,7 +9,8 @@ use super::arrivals::{FlowGraph, Into, Lasting, OpenCall, OpenCalls, Queue, DEPT
 use super::graph::TargetId;
 use super::keys::{Cell, SiteId};
 use super::scopes::Owner;
-use crate::tail::{CallSiteKey, HandedNeed, MethodRef, NeedSite};
+use crate::classes::Hit;
+use crate::tail::{CallSiteKey, HandedNeed, NeedSite};
 use crate::Res;
 use link_api::{NumberMap, NumberSet, NumberTable};
 use model::FileId;
@@ -35,7 +36,7 @@ pub(super) trait HandedGraph: FlowGraph {
     fn is_every_call(&mut self, owner: Owner, sites: &NumberTable<SiteId, Vec<u32>>) -> bool;
     // port: src/core/handed-calls.ts#handedSite@74637c03cab4
     fn place_of(&self, site: SiteId) -> CallSiteKey;
-    fn symbol_of(&self, owner: Owner) -> Res<MethodRef>;
+    fn symbol_of(&self, owner: Owner) -> Res<Hit>;
 }
 
 /// What one call says of a function that its callee needs: it hands it over, hands something else, or hands what its own caller

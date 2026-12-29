@@ -1,7 +1,8 @@
 //! A link and a need as the TypeScript has them, with every field that is written.
 
 use super::lines::{json, list, Record};
-use crate::tail::{HandedNeed, MethodRef, NeedSite};
+use crate::classes::Hit;
+use crate::tail::{HandedNeed, NeedSite};
 use crate::{Cx, Link};
 use model::{FileId, Kind, Num, Value, Writer};
 
@@ -94,7 +95,7 @@ impl HandedNeed {
             }
             line.close(Kind::Object);
         };
-        let MethodRef { file, symbol, line: at } = self.owner;
+        let Hit { file, symbol, line: at } = self.owner;
         let owner = |line: &mut Writer| Record::new(run).file("file", file).text("symbol", symbol).number("line", at).write(line);
         let need = Record::new(run).number("id", self.id).number("inSolve", self.in_solve).with("owner", owner).with("sites", sites);
         json(|line| need.flag("unknown", self.unknown).write(line))

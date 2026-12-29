@@ -1,6 +1,6 @@
 //! Who has to hand a function over, as the solver of the value flow writes it down (`HandedNeed`).
 
-use super::MethodRef;
+use crate::classes::Hit;
 use link_api::Text;
 use model::FileId;
 
@@ -13,7 +13,7 @@ pub struct HandedNeed {
     /// Its number among the needs of its own solve.
     pub in_solve: u32,
     /// The function whose parameter it arrives in.
-    pub owner: MethodRef,
+    pub owner: Hit,
     /// What the calls of `owner` hand it, in the order in which they were read. Each place is there once; one that is not says
     /// nothing.
     pub sites: Vec<(CallSiteKey, NeedSite)>,

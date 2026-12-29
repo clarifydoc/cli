@@ -2,10 +2,10 @@
 
 use super::requirements::owner_of_member;
 use crate::basics::names::is_value_key;
+use crate::classes::Hit;
 use crate::contracts::class_type_parameters;
 use crate::shape::is_plain_name;
 use crate::tail::fanouts::requirement::own_params;
-use crate::tail::MethodRef;
 use crate::visible::packages::project_of;
 use crate::{Cx, Link, Res, TypeRef};
 use link_api::{NumberSet, Text};
@@ -136,7 +136,7 @@ impl<'m> Cx<'_, 'm> {
     /// methods of a class that states the interface twice. An argument is read from the bases that the class itself writes: one
     /// that it inherits stands in the words of another file and tells nothing.
     // port: src/core/symbol-linker.ts#mayCloseOver@f75dfc8d8f9e
-    pub(super) fn may_close_over(self, body: MethodRef, requirement: MethodRef, wanted: &[Option<TypeIdentity>]) -> Res<bool> {
+    pub(super) fn may_close_over(self, body: Hit, requirement: Hit, wanted: &[Option<TypeIdentity>]) -> Res<bool> {
         let (run, model) = (self.run, self.run.model());
         let (interface, class) = (self.class_of(owner_of_member(self, requirement)), self.class_of(owner_of_member(self, body)));
         let Some((interface, class)) = interface.zip(class) else { return Ok(true) };
@@ -147,7 +147,7 @@ impl<'m> Cx<'_, 'm> {
             let Some((want, written)) = place.and_then(|place| *wanted.get(place)?).zip(written.and_then(Text::said)) else { return Ok(false) };
             self.type_argument_identity(body.file, written)?.map_or(Ok(false), |own| self.types_apart(want, own))
         };
-        let own_params_of = |method: MethodRef| -> Vec<&'m ParamInfo> {
+        let own_params_of = |method: Hit| -> Vec<&'m ParamInfo> {
             let at_line = self.functions_by_symbol(method.file, method.symbol).find(|function| function.of(model).line == method.line);
             at_line.map_or_else(Vec::new, |function| own_params(run, function.of(model)).collect())
         };
@@ -348,7 +348,7 @@ mod tests {
             class("Foul", [83, 84], &[method("card", 83)], ""),
         ]);
         asked(&[("club.ts", &club)], |cx| {
-            let member = |symbol: &str, line| MethodRef { file: cx.file_of("club.ts"), symbol: cx.name(symbol), line };
+            let member = |symbol: &str, line| Hit { file: cx.file_of("club.ts"), symbol: cx.name(symbol), line };
             let goal = [Some(TypeIdentity::Class(at(cx, "club.ts", "Goal")))];
             let of = |class: &str, line| {
                 [2, 3].map(|asks| cx.may_close_over(member(&format!("{class}.handle"), line), member("Handler.handle", asks), &goal).unwrap())

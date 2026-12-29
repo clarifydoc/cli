@@ -2,6 +2,7 @@
 
 use crate::basics::names::{after_last, head_of_name, is_name};
 use crate::groups::add_once;
+use crate::link::CallKey;
 use crate::tail::{LinkId, Links, Tail};
 use crate::{Cx, Link, Res, Site};
 use js_regex::js_regex;
@@ -10,9 +11,6 @@ use model::{Confidence, FileId, FunctionInfo, Id, SymbolLinkRelation, SymbolLink
 
 /// How many calls the object is followed through behind the first one.
 const HOPS: u32 = 3;
-
-/// A call by the function that makes it, its line and its name.
-type Place = (FileId, Text, u32, Text);
 
 /// A function and its file.
 type Function = (FileId, Id<FunctionInfo>);
@@ -41,7 +39,7 @@ pub(in crate::tail) fn handed_client_links(tail: &mut Tail) -> Res<()> {
         let of = factory.of(model);
         for call in of.calls.of(model) {
             let Some(args) = call.args(model) else { continue };
-            let Some(next) = calls.reached((file, of.name.into(), call.line, call.name.into())) else { continue };
+            let Some(next) = calls.reached(((file, of.name.into(), call.line).into(), call.name.into())) else { continue };
             for (index, arg) in args.of(model).iter().map(|arg| run.text(*arg)).enumerate() {
                 // A chain that the factory itself holds. What its own parameter is, its caller says.
                 let head = head_of_name(arg);
@@ -72,25 +70,21 @@ pub(in crate::tail) fn handed_client_links(tail: &mut Tail) -> Res<()> {
         return Ok(());
     }
     // The stand-in goes, else the call reaches whatever the factory itself calls too.
-    let mut answered: NumberSet<Place> = NumberSet::default();
+    let mut answered: NumberSet<CallKey> = NumberSet::default();
     found.iter().for_each(|link| {
-        answered.insert(place_of(link));
+        answered.insert(link.call_key());
     });
-    tail.links.retain(|_, link| link.strategy != SymbolLinkStrategy::FactoryVia || !answered.contains(&place_of(link)));
+    tail.links.retain(|_, link| link.strategy != SymbolLinkStrategy::FactoryVia || !answered.contains(&link.call_key()));
     for link in found {
         tail.links.add(link);
     }
     Ok(())
 }
 
-fn place_of(link: &Link) -> Place {
-    (link.source_file, link.source_symbol, link.source_line, link.call_name)
-}
-
 /// What each call means, by its place: the last link of it counts.
 struct Calls<'r, 'm> {
     cx: Cx<'r, 'm>,
-    targets: NumberMap<Place, (FileId, Text)>,
+    targets: NumberMap<CallKey, (FileId, Text)>,
 }
 
 impl<'r, 'm> Calls<'r, 'm> {
@@ -98,7 +92,7 @@ impl<'r, 'm> Calls<'r, 'm> {
         let is_call = |link: &&Link| !matches!(link.relation, SymbolLinkRelation::Reference | SymbolLinkRelation::Decorates);
         let mut targets = NumberMap::default();
         for link in links.iter().map(|(_, link)| link).filter(is_call) {
-            targets.insert(place_of(link), (link.target_file, link.target_symbol));
+            targets.insert(link.call_key(), (link.target_file, link.target_symbol));
         }
         Calls { cx, targets }
     }
@@ -108,7 +102,7 @@ impl<'r, 'm> Calls<'r, 'm> {
         self.cx.functions_named(file, symbol).next_back().map(|function| (file, function))
     }
 
-    fn reached(&self, call: Place) -> Option<Function> {
+    fn reached(&self, call: CallKey) -> Option<Function> {
         let (file, symbol) = *self.targets.get(&call)?;
         self.function_at(file, symbol)
     }
@@ -147,7 +141,7 @@ impl<'r, 'm> Calls<'r, 'm> {
         }
         for call in of.calls.of(model) {
             let Some(at) = call.args(model).and_then(|args| args.of(model).iter().position(|arg| *arg == param)) else { continue };
-            if let Some(next) = self.reached((file, of.name.into(), call.line, call.name.into())) {
+            if let Some(next) = self.reached(((file, of.name.into(), call.line).into(), call.name.into())) {
                 self.members_called(next, at, leaf, depth + 1, seen, members);
             }
         }

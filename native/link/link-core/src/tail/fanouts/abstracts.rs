@@ -82,7 +82,7 @@ impl Cx<'_, '_> {
         let Some(class) = self.class_info(owner).filter(|_| self.is_abstract_method(owner, method)) else { return Ok(None) };
         let Some(on) = self.dispatched_on(link, owner, class.kind == Some(ClassInfoKind::Interface))? else { return Ok(None) };
         let for_test = self.is_test_support(link.source_file);
-        let asked = Asked { method: Hit { file: link.target_file, symbol: link.target_symbol, line: link.target_line }, on, for_test };
+        let asked = Asked { method: link.target(), on, for_test };
         if let Some(overrides) = known.get(&asked) {
             return Ok(only(overrides).copied());
         }

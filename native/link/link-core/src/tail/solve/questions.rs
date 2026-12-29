@@ -4,10 +4,11 @@ use super::graph::TargetId;
 use super::keys::{Cell, CellKey};
 use super::solver::{self, Ground, Solved, Solver};
 use super::SolveOptions;
+use crate::classes::Hit;
 use crate::dump::lines::{list, Record};
 use crate::dump::{Answer, Params};
 use crate::tail::values::host::HeldTarget;
-use crate::tail::{FlowHost, HandedNeed, LinkId, Links, MethodRef};
+use crate::tail::{FlowHost, HandedNeed, LinkId, Links};
 use crate::{Cx, Res};
 use model::{FunctionInfo, Id, Kind, Writer};
 use std::cell::OnceCell;
@@ -126,7 +127,7 @@ impl<'a, 'r, 'm> FlowQuestions<'a, 'r, 'm> {
     }
 
     fn implementers_of(&self, asked: Params<'r, 'm>, answer: &mut Answer<'r, 'm>) -> Res<()> {
-        let requirement = MethodRef { file: asked.file(0), symbol: asked.text(1), line: asked.number(2) };
+        let requirement = Hit { file: asked.file(0), symbol: asked.text(1), line: asked.number(2) };
         answer.places(&self.host.implementers_of(requirement, None)?)
     }
 }

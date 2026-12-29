@@ -1,8 +1,9 @@
 //! A call that lands on the very function that makes it, with a number of arguments that the function does not take.
 
-use super::{LinkSet, MethodRef, Tail};
+use super::{LinkSet, Tail};
 use crate::basics::fit::{exact_args, passed_params};
 use crate::basics::overloads::{accepts_count, arity_of};
+use crate::classes::Hit;
 use crate::languages::types_span_files;
 use crate::visible::project_of;
 use crate::{Cx, Link, Res};
@@ -90,7 +91,7 @@ impl Cx<'_, '_> {
     /// counts: a body outside the class, a part of a partial one. None where several do, and none where the language keeps a type
     /// in one file: there a class of the same name elsewhere is another type.
     // port: src/core/symbol-linker.ts#memberElsewhere@5ecf65ce8f27
-    fn member_elsewhere(self, file: FileId, owner: &ClassInfo, name: Text, counts: &[u32]) -> Option<MethodRef> {
+    fn member_elsewhere(self, file: FileId, owner: &ClassInfo, name: Text, counts: &[u32]) -> Option<Hit> {
         let (run, model) = (self.run, self.run.model());
         let language = run.language_of(file);
         if !types_span_files(run, language) {
@@ -111,7 +112,7 @@ impl Cx<'_, '_> {
                 for method in class.methods.of(model).iter().filter(takes) {
                     let symbol = run.texts.member(owner_name, name);
                     let symbol = self.symbol_in(other, symbol).map_or(symbol, |def| def.name);
-                    if found.replace(MethodRef { file: other, symbol, line: method.line }).is_some() {
+                    if found.replace(Hit { file: other, symbol, line: method.line }).is_some() {
                         return None;
                     }
                 }
@@ -150,7 +151,7 @@ mod tests {
                 Link::between(
                     (cx.file_of(files[0].0), cx.name(symbol), line),
                     cx.name("decode"),
-                    MethodRef { file: cx.file_of(files[0].0), symbol: cx.name(symbol), line: 1 },
+                    Hit { file: cx.file_of(files[0].0), symbol: cx.name(symbol), line: 1 },
                 )
             };
             lines.iter().map(|line| (from(*line), None)).collect()
@@ -204,7 +205,7 @@ mod tests {
             let file = cx.file_of("src/a.cpp");
             let link = |column| Link {
                 source_column: model::Num::new(column),
-                ..Link::between((file, cx.name("decode"), 2), cx.name("decode"), MethodRef { file, symbol: cx.name("decode"), line: 1 })
+                ..Link::between((file, cx.name("decode"), 2), cx.name("decode"), Hit { file, symbol: cx.name("decode"), line: 1 })
             };
             let of = |caller, number| Some(CallRef { file, caller: Caller::Function(caller), number });
             vec![(link(1), of(0, 0)), (link(2), of(0, 1)), (link(3), None), (link(4), of(1, 0))]
@@ -217,7 +218,7 @@ mod tests {
         let holds = functions(&[decode(&[], &[&count(1)])]);
         let rows = left_of(KEYS, &[("src/a.cpp", &holds), ("src/b.cpp", "")], |cx| {
             let file = cx.file_of("src/a.cpp");
-            let own = Link::between((file, cx.name("decode"), 2), cx.name("decode"), MethodRef { file, symbol: cx.name("decode"), line: 1 });
+            let own = Link::between((file, cx.name("decode"), 2), cx.name("decode"), Hit { file, symbol: cx.name("decode"), line: 1 });
             let others = [
                 Link { source_file: cx.file_of("src/b.cpp"), ..own },
                 Link { source_symbol: cx.name("play"), ..own },

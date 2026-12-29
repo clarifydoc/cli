@@ -3,6 +3,7 @@
 use crate::basics::names::{head_of_name, is_name};
 use crate::classes::Hit;
 use crate::groups::{keep_last, Groups};
+use crate::link::CallKey;
 use crate::tail::{LinkId, Links, Tail};
 use crate::{Cx, Link, Res, Site};
 use js_regex::js_regex;
@@ -59,7 +60,7 @@ impl CallOf {
 type CallsOf = NumberTable<OwnerKey, Vec<CallOf>>;
 
 /// What a link says it goes from and to: a link is made once.
-type Made = (FileId, Text, u32, Text, FileId, Text);
+type Made = (CallKey, FileId, Text);
 
 /// Adds the links to the functions that the calls of a function hand to the parameters it calls.
 ///
@@ -89,7 +90,7 @@ pub(in crate::tail) fn handed_parameter_links(tail: &mut Tail) -> Res<()> {
         let rest = name.split_once('.').map_or("", |(_, rest)| rest);
         let default = default_of(cx, &one.owner.of(model).params.of(model)[one.index]);
         let targets = handed.common_targets(one, rest, default)?;
-        let source = (one.file, one.function.of(model).name.into(), one.call.line);
+        let source = Hit { file: one.file, symbol: one.function.of(model).name.into(), line: one.call.line };
         match targets {
             Some(targets) => targets.into_iter().for_each(|target| handed.add(source, one.call.name.into(), target)),
             None if one.is_nested() => handed.instance_links(one, rest, default)?,
@@ -105,9 +106,9 @@ pub(in crate::tail) fn handed_parameter_links(tail: &mut Tail) -> Res<()> {
 /// The calls on parameters that mean nothing yet.
 fn candidates<'m>(cx: Cx<'_, 'm>, links: &Links) -> Vec<Candidate<'m>> {
     let (run, model) = (cx.run, cx.run.model());
-    let mut resolved: NumberSet<(FileId, Text, u32, Text)> = NumberSet::default();
+    let mut resolved: NumberSet<CallKey> = NumberSet::default();
     for (_, link) in links.iter().filter(|(_, link)| link.relation != SymbolLinkRelation::Reference) {
-        resolved.insert((link.source_file, link.source_symbol, link.source_line, link.call_name));
+        resolved.insert(link.call_key());
     }
     let mut wanted = Vec::new();
     for file in run.files() {
@@ -118,7 +119,7 @@ fn candidates<'m>(cx: Cx<'_, 'm>, links: &Links) -> Vec<Candidate<'m>> {
         for function in file.functions.ids().filter(|function| named(*function)) {
             let of = function.of(model);
             for call in of.calls.of(model).iter().filter(|call| call.kind == CallInfoKind::Internal) {
-                if resolved.contains(&(path, of.name.into(), call.line, call.name.into())) {
+                if resolved.contains(&((path, of.name.into(), call.line).into(), call.name.into())) {
                     continue;
                 }
                 let name = run.text(call.name);
@@ -316,15 +317,15 @@ impl<'m> Handed<'_, '_, 'm> {
                 _ => None,
             };
             if let Some(target) = target {
-                reached.push(((link.source_file, link.source_symbol, link.source_line), link.call_name, target));
+                reached.push((link.source(), link.call_name, target));
             }
         }
         reached.into_iter().for_each(|(source, call_name, target)| self.add(source, call_name, target));
         Ok(())
     }
 
-    fn add(&mut self, source: (FileId, Text, u32), call_name: Text, target: Hit) {
-        if self.seen.insert((source.0, source.1, source.2, call_name, target.file, target.symbol)) {
+    fn add(&mut self, source: Hit, call_name: Text, target: Hit) {
+        if self.seen.insert(((source, call_name), target.file, target.symbol)) {
             let link = Link::between(source, call_name, target).by(SymbolLinkStrategy::DispatchOf(Str::PARAM_ARG));
             self.found.push(Link { confidence: Some(Confidence::Inferred), ..link });
         }
@@ -391,8 +392,7 @@ impl<'m> Cx<'_, 'm> {
         }
         let Some(link) = self.resolve_call_to_definition(site)?.filter(|link| !link.is_guess()) else { return Ok(None) };
         let of_test = || self.is_test_file(link.target_file) && !self.is_test_file(file);
-        let target = Hit { file: link.target_file, symbol: link.target_symbol, line: link.target_line };
-        Ok((self.is_callable_symbol(link.target_file, link.target_symbol) && !of_test()).then_some(target))
+        Ok((self.is_callable_symbol(link.target_file, link.target_symbol) && !of_test()).then(|| link.target()))
     }
 }
 

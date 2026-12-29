@@ -8,9 +8,9 @@ use super::scopes::{Owner, Scope, ScopeId};
 use super::solver::{ArgUse, Solver};
 use crate::basics::overloads::label_of;
 use crate::calls::FitDef;
+use crate::classes::Hit;
 use crate::tables::TypeRef;
 use crate::tail::values::requirements::ReceiverId;
-use crate::tail::MethodRef;
 use crate::{Fit, Res};
 use link_api::{NumberMap, Text};
 use model::{says, ClassInfo, ClassInfoKind, Id, Num};
@@ -266,9 +266,9 @@ impl<'m> Solver<'_, '_, '_, 'm> {
     }
 
     /// The function by its own line, as the fan-outs name it.
-    fn method_of(&self, scope: ScopeId) -> Option<MethodRef> {
+    fn method_of(&self, scope: ScopeId) -> Option<Hit> {
         let of = self.scopes.get(scope);
-        Some(MethodRef { file: of.file, symbol: of.symbol, line: self.scopes.function(self.cx.run.model(), scope)?.line })
+        Some(Hit { file: of.file, symbol: of.symbol, line: self.scopes.function(self.cx.run.model(), scope)?.line })
     }
 
     /// Binds a call to what it reaches, once for each callee. `result_site`: the call is a later one of the name, whose arguments

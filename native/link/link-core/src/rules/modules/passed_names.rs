@@ -110,7 +110,7 @@ impl<'m> Cx<'_, 'm> {
                 None => None,
             };
             let hit = match handed_on {
-                Some(link) => Some(Hit { file: link.target_file, symbol: link.target_symbol, line: link.target_line }),
+                Some(link) => Some(link.target()),
                 None => {
                     let inside = |nested: &&FunctionInfo| nested.line > sub_function.line && nested.end_line <= sub_function.end_line;
                     let mut nested = self.functions_named(sub.target_file, member).map(|nested| nested.of(model)).filter(inside);
