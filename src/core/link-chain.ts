@@ -1,7 +1,10 @@
 import { resolveProjectDispatch } from "../extractors/dispatch/index.js";
 import { applyPatches } from "./analysis-patches.js";
+import { engineOf, runUnit } from "./engine-switch.js";
 import type { ChainInput, ChainOutput, LinkerAnswers, LinkerWatch } from "./linker-boundary.js";
+import { linkWithModule, requireLinkerModule } from "./linker-module.js";
 import { dropUncalledRegistrarRoutes } from "./route-liveness.js";
+import { messageOf } from "./seam-recorder.js";
 import { dedupSymbolLinks, dedupSymbolLinksAppend } from "./symbol-dedup.js";
 import { linkProject } from "./symbol-linker.js";
 import { withProjectTestDirectories } from "./test-file-detector.js";
@@ -14,9 +17,27 @@ import { withProjectTestDirectories } from "./test-file-detector.js";
  *
  * It writes into `analyses`: what the linker found out about their records, and routes nothing reaches are gone. A
  * repeated link is folded into its first one, those of `pendingLinks` as well.
+ *
+ * It is the unit `linker` of engine-switch.ts: `CLARIFYDOC_ENGINE` makes the module in Rust link (linker-module.ts), or
+ * both. Where the module fails, `warn` gets one line and TypeScript links; where the two are compared, that is a
+ * difference. A `watch` looks at the steps of the TypeScript, so a run with one is linked by TypeScript alone, whatever
+ * the variable says.
  */
-export function linkChain(input: ChainInput, watch?: LinkerWatch): ChainOutput {
-  return withProjectTestDirectories(input.testDirectories, () => linkSteps(input, watch));
+export function linkChain(input: ChainInput, watch?: LinkerWatch, warn: (message: string) => void = console.warn): ChainOutput {
+  const ts = (own: ChainInput): ChainOutput => withProjectTestDirectories(own.testDirectories, () => linkSteps(own, watch));
+  if (watch) return ts(input);
+  const engine = engineOf("linker");
+  if (engine !== "ts") requireLinkerModule();
+  const rust = (own: ChainInput): ChainOutput => {
+    try {
+      return linkWithModule(own);
+    } catch (error) {
+      if (engine === "both") throw error;
+      warn(`The linker in Rust failed, so TypeScript links this project: ${messageOf(error)}`);
+      return ts(own);
+    }
+  };
+  return runUnit("linker", input, { ts, rust });
 }
 
 function linkSteps(input: ChainInput, watch?: LinkerWatch): ChainOutput {

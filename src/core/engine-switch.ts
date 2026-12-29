@@ -15,6 +15,7 @@
  * `CLARIFYDOC_RECORD_SEAM=<folder>` writes every call of a unit down as a test case (seam-recorder.ts).
  */
 import { compareJson, type Shape, type ShapeTable } from "./canonical-json.js";
+import { LINKER_SHAPES } from "./linker-shapes.js";
 import { messageOf, recordCall, unrecorded } from "./seam-recorder.js";
 import { shortened } from "./cut-text.js";
 
@@ -38,7 +39,9 @@ export interface EngineUnit {
 }
 
 /** The units this build has two implementations of, by name (lower case, no comma, colon or plus). */
-export const ENGINE_UNITS: Record<string, EngineUnit> = {};
+export const ENGINE_UNITS: Record<string, EngineUnit> = {
+  linker: { description: "the symbol links of a project (link-chain.ts)", default: "ts", shapes: LINKER_SHAPES },
+};
 
 /** The two implementations of a unit. Each may change the input it is given. */
 export interface UnitImplementations<I, O> {

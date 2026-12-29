@@ -22,6 +22,15 @@ function registerOld(router) {
   "web/club.js": `function sell() { return 1; }
 module.exports = { sell };
 `,
+  // The pass that joins a declaration with its definition runs before the linker.
+  "engine/club.h": `class Club {
+public:
+  int sell();
+};
+`,
+  "engine/club.cpp": `#include "club.h"
+int Club::sell() { return 1; }
+`,
   // The request is handed to a mediator: only the resolver of that pattern knows who handles it.
   "api/ClubsController.cs": `namespace League;
 public class ClubsController {
@@ -38,7 +47,7 @@ public class GetClubsHandler : IRequestHandler<GetClubsQuery, string> {
 };
 
 const said = (link: SymbolLink): string => `${link.sourceFile} ${link.sourceSymbol} > ${link.targetFile} ${link.targetSymbol}`;
-const PENDING: SymbolLink = { sourceFile: "engine/club.h", sourceSymbol: "Club.sell", sourceLine: 1, callName: "sell", targetFile: "engine/club.cpp", targetSymbol: "Club.sell", targetLine: 4 };
+const PENDING: SymbolLink = { sourceFile: "engine/club.h", sourceSymbol: "Club.sell", sourceLine: 3, callName: "definition", targetFile: "engine/club.cpp", targetSymbol: "Club.sell", targetLine: 2, confidence: "EXTRACTED", strategy: "header-pair", relation: "reference", navigational: true };
 const OLD_ROUTE = "web/routes.js route:GET /old-clubs > web/club.js sell";
 const HANDLED = "api/ClubsController.cs ClubsController.All > handlers/GetClubs.cs GetClubsHandler.Handle";
 
@@ -116,12 +125,12 @@ end;
 end.
 `,
     });
-    const folder = recordRun({ analyses: twice, packageKeys: [], testDirectories: [] }, [PENDING, { ...PENDING, sourceLine: 3 }]);
+    const folder = recordRun({ analyses: twice, packageKeys: [], testDirectories: [] }, [PENDING, { ...PENDING, sourceLine: 5 }]);
     const washed = "garage/GarageForm.dfm <component> > garage/GarageForm.pas TGarageForm.WashClick";
     const places = (name: string): Array<[string, number, number[]]> => readList<SymbolLink>(folder, name).map((link) => [said(link), link.sourceLine, (link.alsoAt ?? []).map((at) => at.line)]);
-    expect(places("pending-links")).toEqual([[said(PENDING), 1, []], [said(PENDING), 3, []]]);
+    expect(places("pending-links")).toEqual([[said(PENDING), 3, []], [said(PENDING), 5, []]]);
     expect(places("dispatch-links")).toEqual([[washed, 3, []], [washed, 6, []]]);
-    expect(places("links-16-dispatch")).toEqual(expect.arrayContaining([[said(PENDING), 1, [3]], [washed, 3, [6]]]));
+    expect(places("links-16-dispatch")).toEqual(expect.arrayContaining([[said(PENDING), 3, [5]], [washed, 3, [6]]]));
     const recording = readRecording(folder);
     expect([replayOutput(recording), replaySteps(recording), replayOutput(recording)]).toEqual([[], [], []]);
   });

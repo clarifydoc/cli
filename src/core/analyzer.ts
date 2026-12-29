@@ -1462,7 +1462,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   const dockerProbe = options.lsp !== false && getConfigsForLanguages(new Set(allAnalyses.map((a) => a.language))).length > 0 ? isDockerAvailable() : undefined;
   const { pendingLinks } = projectPassResult;
   const chainInput: ChainInput = { analyses: allAnalyses, subProjects, testDirectories, wants: { attributeWrites: true, libraryTypes: true }, packages: packageNames, packageKeys, pendingLinks };
-  const { links, needs: handedNeeds, attributeWrites: attributeWriteSites = [], libraryTypes, droppedRoutes, dispatchLinks } = recorded(chainInput, (watch) => linkChain(chainInput, watch));
+  const { links, needs: handedNeeds, attributeWrites: attributeWriteSites = [], libraryTypes, droppedRoutes, dispatchLinks } = recorded(chainInput, (watch) => linkChain(chainInput, watch, (message) => progress.warn(message)));
   let symbolLinks = links;
   if (pendingLinks.length > 0 && verbose) progress.detail(`  Project-pass links: ${pendingLinks.length}`);
   if (droppedRoutes > 0 && verbose) progress.detail(`  routes in uncalled functions dropped: ${droppedRoutes}`);

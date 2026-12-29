@@ -35,6 +35,11 @@ vi.mock("./security-scanner.js", async (original) => {
       }),
   };
 });
+/** The linker has its own tests (linker-module.test.ts), and its module may not be built: with a watch TypeScript links. */
+vi.mock("./link-chain.js", async (original) => {
+  const real = await original<typeof import("./link-chain.js")>();
+  return { ...real, linkChain: (...[input]: Parameters<typeof real.linkChain>) => real.linkChain(input, {}) };
+});
 vi.mock("./health-scorer.js", async (original) => {
   const real = await original<typeof import("./health-scorer.js")>();
   return {
