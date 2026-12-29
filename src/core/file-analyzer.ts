@@ -34,7 +34,7 @@ import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
 import type { BuildMacros, ParsedStructure, VariableAliasBinding } from "../types/language-plugin.js";
 import { featureEnabled } from "./feature-flags.js";
 import type { CallInfo, ClassInfo, FunctionInfo, ImportInfo, RouteFact } from "../types/analysis.js";
-import { isTestFile, setProjectTestDirectories } from "./test-file-detector.js";
+import { getProjectTestDirectories, isTestFile, setProjectTestDirectories } from "./test-file-detector.js";
 import { restoreTypedReceiverCalls } from "./typed-receivers.js";
 import { visibleName, visibleText } from "./visible-text.js";
 import {
@@ -361,7 +361,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     if (filePlugin?.readInRust && rawSource.length <= GENERATED_MAX_CHARS) {
       const { readRegexFile, readsInOneCall } = await import("./regex-file.js");
       if (readsInOneCall(file.language, file.relativePath)) {
-        const { analysis, json } = readRegexFile({ source: rawSource, language: file.language, projectId, ...from, ...(task.deferWrite ? { json: outputOpts.pretty ? "indented" : "compact" } : {}) });
+        const { analysis, json } = readRegexFile({ source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite ? { json: outputOpts.pretty ? "indented" : "compact" } : {}) });
         return { analysis, rawSource: null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...(json ? { json } : await store(analysis)) };
       }
     }
@@ -419,7 +419,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       const taint = await regexTaintOf(regexLanguage, regexSource, file.relativePath, () => generated || minified || isTestFile(file.relativePath, regexLanguage));
       const { analyzeRegexFile } = await import("./regex-file.js");
       const analysis = analyzeRegexFile(
-        { source: rawSource, language: file.language, projectId, ...from },
+        { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from },
         { minified, vendored, vendoredLibrary, generated },
         { ...(pre ?? {}), language: regexLanguage, sourceText: regexSource, read, taint },
       );

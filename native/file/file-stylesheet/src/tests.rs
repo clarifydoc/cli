@@ -4,7 +4,7 @@ use file_core::{read, File, FrameworkHints, Spec};
 
 fn json(language: &str, text: &str) -> String {
     let (language, spec): (&str, &Spec) = super::LANGUAGES.into_iter().find(|(name, _)| *name == language).unwrap();
-    read(&File { text, path: "kit", language, project: "root" }, spec, &FrameworkHints::default()).json
+    read(&File { text, path: "kit", language, project: "root", test_directories: &[] }, spec, &FrameworkHints::default()).json
 }
 
 /// The values of a key in the order of the text.

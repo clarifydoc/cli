@@ -21,6 +21,7 @@ import { serializeFileAnalysis } from "./output-writer.js";
 import { extractWithRegex } from "./regex-extractor.js";
 import { dropSecretConstants, isMinifiedSource, isVendoredSource, scanSecurity } from "./security-scanner.js";
 import { mergeTaint } from "./taint-findings.js";
+import { withProjectTestDirectories } from "./test-file-detector.js";
 import { extractTypeReferences } from "./type-reference-extractor.js";
 import { restoreTypedReceiverCalls } from "./typed-receivers.js";
 import { visibleName } from "./visible-text.js";
@@ -32,6 +33,8 @@ export interface RegexFile extends ImportingFile {
   language: Language;
   /** The part of the project it lies in. */
   projectId: string;
+  /** The folders the project has declared test code (test-file-detector.ts). */
+  testDirectories: readonly string[];
   /** How its JSON is laid out where the caller writes it; absent: it asks for none. */
   json?: "compact" | "indented";
 }
@@ -82,7 +85,7 @@ function readInTypeScript(file: RegexFile): RegexReading {
   const { source, language, json } = file;
   const vendoredLibrary = vendoredLibraryOf(source, language);
   const flags = { minified: isMinifiedSource(source), vendoredLibrary, vendored: vendoredLibrary !== undefined || isVendoredSource(source), generated: isGeneratedSource(source) };
-  const analysis = analyzeRegexFile(file, flags);
+  const analysis = withProjectTestDirectories(file.testDirectories, () => analyzeRegexFile(file, flags));
   if (!json) return { analysis };
   dropSecretConstants(analysis);
   return { analysis, json: new TextEncoder().encode(serializeFileAnalysis(analysis, { outputDir: "", pretty: json === "indented" })) };

@@ -55,7 +55,7 @@ mod generated {
 pub use arena::{Arena, Dict, Entry, Id, List, Set, Stored};
 pub use files::{FileId, FileRef, Files};
 pub use generated::{arenas::*, enums::*, file::*, linker::*, plugins::*, project::*};
-pub use js::{array_index, compare, is_space, spelled, trim, LINE_ENDS};
+pub use js::{array_index, compare, cut_text, is_space, spelled, trim, LINE_ENDS};
 pub use keys::{ForwardedKey, ModuleMembersKey, ScopedNameKey};
 pub use ordered::Ordered;
 #[doc(hidden)]

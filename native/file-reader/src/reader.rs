@@ -23,17 +23,18 @@ impl Reader {
         Ok(languages().map(|(name, _)| name).collect::<Vec<_>>().join("\n"))
     }
 
-    /// Reads a file of the language with this number. The input is its path, the part of the project it lies in and its
-    /// text, with a NUL between them.
+    /// Reads a file of the language with this number. The input is its path, the part of the project it lies in, the
+    /// folders that are declared test code, each on a line, and the text of the file, with a NUL between them.
     pub fn read(&mut self, language: usize, input: &str) -> Done<()> {
         let (language, spec) = languages().nth(language).ok_or_else(|| format!("there is no language {language}"))?;
-        let mut parts = input.splitn(3, '\0');
-        let (Some(path), Some(project), Some(text)) = (parts.next(), parts.next(), parts.next()) else {
-            return Err("the file has no path, project and text".to_string());
+        let mut parts = input.splitn(4, '\0');
+        let (Some(path), Some(project), Some(directories), Some(text)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+            return Err("the file has no path, project, folders and text".to_string());
         };
         #[cfg(feature = "faults")]
         fault(path);
-        self.written = read(&File { text, path, language, project }, spec, &self.hints);
+        let test_directories: Vec<&str> = directories.lines().collect();
+        self.written = read(&File { text, path, language, project, test_directories: &test_directories }, spec, &self.hints);
         Ok(())
     }
 
@@ -77,7 +78,7 @@ mod tests {
     fn a_file_is_read_and_an_import_gets_another_source() {
         let mut reader = Reader::default();
         assert_eq!(reader.begin("league/kit\tleague\n").unwrap(), "scss\nsass\nless");
-        reader.read(0, "a.scss\0root\0@use 'league/kit';\n@import 'club';\n@mixin lap($a) { @include kit.goal; }").unwrap();
+        reader.read(0, "a.scss\0root\0\0@use 'league/kit';\n@import 'club';\n@mixin lap($a) { @include kit.goal; }").unwrap();
         let first = reader.json().to_string();
         assert!(first.contains(r#""source":"./league/kit","specifiers":["kit"],"isDefault":false"#), "{first}");
         reader.rewrite("0\0src/\"kit\x001\0\0").unwrap();

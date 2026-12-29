@@ -1,6 +1,8 @@
 //! Two searches over bytes: the next byte of a set, and the next place where one of a few texts stands. In a
 //! WebAssembly module both read 16 bytes at a time.
 
+use std::ops::Range;
+
 /// Texts shorter than this are read byte by byte.
 #[cfg(target_arch = "wasm32")]
 const WIDE: usize = 24;
@@ -98,6 +100,12 @@ fn bit(n: usize, count: usize) -> u8 {
     1 << (n * 8 / count.max(8))
 }
 
+/// The texts of `count` that have bit `k`, by their numbers.
+fn texts_of(k: usize, count: usize) -> Range<usize> {
+    let first = |k: usize| (k * count.max(8)).div_ceil(8).min(count);
+    first(k)..first(k + 1)
+}
+
 impl Needles {
     /// `texts` hold no empty text; with `any_case` they are in small letters and stand for either case of ASCII letters.
     pub fn new(mut texts: Vec<Box<[u8]>>, any_case: bool) -> Needles {
@@ -133,39 +141,56 @@ impl Needles {
     /// The first place at or after `from` where one of the texts stands.
     #[inline]
     pub fn find(&self, text: &[u8], from: usize) -> Option<usize> {
+        self.next(text, from).map(|(at, _)| at)
+    }
+
+    /// The first place at or after `from` where one of the texts stands, and the number of that text: they are counted
+    /// from 0 by the alphabet. The shortest one is told where one begins as another does.
+    #[inline]
+    pub fn next(&self, text: &[u8], from: usize) -> Option<(usize, usize)> {
         #[cfg(target_arch = "wasm32")]
         if text.len() - from.min(text.len()) >= WIDE {
-            return self.find_wide(text, from);
+            return self.next_wide(text, from);
         }
-        self.find_narrow(text, from)
+        self.next_narrow(text, from)
     }
 
-    fn find_narrow(&self, text: &[u8], from: usize) -> Option<usize> {
-        let [first, second, third] = &*self.bits;
+    fn next_narrow(&self, text: &[u8], from: usize) -> Option<(usize, usize)> {
         let last = (text.len() + 1).checked_sub(self.asked)?;
-        (from..last).find(|&i| {
-            let mut bits = first[usize::from(text[i])];
-            if bits != 0 && self.asked > 1 {
-                bits &= second[usize::from(text[i + 1])];
-            }
-            if bits != 0 && self.asked > 2 {
-                bits &= third[usize::from(text[i + 2])];
-            }
-            bits != 0 && self.stands_at(text, i, bits)
-        })
+        (from..last).find_map(|at| self.stands_at(text, at).map(|n| (at, n)))
     }
 
-    /// Whether one of the texts with a bit of `bits` stands at `at`.
-    fn stands_at(&self, text: &[u8], at: usize, bits: u8) -> bool {
-        self.texts.iter().enumerate().any(|(n, own)| {
-            bits & bit(n, self.texts.len()) != 0
-                && text.get(at..at + own.len()).is_some_and(|t| if self.any_case { t.eq_ignore_ascii_case(own) } else { *t == **own })
-        })
+    /// The number of the text that stands at `at`, where at least as many bytes are left as are asked.
+    #[inline]
+    fn stands_at(&self, text: &[u8], at: usize) -> Option<usize> {
+        let mut bits = self.bits[0][usize::from(text[at])];
+        for by in 1..self.asked {
+            if bits == 0 {
+                return None;
+            }
+            bits &= self.bits[by][usize::from(text[at + by])];
+        }
+        if bits == 0 {
+            None
+        } else {
+            self.text_at(text, at, bits)
+        }
+    }
+
+    /// The number of the text that stands at `at`, of those with a bit of `bits`: the lowest.
+    fn text_at(&self, text: &[u8], at: usize, bits: u8) -> Option<usize> {
+        let rest = &text[at..];
+        let stands = |n: &usize| {
+            let own = &self.texts[*n];
+            // Byte by byte: most of them differ at once.
+            own.len() <= rest.len() && own.iter().zip(rest).all(|(own, byte)| *own == if self.any_case { byte.to_ascii_lowercase() } else { *byte })
+        };
+        (0..8).filter(|k| bits >> k & 1 == 1).flat_map(|k| texts_of(k, self.texts.len())).find(stands)
     }
 
     #[cfg(target_arch = "wasm32")]
     #[target_feature(enable = "simd128")]
-    fn find_wide(&self, text: &[u8], mut from: usize) -> Option<usize> {
+    fn next_wide(&self, text: &[u8], mut from: usize) -> Option<(usize, usize)> {
         use core::arch::wasm32::*;
         // SAFETY: each load reads 16 bytes of an array of 16 bytes.
         let table = |at: usize, half: usize| unsafe { v128_load(self.halves[at][half].as_ptr().cast()) };
@@ -187,19 +212,15 @@ impl Needles {
                 while places != 0 {
                     let at = from + places.trailing_zeros() as usize;
                     // The halves of a byte are asked one by one, so a place found here may still hold another byte.
-                    let mut bits = self.bits[0][usize::from(text[at])];
-                    for by in 1..self.asked {
-                        bits &= self.bits[by][usize::from(text[at + by])];
-                    }
-                    if bits != 0 && self.stands_at(text, at, bits) {
-                        return Some(at);
+                    if let Some(n) = self.stands_at(text, at) {
+                        return Some((at, n));
                     }
                     places &= places - 1;
                 }
             }
             from += 16;
         }
-        self.find_narrow(text, from)
+        self.next_narrow(text, from)
     }
 }
 
@@ -219,6 +240,19 @@ mod tests {
             assert_eq!(digits.find(REPORT.as_bytes(), from), expected(|b| b.is_ascii_digit()), "from {from}");
             assert_eq!(far.find(REPORT.as_bytes(), from), expected(|b| b >= 128), "from {from}");
         }
+    }
+
+    #[test]
+    fn the_text_that_is_found_is_told_by_the_alphabet() {
+        let needles = Needles::new([&b"winger"[..], b"88", b"keeper", b"keep"].map(Into::into).into(), true);
+        let mut found = Vec::new();
+        let mut from = 0;
+        while let Some((at, text)) = needles.next(REPORT.as_bytes(), from) {
+            found.push((at, text));
+            from = at + 1;
+        }
+        let at = |text| REPORT.find(text).unwrap();
+        assert_eq!(found, [(at("Keeper"), 1), (at("88"), 0), (at("Winger"), 3)]);
     }
 
     #[test]

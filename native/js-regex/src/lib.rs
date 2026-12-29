@@ -36,6 +36,7 @@ mod walk;
 
 pub use kept::dynamic;
 pub use pattern::{Error, JsRegex, Match};
+pub use scan::Needles;
 pub use text::{column, escape, mask, masked, offset_of, units, Text};
 
 /// The regular expression `/source/flags` as a `&'static JsRegex`, compiled when it is first used:

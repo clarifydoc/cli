@@ -2,15 +2,18 @@
 
 use std::ops::Range;
 
-use model::{Kind, Writer};
+use model::{Kind, Value, Writer};
 
 use crate::code::Blanked;
 use crate::facts::{Function, Param};
+use crate::flags;
 use crate::frameworks::FrameworkHints;
 use crate::functions::{functions, setup};
 use crate::indented::indented;
 use crate::lines::Texts;
+use crate::marks::Marks;
 use crate::measures::{complexities, type_references};
+use crate::security::scan;
 use crate::spec::{imports, Spec};
 use crate::Source;
 
@@ -22,6 +25,8 @@ pub struct File<'a> {
     pub language: &'a str,
     /// The part of the project the file lies in.
     pub project: &'a str,
+    /// The folders that the project has declared test code.
+    pub test_directories: &'a [&'a str],
 }
 
 /// The analysis of a file as JSON, with the places that a rewritten import changes.
@@ -86,6 +91,9 @@ impl Written {
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
 pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
     let source = Source::new(file.text);
+    let marks = Marks::of(file.text);
+    let flags = flags::of(&source, &marks);
+    let issues = scan(&source, &marks, &flags, flags::is_test_file(file.path, file.test_directories));
     let texts = Texts::of(&source);
     let lines = texts.lines();
     let mut blanked = Blanked::default();
@@ -134,6 +142,27 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
     for empty in ["classes", "routes", "dataSources", "dataMutations", "subComponents", "interactiveElements", "templateTree", "events", "screens"] {
         list(&mut out, empty, [(); 0], |_, ()| ());
     }
+    whole(&mut out, "lineCount", flags.lines as u32);
+    for (key, is) in [("minified", flags.minified), ("vendored", flags.vendored), ("generated", flags.generated)] {
+        if is {
+            flag(&mut out, key, true);
+        }
+    }
+    some_list(&mut out, "securityIssues", &issues, |out, issue| {
+        out.open(Kind::Object);
+        out.key("category");
+        issue.category.write(out, &());
+        out.key("severity");
+        issue.severity.write(out, &());
+        text(out, "message", &issue.message);
+        text(out, "filePath", file.path);
+        whole(out, "line", issue.line as u32);
+        text(out, "snippet", &issue.snippet);
+        if let Some(cwe) = issue.cwe {
+            text(out, "cwe", cwe);
+        }
+        out.close(Kind::Object);
+    });
     some_list(&mut out, "typeReferences", &type_references(&functions), |out, reference| {
         out.open(Kind::Object);
         text(out, "rawType", reference.name);

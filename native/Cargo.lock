@@ -37,14 +37,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "file_reader"
-version = "0.1.0"
-dependencies = [
- "file-core",
- "file-stylesheet",
-]
-
-[[package]]
 name = "file-stylesheet"
 version = "0.1.0"
 dependencies = [
@@ -52,6 +44,14 @@ dependencies = [
  "js_regex",
  "lookup",
  "model",
+]
+
+[[package]]
+name = "file_reader"
+version = "0.1.0"
+dependencies = [
+ "file-core",
+ "file-stylesheet",
 ]
 
 [[package]]

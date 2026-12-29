@@ -76,7 +76,7 @@ export function readWithModule(file: RegexFile): RegexReading {
   kept = undefined;
   const language = reader.languages.indexOf(file.language);
   if (language < 0) throw new Error(`the module reads no ${file.language}`);
-  reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), `${file.relativePath}\0${file.projectId}\0${file.source}`);
+  reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), [file.relativePath, file.projectId, file.testDirectories.join("\n"), file.source].join("\0"));
   let analysis = JSON.parse(decoder.decode(reader.result())) as FileAnalysis;
 
   rewriteModuleSources(analysis.imports, analysis.language, file);
