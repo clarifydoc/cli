@@ -116,10 +116,28 @@ function scriptsSeen(registry, analyses) {
   }
 }
 
-/** What a dispatch resolver is given beside the analyses, without the member lookup, which is the linker's. */
-function dispatchRun() {
+/**
+ * What a dispatch resolver is given beside the analyses. The member lookup is the linker's, which is not here: this one, and
+ * `OwnLookup` in `typescript.rs`, finds the methods of the class, else those of the class of the same file that it extends,
+ * and an overload fits by its number of parameters.
+ */
+function dispatchRun(seen) {
   const values = new Map();
-  return { memo: (key, build) => (values.has(key) ? values : values.set(key, build())).get(key) };
+  const declared = (className, file, name) => {
+    const classes = seen.find((analysis) => analysis.filePath === file)?.classes ?? [];
+    for (let held = className, up = 0; held && up <= classes.length; up++) {
+      const cls = classes.find((one) => one.name === held);
+      const methods = cls?.methods.filter((method) => method.name === name) ?? [];
+      if (methods.length > 0) return methods.map((method) => ({ file, className: held, method }));
+      held = cls?.extends;
+    }
+    return [];
+  };
+  const fitting = (group, count) => {
+    const fits = group.filter((one) => one.params.length === count);
+    return fits.length > 0 ? fits : [...group];
+  };
+  return { memo: (key, build) => (values.has(key) ? values : values.set(key, build())).get(key), members: { declared, fitting } };
 }
 
 /** The packages of a world as the sub-projects state them: each on a project of its own. */
@@ -260,7 +278,7 @@ function asked(ts, { analyses, subProjects, ask }) {
       const seen = analyses.filter((analysis) => resolver.languages.includes(analysis.language)).map(whole);
       const end = (link, side) => [file(link[`${side}File`]), link[`${side}Symbol`], link[`${side}Line`]];
       const usage = ({ file: from, line, through = [] }) => [file(from), line, through.map((above) => [file(above.file), above.line])];
-      return resolver.resolve(seen, dispatchRun()).map((link) => [
+      return resolver.resolve(seen, dispatchRun(seen)).map((link) => [
         ...[end(link, "source"), link.callName, end(link, "target"), link.confidence, link.relation ?? null, link.resolvedBy === "text"],
         ...[link.viaType === undefined ? null : [link.viaType, file(link.viaTypeFile)], link.viaUsage?.map(usage) ?? null],
       ]);

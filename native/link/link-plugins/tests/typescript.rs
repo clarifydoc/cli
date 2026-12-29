@@ -78,7 +78,7 @@ impl<'r, 'm> Asking<'r, 'm> {
     /// What a dispatch resolver is given that sees the files of these languages.
     fn seeing(&self, languages: &'static [Language]) -> DispatchCx<'r, 'm> {
         let seen = Rc::new(SeenFiles::new(self.run, languages));
-        DispatchCx { run: self.run, seen, members: Rc::new(NoLinker), dropped_routes: Rc::default() }
+        DispatchCx { run: self.run, seen, members: Rc::new(OwnLookup(self.run)), dropped_routes: Rc::default() }
     }
 
     /// The links of a resolver, given by its id and the first language that has it.
@@ -368,16 +368,33 @@ impl<'r, 'm> Asking<'r, 'm> {
     }
 }
 
-/// The linker is not here, so nobody finds a member.
-struct NoLinker;
+/// A member lookup without the linker, which is not here: `dispatchRun` of `answers.mjs` says what it finds.
+struct OwnLookup<'r, 'm>(&'r Run<'m>);
 
-impl<'m> Members<'m> for NoLinker {
-    fn declared(&self, _: Text, _: FileId, _: Text) -> Res<Vec<Declared<'m>>> {
-        panic!("a resolver that asks for a member has its questions beside the linker")
+impl<'m> Members<'m> for OwnLookup<'_, 'm> {
+    fn declared(&self, class: Text, file: FileId, name: Text) -> Res<Vec<Declared<'m>>> {
+        let (run, model) = (self.0, self.0.model());
+        let classes = run.analysis(file).classes.of(model);
+        let mut held = Some(class);
+        for _ in 0..=classes.len() {
+            let Some(class) = classes.iter().find(|class| held == Some(run.class_name(class))) else { break };
+            let methods = class.methods.of(model).iter().filter(|method| method.name == name);
+            let declared: Vec<_> = methods.map(|method| Declared { file, class, method }).collect();
+            if !declared.is_empty() {
+                return Ok(declared);
+            }
+            held = class.extends.map(Text::from);
+        }
+        Ok(Vec::new())
     }
 
-    fn fitting(&self, _: &[&'m FunctionInfo], _: u32) -> Vec<usize> {
-        panic!("a resolver that asks for an overload has its questions beside the linker")
+    fn fitting(&self, group: &[&'m FunctionInfo], arguments: u32) -> Vec<usize> {
+        let fits: Vec<usize> = (0..group.len()).filter(|place| group[*place].params.len() == arguments as usize).collect();
+        if fits.is_empty() {
+            (0..group.len()).collect()
+        } else {
+            fits
+        }
     }
 }
 
