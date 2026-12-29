@@ -32,6 +32,12 @@ const views = [
   page("app/views/quiet.html.erb", [element("plain", 1)]),
 ];
 const config = { path: "config/routes.rb", facts: { routes } };
+/** A name with one colon too many keeps it in its last part. */
+const colons = [
+  { path: "app/controllers/league/:clubs_controller.rb", classes: [klass("ClubsController", 1, method("index", 2))] },
+  { path: "config/routes.rb", facts: { routes: [route("GET", "/clubs", "League:::ClubsController#index", { name: "clubs" })] } },
+  page("app/views/clubs/index.html.erb", [element("open", 1, "GET", "clubs_path")]),
+];
 const ask = [["dispatch", ["rails-view.erb"]]];
 
-export const worlds = [{ files: [...controllers, config, ...views], ask }, { files: [...controllers, config, views[1]], ask }, { files: [...controllers, { path: "app/requests.rb", facts: { interactiveElements: [element("open", 1, "GET", "clubs_path")] } }, config], ask }, { files: [views[0]], ask }];
+export const worlds = [{ files: [...controllers, config, ...views], ask }, { files: [...controllers, config, views[1]], ask }, { files: [...controllers, { path: "app/requests.rb", facts: { interactiveElements: [element("open", 1, "GET", "clubs_path")] } }, config], ask }, { files: [views[0]], ask }, { files: colons, ask }];

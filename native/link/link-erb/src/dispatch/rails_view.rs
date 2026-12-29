@@ -4,7 +4,6 @@
 use link_api::{NumberMap, NumberSet, Res, Text};
 use link_shared::dispatch::{is_marked, is_served, same_verb, DispatchCx, DispatchLink, Spot};
 use link_shared::inflection::{singularize, underscored};
-use link_shared::written::after_last;
 use model::{said, Confidence, Language, Str};
 use std::borrow::Cow;
 
@@ -104,11 +103,12 @@ fn action_of(cx: &DispatchCx, handler: &str) -> Option<Spot> {
         return None;
     }
     let ending = format!("controllers/{}.rb", controller.split("::").map(underscored).collect::<Vec<_>>().join("/"));
-    let leaf = after_last(controller, "::");
+    // As `split` cuts: the last part of `League:::Club` is `:Club`.
+    let leaf = controller.split("::").last();
     for file in cx.files_of(Language::Ruby).filter(|file| run.path(file.file_path).ends_with(&ending)) {
         for class in file.classes.of(model) {
             let name = run.class_name(class);
-            if after_last(run.texts.get(name), "::") != leaf {
+            if run.texts.get(name).split("::").last() != leaf {
                 continue;
             }
             if let Some(method) = class.methods.of(model).iter().find(|method| run.text(method.name) == action) {

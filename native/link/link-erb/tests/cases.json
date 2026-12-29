@@ -63,6 +63,19 @@
 "questions": [
 {"ask":"dispatch","of":[["rails-view.erb"]],"answers":[[]]}
 ]
+},
+{
+"files": [
+{"filePath":"app/controllers/league/:clubs_controller.rb","language":"ruby","imports":[],"functions":[],"classes":[{"name":"ClubsController","extends":null,"implements":[],"line":1,"endLine":41,"methods":[{"params":[],"name":"index","line":2,"endLine":5,"calls":[]}]}]},
+{"filePath":"config/routes.rb","language":"ruby","imports":[],"functions":[],"classes":[],"routes":[{"path":"/clubs","httpMethod":"GET","kind":"api","handler":"League:::ClubsController#index","calls":[],"middleware":[],"line":3,"name":"clubs"}]},
+{"filePath":"app/views/clubs/index.html.erb","language":"erb","imports":[],"functions":[],"classes":[],"interactiveElements":[{"element":"link","event":"click","handler":"open","line":1,"request":{"method":"GET","target":"clubs_path"}}]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["rails-view.erb"]],"answers":[[]]}
+]
 }
 ]
 }
