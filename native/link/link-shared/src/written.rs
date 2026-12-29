@@ -4,10 +4,7 @@ use crate::{split_top_level, Split, Tail};
 use model::{is_space, trim, LINE_ENDS};
 use std::borrow::Cow;
 
-/// `\w`.
-pub fn is_word(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
+pub use model::{is_word, trim_end, trim_start};
 
 /// `/^[A-Za-z_]\w*$/`.
 pub fn is_name(text: &str) -> bool {
@@ -68,14 +65,6 @@ pub fn upper_first(text: &str) -> String {
 /// The package that an import names with all of its text, in lower case. None for a path from the importing file.
 pub fn whole_import_key(source: &str) -> Option<Cow<'_, str>> {
     (!source.starts_with('.')).then(|| source.to_lowercase().into())
-}
-
-pub fn trim_start(text: &str) -> &str {
-    text.trim_start_matches(is_space)
-}
-
-pub fn trim_end(text: &str) -> &str {
-    text.trim_end_matches(is_space)
 }
 
 /// The text without its spaces; the text itself where it has none.

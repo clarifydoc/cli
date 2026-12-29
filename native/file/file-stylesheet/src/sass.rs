@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use file_core::{brace_end, has, indent_end, CallPattern, Calls, ImportPattern, Line, Pattern, Spec};
 use js_regex::{js_regex, Match};
+use model::is_word_byte;
 
 use crate::builtins::{is_builtin, is_module};
 use crate::values::{param, source};
@@ -121,7 +122,7 @@ fn function_calls(code: &str) -> impl Iterator<Item = (usize, usize, usize)> + '
 
 /// Where the word that ends before `end` begins: letters, digits, `_` and `-`.
 fn word_start(bytes: &[u8], end: usize) -> usize {
-    bytes[..end].iter().rposition(|byte| !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))).map_or(0, |at| at + 1)
+    bytes[..end].iter().rposition(|byte| !(is_word_byte(*byte) || *byte == b'-')).map_or(0, |at| at + 1)
 }
 
 #[cfg(test)]

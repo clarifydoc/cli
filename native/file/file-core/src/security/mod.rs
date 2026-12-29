@@ -16,7 +16,7 @@ mod tests;
 use std::borrow::Cow;
 
 use js_regex::{js_regex, offset_of, units};
-use model::{cut_text, is_space, trim, SecurityCategory, SecuritySeverity};
+use model::{cut_text, trim, trim_start, SecurityCategory, SecuritySeverity};
 
 use crate::{Flags, Mark, Marks, Source};
 use rules::{Reads, Rule, RULES};
@@ -121,7 +121,7 @@ fn judge(source: &Source, rule: &Rule, row: usize, column: usize, found: &str) -
 
 // port: src/core/security-scanner.ts#TRAILING_COMMENT_RE@8e6f92506d89
 fn is_comment(line: &str, column: usize) -> bool {
-    let own = line.trim_start_matches(is_space);
+    let own = trim_start(line);
     ["//", "#", "*", "/*", "<!--"].iter().any(|opener| own.starts_with(opener)) || js_regex!(r"(?:^|\s)(?:\/\/|#(?=\s|$)|<!--)").test(&line[..column])
 }
 

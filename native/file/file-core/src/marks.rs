@@ -6,7 +6,7 @@
 use std::sync::LazyLock;
 
 use js_regex::Needles;
-use model::is_space;
+use model::{is_space, is_word_byte, trim_start};
 
 /// What a word says may be found there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,11 +131,11 @@ impl Marks {
 /// Whether a match of the mark's pattern can hold the word at `at..end`.
 fn counts(mark: Mark, text: &str, at: usize, end: usize) -> bool {
     let word = &text[at..end];
-    let in_word = |byte: Option<&u8>| byte.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+    let in_word = |byte: Option<&u8>| byte.is_some_and(|b| is_word_byte(*b));
     let before = || in_word(text.as_bytes()[..at].last());
     // What stands behind the word and any white space.
-    let behind = |from: usize| text[from..].trim_start_matches(is_space);
-    let quote = |rest: &str| rest.trim_start_matches(is_space).starts_with(['"', '\'', '`']);
+    let behind = |from: usize| trim_start(&text[from..]);
+    let quote = |rest: &str| trim_start(rest).starts_with(['"', '\'', '`']);
     match mark {
         Mark::Assignment => behind(end).strip_prefix(['=', ':']).is_some_and(quote),
         Mark::CloudKey => word.bytes().all(|b| b.is_ascii_uppercase()),

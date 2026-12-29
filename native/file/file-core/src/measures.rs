@@ -1,7 +1,7 @@
 //! What is worked out of the functions: how many ways lead through each, and the types it names.
 
 use js_regex::js_regex;
-use model::is_space;
+use model::{is_space, is_word_byte};
 
 use crate::code::Blanked;
 use crate::facts::{Complexity, Function, TypeReference, SETUP};
@@ -29,10 +29,6 @@ pub fn complexities<'t>(lines: &[Line], functions: &[Function<'t>], blanked: &mu
     found
 }
 
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
 /// The decisions of a line without strings and comments. `end if` closes one and is none.
 fn decisions(code: &str) -> u32 {
     count(code, true).unwrap_or_else(|| {
@@ -48,8 +44,8 @@ fn count(code: &str, ends: bool) -> Option<u32> {
     let mut at = 0;
     while at < bytes.len() {
         match bytes[at] {
-            byte if is_word(byte) => {
-                let len = bytes[at..].iter().position(|b| !is_word(*b)).unwrap_or(bytes.len() - at);
+            byte if is_word_byte(byte) => {
+                let len = bytes[at..].iter().position(|b| !is_word_byte(*b)).unwrap_or(bytes.len() - at);
                 let word = &bytes[at..at + len];
                 if ends && word.eq_ignore_ascii_case(b"end") && closes(&code[at + len..]) {
                     return None;
@@ -127,7 +123,7 @@ pub fn type_references<'f>(functions: &'f [Function]) -> Vec<TypeReference<'f>> 
 // port: src/core/type-reference-extractor.ts#DOT_CALL@8c2a6aca30b8
 fn named_type(call: &str) -> Option<&str> {
     let (head, member) = call.split_once('.')?;
-    let named = head.starts_with(|c: char| c.is_ascii_uppercase()) && head.bytes().all(is_word);
+    let named = head.starts_with(|c: char| c.is_ascii_uppercase()) && head.bytes().all(is_word_byte);
     (named && member.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')).then_some(head)
 }
 

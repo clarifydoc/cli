@@ -2,14 +2,14 @@
 //! that is looked up by.
 
 use js_regex::js_regex;
-use model::{is_space, trim};
+use model::{is_space, trim, trim_end};
 
 use super::rules::FORMATS;
 
 /// The quoted text that `text` ends with, and where its first quote stands.
 fn quoted(text: &str) -> Option<(usize, &str)> {
     const QUOTES: [char; 3] = ['\'', '"', '`'];
-    let own = text.trim_end_matches(is_space).strip_suffix(QUOTES)?;
+    let own = trim_end(text).strip_suffix(QUOTES)?;
     let open = own.rfind(QUOTES)?;
     Some((open, &own[open + 1..]))
 }
@@ -81,7 +81,7 @@ fn fold_name(name: &str) -> String {
 /// The name of `name = ` or `name: ` that a text ends with, quoted or not.
 // port: src/core/security-scanner.ts#nameBefore@149aae1d4090
 fn name_before(text: &str) -> Option<&str> {
-    let own = text.trim_end_matches(is_space).strip_suffix(['=', ':'])?.trim_end_matches(is_space);
+    let own = trim_end(trim_end(text).strip_suffix(['=', ':'])?);
     let own = own.strip_suffix(['\'', '"', '`']).unwrap_or(own);
     let name = &own[own.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "_$-".contains(c)).len()..];
     (!name.is_empty()).then_some(name)

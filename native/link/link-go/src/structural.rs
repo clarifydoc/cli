@@ -2,17 +2,14 @@
 
 use link_api::{NamedType, TypePlace};
 use link_shared::written::without_spaces;
+use model::is_word_byte;
 use std::borrow::Cow;
-
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
 
 /// The end of the name that begins at the place; `None` where none does.
 fn name_end(text: &str, at: usize) -> Option<usize> {
     let bytes = &text.as_bytes()[at..];
-    let begins = bytes.first().is_some_and(|byte| is_word(*byte) && !byte.is_ascii_digit());
-    begins.then(|| at + bytes.iter().take_while(|byte| is_word(**byte)).count())
+    let begins = bytes.first().is_some_and(|byte| is_word_byte(*byte) && !byte.is_ascii_digit());
+    begins.then(|| at + bytes.iter().take_while(|byte| is_word_byte(**byte)).count())
 }
 
 /// The text without the names that a dot stands behind (`cup.Match`: `Match`).
@@ -27,7 +24,7 @@ fn without_qualifiers(text: &str) -> String {
             }
             Some(end) => at = end,
             // Behind a digit no name begins (`2nd.Match`).
-            None if is_word(text.as_bytes()[at]) => at += text.as_bytes()[at..].iter().take_while(|byte| is_word(**byte)).count(),
+            None if is_word_byte(text.as_bytes()[at]) => at += text.as_bytes()[at..].iter().take_while(|byte| is_word_byte(**byte)).count(),
             None => at += 1,
         }
     }
@@ -50,7 +47,7 @@ pub fn type_key(written: Option<&str>, place: TypePlace) -> Option<Cow<'_, str>>
         Some(value) if place == TypePlace::Result => value.to_string(),
         _ => key,
     };
-    let says = !key.is_empty() && !key.as_bytes().split(|byte| !is_word(*byte)).any(is_type_parameter);
+    let says = !key.is_empty() && !key.as_bytes().split(|byte| !is_word_byte(*byte)).any(is_type_parameter);
     says.then_some(Cow::Owned(key))
 }
 

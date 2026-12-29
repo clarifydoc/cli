@@ -5,7 +5,7 @@ mod test_file;
 use std::borrow::Cow;
 
 use js_regex::{js_regex, offset_of, units};
-use model::is_space;
+use model::trim_start;
 
 pub use test_file::is_test_file;
 
@@ -87,7 +87,7 @@ fn marked_head<'t>(text: &'t str, marks: &Marks, mark: Mark) -> Option<&'t str> 
 // port: src/core/security-scanner.ts#isVendoredSource@e02d7b45a960
 // port: src/core/security-scanner.ts#LIBRARY_BANNER_RE@11f70a72b709
 fn is_vendored(text: &str, marks: &Marks) -> bool {
-    text.trim_start_matches(is_space).starts_with("/*!") && js_regex!(r"^\s*\/\*!\s*[A-Za-z][\w.\- ]*?\s(?:-\s*)?v\d+\.\d+").test(head(text, BANNER))
+    trim_start(text).starts_with("/*!") && js_regex!(r"^\s*\/\*!\s*[A-Za-z][\w.\- ]*?\s(?:-\s*)?v\d+\.\d+").test(head(text, BANNER))
         || marked_head(text, marks, Mark::Licence).is_some_and(is_licensed)
 }
 

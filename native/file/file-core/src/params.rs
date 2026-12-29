@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use js_regex::js_regex;
-use model::trim;
+use model::{is_word, trim, trim_start};
 
 use crate::facts::Param;
 use crate::lines::{has, Line};
@@ -59,7 +59,7 @@ fn list_start(line: &Line, name: &str) -> Option<usize> {
     let text = line.text;
     let mut from = 0;
     while let Some(at) = text[from..].find(name).map(|at| from + at) {
-        let in_word = text[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        let in_word = text[..at].ends_with(is_word);
         if !in_word {
             if let Some(list) = list_after_name(&text[at + name.len()..]) {
                 return Some(text.len() - list.len());
@@ -79,10 +79,6 @@ fn list_start(line: &Line, name: &str) -> Option<usize> {
 // port: src/extractors/plugins/shared/regex-base.ts#LIST_AFTER_NAME@cddea43f4c27
 fn list_after_name(behind: &str) -> Option<&str> {
     trim_start(behind.strip_prefix(']').unwrap_or(behind)).strip_prefix('(')
-}
-
-fn trim_start(text: &str) -> &str {
-    text.trim_start_matches(model::is_space)
 }
 
 fn read_list(list: &str, parse: ParamParser) -> Vec<Param<'_>> {
