@@ -101,6 +101,7 @@ fn field_method(scripts: &Scripts, parent: &FileAnalysis, handler: &str) -> Resu
     };
     let Some(owner) = parent.classes.of(model).iter().find_map(type_of).filter(|owner| is_script_name(run.text(*owner))) else { return Ok(None) };
     let Some(module) = module_of_type(scripts, parent, owner.into())? else { return Ok(None) };
-    let method = run.texts.find(method).and_then(|method| scripts.read(module).span(run.texts.member(owner.into(), method)));
-    Ok(method.map(|method| method.at(module)))
+    // It may be a function whose whole name is that, and then no fact holds the word behind the dot alone.
+    let method = run.texts.keep(&[run.text(owner), ".", method].concat());
+    Ok(scripts.read(module).span(method).map(|method| method.at(module)))
 }

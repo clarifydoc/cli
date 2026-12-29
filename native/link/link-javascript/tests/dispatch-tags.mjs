@@ -389,12 +389,12 @@ const componentEmit = [
       { path: "src/twin.component.ts", classes: [{ name: "Twin", decorators: ["Component({ selector: 'app-twin' })"], methods: [fn("send", 1, 9)] }], facts: { events: [emits("saved", 2)] } },
       {
         path: "src/page.component.ts",
-        imports: [["./store", "ClubStore", "CarStore"], ["./dialog.component", "Dialog"], { source: "src/page.component.ts", specifiers: ["OwnStore"], rewritten: true }],
+        imports: [["./store", "ClubStore", "CarStore"], ["./stand", "StandStore"], ["./dialog.component", "Dialog"], { source: "src/page.component.ts", specifiers: ["OwnStore"], rewritten: true }],
         classes: [
           {
             name: "Page",
             decorators: ["Component({ selector: `app-page` })"],
-            properties: [field("clubs", "ClubStore"), field("cars", null), field("list", "ClubStore[]"), field("local", "LocalStore"), field("gone", "GoneStore"), field("own", "OwnStore"), field("empty", "")],
+            properties: [field("clubs", "ClubStore"), field("cars", null), field("list", "ClubStore[]"), field("local", "LocalStore"), field("gone", "GoneStore"), field("own", "OwnStore"), field("empty", ""), field("stand", "StandStore")],
             methods: [fn("reload", 10, 12), fn("constructor", 1, 2, { params: [{ name: "cars", type: "CarStore", defaultValue: null }, { name: "plain", type: null, defaultValue: null }, { name: "empty", type: "CarStore", defaultValue: null }] })],
           },
           { name: "LocalStore", properties: [field("clubs", "CarStore"), field("plain", "ClubStore")], methods: [fn("keep", 30, 31)] },
@@ -402,12 +402,14 @@ const componentEmit = [
         ],
         facts: {
           interactiveElements: [
-            ...["reload()", "this.clubs.save($event)", "clubs.save", "cars.save", "list.save", "local.keep", "gone.save", "own.hold", "empty.save", "plain.save", "plain.drop", "a.b.save", "nothing"].map((handler, at) => on("app-dialog", "(saved)", handler, at + 40)),
+            ...["reload()", "this.clubs.save($event)", "clubs.save", "cars.save", "list.save", "local.keep", "gone.save", "own.hold", "empty.save", "plain.save", "plain.drop", "a.b.save", "nothing", "stand.reopen"].map((handler, at) => on("app-dialog", "(saved)", handler, at + 40)),
             ...[on("app-dialog", "(closed)", "done.emit($event)", 60), on("app-dialog", "(closed)", "this.done.emit", 61), on("app-twin", "(saved)", "reload", 62), on("Dialog", "(saved)", "reload", 63), on("app-dialog", "@saved", "reload", 64)],
           ],
         },
       },
       { path: "src/store.ts", classes: [{ name: "ClubStore", methods: [fn("save", 1, 2)] }, { name: "CarStore", methods: [fn("save", 3, 4)] }] },
+      // Not a method: a function whose whole name is that of one. Nothing else holds the word after the dot.
+      { path: "src/stand.ts", functions: [fn("StandStore.reopen", 5, 6)] },
       { path: "src/root.component.ts", classes: [{ name: "Root", methods: [fn("finish", 1, 2)] }], facts: { interactiveElements: [on("app-page", "(done)", "finish()", 3)] } },
       { path: "src/plain.ts" },
     ],
