@@ -120,12 +120,7 @@ impl<'r, 'm> Scopes<'r, 'm> {
         let (run, model) = (cx.run, cx.run.model());
         let module = file.module_value_flow.unwrap_or_default();
         let setup = file.functions.ids().find(|function| run.text(function.of(model).name) == SETUP);
-        let functions = file.functions.ids().map(|id| (id.of(model).name.into(), id, cx.closure_class(file, id.of(model))));
-        let methods = file.classes.ids().flat_map(|class| {
-            let name = run.class_name(class.of(model));
-            class.of(model).methods.ids().map(move |id| (run.texts.member(name, id.of(model).name), id, Some(class)))
-        });
-        for (symbol, id, class) in functions.chain(methods) {
+        for (symbol, id, class) in cx.symbols_of(file.file_path) {
             let (function, of) = (id.of(model), file.file_path);
             let mut facts = Vec::new();
             add_facts(cx, of, function.value_flow.unwrap_or_default().of(model), &mut facts)?;
@@ -143,7 +138,7 @@ impl<'r, 'm> Scopes<'r, 'm> {
                 cell_symbol: symbol,
                 caller: self.twins.id_of(symbol, Some(id)),
                 function: Some(id),
-                class,
+                class: class.or_else(|| cx.closure_class(file, function)),
                 facts,
                 fields,
             });

@@ -20,6 +20,10 @@ impl<T> Default for NumberSet<T> {
 }
 
 impl<T: Eq + Hash> NumberSet<T> {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn contains(&self, value: &T) -> bool {
         self.0.contains_key(value)
     }

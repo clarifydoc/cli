@@ -5,6 +5,7 @@ use super::graph::TargetId;
 use super::keys::{Cell, CellKey, FlowSite, SiteId};
 use super::scopes::{Named, ScopeId};
 use super::solver::{ArgUse, InvokeSite, NamedCall, Solver};
+use crate::tables::written_twice;
 use crate::tail::values::host::HeldTarget;
 use crate::tail::LinkId;
 use crate::Res;
@@ -344,28 +345,14 @@ impl<'m> Solver<'_, '_, '_, 'm> {
     ///
     /// It is `overloaded` of `solve`.
     fn is_overloaded(&mut self, callee: CalleeId) -> bool {
-        let (run, model) = (self.cx.run, self.cx.run.model());
+        let (cx, run) = (self.cx, self.cx.run);
         let (file, symbol) = self.callee(callee).symbol;
         let base = |name: Text| match run.texts.get(name).split_once('(') {
             Some((base, _)) => run.texts.keep(base),
             None => name,
         };
-        let several = self.overloaded_names.entry(file).or_insert_with(|| {
-            let (mut seen, mut several) = (NumberSet::default(), NumberSet::default());
-            let mut note = |name: Text| {
-                let name = base(name);
-                if !seen.insert(name) {
-                    several.insert(name);
-                }
-            };
-            let of = run.analysis(file);
-            of.functions.of(model).iter().for_each(|function| note(function.name.into()));
-            for class in of.classes.of(model) {
-                class.methods.of(model).iter().for_each(|method| note(run.texts.member(run.class_name(class), method.name)));
-            }
-            several
-        });
-        several.contains(&base(symbol))
+        let several = self.overloaded_names.entry(file).or_insert_with(|| written_twice(cx.symbols_of(file).map(|(symbol, ..)| base(symbol))));
+        several.contains(base(symbol))
     }
 
     /// Binds the calls that facts speak of to what the links say that they reach.

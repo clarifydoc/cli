@@ -2,6 +2,7 @@
 
 use super::Tail;
 use crate::classes::Hit;
+use crate::shape::SETUP;
 use crate::{Link, Res};
 use link_api::{NumberMap, NumberSet, Text};
 use model::{Confidence, FileAnalysis, Str, SymbolLinkStrategy};
@@ -26,14 +27,8 @@ fn links_of(tail: &Tail, analysis: &FileAnalysis) -> Vec<Link> {
     let (run, model, file) = (tail.cx.run, tail.cx.run.model(), analysis.file_path);
     let Some(cells) = analysis.reactive_cells(model) else { return Vec::new() };
     let (cells, mut lines) = (cells.of(model), NumberMap::<Text, u32>::default());
-    for function in analysis.functions.of(model) {
-        lines.insert(function.name.into(), function.line);
-    }
-    for class in analysis.classes.of(model) {
-        let name = run.class_name(class);
-        for method in class.methods.of(model) {
-            lines.insert(run.texts.member(name, method.name), method.line);
-        }
+    for (symbol, function, _) in tail.cx.symbols_of(file) {
+        lines.insert(symbol, function.of(model).line);
     }
     let triggers: Vec<_> =
         cells.triggers.of(model).iter().filter_map(|trigger| Some((trigger, Text::from(trigger.function), *lines.get(&trigger.function.into())?))).collect();
@@ -44,7 +39,7 @@ fn links_of(tail: &Tail, analysis: &FileAnalysis) -> Vec<Link> {
             links.push(Link { confidence: Some(Confidence::Inferred), ..Link::between((file, source, line), called, target).by(BY_CELL) });
         }
     };
-    if let Some(set_up) = run.texts.find("<setup>").filter(|name| lines.contains_key(name)) {
+    if let Some(set_up) = run.texts.find(SETUP).filter(|name| lines.contains_key(name)) {
         for (trigger, symbol, line) in triggers.iter().filter(|(trigger, ..)| trigger.immediate == Some(true)) {
             add(set_up, trigger.line, run.texts.keep("immediate"), *symbol, *line);
         }

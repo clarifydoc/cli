@@ -43,7 +43,9 @@ impl<K, V> LookupMap<K, V> {
     pub fn new() -> Self {
         Self::default()
     }
+}
 
+impl<K, V, S> LookupMap<K, V, S> {
     pub fn len(&self) -> usize {
         self.0.len()
     }

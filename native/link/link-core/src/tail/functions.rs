@@ -3,7 +3,7 @@
 use crate::groups::Groups;
 use crate::Cx;
 use link_api::{PerFile, Text};
-use model::{FileId, FunctionInfo, Id};
+use model::{ClassInfo, FileId, FunctionInfo, Id};
 
 /// The functions of each file by the symbol of each.
 pub(super) type Cache = PerFile<Groups<Id<FunctionInfo>>>;
@@ -16,6 +16,18 @@ impl<'r, 'm> Cx<'r, 'm> {
         analysis.functions.ids().chain(analysis.classes.of(model).iter().flat_map(|class| class.methods.ids()))
     }
 
+    /// The same functions, each behind its symbol (`play`, `Match.play`) and in front of the class that it is a method of.
+    pub(in crate::tail) fn symbols_of(self, file: FileId) -> impl Iterator<Item = (Text, Id<FunctionInfo>, Option<Id<ClassInfo>>)> + use<'r, 'm> {
+        let (run, model) = (self.run, self.run.model());
+        let analysis = run.analysis(file);
+        let own = analysis.functions.ids().map(|id| (id.of(model).name.into(), id, None));
+        let of_classes = analysis.classes.ids().flat_map(move |class| {
+            let name = run.class_name(class.of(model));
+            class.of(model).methods.ids().map(move |id| (run.texts.member(name, id.of(model).name), id, Some(class)))
+        });
+        own.chain(of_classes)
+    }
+
     /// The functions that the file has under the symbol (`play`, `Match.play`), in the order of [`Cx::functions_of`]: several are
     /// overloads, or namesakes in several scopes.
     // port: src/core/symbol-linker.ts#functionsBySymbol@93ee5e7c02a7
@@ -24,16 +36,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         file: FileId,
         symbol: Text,
     ) -> impl DoubleEndedIterator<Item = Id<FunctionInfo>> + ExactSizeIterator + Clone + 'r {
-        let rows = || {
-            let (run, model) = (self.run, self.run.model());
-            let analysis = run.analysis(file);
-            let own = analysis.functions.ids().map(|id| (id.of(model).name.into(), id));
-            let of_classes = analysis.classes.of(model).iter().flat_map(|class| {
-                let class_name = run.class_name(class);
-                class.methods.ids().map(move |id| (run.texts.member(class_name, id.of(model).name), id))
-            });
-            own.chain(of_classes).collect()
-        };
-        self.caches.tail.rows.functions.of(self.run, file, || Groups::new(rows())).of(symbol)
+        let rows = || self.symbols_of(file).map(|(symbol, id, _)| (symbol, id)).collect();
+        self.caches.tail.functions.of(self.run, file, || Groups::new(rows())).of(symbol)
     }
 }

@@ -8,6 +8,7 @@ use super::graph::{Graph, TargetId};
 use super::keys::{Cell, CellKey, Cells, FlowSite, SiteId};
 use super::links::Emitted;
 use super::scopes::{ScopeId, Scopes};
+use crate::name_set::NameSet;
 use crate::tail::values::host::HeldTarget;
 use crate::tail::{FlowHost, HandedNeed};
 use crate::{Cx, Link, Res};
@@ -120,7 +121,7 @@ pub(super) struct Solver<'s, 'h, 'r, 'm> {
     pub(super) fits: Fits<'m>,
     /// The calls of requirements that the first walk met; `None` once each is bound where it is met.
     pub(super) requirement_calls: Option<Vec<RequirementCall>>,
-    pub(super) overloaded_names: NumberMap<FileId, NumberSet<Text>>,
+    pub(super) overloaded_names: NumberMap<FileId, NameSet>,
 
     pub(super) targets: Vec<HeldTarget>,
     pub(super) target_ids: NumberMap<TargetKey, TargetId>,

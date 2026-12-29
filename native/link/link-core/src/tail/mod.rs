@@ -7,6 +7,7 @@
 
 mod decorators;
 mod fanouts;
+mod functions;
 mod handlers;
 mod instance_members;
 mod links;
@@ -15,6 +16,7 @@ mod overloads;
 mod parameters;
 mod path_order;
 mod reactive;
+mod receiver_type;
 mod references;
 mod rows;
 mod solve;
@@ -38,7 +40,7 @@ pub type MethodRef = crate::Hit;
 #[derive(Default)]
 pub(crate) struct Cache {
     fanouts: fanouts::Cache,
-    rows: rows::Cache,
+    functions: functions::Cache,
     values: values::Cache,
 }
 

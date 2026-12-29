@@ -5,12 +5,13 @@ use super::requirements::Requirements;
 use crate::basics::packages::same_directory_package;
 use crate::classes::plain_symbol;
 use crate::flow::has_value_flow_facts;
+use crate::tables::written_twice;
 use crate::tail::fanouts::requirement::may_be_default_of;
 use crate::tail::{pick_overloads, LinkId, LinkSet, Links, SolveOptions, Ties};
 use crate::visible::packages::project_of;
 use crate::{Cx, Res, TypeRef};
 use js_regex::js_regex;
-use link_api::{NumberSet, NumberTable, Text};
+use link_api::{NumberSet, Text};
 use link_shared::dir_of;
 use model::{ClassInfo, FileId, FunctionInfo, Id};
 use std::rc::Rc;
@@ -92,7 +93,7 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
             let mut copies = Vec::new();
             for link in &mut read {
                 let of = *links.get(*link);
-                if overloaded_targets.contains((of.target_file, of.target_symbol)) {
+                if overloaded_targets.contains(&(of.target_file, of.target_symbol)) {
                     *link = links.keep(of, None);
                     copies.push(*link);
                 }
@@ -213,22 +214,14 @@ impl<'h, 'r, 'm> FlowHost<'h, 'r, 'm> {
 }
 
 /// The symbols that a file declares more than once. None where no file states how values flow.
-fn overloaded_targets(cx: Cx) -> NumberTable<(FileId, Text), ()> {
-    let (run, model) = (cx.run, cx.run.model());
-    let mut twice = NumberTable::default();
-    if !has_value_flow_facts(run) {
+fn overloaded_targets(cx: Cx) -> NumberSet<(FileId, Text)> {
+    let mut twice = NumberSet::default();
+    if !has_value_flow_facts(cx.run) {
         return twice;
     }
-    for file in run.files() {
-        let mut seen = NumberSet::default();
-        let mut note = |symbol: Text| {
-            if !seen.insert(symbol) {
-                twice.set((file.file_path, symbol), ());
-            }
-        };
-        file.functions.of(model).iter().for_each(|function| note(function.name.into()));
-        for class in file.classes.of(model) {
-            class.methods.of(model).iter().for_each(|method| note(run.texts.member(run.class_name(class), method.name)));
+    for file in cx.run.files().iter().map(|file| file.file_path) {
+        for symbol in written_twice(cx.symbols_of(file).map(|(symbol, ..)| symbol)).iter() {
+            twice.insert((file, *symbol));
         }
     }
     twice
@@ -260,15 +253,13 @@ mod tests {
             let part = class("Club", [11, 19], &[function("load", [12, 12], "")], "");
             let club = fields(&[&functions(&own), &classes(&[club, part])]);
             with_run(Given { files: &[("club.go", &club), ("cup.go", &functions(&[function("load", [1, 1], "")]))], ..Given::default() }, |cx| {
-                overloaded_targets(cx)
-                    .rows()
-                    .iter()
-                    .map(|((file, symbol), ())| format!("{} {}", cx.run.path(*file), cx.run.texts.get(*symbol)))
-                    .collect::<Vec<_>>()
+                let targets = overloaded_targets(cx);
+                let symbols = [("club.go", "save"), ("club.go", "load"), ("club.go", "Club.save"), ("club.go", "Club.load"), ("cup.go", "load")];
+                symbols.into_iter().filter(|(file, symbol)| targets.contains(&(cx.file_of(file), cx.name(symbol)))).collect::<Vec<_>>()
             })
         };
-        assert_eq!(of(FLOW), ["club.go save", "club.go Club.load"]);
-        assert_eq!(of(""), [""; 0], "nobody states how values flow");
+        assert_eq!(of(FLOW), [("club.go", "save"), ("club.go", "Club.load")]);
+        assert_eq!(of(""), [], "nobody states how values flow");
     }
 
     #[test]
