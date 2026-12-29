@@ -134,6 +134,7 @@ dependencies = [
 name = "link-dart"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "link-api",
  "link-shared",
  "model",
