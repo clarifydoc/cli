@@ -560,6 +560,21 @@ const renders = [
     ],
     ask: ask("renders", "renders-open"),
   },
+  {
+    // A component is asked for by the name of its file. Below a folder with a line break in its name that is the path from there on, which names nothing.
+    files: [
+      ...["old\nstand/Kit", "src/old\rstand/deep/Kit", "src/old\u2028stand/Kit", "src/old\u2029stand/Kit", "src/stand/Old\nKit"].map((stem) => ({ path: `${stem}.vue`, functions: [fn("open", 1, 2), fn("Kit", 3, 4), fn("Old\nKit", 5, 6)] })),
+      {
+        path: "page.vue",
+        functions: [fn("save", 1, 2)],
+        facts: {
+          ...uses(...["./old\nstand/Kit", "./src/old\rstand/deep/Kit", "./src/old\u2028stand/Kit", "./src/old\u2029stand/Kit", "./src/stand/Old\nKit"].map((stem, at) => tag(`Shown${at}`, `${stem}.vue`, at + 3))),
+          interactiveElements: [0, 1, 2, 3, 4].map((at) => on(`Shown${at}`, "@save", "save", at + 20)),
+        },
+      },
+    ],
+    ask: ask("renders"),
+  },
 ];
 
 const offers = (slot, prop, handler, line) => ({ slot, prop, handler, line });

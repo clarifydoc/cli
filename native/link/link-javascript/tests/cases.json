@@ -1358,6 +1358,22 @@
 },
 {
 "files": [
+{"filePath":"old\nstand/Kit.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"open","line":1,"endLine":2,"calls":[]},{"params":[],"name":"Kit","line":3,"endLine":4,"calls":[]},{"params":[],"name":"Old\nKit","line":5,"endLine":6,"calls":[]}],"classes":[]},
+{"filePath":"src/old\rstand/deep/Kit.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"open","line":1,"endLine":2,"calls":[]},{"params":[],"name":"Kit","line":3,"endLine":4,"calls":[]},{"params":[],"name":"Old\nKit","line":5,"endLine":6,"calls":[]}],"classes":[]},
+{"filePath":"src/old stand/Kit.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"open","line":1,"endLine":2,"calls":[]},{"params":[],"name":"Kit","line":3,"endLine":4,"calls":[]},{"params":[],"name":"Old\nKit","line":5,"endLine":6,"calls":[]}],"classes":[]},
+{"filePath":"src/old stand/Kit.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"open","line":1,"endLine":2,"calls":[]},{"params":[],"name":"Kit","line":3,"endLine":4,"calls":[]},{"params":[],"name":"Old\nKit","line":5,"endLine":6,"calls":[]}],"classes":[]},
+{"filePath":"src/stand/Old\nKit.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"open","line":1,"endLine":2,"calls":[]},{"params":[],"name":"Kit","line":3,"endLine":4,"calls":[]},{"params":[],"name":"Old\nKit","line":5,"endLine":6,"calls":[]}],"classes":[]},
+{"filePath":"page.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"save","line":1,"endLine":2,"calls":[]}],"classes":[],"subComponents":[{"name":"Shown0","importSource":"./old\nstand/Kit.vue","props":[],"line":3},{"name":"Shown1","importSource":"./src/old\rstand/deep/Kit.vue","props":[],"line":4},{"name":"Shown2","importSource":"./src/old stand/Kit.vue","props":[],"line":5},{"name":"Shown3","importSource":"./src/old stand/Kit.vue","props":[],"line":6},{"name":"Shown4","importSource":"./src/stand/Old\nKit.vue","props":[],"line":7}],"interactiveElements":[{"element":"custom","component":"Shown0","event":"@save","handler":"save","line":20},{"element":"custom","component":"Shown1","event":"@save","handler":"save","line":21},{"element":"custom","component":"Shown2","event":"@save","handler":"save","line":22},{"element":"custom","component":"Shown3","event":"@save","handler":"save","line":23},{"element":"custom","component":"Shown4","event":"@save","handler":"save","line":24}]}
+],
+"subProjects": [
+
+],
+"questions": [
+{"ask":"dispatch","of":[["renders.typescript"]],"answers":[[[[5,"(reference)",3],"render:Shown0",[0,"open",1],"EXTRACTED","reference",false,null,null],[[5,"(reference)",4],"render:Shown1",[1,"open",1],"EXTRACTED","reference",false,null,null],[[5,"(reference)",5],"render:Shown2",[2,"open",1],"EXTRACTED","reference",false,null,null],[[5,"(reference)",6],"render:Shown3",[3,"open",1],"EXTRACTED","reference",false,null,null],[[5,"(reference)",7],"render:Shown4",[4,"Old\nKit",5],"EXTRACTED","reference",false,null,null]]]}
+]
+},
+{
+"files": [
 {"filePath":"src/ClubList.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"saveAll","line":1,"endLine":2,"calls":[]},{"params":[],"name":"saveAll","line":3,"endLine":4,"calls":[]},{"params":[],"name":"saveRow","line":5,"endLine":6,"calls":[]},{"params":[],"name":"openFirst","line":7,"endLine":8,"calls":[]},{"params":[],"name":"openSecond","line":9,"endLine":10,"calls":[]}],"classes":[{"name":"ListStore","methods":[{"params":[],"name":"drop","line":20,"endLine":21,"calls":[]}]}],"slotFunctions":[{"slot":"default","prop":"save","handler":"saveAll","line":30},{"slot":"default","prop":"save","handler":"saveAll","line":31},{"slot":"default","prop":"remove","handler":"drop","line":30},{"slot":"row","prop":"save","handler":"saveRow","line":32},{"slot":"default","prop":"load","handler":"missing","line":30},{"slot":"default","prop":"open","handler":"openFirst","line":33},{"slot":"default","prop":"open","handler":"openSecond","line":34},{"slot":"default","prop":"id","handler":"All","line":35}]},
 {"filePath":"src/ClubGrid.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"saveAll","line":1,"endLine":2,"calls":[]}],"classes":[]},
 {"filePath":"src/WideList.vue","language":"typescript","imports":[],"functions":[{"params":[],"name":"saveWide","line":1,"endLine":2,"calls":[]}],"classes":[],"slotFunctions":[{"slot":"default","prop":"save","handler":"saveWide","line":9}]},

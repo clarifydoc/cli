@@ -7,8 +7,7 @@ use crate::dispatch::tags::prop_callback::is_prop;
 use crate::dispatch::targets::{spans_of, Span};
 use link_api::{NotAnswered, NumberSet, PerFile, Res};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
-use link_shared::written::after_last;
-use model::{said, Confidence, FileId, InteractiveElementInfoElement, SymbolLinkRelation};
+use model::{said, Confidence, FileId, InteractiveElementInfoElement, SymbolLinkRelation, LINE_ENDS};
 
 /// The links of `renders`: of the tags that say all that they bind.
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
@@ -53,9 +52,11 @@ fn links_of(cx: &DispatchCx, is_open: bool) -> Res<Vec<DispatchLink>> {
     Ok(links)
 }
 
-/// The name of a file without its folders and its last ending.
+/// The name of a file without its folders and its last ending. The folders end before the first line break, which TypeScript reads no
+/// path across: from there on all of it is the name.
 fn stem(path: &str) -> &str {
-    let name = after_last(path, "/");
+    let folders = path[..path.find(LINE_ENDS).unwrap_or(path.len())].rfind('/');
+    let name = folders.map_or(path, |slash| &path[slash + 1..]);
     name.rsplit_once('.').filter(|(_, ending)| !ending.is_empty()).map_or(name, |(stem, _)| stem)
 }
 
