@@ -19,13 +19,17 @@ How one file works is in its own `//!` header; how one check works is in the hea
 | [link/link-import-keys/](link/link-import-keys/src/lib.rs) | the plugin folders that give nothing yet but how an import names a package, a file each; one that gives more gets a crate |
 | [link/link-plugins/](link/link-plugins/src/lib.rs) | `PLUGINS`: the languages with a crate or a file in one, and `RESOLVERS`: the dispatch resolvers of all plugins; its tests compare both with TypeScript |
 | [linker/](linker/src/lib.rs) | a whole run as a module: it reads the input in pieces, links as `linkChain` does, and writes the output and what goes into the input in pieces. Its memory grows by half of itself (`room.rs`), because many small steps make V8 collect its heap again and again. `CLARIFYDOC_ENGINE=rust` or `both` calls it; by default the TypeScript links |
+| [file/file-core/](file/file-core/src/lib.rs) | everything that is read of one file whatever its language: the lines and what stands in them, functions, calls, imports, complexity, the scans (`flags/`, `security/`), and the JSON of it. Facts borrow from the text and are written straight out. [marks.rs](file/file-core/src/marks.rs) finds the words of all scans in one pass: a pattern there that gains a word needs it in `WORDS` too |
+| `file/file-<folder>/` | what one plugin folder gives file-core (`Spec`): the patterns of its languages and what it reads by hand |
+| [file-reader/](file-reader/src/lib.rs) | the reading of one file as a module: a text goes in, the JSON of its analysis comes out. `CLARIFYDOC_ENGINE=rust` or `both` calls it for the languages whose manifest says `readInRust`. Built with the feature `faults` it traps on a path with `faults/trap` in it and never returns on one with `faults/stay`; the build script never sets it |
 
 A reader's JavaScript side is [native-reader.ts](../src/extractors/plugins/shared/native-reader.ts). The list of the
 readers is `NATIVE_READERS` in [scripts/native-readers.mjs](../scripts/native-readers.mjs). The linker's side is
-[linker-module.ts](../src/core/linker-module.ts); its module is not committed and not published:
-`node scripts/build-linker.mjs` builds `native/linker.wasm`, `npm run build` copies it when it is there, and the tests
-that need it are skipped without it. What the two sides hand each other has a number (`VERSION` in `linker/src/lib.rs`,
-`LINKER_VERSION` in `linker-module.ts`): a change of it changes both.
+[linker-module.ts](../src/core/linker-module.ts), the file reader's
+[file-reader-module.ts](../src/core/file-reader-module.ts). These two modules (`ENGINE_MODULES`) are not committed and not
+published: `node scripts/build-engine.mjs` builds them, `npm run build` copies what is there, and the tests that need
+one are skipped without it. What the two sides hand each other has a number (`VERSION` in the `lib.rs` of the crate,
+`LINKER_VERSION` and `READER_VERSION` in TypeScript): a change of it changes both.
 
 ## Rules
 
@@ -173,8 +177,8 @@ What it keeps to:
 
 The workflow is [native-readers.yml](../.github/workflows/native-readers.yml). It runs `check-rust.mjs`, builds the
 modules again on Linux (the bytes may differ between systems, so it compares what both read from the Rust and Go
-standard libraries), packs the CLI and runs it from the tarball. Its job `linker` builds `linker.wasm`, which is not
-committed, runs the tests that need it and links the CLI's own sources with both linkers.
+standard libraries), packs the CLI and runs it from the tarball. Its job `engine` builds the two modules that are not
+committed, runs the tests that need them and analyzes the CLI's own sources with both engines.
 
 ## Building the modules
 
