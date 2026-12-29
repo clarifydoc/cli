@@ -198,7 +198,7 @@ fn own_constant(run: &Run, file: FileId, name: &str) -> Option<Text> {
 
 /// What a record of the facts holds under a key.
 // port: src/extractors/shared/own-value.ts#ownValue@73feddd85bf5
-pub(crate) fn own_value<V: Copy>(run: &Run, of: Option<Dict<V>>, key: &str) -> Option<V>
+pub(crate) fn own_value<'m, V: Copy + 'm>(run: &Run<'m>, of: Option<Dict<V>>, key: &str) -> Option<V>
 where
     Entry<Str, V>: Stored<Model>,
 {
