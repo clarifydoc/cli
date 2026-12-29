@@ -3,10 +3,10 @@
 
 use crate::components::project_of;
 use crate::dispatch::tags::modules::module_of;
-use crate::dispatch::tags::scripts::{functions_of, Scripts, TEMPLATE};
+use crate::dispatch::tags::scripts::{Scripts, TEMPLATE};
 use crate::dispatch::targets::{clean_handler, Span};
 use link_api::{NotAnswered, NumberMap, NumberSet, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{function_named, functions_of, DispatchCx, DispatchLink, Spot};
 use model::{said, CallInfoPassed, Confidence, ContextValue, ContextValueKind, FileAnalysis, FileId, Str};
 
 /// How many components up a provider is looked for.
@@ -68,7 +68,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
 }
 
 /// The function that a file hands on under a key: its own, or one that it took from what a factory returns.
-fn provided(scripts: &Scripts, file: &FileAnalysis, value: &ContextValue) -> Result<Option<Spot>, NotAnswered> {
+fn provided<'m>(scripts: &Scripts<'_, '_, 'm>, file: &'m FileAnalysis, value: &ContextValue) -> Result<Option<Spot>, NotAnswered> {
     if let Some(own) = scripts.read(file.file_path).function_named(scripts.cx.run.text(value.name)) {
         return Ok(Some(own.at(file.file_path)));
     }
@@ -81,13 +81,13 @@ fn provided(scripts: &Scripts, file: &FileAnalysis, value: &ContextValue) -> Res
 /// The function that a factory returns as a member (`return { transfer: doTransfer }` in `useSquadActions`): the one inside the
 /// factory, or else the first of that name in the module.
 // port: src/extractors/plugins/javascript/dispatch.ts#factoryReturned@24daa8b460f1
-fn of_factory(scripts: &Scripts, file: &FileAnalysis, factory: Str, member: Str) -> Result<Option<Spot>, NotAnswered> {
+fn of_factory<'m>(scripts: &Scripts<'_, '_, 'm>, file: &'m FileAnalysis, factory: Str, member: Str) -> Result<Option<Spot>, NotAnswered> {
     let (run, model) = (scripts.cx.run, scripts.cx.run.model());
-    let of_name = |file: &FileAnalysis| file.functions.of(model).iter().find(|function| function.name == factory);
-    let module = if of_name(file).is_some() { Some(file.file_path) } else { module_of(scripts, file.file_path, factory.into())? };
+    let factory = Text::from(factory);
+    let module = if function_named(run, file, factory).is_some() { Some(file.file_path) } else { module_of(scripts, file.file_path, factory)? };
     let returned = || {
         let module = module?;
-        let factory = of_name(run.analysis(module))?;
+        let factory = function_named(run, run.analysis(module), factory)?;
         let returned =
             factory.calls.of(model).iter().find(|call| {
                 call.passed(model) == Some(CallInfoPassed::Return) && call.returned_as(model) == Some(member) && !run.text(call.name).contains('.')
@@ -101,13 +101,13 @@ fn of_factory(scripts: &Scripts, file: &FileAnalysis, factory: Str, member: Str)
 
 /// The first call of a name in each function, unless the name is one of the function's own there. Where none calls it, the first
 /// element of the markup that does.
-fn callers(scripts: &Scripts, file: &FileAnalysis, name: Str) -> Vec<Spot> {
+fn callers<'m>(scripts: &Scripts<'_, '_, 'm>, file: &'m FileAnalysis, name: Str) -> Vec<Spot> {
     let (run, model) = (scripts.cx.run, scripts.cx.run.model());
-    let functions = functions_of(run, file).zip(&scripts.read(file.file_path).spans);
+    let functions = functions_of(run, file).zip(scripts.read(file.file_path).spans.iter());
     let mut callers: Vec<Spot> = functions
-        .filter_map(|(function, span)| {
+        .filter_map(|((_, function), span)| {
             let call = function.calls.of(model).iter().find(|call| call.name == name && call.bound_locally(model).is_none())?;
-            Some(Spot { line: call.line, ..span.at(file.file_path) })
+            Some(span.at(file.file_path).at(call.line))
         })
         .collect();
     if callers.is_empty() {

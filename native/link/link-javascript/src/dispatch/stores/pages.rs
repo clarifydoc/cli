@@ -4,6 +4,7 @@ use js_regex::js_regex;
 use link_api::{NotAnswered, NumberTable, Run, Text};
 use link_shared::dispatch::DispatchCx;
 use link_shared::file_name;
+use link_shared::written::ends_with_part;
 use model::{FileAnalysis, FileId, Language};
 use std::rc::Rc;
 
@@ -16,11 +17,6 @@ pub fn is_script(language: Language) -> bool {
 pub fn path_within(written: &str) -> &str {
     let path = &written[..js_regex!(r"[?#].*$").exec(written, 0).map_or(written.len(), |asked| asked.start())];
     &path[js_regex!(r"^(?:\.{0,2}\/|~\/)+").exec(path, 0).map_or(0, |start| start.end())..]
-}
-
-/// Whether a path is the other one, or ends with it behind a slash.
-pub fn ends_with_path(path: &str, end: &str) -> bool {
-    path.strip_suffix(end).is_some_and(|before| before.is_empty() || before.ends_with('/'))
 }
 
 /// Files by the last name of their path.
@@ -38,7 +34,7 @@ impl FilesByName {
     pub fn named(&self, run: &Run, written: &str, counts: impl Fn(FileId) -> bool) -> Option<FileId> {
         let path = path_within(written);
         let named = self.0.get(run.texts.find(file_name(path))?)?;
-        let mut ending = named.iter().filter(|file| ends_with_path(run.path(**file), path));
+        let mut ending = named.iter().filter(|file| ends_with_part(run.path(**file), path, "/"));
         match (ending.next(), ending.next(), named.as_slice()) {
             (Some(only), None, _) => Some(*only),
             (_, _, [only]) => Some(*only).filter(|only| counts(*only)),
@@ -80,11 +76,5 @@ mod tests {
         let written = ["~/js/clubs.js?v=2", "/js/clubs.js", "../../js/clubs.js#top", ".././/~/js/clubs.js", "js/clubs.js", "js/clubs.js?a\nb"];
         assert_eq!(written.map(path_within), ["js/clubs.js", "js/clubs.js", "js/clubs.js", "js/clubs.js", "js/clubs.js", "js/clubs.js?a\nb"]);
         assert_eq!(["", "?v", ".../a.js", "~a/b.js"].map(path_within), ["", "", ".../a.js", "~a/b.js"]);
-    }
-
-    #[test]
-    fn the_end_of_a_path() {
-        assert!(ends_with_path("web/js/clubs.js", "js/clubs.js") && ends_with_path("clubs.js", "clubs.js"));
-        assert!(!ends_with_path("web/js/myclubs.js", "clubs.js") && !ends_with_path("clubs.js", "js/clubs.js"));
     }
 }

@@ -5,7 +5,7 @@ use crate::dispatch::tags::markup::members_read;
 use crate::dispatch::tags::scripts::{Script, Scripts};
 use crate::dispatch::targets::Span;
 use link_api::{NumberSet, Res};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, SETUP};
 use model::{said, Confidence};
 
 /// The links of `loop-item-callback`: to the function of each item, for nobody can say which one is clicked.
@@ -25,7 +25,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                     let call_name = run.texts.keep(&[name, ".", member].concat());
                     for span in functions.of(model).iter().flat_map(|function| named(scripts.read(parent.file_path), run.text(*function))) {
                         if seen.insert((element.line, call_name, span.symbol)) {
-                            let source = Spot { file: parent.file_path, symbol: run.texts.keep("<setup>"), line: element.line };
+                            let source = Spot { file: parent.file_path, symbol: run.texts.keep(SETUP), line: element.line };
                             links.push(DispatchLink::between(source, call_name, span.at(parent.file_path), Confidence::Inferred));
                         }
                     }

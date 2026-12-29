@@ -2,7 +2,9 @@ use super::pages::{is_script, FilesByName, Imported};
 use super::scoped_handler::{has_handler, ScopedHandlers};
 use js_regex::js_regex;
 use link_api::{Cached, NotAnswered, NumberSet, NumberTable, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, COMPONENT};
+use link_shared::is_identifier;
+use link_shared::written::ends_with_part;
 use model::{said, trim, Confidence, FileAnalysis, FileId, FunctionInfo, InteractiveElementInfo, Str};
 use std::rc::Rc;
 
@@ -44,7 +46,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
 }
 
 fn link_from(cx: &DispatchCx, page: FileId, line: u32, call_name: Text, target: Spot) -> DispatchLink {
-    let source = Spot { file: page, symbol: cx.run.texts.keep("<component>"), line };
+    let source = Spot { file: page, symbol: cx.run.texts.keep(COMPONENT), line };
     DispatchLink::between(source, call_name, target, Confidence::Inferred)
 }
 
@@ -98,7 +100,7 @@ impl Loads<'_, '_, '_> {
     /// The only function of the name at the nearest level that has one. A member of an object is one too (`dates.changeRange`).
     fn function_named(&self, page: FileId, name: &str) -> Result<Option<Spot>, NotAnswered> {
         let run = self.cx.run;
-        let is_named = |function: &&FunctionInfo| run.text(function.name).strip_suffix(name).is_some_and(|owner| owner.is_empty() || owner.ends_with('.'));
+        let is_named = |function: &&FunctionInfo| ends_with_part(run.text(function.name), name, ".");
         for level in self.levels(page)?.iter() {
             let mut named = level
                 .iter()
@@ -117,7 +119,7 @@ impl Loads<'_, '_, '_> {
 fn named_handler_links(cx: &DispatchCx, handled: &NumberSet<(FileId, u32)>) -> Result<Vec<DispatchLink>, NotAnswered> {
     let (run, model) = (cx.run, cx.run.model());
     let names_function = |element: &InteractiveElementInfo| {
-        element.request.is_none() && has_handler(run, element) && element.handler.is_some_and(|name| js_regex!(r"^[A-Za-z_$][\w$]*$").test(run.text(name)))
+        element.request.is_none() && has_handler(run, element) && element.handler.is_some_and(|name| is_identifier(run.text(name)))
     };
     let pages = || cx.files().filter(|file| !is_script(file.language));
     let named = |page: &FileAnalysis| {

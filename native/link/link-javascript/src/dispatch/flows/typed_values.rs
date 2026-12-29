@@ -1,9 +1,9 @@
 //! What a local, a type or a factory stands for: the class or the function whose members a call through a value reaches.
 
-use super::Spans;
+use crate::dispatch::targets::Spans;
 use js_regex::js_regex;
 use link_api::{NotAnswered, Run, Text};
-use link_shared::dispatch::{class_named, DispatchCx, Spot};
+use link_shared::dispatch::{class_named, function_named, DispatchCx, Spot};
 use link_shared::own_value;
 use link_shared::{is_identifier, only};
 use model::{said, ExportInfoKind, FileAnalysis, FileId, FunctionInfo, FunctionInfoReturnedMembersKind, ImportInfo, Str};
@@ -44,13 +44,13 @@ impl Declares {
     fn is_in<'m>(self, run: &Run<'m>, file: &'m FileAnalysis, name: Text) -> bool {
         match self {
             Declares::Class => class_named(run, file, name).is_some(),
-            Declares::Function => functions_of(run, file, name).next().is_some(),
+            Declares::Function => function_named(run, file, name).is_some(),
         }
     }
 }
 
-/// The functions of a file that have the name; a method has none by its own.
-pub fn functions_of<'m>(run: &Run<'m>, file: &'m FileAnalysis, name: Text) -> impl Iterator<Item = &'m FunctionInfo> + use<'m> {
+/// All functions of a file that have the name. A method is none.
+pub fn functions_named<'m>(run: &Run<'m>, file: &'m FileAnalysis, name: Text) -> impl Iterator<Item = &'m FunctionInfo> + use<'m> {
     file.functions.of(run.model()).iter().filter(move |function| function.name == name)
 }
 
@@ -104,7 +104,7 @@ impl<'m> TypedValue<'m> {
         let Some(factory) = factory.and_then(Text::said) else { return Ok(None) };
         let home = home_of(cx, file, factory, Declares::Function)?;
         Ok(home.and_then(|(file, name)| {
-            let function = only(functions_of(run, run.analysis(file), name))?;
+            let function = only(functions_named(run, run.analysis(file), name))?;
             Some(TypedValue { file, name, owner: Owner::Factory(function) })
         }))
     }

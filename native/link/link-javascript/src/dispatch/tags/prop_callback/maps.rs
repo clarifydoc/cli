@@ -2,8 +2,9 @@
 
 use crate::dispatch::tags::modules::{behind_exports, import_of, Imported};
 use crate::dispatch::tags::scripts::Scripts;
-use js_regex::js_regex;
 use link_api::{NotAnswered, Run, Text};
+use link_shared::dispatch::setup_of;
+use link_shared::is_identifier;
 use model::{says, CallInfoPassed, FileId, FunctionPropBindingMapImport, Str};
 
 /// A function that the object holds under a key.
@@ -34,15 +35,14 @@ pub fn imported_map<'m>(
 fn held_under<'m>(run: &Run<'m>, module: FileId, holder: Text) -> Vec<Held<'m>> {
     let model = run.model();
     let mut held: Vec<Held> = Vec::new();
-    let Some(setup) = run.analysis(module).functions.of(model).iter().find(|function| run.text(function.name) == "<setup>") else { return held };
+    let Some(setup) = setup_of(run, run.analysis(module)) else { return held };
     for call in setup.calls.of(model) {
         if call.passed(model) != Some(CallInfoPassed::Property) || says(call.library_option(model)) {
             continue;
         }
         let Some((owner, key)) = call.returned_as(model).and_then(|place| run.text(place).split_once('.')) else { continue };
-        let is_name = |text: &str| js_regex!(r"^[A-Za-z_$][\w$]*$").test(text);
         if owner == run.texts.get(holder)
-            && [owner, key, run.text(call.name)].into_iter().all(is_name)
+            && [owner, key, run.text(call.name)].into_iter().all(is_identifier)
             && !held.iter().any(|one| one.key == key && one.name == call.name)
         {
             held.push(Held { key, name: call.name, import: None });

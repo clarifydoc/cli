@@ -1,7 +1,7 @@
 //! What a name of a module stands for in the module that it is imported from.
 
 use link_api::{NotAnswered, Text};
-use link_shared::dispatch::DispatchCx;
+use link_shared::dispatch::{self, DispatchCx};
 use model::{says, FileId, FunctionInfo};
 
 /// How many files a function is looked for in: the one that names it, and those that its imports lead to.
@@ -34,11 +34,6 @@ pub fn own_export<'m>(cx: &DispatchCx<'_, 'm>, file: FileId, name: Text) -> Opti
     cx.run.analysis(file).exports.of(cx.run.model()).iter().find(|export| export.name == name && !says(export.source))
 }
 
-/// The function of a file with this very name.
-pub fn function_of<'m>(cx: &DispatchCx<'_, 'm>, file: FileId, name: Text) -> Option<&'m FunctionInfo> {
-    cx.run.analysis(file).functions.of(cx.run.model()).iter().find(|function| function.name == name)
-}
-
 /// The answer of `ask` for a name in its file, or else in the files that its imports lead to. `Some(None)` of it says that the name ends
 /// in this file and stands for nothing.
 pub fn follow_name<T>(cx: &DispatchCx, file: FileId, name: Text, ask: impl Fn(FileId, Text) -> Option<Option<T>>) -> Result<Option<(FileId, T)>, NotAnswered> {
@@ -56,5 +51,5 @@ pub fn follow_name<T>(cx: &DispatchCx, file: FileId, name: Text, ask: impl Fn(Fi
 /// The function of the project that a name of a file stands for: its own, or the one that it imports.
 // port: src/extractors/plugins/javascript/vuex-factories.ts#functionNamed@c5a6bdb10103
 pub fn function_named<'m>(cx: &DispatchCx<'_, 'm>, file: FileId, name: Text) -> Result<Option<(FileId, &'m FunctionInfo)>, NotAnswered> {
-    follow_name(cx, file, name, |file, name| function_of(cx, file, name).map(Some))
+    follow_name(cx, file, name, |file, name| dispatch::function_named(cx.run, cx.run.analysis(file), name).map(Some))
 }

@@ -4,8 +4,8 @@
 use crate::components::tag_key;
 use crate::dispatch::children::Children;
 use crate::dispatch::tags::prop_callback::is_prop;
-use crate::dispatch::targets::{spans_of, Span};
-use link_api::{NotAnswered, NumberSet, PerFile, Res};
+use crate::dispatch::targets::Spans;
+use link_api::{NotAnswered, NumberSet, Res};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
 use model::{said, Confidence, FileId, InteractiveElementInfoElement, SymbolLinkRelation, LINE_ENDS};
 
@@ -26,7 +26,7 @@ fn links_of(cx: &DispatchCx, is_open: bool) -> Res<Vec<DispatchLink>> {
     let children = Children::of(cx)?;
     // Both resolvers ask the same.
     let bound = cx.seen.once(|| Bound::of(cx, &children))?;
-    let spans: PerFile<Vec<Span>> = PerFile::default();
+    let spans = Spans::of(cx);
     let mut links = Vec::new();
     for parent in cx.files() {
         for tag in children.components(parent).filter(|tag| tag.info.global.is_none()) {
@@ -35,7 +35,7 @@ fn links_of(cx: &DispatchCx, is_open: bool) -> Res<Vec<DispatchLink>> {
                 continue;
             }
             let name = run.text(tag.info.name);
-            let spans = spans.of(run, child, || spans_of(run, run.analysis(child)));
+            let spans = spans.in_file(run, child);
             let of_name = |name: &str| {
                 let key = tag_key(name);
                 spans.iter().find(|span| tag_key(run.texts.get(span.symbol)) == key)

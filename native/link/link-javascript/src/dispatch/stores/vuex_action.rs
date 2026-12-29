@@ -5,7 +5,7 @@ use crate::dispatch::children::Children;
 use crate::prop_values::constant_value;
 use js_regex::js_regex;
 use link_api::{NotAnswered, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, Usage};
+use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, DispatchLink, Spot, Usage};
 use link_shared::written::after_last;
 use model::{said, says, CallArgOriginOrigin, CallInfo, Confidence, FileId, Str};
 use std::cell::OnceCell;
@@ -24,16 +24,9 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let (run, model) = (cx.run, cx.run.model());
     let mut said = Said { cx, actions: Actions::of(&stores), children: OnceCell::new(), links: Vec::new() };
     for file in cx.files() {
-        for function in file.functions.of(model) {
+        for (class, function) in functions_of(run, file) {
             for call in function.calls.of(model) {
-                said.by(file.file_path, || function.name.into(), call)?;
-            }
-        }
-        for class in file.classes.of(model) {
-            for method in class.methods.of(model) {
-                for call in method.calls.of(model) {
-                    said.by(file.file_path, || run.texts.member(run.class_name(class), method.name), call)?;
-                }
+                said.by(file.file_path, || symbol_of(run, class, function), call)?;
             }
         }
     }

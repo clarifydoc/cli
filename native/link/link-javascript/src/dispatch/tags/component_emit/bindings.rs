@@ -50,13 +50,13 @@ impl<'m> Bindings<'m> {
 
     fn read(&mut self, scripts: &Scripts<'_, '_, 'm>, selectors: &Selectors, parent: &'m FileAnalysis) -> Result<(), NotAnswered> {
         let (run, model) = (scripts.cx.run, scripts.cx.run.model());
-        let mut elements = parent.interactive_elements.of(model).iter().filter_map(|element| {
+        let elements = parent.interactive_elements.of(model).iter().filter_map(|element| {
             let tag = element.component.filter(|_| element.element == InteractiveElementInfoElement::Custom);
             let (tag, handler, event) = (said(tag)?, said(element.handler)?, run.text(element.event));
             let output = event.strip_prefix('(').and_then(|event| event.strip_suffix(')'));
             Some((element, tag, handler, output.is_some(), output.or_else(|| event.strip_prefix('@'))?))
         });
-        let mut elements = elements.by_ref().peekable();
+        let mut elements = elements.peekable();
         if elements.peek().is_none() {
             return Ok(());
         }

@@ -8,7 +8,7 @@ use crate::dispatch::tags::scripts::Scripts;
 use crate::dispatch::targets::distinct_targets;
 use js_regex::js_regex;
 use link_api::NotAnswered;
-use link_shared::dispatch::{DispatchLink, Spot};
+use link_shared::dispatch::{DispatchLink, Spot, SETUP};
 use link_shared::only;
 use link_shared::written::{after_last, first_part};
 use model::{said, CallInfo, CallInfoKind, Confidence, FileAnalysis, FunctionInfo, Str};
@@ -35,7 +35,7 @@ pub fn add_links<'m>(scripts: &Scripts<'_, '_, 'm>, bindings: &Bindings<'m>, lin
                     if member != after_last(run.text(caller.name), ".") || !locals.contains(&head) {
                         continue;
                     }
-                    let source = Spot { file: file.file_path, symbol: user.name.into(), line: call.line };
+                    let source = Spot::of(file.file_path, user).at(call.line);
                     for target in &targets {
                         let link = DispatchLink::between(source, call.name.into(), target.at, Confidence::Inferred);
                         links.add_known_by(event.name.into(), Some(call.line), DispatchLink { via_usage: target.usage.clone(), ..link });
@@ -59,7 +59,7 @@ fn callers<'m>(scripts: &Scripts<'_, '_, 'm>, file: &'m FileAnalysis, line: u32)
     });
     // The nearest call above, and of those of one line the first.
     let Some((call, source, place)) = hands_over.min_by_key(|(call, ..)| line - call.line) else { return Ok(None) };
-    let Some(module) = scripts.module(run.text(source), file.file_path)? else { return Ok(None) };
+    let Some(module) = scripts.cx.resolve_seen(run.text(source), file.file_path)? else { return Ok(None) };
     let functions = run.analysis(module).functions.of(model);
     let leaf = after_last(run.text(call.name), ".");
     let Some(own) = only(functions.iter().filter(|function| run.text(function.name) == leaf)) else { return Ok(None) };
@@ -67,7 +67,7 @@ fn callers<'m>(scripts: &Scripts<'_, '_, 'm>, file: &'m FileAnalysis, line: u32)
     let calls_it = |call: &CallInfo| call.name == param && call.kind == CallInfoKind::Internal;
     let is_caller = |function: &&FunctionInfo| {
         let is_inside = function.line >= own.line && function.end_line <= own.end_line;
-        is_inside && run.text(function.name) != "<setup>" && function.calls.of(model).iter().any(calls_it)
+        is_inside && run.text(function.name) != SETUP && function.calls.of(model).iter().any(calls_it)
     };
     Ok(Some((leaf, functions.iter().filter(is_caller).collect())))
 }

@@ -2,10 +2,10 @@
 //! (`const league = inject(LeagueKey)`), so `league.relegate()` runs the member of that value. Providers of one key that
 //! disagree about the value give no type.
 
+use super::inferred;
 use super::typed_values::{import_of, Stated, TypedValue};
-use super::{inferred, Code};
 use link_api::{NotAnswered, NumberMap, NumberSet, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{functions_of, DispatchCx, DispatchLink, Spot};
 use link_shared::is_identifier;
 use link_shared::written::{after_word, is_word, trim_start};
 use model::{said, trim, ContextValue, ContextValueKind, FileAnalysis, FileId, Str};
@@ -72,12 +72,12 @@ fn calls_through<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, local: &st
     };
     let member_of = |call: &'m str| call.strip_prefix(local)?.strip_prefix('.');
     let mut is_called = false;
-    for code in Code::all_of(run, file) {
-        for call in code.function.calls.of(model) {
+    for (class, function) in functions_of(run, file) {
+        for call in function.calls.of(model) {
             let member = member_of(run.text(call.name)).filter(|member| is_identifier(member) && call.bound_locally(model).is_none());
             let Some(member) = member else { continue };
             is_called = true;
-            link(Spot { file: file.file_path, symbol: code.symbol(run), line: call.line }, call.name.into(), member);
+            link(Spot::of_method(run, file.file_path, class, function).at(call.line), call.name.into(), member);
         }
     }
     if is_called {

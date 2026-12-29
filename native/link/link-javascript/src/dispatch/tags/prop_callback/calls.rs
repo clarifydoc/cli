@@ -2,10 +2,10 @@
 
 use super::bindings::declares_prop;
 use super::{is_callback_name, Component};
-use crate::dispatch::tags::scripts::{functions_of, Script, Scripts, TEMPLATE};
+use crate::dispatch::tags::scripts::{Script, Scripts, TEMPLATE};
 use crate::dispatch::targets::{clean_handler, Span};
 use link_api::{Run, Text};
-use link_shared::dispatch::Spot;
+use link_shared::dispatch::{functions_of, Spot};
 use link_shared::written::first_part;
 use model::{trim, FileAnalysis, InteractiveElementInfo};
 
@@ -53,7 +53,7 @@ impl<'q, 'r, 'm> PropCalls<'q, 'r, 'm> {
         let model = self.run.model();
         let whole = ["props.", "this.props.", "this."].map(|owner| [owner, self.prop].concat());
         let mut callers = Vec::new();
-        for (function, span) in functions_of(self.run, self.file).zip(&self.script.spans) {
+        for ((_, function), span) in functions_of(self.run, self.file).zip(self.script.spans.iter()) {
             if self.within.is_some_and(|within| function.line < within.line || function.line > within.end_line) {
                 continue;
             }
@@ -65,7 +65,7 @@ impl<'q, 'r, 'm> PropCalls<'q, 'r, 'm> {
                 }
                 let name = self.run.text(call.name);
                 if whole.iter().any(|whole| whole == name) || self.is_call(name, call.line) {
-                    callers.push((Spot { line: call.line, ..span.at(self.file.file_path) }, call.name.into()));
+                    callers.push((span.at(self.file.file_path).at(call.line), call.name.into()));
                 }
             }
         }

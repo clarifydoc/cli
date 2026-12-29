@@ -2,12 +2,14 @@
 //! props (`function KitRow({ order, onRemove: remove, ...rest })`).
 
 use crate::dispatch::children::Children;
-use crate::dispatch::targets::{innermost_at, spans_of, Span};
+use crate::dispatch::targets::{innermost_at, span_named, Span, Spans};
 use link_api::{NotAnswered, NumberSet, PerFile, Run, Text};
-use link_shared::dispatch::DispatchCx;
+use link_shared::dispatch::{functions_of, DispatchCx};
+use link_shared::written::ends_with_part;
 use link_shared::{destructured_array_props, destructured_props, destructured_rest};
 use model::{trim, ClassInfoKind, FileAnalysis, FileId, FunctionInfo};
 use std::cell::OnceCell;
+use std::rc::Rc;
 
 /// What stands at the end of a link where only the template of a component is.
 pub const TEMPLATE: &str = "<template>";
@@ -16,19 +18,20 @@ pub const TEMPLATE: &str = "<template>";
 pub struct Scripts<'c, 'r, 'm> {
     pub cx: &'c DispatchCx<'r, 'm>,
     pub children: Children<'c, 'r, 'm>,
+    spans: Rc<Spans>,
     read: PerFile<Script<'r, 'm>>,
 }
 
 impl<'c, 'r, 'm> Scripts<'c, 'r, 'm> {
     pub fn of(cx: &'c DispatchCx<'r, 'm>) -> Result<Self, NotAnswered> {
-        Ok(Scripts { cx, children: Children::of(cx)?, read: PerFile::default() })
+        Ok(Scripts { cx, children: Children::of(cx)?, spans: Spans::of(cx), read: PerFile::default() })
     }
 
     pub fn read(&self, file: FileId) -> &Script<'r, 'm> {
         let run = self.cx.run;
         self.read.of(run, file, || {
-            let file = run.analysis(file);
-            Script { run, file, spans: spans_of(run, file), signatures: OnceCell::new(), components: OnceCell::new() }
+            let spans = Rc::clone(self.spans.in_file(run, file));
+            Script { run, file: run.analysis(file), spans, signatures: OnceCell::new(), components: OnceCell::new() }
         })
     }
 
@@ -36,18 +39,13 @@ impl<'c, 'r, 'm> Scripts<'c, 'r, 'm> {
     pub fn symbol_at(&self, file: FileId, line: u32) -> Text {
         self.read(file).innermost_at(line).map_or_else(|| self.cx.run.texts.keep(TEMPLATE), |span| span.symbol)
     }
-
-    /// The file that an import names, where the resolver sees it.
-    pub fn module(&self, source: &str, from: FileId) -> Result<Option<FileId>, NotAnswered> {
-        Ok(self.cx.resolve_target(source, from)?.filter(|file| self.cx.sees(*file)))
-    }
 }
 
 /// What several resolvers read of a file. Only the resolver of props asks what the functions take apart.
 pub struct Script<'r, 'm> {
     run: &'r Run<'m>,
     file: &'m FileAnalysis,
-    pub spans: Vec<Span>,
+    pub spans: Rc<[Span]>,
     /// The members that the interfaces of the file state without a body: types, never functions that anybody runs.
     signatures: OnceCell<NumberSet<Text>>,
     /// The functions that take their first parameter apart, the shortest first, so that of those around a line the first is the
@@ -79,7 +77,7 @@ impl<'m> Script<'_, 'm> {
 
     fn components(&self) -> Vec<Component<'m>> {
         let functions = functions_of(self.run, self.file);
-        let mut components: Vec<Component> = functions.filter_map(|function| Component::read(self.run, function)).collect();
+        let mut components: Vec<Component> = functions.filter_map(|(_, function)| Component::read(self.run, function)).collect();
         components.sort_by_key(|component| component.end_line.saturating_sub(component.line));
         components
     }
@@ -91,7 +89,7 @@ impl<'m> Script<'_, 'm> {
 
     /// The first function of the very name, that of a method with its class.
     pub fn span(&self, symbol: Text) -> Option<Span> {
-        self.spans.iter().find(|span| span.symbol == symbol).copied()
+        span_named(&self.spans, symbol)
     }
 
     /// The first function or method of a name, without the class of the method.
@@ -106,7 +104,7 @@ impl<'m> Script<'_, 'm> {
 
     /// Whether a function has a name, or is a method of it (`ClubPage.save` is `save`).
     pub fn is_named(&self, span: Span, name: &str) -> bool {
-        self.run.texts.get(span.symbol).strip_suffix(name).is_some_and(|before| before.is_empty() || before.ends_with('.'))
+        ends_with_part(self.run.texts.get(span.symbol), name, ".")
     }
 
     pub fn innermost_at(&self, line: u32) -> Option<Span> {
@@ -172,10 +170,4 @@ impl<'m> Component<'m> {
     fn local_of(&self, prop: &str) -> Option<Option<&'m str>> {
         self.props.iter().find(|(known, _)| *known == prop).map(|(_, local)| *local)
     }
-}
-
-/// The functions of a file, then the methods of its classes, as [`spans_of`] has them.
-pub fn functions_of<'m>(run: &Run<'m>, file: &FileAnalysis) -> impl Iterator<Item = &'m FunctionInfo> + use<'m> {
-    let model = run.model();
-    file.functions.of(model).iter().chain(file.classes.of(model).iter().flat_map(move |class| class.methods.of(model)))
 }

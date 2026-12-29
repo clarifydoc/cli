@@ -1,12 +1,14 @@
 //! What the resolvers share that follow an event or a callback up to the component which handles it.
 
 use js_regex::js_regex;
-use link_api::{Run, Text};
-use link_shared::dispatch::{Spot, Usage};
+use link_api::{PerFile, Run, Text};
+use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, Spot, Usage};
 use link_shared::written::after_last;
 use lookup::LookupMap;
 use model::trim;
-use model::{FileAnalysis, FileId};
+use model::{FileAnalysis, FileId, FunctionInfo};
+use std::convert::Infallible;
+use std::rc::Rc;
 
 /// The lines of a function (`SymbolSpan`). That of a method has its class before its name (`ClubPage.save`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,18 +26,29 @@ impl Span {
 
 /// The functions of a file, then the methods of its classes.
 // port: src/extractors/plugins/javascript/dispatch.ts#spansOf@0104b9a78b4b
-pub fn spans_of(run: &Run, file: &FileAnalysis) -> Vec<Span> {
-    let model = run.model();
-    let functions = file.functions.of(model).iter().map(|function| Span { symbol: function.name.into(), line: function.line, end_line: function.end_line });
-    let methods = file.classes.of(model).iter().flat_map(|class| {
-        let method = move |method: &model::FunctionInfo| Span {
-            symbol: run.texts.member(run.class_name(class), method.name),
-            line: method.line,
-            end_line: method.end_line,
-        };
-        class.methods.of(model).iter().map(method)
-    });
-    functions.chain(methods).collect()
+fn spans_of<'m>(run: &Run<'m>, file: &'m FileAnalysis) -> Rc<[Span]> {
+    let span = |(class, function): (_, &FunctionInfo)| Span { symbol: symbol_of(run, class, function), line: function.line, end_line: function.end_line };
+    functions_of(run, file).map(span).collect()
+}
+
+/// The lines of the functions of each file, for all resolvers of these languages.
+#[derive(Default)]
+pub struct Spans(PerFile<Rc<[Span]>>);
+
+impl Spans {
+    pub fn of(cx: &DispatchCx) -> Rc<Self> {
+        let Ok(spans) = cx.seen.once(|| Ok::<_, Infallible>(Spans::default()));
+        spans
+    }
+
+    pub fn in_file(&self, run: &Run, file: FileId) -> &Rc<[Span]> {
+        self.0.of(run, file, || spans_of(run, run.analysis(file)))
+    }
+}
+
+/// The first function of the very name, that of a method with its class.
+pub fn span_named(spans: &[Span], symbol: Text) -> Option<Span> {
+    spans.iter().find(|span| span.symbol == symbol).copied()
 }
 
 /// The shortest function around a line; of two that are equally long the first.

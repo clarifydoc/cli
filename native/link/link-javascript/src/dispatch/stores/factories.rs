@@ -3,9 +3,9 @@
 //! The facts hold what such a function returns as a small expression ([`ShapeExpr`]). Here it is worked out, with the values that
 //! a call gives to its parameters.
 
-use super::names::{follow_name, function_named, function_of};
+use super::names::{follow_name, function_named};
 use link_api::{NumberTable, Res, Text};
-use link_shared::dispatch::DispatchCx;
+use link_shared::dispatch::{self, DispatchCx, SETUP};
 use model::{Dict, FileId, FunctionInfo, Num, ShapeEntry, ShapeExpr, ShapeFunction};
 use std::rc::Rc;
 
@@ -156,7 +156,7 @@ impl<'m> Factories<'_, '_, 'm> {
             }
             Value::Function { line, end, scope, .. } => {
                 let functions = self.cx.run.analysis(scope.file).functions.of(model);
-                let own = functions.iter().find(|function| function.line == *line && self.cx.run.text(function.name) != "<setup>");
+                let own = functions.iter().find(|function| function.line == *line && self.cx.run.text(function.name) != SETUP);
                 match (own, end) {
                     (Some(function), _) => FactoryAction::Function(scope.file, function),
                     (None, Some(end)) => FactoryAction::Inline { file: scope.file, lines: (*line, *end) },
@@ -282,7 +282,7 @@ impl<'m> Factories<'_, '_, 'm> {
         Ok(follow_name(self.cx, file, name, |file, name| {
             let shapes = run.analysis(file).store_shapes(run.model()).map(|shapes| shapes.of(run.model()));
             let own = run.at_key(shapes.and_then(|shapes| shapes.functions), name);
-            own.map(Some).or_else(|| function_of(self.cx, file, name).map(|_| None))
+            own.map(Some).or_else(|| dispatch::function_named(run, run.analysis(file), name).map(|_| None))
         })?)
     }
 }

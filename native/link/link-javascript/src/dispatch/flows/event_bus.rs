@@ -3,12 +3,11 @@
 //! listens with its own parameters (`useBusListener(CLUB_SAVED, loadClubs)`) makes its caller's function the listener.
 
 use super::typed_values::own_name;
-use super::Spans;
-use crate::dispatch::targets::{innermost_at, Span};
-use link_api::{never, NotAnswered, NumberMap, NumberSet, PerFile, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use crate::dispatch::targets::{innermost_at, Span, Spans};
+use link_api::{never, NotAnswered, NumberMap, PerFile, Res, Text};
+use link_shared::dispatch::{DispatchCx, DispatchLink, Ways};
 use link_shared::is_test_or_story;
-use link_shared::written::first_part;
+use link_shared::written::{ends_with_part, first_part};
 use model::{said, BusEventSiteKind, Confidence, FileAnalysis, FileId, ImportInfo, Str};
 
 /// To how many listeners one emit is linked.
@@ -79,13 +78,12 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             }
         }
     }
-    let mut links = Vec::new();
+    let mut links = Ways::default();
     if listeners.0.is_empty() {
-        return Ok(links);
+        return Ok(links.into_links());
     }
     let pages = Pages::of(cx)?;
     let spans = Spans::of(cx);
-    let mut seen: NumberSet<(FileId, Text, FileId, Text)> = NumberSet::default();
     for file in cx.files() {
         let mut is_test = None;
         for site in sites_of(file).iter().filter(|site| site.kind == BusEventSiteKind::Emit) {
@@ -99,15 +97,13 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 if is_same || !pages.share(file.file_path, listener.file) {
                     continue;
                 }
-                if seen.insert((file.file_path, from.symbol, listener.file, listener.span.symbol)) {
-                    let source = Spot { line: site.line, ..from.at(file.file_path) };
-                    let call_name = run.texts.keep(&[run.text(site.bus), ".emit"].concat());
-                    links.push(DispatchLink::between(source, call_name, listener.span.at(listener.file), Confidence::Inferred));
-                }
+                let source = from.at(file.file_path).at(site.line);
+                let call_name = run.texts.keep(&[run.text(site.bus), ".emit"].concat());
+                links.add(DispatchLink::between(source, call_name, listener.span.at(listener.file), Confidence::Inferred));
             }
         }
     }
-    Ok(links)
+    Ok(links.into_links())
 }
 
 /// The first import of a file that brings the name as a value.
@@ -124,8 +120,8 @@ fn named<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, name: Str) -> Resu
     let head = first_part(written, '.');
     let import = run.texts.find(head).and_then(|head| Some((head, import_of(cx, file, head)?)));
     let Some((name_of_head, import)) = import else { return Ok(Some((file.file_path, name.into()))) };
-    let module = cx.resolve_target(run.text(import.source), file.file_path)?;
-    Ok(module.filter(|module| cx.sees(*module)).map(|module| {
+    let module = cx.resolve_seen(run.text(import.source), file.file_path)?;
+    Ok(module.map(|module| {
         let rest = &written[head.len()..];
         let name = match import.is_namespace {
             true => run.texts.keep(rest.strip_prefix('.').unwrap_or(rest)),
@@ -161,9 +157,8 @@ impl Listeners {
         let handler = said(handler).map(|handler| run.text(handler)).filter(|handler| !handler.starts_with('#'));
         let (Some(bus), Some(event), Some(handler)) = (bus, event, handler) else { return Ok(()) };
         let name = handler.strip_prefix("this.").unwrap_or(handler);
-        let is_meant = |symbol: &str| symbol.strip_suffix(name).is_some_and(|before| before.is_empty() || before.ends_with('.'));
         let spans = Spans::of(cx);
-        let Some(span) = spans.in_file(run, file.file_path).iter().find(|span| is_meant(run.texts.get(span.symbol))) else { return Ok(()) };
+        let Some(span) = spans.in_file(run, file.file_path).iter().find(|span| ends_with_part(run.texts.get(span.symbol), name, ".")) else { return Ok(()) };
         let known = self.0.entry((bus, event)).or_default();
         if !known.iter().any(|listener| (listener.file, listener.span.symbol) == (file.file_path, span.symbol)) {
             let is_test = is_test_or_story(run.path(file.file_path), file.language, run);
@@ -198,8 +193,7 @@ impl Pages {
                 *apps |= bit;
                 let modules = imported.of_or_try(run, file, || {
                     let imports = run.imports_of(file).iter();
-                    let modules = imports.map(|import| cx.resolve_target(run.text(import.source), file)).filter_map(Result::transpose);
-                    modules.filter(|module| !matches!(module, Ok(module) if !cx.sees(*module))).collect::<Result<Vec<_>, _>>()
+                    imports.map(|import| cx.resolve_seen(run.text(import.source), file)).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()
                 })?;
                 open.extend(modules);
             }

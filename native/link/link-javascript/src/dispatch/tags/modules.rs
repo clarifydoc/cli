@@ -3,6 +3,7 @@
 use crate::dispatch::tags::scripts::Scripts;
 use js_regex::js_regex;
 use link_api::{NotAnswered, Run, Text};
+use link_shared::dispatch::class_named;
 use model::{says, ExportInfoKind, FileAnalysis, FileId, ImportInfo, Str};
 
 /// How many modules a name is followed through that others hand on. That also ends a circle of them.
@@ -38,15 +39,14 @@ pub fn module_of(scripts: &Scripts, file: FileId, name: Text) -> Result<Option<F
     let run = scripts.cx.run;
     let import = run.imports_of(file).iter().find(|import| run.specifiers(import).has(name));
     match import.and_then(|import| model::said(Some(import.source))) {
-        Some(source) => scripts.module(run.text(source), file),
+        Some(source) => scripts.cx.resolve_seen(run.text(source), file),
         None => Ok(None),
     }
 }
 
 /// The file that declares a class: the one that names it, or else that of its import.
-pub fn module_of_type(scripts: &Scripts, file: &FileAnalysis, name: Text) -> Result<Option<FileId>, NotAnswered> {
-    let run = scripts.cx.run;
-    if file.classes.of(run.model()).iter().any(|class| run.class_name(class) == name) {
+pub fn module_of_type<'m>(scripts: &Scripts<'_, '_, 'm>, file: &'m FileAnalysis, name: Text) -> Result<Option<FileId>, NotAnswered> {
+    if class_named(scripts.cx.run, file, name).is_some() {
         return Ok(Some(file.file_path));
     }
     module_of(scripts, file.file_path, name)
@@ -83,7 +83,7 @@ fn through_exports<T>(
     find: &dyn Fn(FileId, Text) -> Option<T>,
 ) -> Result<Option<T>, NotAnswered> {
     let run = scripts.cx.run;
-    let Some(module) = scripts.module(run.text(source), from)?.filter(|_| hop < MAX_MODULES) else { return Ok(None) };
+    let Some(module) = scripts.cx.resolve_seen(run.text(source), from)?.filter(|_| hop < MAX_MODULES) else { return Ok(None) };
     if let Some(found) = find(module, name) {
         return Ok(Some(found));
     }

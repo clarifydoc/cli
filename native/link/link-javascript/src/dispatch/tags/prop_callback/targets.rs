@@ -2,13 +2,12 @@
 
 use super::bindings::{takes_prop, Binding, Bindings};
 use super::{is_callback_name, Component};
-use crate::dispatch::tags::is_script_name;
 use crate::dispatch::tags::modules::{behind_exports, Imported};
-use crate::dispatch::tags::scripts::{functions_of, Scripts};
+use crate::dispatch::tags::scripts::Scripts;
 use crate::dispatch::targets::{clean_handler, distinct_targets, drilled, innermost_at, Target};
 use link_api::{NotAnswered, Text};
-use link_shared::dispatch::{Spot, Usage};
-use link_shared::only;
+use link_shared::dispatch::{function_named, functions_of, Spot, Usage};
+use link_shared::{is_identifier, only};
 use model::{CallInfo, FileId, FunctionInfo, FunctionInfoReturnedMembersKind};
 
 /// How many components up a prop is followed that a user hands on from its own.
@@ -96,7 +95,7 @@ impl Walk<'_, '_, '_, '_> {
             if scope.names.is_some_and(|names| !names.of(model).iter().any(|listed| *listed == name)) {
                 continue;
             }
-            let Some(mixin) = self.scripts.module(run.text(scope.module), from)?.filter(|file| !way.contains(file)) else { continue };
+            let Some(mixin) = self.scripts.cx.resolve_seen(run.text(scope.module), from)?.filter(|file| !way.contains(file)) else { continue };
             if let Some(span) = self.scripts.read(mixin).span(name) {
                 if !found.iter().any(|known| known.file == mixin) {
                     found.push(span.at(mixin));
@@ -111,7 +110,7 @@ impl Walk<'_, '_, '_, '_> {
     }
 
     fn of_import(&self, file: FileId, import: Imported) -> Result<Option<Spot>, NotAnswered> {
-        let module = self.scripts.module(self.scripts.cx.run.text(import.source), file)?;
+        let module = self.scripts.cx.resolve_seen(self.scripts.cx.run.text(import.source), file)?;
         Ok(module.and_then(|module| Some(self.scripts.read(module).span(import.name)?.at(module))))
     }
 
@@ -121,7 +120,7 @@ impl Walk<'_, '_, '_, '_> {
     fn of_factory(&self, file: FileId, name: Text, line: u32) -> Result<Option<Spot>, NotAnswered> {
         let (run, model) = (self.scripts.cx.run, self.scripts.cx.run.model());
         let mut source = None;
-        for function in functions_of(run, run.analysis(file)).filter(|function| (function.line..=function.end_line).contains(&line)) {
+        for (_, function) in functions_of(run, run.analysis(file)).filter(|(_, function)| (function.line..=function.end_line).contains(&line)) {
             for call in function.calls.of(model).iter().filter(|call| call.name == name) {
                 let (Some(target), Some(via)) = (model::said(call.target), model::said(call.via(model))) else { continue };
                 let told = (target, via, call.member.map_or(name, Text::from));
@@ -132,10 +131,7 @@ impl Walk<'_, '_, '_, '_> {
             }
         }
         let Some((target, via, member)) = source else { return Ok(None) };
-        let declared = |module: FileId, name: Text| {
-            let function = run.analysis(module).functions.of(model).iter().find(|function| function.name == name)?;
-            Some((module, function))
-        };
+        let declared = |module: FileId, name: Text| Some((module, function_named(run, run.analysis(module), name)?));
         let Some((module, factory)) = behind_exports(self.scripts, (target, file), via.into(), &declared)? else { return Ok(None) };
         let Some(returned) = factory.returned_members(model) else { return Ok(self.of_context(module, factory, member)) };
         let Some(returned) = returned.of(model).iter().find(|returned| returned.key == member) else { return Ok(None) };
@@ -156,7 +152,7 @@ impl Walk<'_, '_, '_, '_> {
         run.text(*returned).strip_suffix("()").filter(|name| reads_context(name))?;
         let context = |call: &CallInfo| {
             let context = run.text(*only(call.args(model)?.of(model))?);
-            (reads_context(run.text(call.name)) && is_script_name(context)).then_some(context)
+            (reads_context(run.text(call.name)) && is_identifier(context)).then_some(context)
         };
         let tag = [only(hook.calls.of(model).iter().filter_map(context))?, ".Provider"].concat();
         let provider = only(self.scripts.children.components(run.analysis(file)).filter(|component| run.text(component.info.name) == tag))?;

@@ -5,7 +5,7 @@ use super::{places_of, Links};
 use crate::dispatch::tags::modules::module_of;
 use crate::dispatch::tags::scripts::Scripts;
 use link_api::{NotAnswered, Text};
-use link_shared::dispatch::{DispatchLink, Spot, Usage};
+use link_shared::dispatch::{class_named, DispatchLink, Spot, Usage};
 use link_shared::written::first_part;
 use model::{trim, CallInfoPassed, ClassInfo, ComponentSubscription, ComponentSubscriptionResult, Confidence, FileAnalysis, FileId, Str};
 
@@ -116,7 +116,7 @@ fn closers(
     let (run, model) = (scripts.cx.run, scripts.cx.run.model());
     let needs_argument = takes_result && result == ComponentSubscriptionResult::Close;
     for _ in 0..MAX_CLASSES {
-        let Some(class) = run.analysis(file).classes.of(model).iter().find(|class| run.class_name(class) == name) else { break };
+        let Some(class) = class_named(run, run.analysis(file), name) else { break };
         let ends = |property: &model::PropertyInfo| {
             let verb = verb_of(trim(first_part(run.text(property.r#type?), '<')), result)?;
             run.texts.find(&["this.", run.text(property.name), ".", verb].concat())
@@ -125,7 +125,7 @@ fn closers(
         let closer = |method: &model::FunctionInfo| {
             let mut calls = method.calls.of(model).iter();
             let call = calls.find(|call| ends.contains(&call.name.into()) && !(needs_argument && call.arg_count.is_some_and(|count| count.get() == 0)))?;
-            Some((Spot { file, symbol: run.texts.member(run.class_name(class), method.name), line: call.line }, Text::from(call.name)))
+            Some((Spot::of_method(run, file, Some(class), method).at(call.line), Text::from(call.name)))
         };
         let closers: Vec<_> = class.methods.of(model).iter().filter_map(closer).collect();
         if !closers.is_empty() {

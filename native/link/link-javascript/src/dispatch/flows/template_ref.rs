@@ -2,12 +2,10 @@
 //! and `formRef.value?.save()`, `this.$refs.formRef.save()`, in React `formRef.current.save()`). A name that two different
 //! children carry stands for none of them.
 
-use super::typed_values::functions_of;
-use super::Code;
 use crate::dispatch::children::Children;
 use js_regex::js_regex;
 use link_api::{NumberMap, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{function_named, functions_of, symbol_of, DispatchCx, DispatchLink, Spot};
 use model::{Confidence, FileId};
 use std::borrow::Cow;
 
@@ -34,10 +32,11 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 *known = known.filter(|known| *known == child);
             }
         }
-        for code in Code::all_of(run, parent) {
+        for (class, function) in functions_of(run, parent) {
+            let symbol = symbol_of(run, class, function);
             // The markup is a function of its own (`<setup>`), and only there a ref stands for the instance itself.
-            let in_markup = run.texts.get(code.symbol(run)).starts_with('<');
-            for call in code.function.calls.of(model) {
+            let in_markup = run.texts.get(symbol).starts_with('<');
+            for call in function.calls.of(model) {
                 let written = run.text(call.name);
                 let plain = match written.contains("?.") {
                     true => Cow::from(js_regex!(r"\?\.(?=[\w$])", "g").replace(written, ".")),
@@ -46,7 +45,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 let Some((name, member)) = called_through(&plain, in_markup) else { continue };
                 let Some(child) = run.texts.find(name).and_then(|name| *child_of.get(&name)?) else { continue };
                 let Some(target) = run.texts.find(member).and_then(|member| member_of(cx, child, member)) else { continue };
-                let source = Spot { file: parent.file_path, symbol: code.symbol(run), line: call.line };
+                let source = Spot { file: parent.file_path, symbol, line: call.line };
                 links.push(DispatchLink::between(source, call.name.into(), target, Confidence::Extracted));
             }
         }
@@ -73,10 +72,10 @@ fn called_through(call: &str, in_markup: bool) -> Option<(&str, &str)> {
 fn member_of(cx: &DispatchCx, child: FileId, member: Text) -> Option<Spot> {
     let (run, model) = (cx.run, cx.run.model());
     let file = run.analysis(child);
-    if let Some(function) = functions_of(run, file, member).next() {
-        return Some(Spot { file: child, symbol: member, line: function.line });
+    if let Some(function) = function_named(run, file, member) {
+        return Some(Spot::of(child, function));
     }
     let [class] = file.classes.of(model) else { return None };
     let method = class.methods.of(model).iter().find(|method| method.name == member)?;
-    Some(Spot { file: child, symbol: run.texts.member(run.class_name(class), method.name), line: method.line })
+    Some(Spot::of_method(run, child, Some(class), method))
 }

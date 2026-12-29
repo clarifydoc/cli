@@ -1,5 +1,5 @@
 use link_api::{NumberSet, NumberTable, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{setup_of, DispatchCx, DispatchLink, Spot, COMPONENT};
 use model::{said, Confidence, FileAnalysis, FunctionInfo, LINE_ENDS};
 
 /// The links of `lwc-template`: from an element of a Lightning web component to the method of its class that it names
@@ -16,7 +16,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
         let Some(class) = script.classes.of(model).iter().find(extends) else { continue };
         let mut link = |line: u32, name: Text, symbol: Text, target: &FunctionInfo| {
             if seen.insert((view, line, symbol)) {
-                let source = Spot { file: view, symbol: run.texts.keep("<component>"), line };
+                let source = Spot { file: view, symbol: run.texts.keep(COMPONENT), line };
                 links.push(DispatchLink::between(source, name, Spot { file: script.file_path, symbol, line: target.line }, Confidence::Inferred));
             }
         };
@@ -35,9 +35,8 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             link(1, connected, member(connected), method);
         }
         // Where the module calls its wired adapters.
-        let setup = run.texts.keep("<setup>");
-        if let Some(function) = script.functions.of(model).iter().find(|function| function.name == setup).filter(|function| !function.calls.is_empty()) {
-            link(1, setup, setup, function);
+        if let Some(setup) = setup_of(run, script).filter(|setup| !setup.calls.is_empty()) {
+            link(1, setup.name.into(), setup.name.into(), setup);
         }
     }
     Ok(links)

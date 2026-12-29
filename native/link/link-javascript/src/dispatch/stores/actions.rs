@@ -6,7 +6,9 @@ use super::registry::{is_namespaced, spread_in, Module, Root, Stores};
 use crate::prop_values::constant_value;
 use js_regex::js_regex;
 use link_api::{Cached, NotAnswered, NumberSet, PerFile, Res, Text};
-use link_shared::dispatch::{DispatchCx, Spot};
+use link_shared::dispatch::{self, DispatchCx, Spot, SETUP};
+use link_shared::only;
+use link_shared::written::ends_with_part;
 use model::{said, says, CallInfo, ClassInfo, FileId, FunctionInfo};
 use std::rc::Rc;
 
@@ -79,8 +81,8 @@ impl<'s, 'c, 'r, 'm> Actions<'s, 'c, 'r, 'm> {
                 let name = [self.stores.cx.run.texts.get(*namespace), "/", name].concat();
                 own.extend(self.hits(&name, &[*root], section)?);
             }
-            if let [own] = &distinct(own)[..] {
-                return Ok(Some(own.clone()));
+            if let Some(own) = only(distinct(own)) {
+                return Ok(Some(own));
             }
         }
         let everywhere = self.everywhere.get_or_try((section, key), || self.hits(name, &self.all_roots, section).map(Rc::new))?;
@@ -92,10 +94,13 @@ impl<'s, 'c, 'r, 'm> Actions<'s, 'c, 'r, 'm> {
         if preferred.is_empty() || preferred.len() == self.all_roots.len() {
             return Ok(None);
         }
-        Ok(match &self.hits(name, preferred, section)?[..] {
-            [only] => Some(only.clone()),
-            _ => None,
-        })
+        Ok(only(self.hits(name, preferred, section)?))
+    }
+
+    /// The file of a root store, then those of its modules.
+    fn files_of(&self, root: Root) -> impl Iterator<Item = FileId> + '_ {
+        let modules = self.stores.tree(root).rows().iter().map(|(_, module)| module.file);
+        std::iter::once(self.stores.roots()[root]).chain(modules)
     }
 
     /// The actions that the name stands for in these stores, each once.
@@ -106,8 +111,7 @@ impl<'s, 'c, 'r, 'm> Actions<'s, 'c, 'r, 'm> {
         if !parts.is_empty() && self.has_computed[section as usize] {
             let mut whole = Vec::new();
             for root in among {
-                let modules = self.stores.tree(*root).rows().iter().map(|(_, module)| module.file);
-                for file in std::iter::once(self.stores.roots()[*root]).chain(modules).filter(|file| !self.namespaced.contains(file)) {
+                for file in self.files_of(*root).filter(|file| !self.namespaced.contains(file)) {
                     whole.extend(self.computed_action(file, key, section)?);
                 }
             }
@@ -120,8 +124,7 @@ impl<'s, 'c, 'r, 'm> Actions<'s, 'c, 'r, 'm> {
             // An action of the root, or one of a module without a namespace.
             let mut asked = NumberSet::default();
             for root in among {
-                let modules = self.stores.tree(*root).rows().iter().map(|(_, module)| module.file);
-                for file in std::iter::once(self.stores.roots()[*root]).chain(modules) {
+                for file in self.files_of(*root) {
                     if asked.insert(file) && !self.namespaced.contains(&file) {
                         hits.extend(self.written_action(file, action, section)?);
                     }
@@ -177,7 +180,7 @@ impl<'s, 'c, 'r, 'm> Actions<'s, 'c, 'r, 'm> {
         let run = self.stores.cx.run;
         let is_written = |function: &&FunctionInfo| {
             let table = run.text(function.name).strip_suffix(action).and_then(|table| table.strip_suffix('.'));
-            table.and_then(|table| table.strip_suffix(section.name())).is_some_and(|before| before.is_empty() || before.ends_with('.'))
+            table.is_some_and(|table| ends_with_part(table, section.name(), "."))
         };
         for file in self.stores.own_files_of(module)? {
             if let Some(function) = run.analysis(file).functions.of(run.model()).iter().find(is_written) {
@@ -246,8 +249,7 @@ impl<'s, 'c, 'r, 'm> Actions<'s, 'c, 'r, 'm> {
         for action in actions {
             hits.extend(self.hit_of(action)?);
         }
-        let mut hits = distinct(hits);
-        Ok(if hits.len() == 1 { hits.pop() } else { None })
+        Ok(only(distinct(hits)))
     }
 
     fn hit_of(&self, action: &FactoryAction<'m>) -> Result<Option<Hit<'m>>, NotAnswered> {
@@ -262,10 +264,10 @@ impl<'s, 'c, 'r, 'm> Actions<'s, 'c, 'r, 'm> {
                     .functions
                     .of(model)
                     .iter()
-                    .filter(|function| run.text(function.name) == "<setup>" || (function.line <= *line && function.end_line >= *end));
+                    .filter(|function| run.text(function.name) == SETUP || (function.line <= *line && function.end_line >= *end));
                 let calls = around.flat_map(|function| function.calls.of(model)).filter(|call| (*line..=*end).contains(&call.line));
                 let imports = |name: Text| run.imports_of(*file).iter().any(|import| run.specifiers(import).has(name));
-                let declares = |name: Text| analysis.classes.of(model).iter().any(|class| run.class_name(class) == name);
+                let declares = |name: Text| dispatch::class_named(run, analysis, name).is_some();
                 let methods = self.methods_called(calls, |name| if imports(name) || declares(name) { vec![(*file, name)] } else { Vec::new() })?;
                 (!methods.is_empty()).then_some(Hit { file: *file, function: None, methods })
             }
@@ -342,9 +344,8 @@ fn method_of(cx: &DispatchCx, file: FileId, name: Text, method: &str) -> Result<
     for depth in 0..MAX_CLASSES {
         let own = at.methods.of(run.model()).iter().find(|own| run.text(own.name) == method && own.is_constructor(run.model()).is_none());
         if let Some(own) = own {
-            let symbol = run.texts.member(run.class_name(at), own.name);
             let through = (depth > 0).then(|| (run.class_name(class), class_file)).filter(|(class, _)| class.said().is_some());
-            return Ok(Some(Method { at: Spot { file: at_file, symbol, line: own.line }, through }));
+            return Ok(Some(Method { at: Spot::of_method(run, at_file, Some(at), own), through }));
         }
         let Some(above) = said(at.extends) else { break };
         let Some(above) = class_named(cx, at_file, above.into())? else { break };
@@ -355,8 +356,7 @@ fn method_of(cx: &DispatchCx, file: FileId, name: Text, method: &str) -> Result<
 
 fn class_named<'m>(cx: &DispatchCx<'_, 'm>, file: FileId, name: Text) -> Result<Option<(FileId, &'m ClassInfo)>, NotAnswered> {
     let run = cx.run;
-    let own =
-        |file: FileId, name: Text| run.analysis(file).classes.of(run.model()).iter().find(|class| run.class_name(class) == name).map(|class| (file, class));
+    let own = |file: FileId, name: Text| dispatch::class_named(run, run.analysis(file), name).map(|class| (file, class));
     if let Some(own) = own(file, name) {
         return Ok(Some(own));
     }

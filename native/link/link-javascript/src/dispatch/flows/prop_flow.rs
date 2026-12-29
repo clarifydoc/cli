@@ -4,12 +4,12 @@
 //! - A call through a prop (`props.api.load()`) runs the member of the value that every user of the component hands down.
 //! - A callback that has the lines of a function of its own is run by the function that registers it.
 
-use super::typed_values::{functions_of, home_of, Declares, Stated, TypedValue};
-use super::{inferred, names, Code};
+use super::typed_values::{functions_named, home_of, Declares, Stated, TypedValue};
+use super::{inferred, names};
 use crate::dispatch::children::Children;
 use js_regex::js_regex;
 use link_api::{Cached, NotAnswered, NumberMap, NumberSet, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{function_named, functions_of, DispatchCx, DispatchLink, Spot};
 use link_shared::{destructured_props, is_identifier, only};
 use model::{said, CallInfo, FileAnalysis, FileId, FunctionInfo, PropFlowsBindings};
 
@@ -58,7 +58,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     for file in cx.files() {
         for watcher in watchers_of(cx, file) {
             let Some(registered) = watcher.registered_by.map(|by| by.of(model)) else { continue };
-            let line = functions_of(cx.run, file, watcher.function.into()).next().map_or(watcher.line, |function| function.line);
+            let line = function_named(cx.run, file, watcher.function.into()).map_or(watcher.line, |function| function.line);
             let source = Spot { file: file.file_path, symbol: registered.function.into(), line: watcher.line };
             links.push(source, registered.hook.into(), Spot { file: file.file_path, symbol: watcher.function.into(), line });
         }
@@ -116,7 +116,7 @@ impl<'m> Bound<'m> {
             for binding in bindings {
                 let Some((file, name)) = home_of(cx, user, binding.component.into(), Declares::Function)? else { continue };
                 let file = run.analysis(file);
-                let Some(function) = only(functions_of(run, file, name)) else { continue };
+                let Some(function) = only(functions_named(run, file, name)) else { continue };
                 let place = *places.entry((file.file_path, name)).or_insert(bound.functions.len());
                 if place == bound.functions.len() {
                     bound.functions.push(Rendered { file, function, tags: 0, is_spread: false, by_prop: NumberMap::default() });
@@ -192,8 +192,10 @@ impl<'m> Links<'_, '_, 'm> {
                     _ => None,
                 };
                 let Some((prop, member)) = through.filter(|_| !hides(head)) else { continue };
-                let source = Spot { file: component.file.file_path, symbol: function.name.into(), line: call.line };
-                self.of_call(source, call, type_of_prop(prop)?, member);
+                if let Some(value) = type_of_prop(prop)? {
+                    let source = Spot::of(component.file.file_path, function).at(call.line);
+                    self.of_call(source, call, value, member);
+                }
             }
         }
         Ok(())
@@ -203,8 +205,8 @@ impl<'m> Links<'_, '_, 'm> {
     fn of_writes(&mut self, child: &'m FileAnalysis, by_prop: &ByProp<'m>) {
         let (run, model) = (self.cx.run, self.cx.run.model());
         for watcher in watchers_of(self.cx, child) {
-            let Some(function) = functions_of(run, child, watcher.function.into()).next() else { continue };
-            let target = Spot { file: child.file_path, symbol: watcher.function.into(), line: function.line };
+            let Some(function) = function_named(run, child, watcher.function.into()) else { continue };
+            let target = Spot::of(child.file_path, function);
             for Binding { user, bound } in by_prop.get(&watcher.prop.into()).into_iter().flatten() {
                 for write in bound.writes.of(model) {
                     self.push(Spot { file: user.file_path, symbol: write.function.into(), line: write.line }, write.spelling.into(), target);
@@ -232,8 +234,8 @@ impl<'m> Links<'_, '_, 'm> {
             let Some(prop) = run.texts.find(prop) else { return Ok(None) };
             types.get_or_try(prop, || by_prop.get(&prop).map_or(Ok(None), |bindings| type_of(cx, bindings)))
         };
-        for code in Code::all_of(run, child) {
-            for call in code.function.calls.of(model) {
+        for (class, function) in functions_of(run, child) {
+            for call in function.calls.of(model) {
                 if call.bound_locally(model).is_some() {
                     continue;
                 }
@@ -242,8 +244,8 @@ impl<'m> Links<'_, '_, 'm> {
                 let through = through_whole.or_else(|| names(name).filter(|[prop, _]| bare.contains(prop)).map(|[prop, member]| (prop, member)));
                 let Some((prop, member)) = through else { continue };
                 if let Some(value) = type_of_prop(prop)? {
-                    let source = Spot { file: child.file_path, symbol: code.symbol(run), line: call.line };
-                    self.of_call(source, call, Some(value), member);
+                    let source = Spot::of_method(run, child.file_path, class, function).at(call.line);
+                    self.of_call(source, call, value, member);
                 }
             }
         }
@@ -251,8 +253,8 @@ impl<'m> Links<'_, '_, 'm> {
     }
 
     /// The link of a call through a prop to the member of its value.
-    fn of_call(&mut self, source: Spot, call: &CallInfo, value: Option<TypedValue<'m>>, member: &str) {
-        if let Some(target) = value.and_then(|value| value.member(self.cx, member)) {
+    fn of_call(&mut self, source: Spot, call: &CallInfo, value: TypedValue<'m>, member: &str) {
+        if let Some(target) = value.member(self.cx, member) {
             self.push(source, call.name.into(), target);
         }
     }

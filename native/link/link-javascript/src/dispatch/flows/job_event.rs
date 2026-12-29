@@ -1,10 +1,9 @@
 //! `job-event`: a job that is queued or an event that is emitted by its name (`emit('ClubUpdate', club)`) runs each method that
 //! is decorated for that name (`@OnEvent({ name: 'ClubUpdate' })`).
 
-use super::Code;
 use js_regex::js_regex;
 use link_api::{NumberMap, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{functions_of, DispatchCx, DispatchLink, Spot};
 use model::{said, Confidence};
 
 /// The links of `job-event`. A call that queues several jobs has their keys with `|` between them, and each of its links is
@@ -17,8 +16,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
         for class in file.classes.of(model) {
             for method in class.methods.of(model) {
                 for key in method.decorators.of(model).iter().filter_map(|decorator| handler_key(run.text(*decorator))) {
-                    let symbol = run.texts.member(run.class_name(class), method.name);
-                    handlers.entry(run.texts.keep(&key)).or_default().push(Spot { file: file.file_path, symbol, line: method.line });
+                    handlers.entry(run.texts.keep(&key)).or_default().push(Spot::of_method(run, file.file_path, Some(class), method));
                 }
             }
         }
@@ -28,12 +26,12 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
         return Ok(links);
     }
     for file in cx.files() {
-        for code in Code::all_of(run, file) {
-            for call in code.function.calls.of(model) {
+        for (class, function) in functions_of(run, file) {
+            for call in function.calls.of(model) {
                 let Some(keys) = said(call.key(model)) else { continue };
                 for key in run.text(keys).split('|').filter_map(|key| run.texts.find(key)) {
                     for handler in handlers.get(&key).into_iter().flatten() {
-                        let source = Spot { file: file.file_path, symbol: code.symbol(run), line: call.line };
+                        let source = Spot::of_method(run, file.file_path, class, function).at(call.line);
                         links.push(DispatchLink::between(source, key, *handler, Confidence::Inferred));
                     }
                 }

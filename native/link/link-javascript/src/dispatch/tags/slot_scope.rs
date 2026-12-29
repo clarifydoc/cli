@@ -5,7 +5,7 @@ use crate::dispatch::tags::markup::members_read;
 use crate::dispatch::tags::scripts::Scripts;
 use crate::dispatch::targets::Span;
 use link_api::{Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, SETUP};
 use model::{Confidence, FileId, InteractiveElementInfo, InteractiveElementInfoScopeSlot, Str};
 
 /// The prop of a slot whose content takes all of them under one name (`#default="club"`).
@@ -34,7 +34,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             let Some(child) = tags.child(run.text(slot.component))?.filter(|child| cx.sees(*child)) else { continue };
             for (call_name, prop) in calls(cx, element, variable, slot) {
                 let Some(offered) = offered(&scripts, child, slot.name, prop) else { continue };
-                let source = Spot { file: parent.file_path, symbol: run.texts.keep("<setup>"), line: element.line };
+                let source = Spot { file: parent.file_path, symbol: run.texts.keep(SETUP), line: element.line };
                 links.push(DispatchLink::between(source, call_name, offered.at(child), Confidence::Inferred));
             }
         }

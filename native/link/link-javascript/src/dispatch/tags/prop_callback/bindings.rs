@@ -6,10 +6,11 @@ use crate::components::TagsOf;
 use crate::dispatch::children::Viewed;
 use crate::dispatch::tags::attribute_function;
 use crate::dispatch::tags::modules::{import_of, is_of_the_project, Imported};
-use crate::dispatch::tags::scripts::{functions_of, Scripts};
+use crate::dispatch::tags::scripts::Scripts;
 use crate::dispatch::targets::clean_handler;
 use js_regex::js_regex;
 use link_api::{NotAnswered, NumberTable, Site, Text};
+use link_shared::dispatch::functions_of;
 use link_shared::only;
 use model::{FileAnalysis, FileId, FunctionPropBindingHandlerImport, InteractiveElementInfoElement, PropBindingOrigin, Str};
 
@@ -128,7 +129,7 @@ impl Bindings {
             None => tags.source(name),
         };
         let component = match source.filter(|source| !source.is_empty()) {
-            Some(source) => scripts.module(source, file)?.map(|child| (child, None)),
+            Some(source) => scripts.cx.resolve_seen(source, file)?.map(|child| (child, None)),
             // A component that the file itself declares, beside its user.
             None => {
                 let own = scripts.read(file).span(bound.component.into()).filter(|_| name.starts_with(|first: char| first.is_ascii_uppercase()));
@@ -179,9 +180,9 @@ pub fn declares_prop(scripts: &Scripts, file: &FileAnalysis, name: &str) -> bool
 
 /// The function that `connect(…)` gives a prop which a tag hands on: the only function of the file for that prop (`mapToProps.onFollow`)
 /// that a function around the tag calls in the line of the tag.
-fn creator(scripts: &Scripts, parent: &FileAnalysis, line: u32, prop: &str) -> Option<Text> {
+fn creator<'m>(scripts: &Scripts<'_, '_, 'm>, parent: &'m FileAnalysis, line: u32, prop: &str) -> Option<Text> {
     let (run, model) = (scripts.cx.run, scripts.cx.run.model());
-    let around = functions_of(run, parent).filter(|function| (function.line..=function.end_line).contains(&line));
+    let around = functions_of(run, parent).map(|(_, function)| function).filter(|function| (function.line..=function.end_line).contains(&line));
     let calls = around.flat_map(|function| function.calls.of(model)).filter(|call| call.line == line && call.passed(model).is_none() && call.read.is_none());
     let called: Vec<Text> = calls.map(|call| call.name.into()).collect();
     let gives = |symbol: Text| run.texts.get(symbol).strip_suffix(prop).is_some_and(|before| before.ends_with('.'));

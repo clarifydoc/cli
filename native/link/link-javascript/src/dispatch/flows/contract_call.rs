@@ -2,8 +2,7 @@
 //! The name of the ABI says which contract it is; without one every contract that has the function may be meant, and each is
 //! linked as one of several.
 
-use super::Spans;
-use crate::dispatch::targets::innermost_at;
+use crate::dispatch::targets::{innermost_at, Spans};
 use js_regex::js_regex;
 use link_api::{NumberMap, NumberSet, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
@@ -65,11 +64,10 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             let Some(from) = innermost_at(spans.in_file(run, file.file_path), site.line) else { continue };
             let Some((candidates, confidence)) = contracts.meant(site, is_test)? else { continue };
             for member in contracts.fitting(candidates, site.arg_count).into_iter().take(MAX_TARGETS) {
-                let symbol = run.texts.member(run.class_name(member.home.class), site.function_name);
-                let target = Spot { file: member.home.file, symbol, line: member.function.line };
+                let target = Spot::of_method(run, member.home.file, Some(member.home.class), member.function);
                 if seen.insert((file.file_path, from.symbol, target)) {
                     let call_name = said(site.abi).map_or(site.function_name.into(), |abi| run.texts.member(abi.into(), site.function_name));
-                    let source = Spot { line: site.line, ..from.at(file.file_path) };
+                    let source = from.at(file.file_path).at(site.line);
                     links.push(DispatchLink::between(source, call_name, target, confidence));
                 }
             }

@@ -1,6 +1,6 @@
 use super::getters::{store_watch, Getters, OF_GETTER};
 use super::registry::{ForeignMutations, Module, Root, Stores};
-use crate::dispatch::targets::spans_of;
+use crate::dispatch::targets::{span_named, Spans};
 use link_api::{Cached, NotAnswered, NumberSet, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
 use link_shared::same_cell;
@@ -83,9 +83,10 @@ impl<'m> Watching<'m> {
     fn of(stores: &Stores<'_, '_, 'm>, file: FileId) -> Result<Self, NotAnswered> {
         let (run, model) = (stores.cx.run, stores.cx.run.model());
         let roots = if stores.roots().len() == 1 { vec![0] } else { stores.preferred(file)?.to_vec() };
-        let functions = spans_of(run, run.analysis(file));
+        let spans = Spans::of(stores.cx);
+        let spans = spans.in_file(run, file);
         let watchers = store_watch(stores, file).and_then(|watch| watch.watchers).unwrap_or_default().of(model).iter();
-        let runs = |watcher: &'m StoreWatchWatchers| Some((watcher, functions.iter().find(|function| watcher.function == function.symbol)?.line));
+        let runs = |watcher: &'m StoreWatchWatchers| Some((watcher, span_named(spans, watcher.function.into())?.line));
         Ok(Watching { file, roots, watchers: watchers.filter_map(runs).collect() })
     }
 }

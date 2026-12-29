@@ -1,7 +1,7 @@
-use super::pages::{ends_with_path, is_script, path_within, Imported};
+use super::pages::{is_script, path_within, Imported};
 use link_api::{NotAnswered, NumberSet, NumberTable, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
-use link_shared::written::after_last;
+use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, COMPONENT};
+use link_shared::written::{after_last, ends_with_part};
 use model::{said, Confidence, FileAnalysis, FileId, InteractiveElementInfo, ScopeRegistration, ScopeRegistrationKind, Str};
 use std::rc::Rc;
 
@@ -108,7 +108,7 @@ impl ScopedHandlers {
             self.handled.insert((page.file_path, number as u32));
             for target in targets {
                 if seen.insert((member, element.line, target.file, target.symbol)) {
-                    let source = Spot { file: page.file_path, symbol: run.texts.keep("<component>"), line: element.line };
+                    let source = Spot { file: page.file_path, symbol: run.texts.keep(COMPONENT), line: element.line };
                     self.links.push(DispatchLink::between(source, member, target, Confidence::Inferred));
                 }
             }
@@ -119,7 +119,7 @@ impl ScopedHandlers {
 
 /// The component that a page is bound to as a template, where all that bind it name the same one.
 fn controller_of(page: &str, templates: &[(&str, Option<Str>)]) -> Option<Str> {
-    let mut bound = templates.iter().filter(|(template, _)| !template.is_empty() && ends_with_path(page, template)).map(|(_, component)| *component);
+    let mut bound = templates.iter().filter(|(template, _)| !template.is_empty() && ends_with_part(page, template, "/")).map(|(_, component)| *component);
     let first = bound.next()?;
     first.filter(|_| bound.all(|other| other == first))
 }
@@ -129,15 +129,15 @@ impl Members {
         let (run, model) = (cx.run, cx.run.model());
         let mut members = Members::default();
         for (script, file) in cx.files().filter(|file| is_script(file.language)).enumerate() {
-            let entry = |symbol: Text, line: u32| Entry { at: Spot { file: file.file_path, symbol, line }, script };
+            let entry = |class, function| Entry { at: Spot::of_method(run, file.file_path, class, function), script };
             for class in file.classes.of(model) {
                 let name = run.class_name(class);
                 for method in class.methods.of(model) {
-                    members.methods.push((name, method.name.into()), entry(run.texts.member(name, method.name), method.line));
+                    members.methods.push((name, method.name.into()), entry(Some(class), method));
                 }
             }
             for function in file.functions.of(model) {
-                members.functions.push(function.name.into(), entry(function.name.into(), function.line));
+                members.functions.push(function.name.into(), entry(None, function));
             }
         }
         members

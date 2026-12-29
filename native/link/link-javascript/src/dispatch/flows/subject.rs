@@ -3,9 +3,9 @@
 //! imports: a subject of the same name in another service runs nothing.
 
 use super::typed_values::own_name;
-use super::Code;
-use link_api::{NotAnswered, NumberMap, NumberSet, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use crate::dispatch::targets::{span_named, Spans};
+use link_api::{NotAnswered, NumberMap, Res, Text};
+use link_shared::dispatch::{DispatchCx, DispatchLink, Spot, Ways};
 use link_shared::is_test_or_story;
 use link_shared::own_value;
 use model::{said, Confidence, FileAnalysis, FileId, Str, SubjectFlows, SubjectFlowsSubjects};
@@ -27,29 +27,28 @@ struct Listener {
 // port: src/extractors/plugins/javascript/subject-flows.ts#JsSubjectResolver.resolve@f56aeb5a504e
 pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
     let (run, model) = (cx.run, cx.run.model());
-    let mut links = Vec::new();
+    let mut links = Ways::default();
     if !cx.files().any(|file| facts_of(cx, file).is_some_and(|facts| !facts.listens.unwrap_or_default().is_empty())) {
-        return Ok(links);
+        return Ok(links.into_links());
     }
     let is_test = |file: &FileAnalysis| is_test_or_story(run.path(file.file_path), file.language, run);
+    let spans = Spans::of(cx);
     let mut listeners: NumberMap<(Service, Str), Vec<Listener>> = NumberMap::default();
     for file in cx.files() {
         for listens in facts_of(cx, file).and_then(|facts| facts.listens).unwrap_or_default().of(model) {
             let Some(service) = service_of(cx, file, listens.class.into(), listens.via)? else { continue };
             let Some(subject) = subject_of(cx, service, listens.field)? else { continue };
             let symbol = listens.function.into();
-            let Some(code) = Code::named(run, file, symbol) else { continue };
+            let Some(span) = span_named(spans.in_file(run, file.file_path), symbol) else { continue };
             let known = listeners.entry(subject).or_default();
             if !known.iter().any(|listener| (listener.at.file, listener.at.symbol) == (file.file_path, symbol)) {
-                let at = Spot { file: file.file_path, symbol, line: code.function.line };
-                known.push(Listener { at, class: listens.class, is_test: is_test(file) });
+                known.push(Listener { at: span.at(file.file_path), class: listens.class, is_test: is_test(file) });
             }
         }
     }
     if listeners.is_empty() {
-        return Ok(links);
+        return Ok(links.into_links());
     }
-    let mut seen: NumberSet<(FileId, Str, FileId, Text)> = NumberSet::default();
     for file in cx.files() {
         let Some(facts) = facts_of(cx, file) else { continue };
         let of_test = is_test(file);
@@ -66,15 +65,13 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                 if listener.at.file == file.file_path && is_own {
                     continue;
                 }
-                if seen.insert((file.file_path, next.function, listener.at.file, listener.at.symbol)) {
-                    let source = Spot { file: file.file_path, symbol: next.function.into(), line: next.line };
-                    let call_name = run.texts.keep(&[run.text(next.field), ".next"].concat());
-                    links.push(DispatchLink::between(source, call_name, listener.at, Confidence::Inferred));
-                }
+                let source = Spot { file: file.file_path, symbol: next.function.into(), line: next.line };
+                let call_name = run.texts.keep(&[run.text(next.field), ".next"].concat());
+                links.add(DispatchLink::between(source, call_name, listener.at, Confidence::Inferred));
             }
         }
     }
-    Ok(links)
+    Ok(links.into_links())
 }
 
 fn facts_of(cx: &DispatchCx, file: &FileAnalysis) -> Option<SubjectFlows> {
@@ -87,7 +84,7 @@ fn facts_of(cx: &DispatchCx, file: &FileAnalysis) -> Option<SubjectFlows> {
 fn service_of(cx: &DispatchCx, file: &FileAnalysis, class: Text, member: Str) -> Result<Option<Service>, NotAnswered> {
     let (run, model) = (cx.run, cx.run.model());
     let Some(facts) = facts_of(cx, file) else { return Ok(None) };
-    let types = own_value(run, facts.types, run.texts.get(class));
+    let types = run.at_key(facts.types, class).copied();
     let Some(written) = said(own_value(run, types, run.text(member))) else { return Ok(None) };
     let name = Text::from(written);
     let import = file.imports.of(model).iter().find(|import| run.specifiers(import).has(name) && !import.is_type);
@@ -95,8 +92,8 @@ fn service_of(cx: &DispatchCx, file: &FileAnalysis, class: Text, member: Str) ->
         let is_here = facts.subjects.unwrap_or_default().of(model).iter().any(|subject| subject.class == written);
         return Ok(is_here.then_some((file.file_path, name)));
     };
-    let module = cx.resolve_target(run.text(import.source), file.file_path)?;
-    Ok(module.filter(|module| cx.sees(*module)).map(|module| (module, own_name(run, import, name))))
+    let module = cx.resolve_seen(run.text(import.source), file.file_path)?;
+    Ok(module.map(|module| (module, own_name(run, import, name))))
 }
 
 /// The subject that a member of a service is: its own, or the one behind a member that only shows it (`readonly clubs$ =

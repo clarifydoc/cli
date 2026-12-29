@@ -2,13 +2,14 @@
 //! another component, writes what it reads. The store is the class or the composable that the factory resolves to, so a
 //! `filters` of another store and a ref of the component's own run nothing.
 
-use super::typed_values::{functions_of, home_of, import_of, Declares};
-use super::{inferred, Code};
+use super::inferred;
+use super::typed_values::{functions_named, home_of, import_of, Declares};
 use crate::components::is_nuxt_config;
+use crate::dispatch::targets::{span_named, Spans};
 use link_api::{Cached, NotAnswered, NumberMap, NumberSet, Res, Text};
-use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
+use link_shared::dispatch::{class_named, function_named, functions_of, setup_of, DispatchCx, DispatchLink, Spot, SETUP};
 use link_shared::same_cell;
-use link_shared::written::first_part;
+use link_shared::written::{ends_with_part, first_part};
 use model::{said, FileAnalysis, FileId, List, StoreWatch, StoreWatchWatchers, StoreWatchWrites, Str};
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -55,15 +56,16 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             derived.insert(((file.file_path, computed.store.into()), computed.member.into()), computed.reads);
         }
     }
+    let spans = Spans::of(cx);
     let mut links = Vec::new();
     let mut seen: NumberSet<(Spot, FileId, Str)> = NumberSet::default();
     let mut started: NumberSet<(FileId, u32, Str)> = NumberSet::default();
     for file in cx.files() {
         for watcher in facts_of(cx, file).and_then(|facts| facts.watchers).unwrap_or_default().of(model) {
-            let Some(code) = Code::named(run, file, watcher.function.into()) else { continue };
-            let target = Spot { file: file.file_path, symbol: watcher.function.into(), line: code.function.line };
+            let Some(span) = span_named(spans.in_file(run, file.file_path), watcher.function.into()) else { continue };
+            let target = span.at(file.file_path);
             if runs_at_once(cx, file, watcher) && started.insert((file.file_path, watcher.line, watcher.function)) {
-                let source = Spot { file: file.file_path, symbol: run.texts.keep("<setup>"), line: watcher.line };
+                let source = Spot { file: file.file_path, symbol: run.texts.keep(SETUP), line: watcher.line };
                 links.push(inferred(source, run.texts.keep("immediate"), target));
             }
             for read in watcher.reads.of(model) {
@@ -109,14 +111,14 @@ fn facts_of(cx: &DispatchCx, file: &FileAnalysis) -> Option<StoreWatch> {
 
 /// Whether the setup of the component runs the watcher once, before anything is written. The cells of the component say so
 /// already for those that they have.
-fn runs_at_once(cx: &DispatchCx, file: &FileAnalysis, watcher: &StoreWatchWatchers) -> bool {
+fn runs_at_once<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, watcher: &StoreWatchWatchers) -> bool {
     let (run, model) = (cx.run, cx.run.model());
-    if watcher.immediate != Some(true) || run.text(watcher.function) == "<setup>" {
+    if watcher.immediate != Some(true) || run.text(watcher.function) == SETUP {
         return false;
     }
     let cells = file.reactive_cells(model).map(|cells| cells.of(model).triggers).unwrap_or_default();
     let is_said = cells.of(model).iter().any(|trigger| trigger.immediate == Some(true) && trigger.function == watcher.function);
-    !is_said && file.functions.of(model).iter().any(|function| run.text(function.name) == "<setup>")
+    !is_said && setup_of(run, file).is_some()
 }
 
 fn without_star(path: &str) -> &str {
@@ -125,10 +127,9 @@ fn without_star(path: &str) -> &str {
 
 /// Whether some function of the file calls the name, by itself or as a member (`load()`, `clubs.load()`).
 // port: src/extractors/plugins/javascript/store-watch.ts#callsFunction@f3dd499f870e
-fn calls_function(cx: &DispatchCx, file: &FileAnalysis, name: &str) -> bool {
+fn calls_function<'m>(cx: &DispatchCx<'_, 'm>, file: &'m FileAnalysis, name: &str) -> bool {
     let (run, model) = (cx.run, cx.run.model());
-    let is_meant = |call: &str| call.strip_suffix(name).is_some_and(|before| before.is_empty() || before.ends_with('.'));
-    Code::all_of(run, run.analysis(file.file_path)).any(|code| code.function.calls.of(model).iter().any(|call| is_meant(run.text(call.name))))
+    functions_of(run, file).any(|(_, function)| function.calls.of(model).iter().any(|call| ends_with_part(run.text(call.name), name, ".")))
 }
 
 /// Whether the name is a composable of the file: it writes state of its own or gives computeds of it.
@@ -161,10 +162,10 @@ impl<'m> Stores<'_, '_, 'm> {
         }
         let Some((declaring, name)) = home else { return Ok(None) };
         let declaring = run.analysis(declaring);
-        let returned = functions_of(run, declaring, name).next().and_then(|function| function.return_type).and_then(said);
-        let class = returned.filter(|returned| declaring.classes.of(run.model()).iter().any(|class| run.class_name(class) == Text::from(*returned)));
+        let returned = function_named(run, declaring, name).and_then(|function| function.return_type).and_then(said);
+        let class = returned.map(Text::from).filter(|returned| class_named(run, declaring, *returned).is_some());
         // A composable names itself: the refs that it returns are the state, and its own functions write them.
-        let store = class.map(Text::from).or_else(|| Some(name).filter(|name| is_composable(cx, declaring, *name)));
+        let store = class.or_else(|| Some(name).filter(|name| is_composable(cx, declaring, *name)));
         Ok(store.map(|store| (declaring.file_path, store)))
     }
 
@@ -172,7 +173,7 @@ impl<'m> Stores<'_, '_, 'm> {
     fn forwarded(&self, module: FileId, name: Text, hops: u32) -> Result<Option<Store>, NotAnswered> {
         let (cx, run) = (self.cx, self.cx.run);
         let analysis = run.analysis(module);
-        if functions_of(run, analysis, name).next().is_some() {
+        if function_named(run, analysis, name).is_some() {
             return Ok(Some((module, name)));
         }
         if hops == 0 {
@@ -194,7 +195,7 @@ impl<'m> Stores<'_, '_, 'm> {
     /// several do, the one in the project of the caller.
     fn declared_once(&self, caller: &FileAnalysis, factory: Text) -> Option<FileId> {
         let (cx, run) = (self.cx, self.cx.run);
-        let states_type = |file: FileId| functions_of(run, run.analysis(file), factory).any(|function| function.return_type.and_then(said).is_some());
+        let states_type = |file: FileId| functions_named(run, run.analysis(file), factory).any(|function| function.return_type.and_then(said).is_some());
         let nuxt = self.nuxt.get_or_init(|| cx.files().filter(|file| is_nuxt_config(run.path(file.file_path))).map(|file| file.project_id).collect());
         // Outside of Nuxt a composable that states no type of what it returns is only a function of the same name.
         let in_nuxt = nuxt.contains(&caller.project_id);

@@ -2,7 +2,7 @@
 //! `api.load()` in it runs the member of that value. Every place that calls the function has to pass a local of the same type,
 //! and nobody may hand the function on by its name: who receives it calls it with something else.
 
-use super::typed_values::{functions_of, home_of, Declares, Stated, TypedValue};
+use super::typed_values::{functions_named, home_of, Declares, Stated, TypedValue};
 use super::{inferred, names};
 use link_api::{NumberMap, NumberSet, Res, Text};
 use link_shared::dispatch::{DispatchCx, DispatchLink, Spot};
@@ -29,7 +29,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             continue;
         }
         let file = run.analysis(file);
-        let Some(callee) = only(functions_of(run, file, name)) else { continue };
+        let Some(callee) = only(functions_named(run, file, name)) else { continue };
         for (index, param) in callee.params.of(model).iter().enumerate() {
             if !is_identifier(run.text(param.name)) || !is_untyped(param.r#type) {
                 continue;
@@ -57,7 +57,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
                     }
                     let Some([_, member]) = names(run.text(call.name)).filter(|[head, _]| *head == run.text(param.name)) else { continue };
                     let Some(target) = value.member(cx, member) else { continue };
-                    let source = Spot { file: file.file_path, symbol: function.name.into(), line: call.line };
+                    let source = Spot::of(file.file_path, function).at(call.line);
                     if seen.insert((source, call.name.into())) {
                         links.push(inferred(source, call.name.into(), target));
                     }
