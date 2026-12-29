@@ -56,9 +56,9 @@ pub struct Calls {
     /// The definitions that are changed for one call.
     pub(crate) changed: changed::Changed,
     /// What [`Link::via_usage`] counts.
-    pub usages: RefCell<Vec<Rc<[Usage]>>>,
+    usages: Kept<Rc<[Usage]>>,
     /// What [`Link::type_args`] counts.
-    pub type_arguments: RefCell<Vec<Rc<[Option<Text>]>>>,
+    type_arguments: Kept<Rc<[Option<Text>]>>,
     /// What [`Link::call_columns`] counts.
     columns: RefCell<Vec<Rc<[u32]>>>,
     /// What [`Link::also_at`] counts.
@@ -200,11 +200,11 @@ pub struct Usage {
     pub through: Vec<(FileId, u32)>,
 }
 
-/// A list of [`Usage`] in [`Calls::usages`], so that a link that has one is copied as any other.
+/// A list of [`Usage`] in [`Calls::usages_of`], so that a link that has one is copied as any other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usages(Num);
 
-/// The types that the class of a target is used with, in [`Calls::type_arguments`].
+/// The types that the class of a target is used with, in [`Calls::type_arguments_of`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TypeArguments(Num);
 
@@ -230,6 +230,22 @@ fn last<T>(kept: &[T]) -> Num {
     Num::new(kept.len() as u32 - 1).expect("fewer lists than numbers")
 }
 
+/// Values that links count by a number, since a link is copied and holds no list.
+#[derive(Default)]
+struct Kept<T>(RefCell<Vec<T>>);
+
+impl<T: Clone> Kept<T> {
+    fn keep(&self, one: T) -> Num {
+        let mut kept = self.0.borrow_mut();
+        kept.push(one);
+        last(&kept)
+    }
+
+    fn get(&self, at: Num) -> T {
+        self.0.borrow()[at.get() as usize].clone()
+    }
+}
+
 impl Calls {
     /// No question is open: what they set for those inside them is put back.
     fn nothing_is_open(&self) -> bool {
@@ -241,24 +257,20 @@ impl Calls {
 
     /// Keeps the list for a link.
     pub fn keep_usages(&self, places: Rc<[Usage]>) -> Usages {
-        let mut usages = self.usages.borrow_mut();
-        usages.push(places);
-        Usages(last(&usages))
+        Usages(self.usages.keep(places))
     }
 
     /// Keeps the types for a link.
     pub fn keep_type_arguments(&self, types: Rc<[Option<Text>]>) -> TypeArguments {
-        let mut kept = self.type_arguments.borrow_mut();
-        kept.push(types);
-        TypeArguments(last(&kept))
+        TypeArguments(self.type_arguments.keep(types))
     }
 
     pub fn type_arguments_of(&self, types: TypeArguments) -> Rc<[Option<Text>]> {
-        self.type_arguments.borrow()[types.0.get() as usize].clone()
+        self.type_arguments.get(types.0)
     }
 
     pub fn usages_of(&self, usages: Usages) -> Rc<[Usage]> {
-        self.usages.borrow()[usages.0.get() as usize].clone()
+        self.usages.get(usages.0)
     }
 
     /// Keeps the columns for a link.
