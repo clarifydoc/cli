@@ -239,7 +239,7 @@ const loading = (...sources) => sources.map((source) => [source]);
 const markup = (path, sources, elements, more = {}) => ({ path, language: "html", imports: loading(...sources), ...more, facts: { interactiveElements: elements, ...more.facts } });
 const registered = (name, value, kind = "component") => ({ kind, name, line: 1, ...(value === undefined ? {} : { value }) });
 const inside = (scope, line, handler, more) => element(line, handler, { componentScope: scope, ...more });
-const PAGES = asks("scoped-handler.typescript");
+const PAGES = asks("scoped-handler.typescript", "dom-binding.typescript");
 
 /** Elements in a component, and what a component is: a class, an object that a function gives back, or only that function. */
 const scoped = {
@@ -276,4 +276,45 @@ const twoForms = {
 const unscoped = { files: [{ path: "a.js", functions: [at("form.save", 3)], facts: { scopeRegistrations: [registered("form", "form")] } }, markup("page.html", ["a.js"], [element(3, "save"), inside("", 4, "save")])], ask: PAGES };
 const scriptless = { files: [markup("page.html", ["a.js"], [inside("form", 4, "save"), element(3, "save", { selector: "button.save" })])], ask: PAGES };
 
-export const storeWorlds = [written, built, above, nested, apps, alone, storeless, watched, self, chained, twoStates, ...unwatched, scoped, twoForms, unscoped, scriptless];
+/** Elements that name their function: in what the page loads, further down, and through the pages that a part lies in. */
+const inlineHandlers = {
+  files: [
+    markup("web/clubs.html", ["../js/clubs.js?v=2", "js/more.js#a", "clubs.html", "https://league.example/js/library.js", "js/gone.js"], ["save", "drop", "twice", "deep", "deeper", "deepest", "own", "save", "dates.move", "shift", "none", "vm.save", "save()", "$pick", "unique"].map((name, place) => element(place + 3, name)).concat([element(30, "drop", { request: { method: "POST", target: "/clubs" } }), element(31, "drop", { event: "change" }), element(32, null)]), { functions: [at("own", 90)] }),
+    { path: "js/clubs.js", imports: [["./deep", "deep"], ["./more", "twice"]], functions: [at("save", 3), at("twice", 6), at("own", 9), at("dates.move", 12), at("dates.shift", 15), at("dateshift", 18), at("vm.$pick", 21)] },
+    { path: "js/more.js", functions: [at("drop", 3), at("twice", 6), at("resave", 9)] },
+    { path: "js/deep.js", imports: [["./deeper", "deeper"], ["./clubs", "save"], ["../web/clubs.html", "page"]], functions: [at("deep", 3), at("save", 6)] },
+    { path: "js/deeper.js", imports: [["./deepest", "deepest"]], functions: [at("deeper", 3)] },
+    { path: "js/deepest.js", functions: [at("deepest", 3)] },
+    { path: "js/library.js", functions: [at("unique", 3)] },
+    // Two files of one name: the end of the path decides, and nothing where neither ends so.
+    { path: "a/js/kit.js", functions: [at("kit", 3)] }, { path: "b/js/kit.js", functions: [at("kit", 3)] },
+    markup("web/kit.html", ["b/js/kit.js"], [element(3, "kit")]), markup("web/kits.html", ["js/kit.js"], [element(3, "kit")]), markup("web/nokit.html", ["c/kit.js"], [element(3, "kit")]),
+    // A part of pages, each with a function of its own; one that is five pages deep, and pages in a circle.
+    markup("parts/form.html", [], [element(3, "store"), element(4, "far"), element(5, "near")]),
+    markup("web/a.html", ["parts/form.html", "js/a.js"], []), markup("web/b.html", ["parts/form.html", "js/b.js"], []), markup("web/c.html", ["parts/form.html", "web/a.html"], []),
+    { path: "js/a.js", functions: [at("store", 3)] }, { path: "js/b.js", functions: [at("store", 3)] },
+    markup("web/d.html", ["web/c.html", "js/d.js"], []), markup("web/e.html", ["web/d.html", "js/e.js", "web/f.html"], []), markup("web/f.html", ["web/e.html", "js/f.js"], []),
+    { path: "js/d.js", functions: [at("near", 3)] }, { path: "js/e.js", functions: [at("near", 3), at("other", 6)] }, { path: "js/f.js", functions: [at("far", 3)] },
+  ],
+  ask: PAGES,
+};
+const farAbove = {
+  files: [markup("p0.html", [], [element(3, "atFour"), element(4, "atFive")]), ...[1, 2, 3, 4, 5].map((depth) => markup(`p${depth}.html`, [`p${depth - 1}.html`, `s${depth}.js`], [])), { path: "s4.js", functions: [at("atFour", 3)] }, { path: "s5.js", functions: [at("atFive", 3)] }],
+  ask: PAGES,
+};
+
+/** What a script binds by a selector. */
+const binding = (selector, line, handler = null) => ({ selector, event: "click", handler, line });
+const SELECTORS = ["button.save", "button", "#drop", ".save.big", "[data-club]", "button[ data-club = 'one' ]", "[data-club=\"two\"]", "[DATA-CLUB^=one]", "div.list > button.save", "div.list  button.save ", ".list+.save", ".save:hover", ".save:not(.big)", "a.save, #drop", "a, b", "", ">", "INPUT.name", "[x-on:click]", "#other#drop", ".save >", "button.save.missing", "a.save"];
+const bindings = {
+  files: [
+    markup("web/clubs.html", ["js/clubs.js", "js/more.js", "/js/clubs.js", "../js/shared.js"], ["button.save", "button.save.big", "button#drop", "button[data-club=one]", "BUTTON[Data-Club=\"two\"]", "button[data-club]", "input.name", "a[x-on:click=go].save", "", "*", "button.big.save#drop[data-club=one][title='a b']"].map((selector, place) => element(place + 3, null, { selector })).concat([element(40, null)])),
+    markup("web/none.html", ["js/clubs.js"], [element(3, null)]), markup("web/unloaded.html", [], [element(3, null, { selector: "button.save" })]), markup("web/other.html", ["clubs.js", "js/twin.js", "x/twin.js"], [element(3, null, { selector: "button.save" })]),
+    { path: "js/clubs.js", functions: [fn("ready", 1, 60), fn("bind", 20, 24), fn("bindToo", 20, 30), at("save", 70), at("save", 74), at("both", 80)], facts: { domBindings: [...SELECTORS.map((selector, place) => binding(selector, place + 2, "save")), binding(".save", 22), binding(".save", 28), binding(".save", 3), binding(".save", 65), binding(".save", 30, ""), binding(".save", 30, "drop"), binding(".save", 30, "both"), binding(".save", 30, "nobody"), binding(".save", 30, "shut")] } },
+    { path: "js/more.js", functions: [at("drop", 3), at("both", 6)] }, { path: "js/shared.js", functions: [at("drop", 3)], facts: { domBindings: [binding("#drop", 3, "both")] } }, { path: "js/unloaded.js", functions: [at("shut", 3)] },
+    { path: "a/js/twin.js", functions: [at("save", 3)], facts: { domBindings: [binding(".save", 3, "save")] } }, { path: "b/x/twin.js", functions: [at("save", 3)], facts: { domBindings: [binding(".save", 3, "save")] } },
+  ],
+  ask: PAGES,
+};
+
+export const storeWorlds = [written, built, above, nested, apps, alone, storeless, watched, self, chained, twoStates, ...unwatched, scoped, twoForms, unscoped, scriptless, inlineHandlers, farAbove, bindings];
