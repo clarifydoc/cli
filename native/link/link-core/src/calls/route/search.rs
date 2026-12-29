@@ -1,7 +1,6 @@
 //! The handler that no name in the file of the route leads to: the component of a page, or the function of the name in some file
 //! of the project.
 
-use super::endings::is_component_file;
 use super::RouteLinks;
 use crate::basics::names::after_last;
 use crate::classes::Hit;
@@ -23,7 +22,7 @@ impl<'m> RouteLinks<'_, '_, 'm> {
             return Ok(vec![self.link(handler, component, Confidence::Extracted, SymbolLinkStrategy::RouteComponent)]);
         }
         // Where files are routes, the file of the route is the page. The file of a router is none.
-        if self.route.kind == RouteInfoKind::Frontend && is_component_file(run.path(self.file)) {
+        if self.route.kind == RouteInfoKind::Frontend && self.is_component_file() {
             let own = self.symbol_of(self.file, SETUP).unwrap_or((self.file, run.texts.keep(COMPONENT), line).into());
             return Ok(vec![self.link(handler, own, Confidence::Extracted, SymbolLinkStrategy::RouteSelf)]);
         }
@@ -32,6 +31,13 @@ impl<'m> RouteLinks<'_, '_, 'm> {
             return Ok(vec![self.link(handler, (self.file, on.symbol(run), line), Confidence::Inferred, SymbolLinkStrategy::RouteScan)]);
         }
         self.scanned(handler, name, unseen)
+    }
+
+    /// Whether the file of the route is one component as a whole, as its language says by the ending.
+    fn is_component_file(&self) -> bool {
+        let run = self.cx.run;
+        let endings = run.facts_for(run.language_of(self.file)).and_then(|stated| stated.component_extensions);
+        endings.is_some_and(|endings| endings.of(run.model()).iter().any(|ending| run.path(self.file).ends_with(run.text(*ending))))
     }
 
     /// The root of the component that a page shows, or what a module of an API gives out under the name: through the path that

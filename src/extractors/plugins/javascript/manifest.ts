@@ -131,6 +131,9 @@ const NPM_FRAMEWORK_HINTS: Readonly<Record<string, string>> = {
   "kysely": "kysely",
 };
 
+/** A file of one of these is one component: a `.vue` or a `.svelte` is read as the language of its script. */
+const COMPONENT_EXTENSIONS = [".vue", ".jsx", ".tsx", ".svelte"] as const;
+
 /** React Native's platform files (`Button.ios.tsx`), react-native-web's `.web`. */
 /** Vue Router's `<router-view>`, React Router's `<Outlet>`, Nuxt's `<NuxtPage>`, Angular's `<router-outlet>`: where a route's page renders. */
 const JS_ROUTER_OUTLET = /<(?:RouterView|router-view|Outlet|NuxtPage|nuxt-page|router-outlet)\b/;
@@ -192,6 +195,7 @@ export const typescriptManifest: LanguagePluginManifest = {
   serviceConfig: jsServiceConfig,
   parsing: "tree-sitter",
   extensions: [".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"],
+  componentExtensions: COMPONENT_EXTENSIONS,
   // Markdown pages under a `pages/` folder: not every README.
   // Only where the project's framework routes them: Astro and vite-plugin-pages take `.md`
   // and `.mdx`, Next with MDX takes `.mdx`.
@@ -269,6 +273,7 @@ export const javascriptManifest: LanguagePluginManifest = {
   serviceConfig: jsServiceConfig,
   parsing: "tree-sitter",
   extensions: [".js", ".jsx", ".mjs", ".cjs"],
+  componentExtensions: COMPONENT_EXTENSIONS,
   // A field is only reached through the instance (`this.x`); a bare name never is one.
   explicitSelfMembers: true,
   // `function run(save) { save() }` calls the parameter, never the module's `save`; a class declared in a function is its own.

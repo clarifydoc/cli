@@ -2352,6 +2352,13 @@ export interface LanguagePluginManifest {
    */
   extensions: readonly string[];
   /**
+   * The endings (with leading dot) of this language's files that are one component each, those of a container read as this
+   * language included (a `.vue` or `.svelte` page is JavaScript or TypeScript, as its script says). A page routed by its place
+   * in the tree and naming no other component is then its own (link strategy `route-self`). Unset: the file of a
+   * route is no component, and the route is linked by the name of its handler alone.
+   */
+  componentExtensions?: readonly string[];
+  /**
    * Path suffixes of files ANOTHER plugin owns by extension (`.cls`, `.object-meta.xml`) that this plugin may read:
    * the registry offers each such file to this plugin's `adopt` before the owner's `preprocess`. A file it takes is
    * read as this plugin's language; the owner keeps the extension. A suffix has one adopter.

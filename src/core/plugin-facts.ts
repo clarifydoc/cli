@@ -187,6 +187,7 @@ const manifestRecord = (plugin: LanguagePluginManifest): Stated<ManifestFacts> =
   folderRoleRoots: plugin.folderRoleRoots,
   partialPrefix: plugin.partialPrefix,
   platformSuffixes: plugin.platformSuffixes,
+  componentExtensions: plugin.componentExtensions,
   has: {
     resolveImport: there(plugin.resolveImport),
     resolveImportByFiles: there(plugin.resolveImportByFiles),

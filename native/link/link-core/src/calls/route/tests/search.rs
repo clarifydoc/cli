@@ -43,11 +43,13 @@ fn an_import_decides_over_a_component_that_is_stated_by_its_name() {
 
 #[test]
 fn the_file_of_a_page_is_its_own_component() {
-    let own = |path, holds: String, kind: &str| Project::of([(path, holds)]).handler("ClubPage", kind);
+    let stated = |stated, path, holds: String, kind: &str| Project { stated, ..Project::of([(path, holds)]) }.handler("ClubPage", kind);
+    let own = |path, holds: String, kind: &str| stated(r#""componentExtensions":[".kit",".tsx"]"#, path, holds, kind);
     let front = r#""kind":"frontend""#;
     assert_eq!(own(PAGE, String::new(), front), ["src/pages/club.tsx <component>:30 RouteSelf Extracted"]);
     assert_eq!(own(PAGE, named_functions(&["<setup>"]), front), ["src/pages/club.tsx <setup>:1 RouteSelf Extracted"]);
     assert_eq!([own(PAGE, String::new(), ""), own(ROUTES, String::new(), front)], [[""; 0]; 2]);
+    assert_eq!(stated("", PAGE, String::new(), front), [""; 0], "a language that says of no file that it is a component");
 }
 
 #[test]

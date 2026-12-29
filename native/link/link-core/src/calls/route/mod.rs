@@ -1,7 +1,6 @@
 //! The links of a route: to its handler, to what its own class overrides of it, and to its middleware. What the body of the
 //! route calls is linked like the calls of a function.
 
-mod endings;
 mod handler;
 mod middleware;
 mod overrides;

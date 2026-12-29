@@ -39,6 +39,7 @@ export const MANIFEST_FACTS = [
   "clientOnly", "apiContract", "schemaFormat", "handlerByServiceTie", "testCasesAreNoLinkTarget",
   // what file and member names mean
   "builtinMembers", "testFilePatterns", "packageRoots", "folderRoleRoots", "partialPrefix", "platformSuffixes",
+  "componentExtensions",
 ] as const satisfies readonly (keyof LanguagePluginManifest)[];
 
 /** Facts only a loaded plugin has: its manifest does not state them. */

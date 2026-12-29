@@ -82,6 +82,7 @@ crate::records! { [S: HasModel] S;
             extensions_need_import: bool = "extensionsNeedImport",
             library_parts_need_interface_in_scope: bool = "libraryPartsNeedInterfaceInScope",
             parts_extend_library_types: bool = "partsExtendLibraryTypes",
+            component_extensions: List<Str> = "componentExtensions",
             family: Str = "family",
             types_span_files: bool = "typesSpanFiles",
             companion_pairs: bool = "companionPairs",

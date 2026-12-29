@@ -680,10 +680,10 @@ function linkFiles(
           }
           // File-based routing: the route's own file IS the page component
           // (`routes/index/messagecenter.vue` → `/messagecenter`) — anchor at
-          // the file's own component root. Gated on a component file
-          // extension so a ROUTER-CONFIG route whose component couldn't be
+          // the file's own component root. Gated on a file that is one
+          // component (`componentExtensions`), so a ROUTER-CONFIG route whose component couldn't be
           // resolved never self-anchors to the config file.
-          if (!componentLinked && route.kind === "frontend" && /\.(vue|jsx|tsx|svelte)$/.test(sourceFile)) {
+          if (!componentLinked && route.kind === "frontend" && factsFor(analysis.language)?.componentExtensions?.some((ending) => sourceFile.endsWith(ending))) {
             const ownDef = symbolIndex.get(sourceFile)?.get("<setup>") ?? { name: "<component>", line: route.line };
             pushRouteLink(sourceFile, ownDef, "EXTRACTED", "route-self");
             componentLinked = true;
