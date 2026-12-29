@@ -8,6 +8,7 @@ use crate::numbers::{numbers_in, Numbers};
 use crate::pass::lines;
 use crate::{Done, Left, Output, Pass};
 
+use link_core::written::two;
 use model::{Confidence, Kind, Reader, Writer};
 use pass_graph::{blast_radius, communities, community_groups, god_nodes, suggest_questions, surprising_connections, with_reference_edges};
 use pass_graph::{Affected, Communities, File, FileLink, Level, Names, QuestionKind, Reference, Risk, Row, SymbolUse};
@@ -167,13 +168,7 @@ impl Graph {
         let mut output = Output::default();
         output.list("groups", community_groups(&self.names, &self.links, found), |w, group| w.whole((*group).into()));
         let rows: Vec<_> = found.files.iter().cloned().zip(found.cohesion.iter().copied()).collect();
-        output.list("communities", rows, |w, (files, cohesion)| {
-            w.open(Kind::List);
-            file_list(w, files);
-            w.item();
-            w.fraction(*cohesion);
-            w.close(Kind::List);
-        });
+        output.list("communities", rows, |w, (files, cohesion)| two(w, |w| file_list(w, files), |w| w.fraction(*cohesion)));
         output
     }
 
@@ -195,12 +190,7 @@ impl Graph {
             w.close(Kind::List);
         });
         output.list("questions", suggest_questions(names, &files, links, known, imports, most_questions), |w, question| {
-            w.open(Kind::List);
-            for text in [kind_name(question.kind), &question.question, &question.why] {
-                w.item();
-                w.text(text);
-            }
-            w.close(Kind::List);
+            w.list([kind_name(question.kind), &question.question, &question.why], |w, text| w.text(text));
         });
         output
     }
@@ -224,17 +214,10 @@ fn kind_name(kind: QuestionKind) -> &'static str {
 }
 
 fn whole_list(w: &mut Writer, numbers: impl IntoIterator<Item = u32>) {
-    w.open(Kind::List);
-    for number in numbers {
-        w.item();
-        w.whole(number.into());
-    }
-    w.close(Kind::List);
+    w.list(numbers, |w, number| w.whole(number.into()));
 }
 
-/// The next item of a list: files.
 fn file_list(w: &mut Writer, files: &[File]) {
-    w.item();
     whole_list(w, files.iter().map(|file| file.0));
 }
 
@@ -255,14 +238,14 @@ fn affected(w: &mut Writer, row: &Affected) {
         Level::High => "high",
         Level::Critical => "critical",
     });
-    [&row.affected, &row.further, &row.depends_on].into_iter().for_each(|files| file_list(w, files));
-    w.item();
-    w.open(Kind::List);
-    for usage in &row.symbols {
+    [&row.affected, &row.further, &row.depends_on].into_iter().for_each(|files| {
         w.item();
+        file_list(w, files);
+    });
+    w.item();
+    w.list(&row.symbols, |w, usage| {
         whole_list(w, [usage.symbol, usage.used_by as u32].into_iter().chain(usage.callers.iter().flat_map(|(file, line)| [file.0, *line])));
-    }
-    w.close(Kind::List);
+    });
     w.item();
     w.text(match row.risk {
         Risk::Safe => "safe",
