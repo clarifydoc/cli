@@ -3,7 +3,7 @@ use crate::written::ends_with_part;
 use crate::{extension_family, has_own_import_rules, is_external_package, is_fragment_extension, is_standard_import};
 use crate::{pick_by_path_affinity, posix, relative_module_path, FilePathMap};
 use js_regex::{js_regex, offset_of, units};
-use link_api::NotAnswered;
+use link_api::{NotAnswered, NumberMap};
 use lookup::{LookupMap, LookupSet};
 use model::FileId;
 use std::cell::Cell;
@@ -49,7 +49,7 @@ struct Importer<'m> {
 #[derive(Default)]
 pub(crate) struct Resolved<'m> {
     scopes: LookupMap<Scope<'m>, usize>,
-    importers: LookupMap<FileId, (usize, String)>,
+    importers: NumberMap<FileId, (usize, String)>,
     numbers: LookupMap<String, usize>,
     sources: Vec<Source>,
 }
@@ -62,8 +62,8 @@ struct Source {
     /// The source as a [`folder_key`].
     key: String,
     /// By the number of a scope; `None` where the files of the scope have different answers.
-    by_scope: LookupMap<usize, Option<Option<FileId>>>,
-    by_file: LookupMap<FileId, Option<FileId>>,
+    by_scope: NumberMap<usize, Option<Option<FileId>>>,
+    by_file: NumberMap<FileId, Option<FileId>>,
 }
 
 impl FilePathMap<'_, '_> {
@@ -116,7 +116,7 @@ impl FilePathMap<'_, '_> {
         });
         let number = numbers.get(source).copied().unwrap_or_else(|| {
             numbers.insert(source.to_string(), sources.len());
-            sources.push(Source { key: folder_key(source), by_scope: LookupMap::new(), by_file: LookupMap::new() });
+            sources.push(Source { key: folder_key(source), by_scope: NumberMap::default(), by_file: NumberMap::default() });
             sources.len() - 1
         });
         (number, *scope, sources[number].key.ends_with(stem.as_str()))

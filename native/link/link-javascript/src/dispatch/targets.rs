@@ -1,10 +1,9 @@
 //! What the resolvers share that follow an event or a callback up to the component which handles it.
 
 use js_regex::js_regex;
-use link_api::{PerFile, Run, Text};
+use link_api::{NumberMap, PerFile, Run, Text};
 use link_shared::dispatch::{functions_of, symbol_of, DispatchCx, Spot, Usage};
 use link_shared::written::after_last;
-use lookup::LookupMap;
 use model::trim;
 use model::{FileAnalysis, FileId, FunctionInfo};
 use std::convert::Infallible;
@@ -81,7 +80,7 @@ pub struct Target {
 // port: src/extractors/plugins/javascript/dispatch.ts#distinctTargets@3f6474e0599a
 // port: src/extractors/plugins/javascript/dispatch.ts#usageKey@39f3f8c5a4df
 pub fn distinct_targets(targets: Vec<Target>) -> Vec<Target> {
-    let mut places: LookupMap<Spot, usize> = LookupMap::default();
+    let mut places: NumberMap<Spot, usize> = NumberMap::default();
     let mut distinct: Vec<Target> = Vec::new();
     for target in targets {
         let place = *places.entry(target.at).or_insert(distinct.len());
