@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use model::{Kind, Value, Writer};
+use model::{is_test_path, Kind, Value, Writer};
 
 use crate::code::Blanked;
 use crate::facts::{Function, Param};
@@ -93,7 +93,9 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Written {
     let source = Source::new(file.text);
     let marks = Marks::of(file.text);
     let flags = flags::of(&source, &marks);
-    let issues = scan(&source, &marks, &flags, flags::is_test_file(file.path, file.test_directories));
+    // No language that is read here has names of tests of its own or folders that are packages.
+    let is_test = is_test_path(file.path, file.test_directories.iter().copied(), |_| false, |_| true);
+    let issues = scan(&source, &marks, &flags, is_test);
     let texts = Texts::of(&source);
     let lines = texts.lines();
     let mut blanked = Blanked::default();

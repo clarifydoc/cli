@@ -1,13 +1,9 @@
 //! What the text of a file says of the file as a whole: whether someone wrote it, and how many lines it has.
 
-mod test_file;
-
 use std::borrow::Cow;
 
 use js_regex::{js_regex, offset_of, units};
 use model::trim_start;
-
-pub use test_file::is_test_file;
 
 use crate::{Mark, Marks, Source};
 

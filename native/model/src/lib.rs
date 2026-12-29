@@ -39,6 +39,7 @@ mod read;
 pub mod recording;
 mod resolver_ids;
 mod strings;
+mod test_path;
 mod values;
 mod write;
 
@@ -62,6 +63,7 @@ pub use ordered::Ordered;
 pub use rare::{widest, Rare, RareFields, RareRow, Slot};
 pub use read::{Kind, Problem, Read, Reader};
 pub use strings::{said, says, Slots, Str, Strings};
+pub use test_path::{has_folder, is_test_folder, is_test_path};
 #[doc(hidden)]
 pub use values::{read_literal, write_literal};
 pub use values::{Key, Literal, Num, Opaque, True, Value};
