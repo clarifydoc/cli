@@ -189,13 +189,13 @@ impl<'t> OwnServers<'t> {
     ///
     // port: src/extractors/plugins/rust/own-servers.ts#OwnServers.imported@906a595a4768
     pub fn is_from(&self, name: &str, crates: &[&str]) -> bool {
-        let pattern = |parts: &[&str]| dynamic(&parts.concat(), "").expect("a name is a pattern");
-        let binds = pattern(&[r"\b", name, r"\b(?!\s*(?:::|as\b))"]);
+        let binds = dynamic(&[r"\b", name, r"\b(?!\s*(?:::|as\b))"].concat(), "").expect("a name is a pattern");
         let is_theirs = |path: &str| crates.contains(&js_regex!(r"^\w+").exec(path, 0).map_or("", |first| first.as_str()));
         let mut named = self.used.iter().filter(|path| binds.test(**path)).peekable();
         let is_imported =
             if named.peek().is_some() { named.all(|path| is_theirs(path)) } else { self.used.iter().any(|path| path.contains('*') && is_theirs(path)) };
-        is_imported && !pattern(&[r"\b(?:struct|enum|type|trait|fn)\s+", name, r"\b"]).test(self.code.forms.code_text)
+        let declares = || dynamic(&[r"\b(?:struct|enum|type|trait|fn)\s+", name, r"\b"].concat(), "").expect("a name is a pattern");
+        is_imported && !declares().test(self.code.forms.code_text)
     }
 
     /// Whether a value is the address of a server of the test: `address`, `listener.local_addr().unwrap().port()`,

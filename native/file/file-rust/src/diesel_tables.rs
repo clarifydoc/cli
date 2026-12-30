@@ -40,9 +40,10 @@ impl<'t> Tables<'t> {
                 }
             }
         }
-        let name = one_of(&names, (r"(?<![\w:.])(", r")\b(?!\s*(?:::|:[^:]|=[^=>]|!))"));
+        let name = choice_of(&names).and_then(|names| dynamic(&[r"(?<![\w:.])(", &names, r")\b(?!\s*(?:::|:[^:]|=[^=>]|!))"].concat(), "").ok());
         // The path of a column, and no call nor a longer path.
-        let column = one_of(&schema, (r"(?<![\w:.])(", r")::(?!table\b|dsl\b)[a-z_][a-z0-9_]*\b(?!\s*(?:::|\(|!))"));
+        let column = choice_of(&schema)
+            .and_then(|names| dynamic(&[r"(?<![\w:.])(", &names, r")::(?!table\b|dsl\b)[a-z_][a-z0-9_]*\b(?!\s*(?:::|\(|!))"].concat(), "").ok());
         Tables { names, modules, schema, name, column }
     }
 
@@ -78,10 +79,10 @@ fn table_of<'t>(names: &Names<'t>, name: &str) -> Option<Cow<'t, str>> {
     names.iter().find(|known| known.0 == name).map(|known| known.1.clone())
 }
 
-/// A pattern for each of the names, in the order that they have.
-fn one_of(names: &Names, (before, after): (&str, &str)) -> Pattern {
+/// The names as the choices of a pattern, in the order that they have. None: there is no name.
+fn choice_of(names: &Names) -> Option<String> {
     let all: Vec<&str> = names.iter().map(|name| &*name.0).collect();
-    (!all.is_empty()).then(|| dynamic(&[before, &all.join("|"), after].concat(), "").ok()).flatten()
+    (!all.is_empty()).then(|| all.join("|"))
 }
 
 /// A name that is there already keeps its place.

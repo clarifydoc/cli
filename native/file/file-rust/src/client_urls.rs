@@ -145,17 +145,17 @@ pub fn of_helper(text: &str, line: &str, verb_at: usize) -> Address {
     if is_method && !(is_all && written.iter().all(is_text)) {
         return Address::Other;
     }
-    let pattern = |parts: &[&str]| dynamic(&parts.concat(), "").expect("a name is a pattern");
-    let head = pattern(&[r"(?:^|\n)[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+", name, r"\s*(?:<[^>]*>\s*)?\("]);
+    let is_name = "a name is a pattern";
+    let head = dynamic(&[r"(?:^|\n)[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+", name, r"\s*(?:<[^>]*>\s*)?\("].concat(), "").expect(is_name);
     let Some(head) = modules.is_empty().then(|| head.exec(text, 0)).flatten() else {
         // The file says where it has it from: a `use` of it, or a `use` or `mod` of the module before it.
         let of = modules.last().copied().unwrap_or(name);
-        let says = pattern(&[r"(?:^|\n)[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:use\b[^;]*\b", of, r"\b[^;]*;|mod\s+", of, r"\b)"]);
+        let says = dynamic(&[r"(?:^|\n)[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:use\b[^;]*\b", of, r"\b[^;]*;|mod\s+", of, r"\b)"].concat(), "").expect(is_name);
         let (module, dot) = modules.last().map_or(("", ""), |module| (*module, "."));
         return says.test(text).then(|| ["${", module, dot, name, "(", &written.join(", "), ")}"].concat()).into();
     };
     // A second function of that name, and nobody can tell which one is called.
-    if pattern(&[r"\bfn\s+", name, r"\s*[(<]"]).test(&text[head.end()..]) {
+    if dynamic(&[r"\bfn\s+", name, r"\s*[(<]"].concat(), "").expect(is_name).test(&text[head.end()..]) {
         return Address::Unknown;
     }
     made_by(text, head.end(), &written, is_all).into()
