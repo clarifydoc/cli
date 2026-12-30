@@ -71,7 +71,7 @@ pub fn add_effects<'t>(function: &mut Function<'t>, text: &Text<'t>, body: &Body
     let mut found = Uses::default();
     for (line, code) in (body.line..).zip(body.lines()) {
         if code.contains('.') {
-            found.read_line(code, line, own, is_typed);
+            found.read_line(code, line, |name| name == "this" || Some(name) == own, is_typed);
         }
         if !code.contains(['=', '+', '-']) {
             continue;

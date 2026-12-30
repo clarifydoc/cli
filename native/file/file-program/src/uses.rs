@@ -52,11 +52,11 @@ impl<'t> Uses<'t> {
         }
     }
 
-    /// Reads a line whose strings are blanked. `own` is another name for `this` there. `is_typed` says of a name whether its
-    /// type is known. What an assignment stores in is not read by it.
+    /// Reads a line whose strings are blanked. `is_own` says of a name whether the object of the method has it there, and
+    /// `is_typed` whether its type is known. What an assignment stores in is not read by it.
     ///
     // port: src/extractors/plugins/shared/member-effects-kit.ts#addRegexReads@2cb7b31f5980
-    pub fn read_line(&mut self, code: &'t str, line: u32, own: Option<&str>, is_typed: impl Fn(&str) -> bool) {
+    pub fn read_line(&mut self, code: &'t str, line: u32, is_own: impl Fn(&str) -> bool, is_typed: impl Fn(&str) -> bool) {
         let bytes = code.as_bytes();
         let mut paths = Vec::new();
         let mut from = 0;
@@ -66,7 +66,7 @@ impl<'t> Uses<'t> {
             let Some(head) = name_at(code, start).filter(|_| start == 0 || !matches!(bytes[start - 1], b'.' | b'@')) else { continue };
             let Some(member) = name_at(code, dot + 1) else { continue };
             from += member.len();
-            let is_this = head == "this" || Some(head) == own;
+            let is_this = is_own(head);
             let second = if is_this && bytes.get(from) == Some(&b'.') { name_at(code, from + 1) } else { None };
             let second = second.filter(|second| is_read(&code[from + 1 + second.len()..]));
             paths.push(Path { head, is_this, member, is_read: is_read(&code[from..]), second });
@@ -77,7 +77,7 @@ impl<'t> Uses<'t> {
         for path in &paths {
             path.second.into_iter().for_each(|second| self.read(["this.", path.member].concat().into(), second, line));
         }
-        for path in paths.iter().filter(|path| !path.is_this && path.is_read && path.head != "self") {
+        for path in paths.iter().filter(|path| !path.is_this && path.is_read && !matches!(path.head, "this" | "self")) {
             if path.head.starts_with(|c: char| c.is_ascii_lowercase() || matches!(c, '_' | '$')) && is_typed(path.head) {
                 self.read(path.head.into(), path.member, line);
             }
@@ -102,11 +102,16 @@ mod tests {
     #[test]
     fn a_field_that_is_read_is_told_once() {
         let mut uses = Uses::default();
-        let typed = |name: &str| matches!(name, "club" | "self");
-        uses.read_line("if club.goals > l.points && this.name == l.club.name { club.Kick(); club.goals = car.speed }", 4, Some("l"), typed);
-        uses.read_line("club.name += x.club.city; l.a.b = 1; l.c.d () ; @club.no; self.no; club.goals; club.a =~ 1", 5, Some("l"), typed);
+        let typed = |name: &str| matches!(name, "club" | "self" | "this");
+        let own = |name: &str| matches!(name, "this" | "l");
+        uses.read_line("if club.goals > l.points && this.name == l.club.name { club.Kick(); club.goals = car.speed }", 4, own, typed);
+        uses.read_line("club.name += x.club.city; l.a.b = 1; l.c.d () ; @club.no; self.no; club.goals; club.a =~ 1", 5, own, typed);
         let all = ["this.points:4", "this.name:4", "this.club:4", "this.club.name:4", "club.goals:4", "this.a:5", "this.c:5", "club.name:5", "club.a:5"];
         assert_eq!(told(&uses.reads), all);
+        // A name that another language has for its own object is no name of a value.
+        let mut uses = Uses::default();
+        uses.read_line("self.goals + this.points + club.name", 6, |name| name == "self", typed);
+        assert_eq!(told(&uses.reads), ["this.goals:6", "club.name:6"]);
     }
 
     #[test]
