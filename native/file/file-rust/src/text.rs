@@ -42,6 +42,17 @@ pub fn one_spaced(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// The end of a text, of so many UTF-16 units at most. A character of two units that would be cut in the middle is not in it.
+pub fn last_units(text: &str, count: usize) -> &str {
+    let mut room = count;
+    let kept = text.chars().rev().take_while(|c| {
+        let left = room.checked_sub(c.len_utf16());
+        room = left.unwrap_or(0);
+        left.is_some()
+    });
+    &text[text.len() - kept.map(char::len_utf8).sum::<usize>()..]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +68,10 @@ mod tests {
     #[test]
     fn white_space_is_one_blank() {
         assert_eq!(["Vec<Club>", " a \n\t b ", "a\u{a0}b", ""].map(one_spaced), ["Vec<Club>", "a b", "a b", ""]);
+    }
+
+    #[test]
+    fn the_end_of_a_text_is_counted_as_javascript_counts() {
+        assert_eq!([0, 1, 2, 3, 4, 9].map(|count| last_units("aé\u{1f3c6}b", count)), ["", "b", "b", "\u{1f3c6}b", "é\u{1f3c6}b", "aé\u{1f3c6}b"]);
     }
 }

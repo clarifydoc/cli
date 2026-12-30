@@ -32,7 +32,6 @@ mod request_schema;
 mod request_wrappers;
 mod rocket_mounts;
 mod routes;
-#[cfg_attr(not(test), expect(dead_code, reason = "the extractors that ask for it are not here yet"))]
 mod rust_code;
 mod security_rules;
 mod source;
