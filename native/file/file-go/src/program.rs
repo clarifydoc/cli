@@ -16,7 +16,7 @@ use crate::generics::declared_return;
 use crate::returned_text::returned_text;
 use crate::shadows::hide_types;
 use crate::signature::{grouped_params, signature, signature_named_at, stated_result};
-use crate::text::Text;
+use crate::text::{told, Text};
 use crate::{
     arg_origins, build_constraints, data_sources, declared_types, di_bindings, entities, func_vars, grpc_register, http_clients, huma, imports, method_values,
     module_values, package, path_arg_calls, request_access, responses, routes, scheduled_jobs, test_cases, test_suites, thrift_handlers, where_fields,
@@ -113,12 +113,12 @@ impl<'t> file_program::Program<'t> for Program<'t> {
 
     fn routes(&self, draft: &mut Draft<'t>, facts: &mut Facts) {
         let text = &self.text;
-        let mut told = Vec::new();
-        let mut routes = routes::routes(text, &mut told);
-        routes.extend(huma::routes(text, &mut told));
-        told.extend(thrift_handlers::facts(text));
-        told.extend(grpc_register::facts(text));
-        told.extend(routes::function_values(text));
+        let mut told_facts = Vec::new();
+        let mut routes = routes::routes(text, &mut told_facts);
+        routes.extend(huma::routes(text, &mut told_facts));
+        told_facts.extend(thrift_handlers::facts(text));
+        told_facts.extend(grpc_register::facts(text));
+        told_facts.extend(routes::function_values(text));
         // The tree tells of them itself.
         if !draft.is_parsed {
             draft.members_mut().for_each(|function| method_values::add(function, &text.served));
@@ -126,8 +126,18 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         if !routes.is_empty() {
             draft.members_mut().for_each(|function| method_values::drop_handlers(function, &routes));
         }
+        for route in &mut routes {
+            if let Some(path) = told(&route.path, text) {
+                route.path = path.into();
+            }
+        }
+        for fact in &mut told_facts {
+            if let Some(data) = told(&fact.data, text) {
+                fact.data = data;
+            }
+        }
         facts.list("routes", &routes);
-        facts.list("routeFacts", &told);
+        facts.list("routeFacts", &told_facts);
     }
 
     fn data_sources(&self, _draft: &Draft<'t>, facts: &mut Facts) -> Vec<u32> {

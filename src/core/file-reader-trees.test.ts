@@ -66,6 +66,10 @@ const REGISTERING: Record<string, string> = {
     "package garage", "", 'import (\n\t"net/http"\n\n\t"github.com/danielgtaylor/huma/v2"\n)', "", "func Serve(api huma.API, of func() Club, hall string) {", "\tname := of().Name()", "\tlast := of().Name()", '\tlast = low(last)',
     '\thuma.Register(api, huma.Operation{Method: http.MethodGet, Path: "/a/" + name}, Show)', '\thuma.Post(api, "/b/"+hall+"/"+last, Add)', "}", "",
   ].join("\n"),
+  // The second path is a call of a member, the third one holds white space of its own.
+  "garage/samples.go": [
+    "package garage", "", 'import "github.com/gin-gonic/gin"', "", "func Serve(r *gin.Engine) {", '\tg := r.Group("/漢 d.x(")', '\tg.GET("🏆 b.f(", Show)', '\tr.GET("/a\u00a0b", Show)', '\tclubs.Serve(r.Group("é a.b("))', "}", "",
+  ].join("\n"),
 };
 /** The files of a project, those that are read by a grammar and those that they name. */
 const FILES: Record<string, string> = {
@@ -237,5 +241,6 @@ describe("the languages whose grammar is in a module in Rust", () => {
     expect(of.get("garage/models.go")!.classes.map(({ name, markers, tableName }) => [name, markers?.[1], tableName])).toEqual([["Club", "beego-orm", undefined], ["Coach", "beego-orm", undefined], ["Player", "beego-orm", undefined], ["Bay", "xorm", "bays"], ["Car", undefined, undefined]]);
     expect(of.get("garage/routes.go")!.routes.map(({ httpMethod, path }) => `${httpMethod} ${path}`)).toEqual(["GET /clubs", "PUT /clubs", "POST /cars"]);
     expect(of.get("garage/operations.go")!.routes.map(({ path, registrarHoles }) => [path, registrarHoles])).toEqual([["/a/{name}", [{ hole: "{name}", param: 1, method: "Name" }]], ["/b/{hall}/{last}", [{ hole: "{hall}", param: 2 }]]]);
+    expect(of.get("garage/samples.go")!.routes.map(({ path }) => path)).toEqual(["/       /       ", "/a\u00a0b"]);
   });
 });

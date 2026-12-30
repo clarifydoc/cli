@@ -5,6 +5,7 @@ use std::fmt::Write;
 
 use file_core::{Blanked, Line};
 use file_program::{Code, Forms};
+use js_regex::js_regex;
 
 use crate::syntax::{cut_at_slashes, without_code_in_strings, without_comment, without_literals};
 
@@ -28,11 +29,13 @@ pub struct Text<'t> {
     pub served: Code<'t>,
 }
 
+/// What a character outside ASCII is blanked with (`blanked_text`). The TypeScript blanks with spaces alone.
+const WIDE: [char; 2] = ['\u{a0}', '\u{2000}'];
+
 /// The lines without samples, or what is made of them, with a space for each byte of the white space that a comment outside
 /// ASCII leaves (`blanked_text`): for a pattern that names the space, where the TypeScript blanks with nothing else. White
 /// space that the file has itself stays.
 pub fn with_spaces<'c>(blanked: &'c str, forms: &Forms) -> Cow<'c, str> {
-    const WIDE: [char; 2] = ['\u{a0}', '\u{2000}'];
     if !blanked.contains(WIDE) {
         return blanked.into();
     }
@@ -54,6 +57,21 @@ pub fn with_spaces<'c>(blanked: &'c str, forms: &Forms) -> Cow<'c, str> {
         rest = behind;
     }
     out.into()
+}
+
+/// A text that was read from the lines without samples, with one space for each sign that a blanked string has: what is told of
+/// the string to others. White space that the file has itself stays. None: it has nothing else.
+pub fn told(read: &str, text: &Text) -> Option<String> {
+    let (served, own) = (text.served.text, text.forms.text);
+    let is_blanked = |string: String| served.match_indices(&string).any(|(at, _)| !own.as_bytes()[at..].starts_with(string.as_bytes()));
+    let spaces = |run: &str| {
+        if !own.contains(run) || is_blanked(format!("\"{run}\"")) || is_blanked(format!("`{run}`")) {
+            run.chars().map(|_| ' ').collect()
+        } else {
+            run.to_owned()
+        }
+    };
+    read.contains(WIDE).then(|| js_regex!(r"[ \u00a0\u2000]+", "g").replace_with(read, |run| spaces(run.as_str())))
 }
 
 impl<'t> Text<'t> {
@@ -170,6 +188,7 @@ impl<'t> Body<'t> {
 
 #[cfg(test)]
 mod tests {
+    use super::told;
     use crate::testkit::with_text;
 
     #[test]
@@ -179,6 +198,16 @@ mod tests {
             assert_eq!((text.plain(1), text.raw(1), text.code(2), text.count()), ("/* c", "/* c", "", 2));
             assert_eq!((text.cut(0, 5), text.cut(1, 2), text.cut(2, 3)), (("a(\"x\n/* c", 0), ("/* c", 5), ("", 10)));
             assert_eq!([0, 4, 5, 9].map(|at| text.cut_row(at)), [0, 0, 1, 1]);
+        });
+    }
+
+    #[test]
+    fn a_blanked_string_is_told_with_spaces() {
+        with_text("a(\"漢 b.c(é🏆\")\nd(\"/\u{a0}x\") /* \u{a0} */ e(`\"é\"`)", |text| {
+            let blanked = text.served.row(0).trim_start_matches("a(\"").trim_end_matches("\")");
+            assert_eq!(told(&["/x/", blanked, "/y"].concat(), text), Some("/x/         /y".into()));
+            assert_eq!(told(" \u{a0} ", text), Some("   ".into()));
+            assert_eq!((told("/\u{a0}x", text), told("/a b", text)), (Some("/\u{a0}x".into()), None));
         });
     }
 
