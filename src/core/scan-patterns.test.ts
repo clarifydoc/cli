@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CALL_NOISE, CONTROL_FLOW_KEYWORDS } from "../extractors/plugins/shared/regex-base.js";
 import { REGISTERED_LANGUAGES, manifestFor, pluginFor, regexSpecFor } from "../extractors/registry.js";
+import type { RegexLangSpec } from "../extractors/plugins/shared/regex-base.js";
 import { REGEX_COMPLEXITY_DEFAULT } from "../extractors/shared/complexity-defaults.js";
 import { createEmptyAnalysis } from "../types/analysis.js";
 
@@ -33,9 +34,14 @@ function composed(source: string): string[] {
   return [...source.matchAll(/new RegExp\(\s*(?:String\.raw)?`([^`]*)`,\s*"(\w*)",?\s*\)/g)].map(([, text, flags]) => `/${whole(text!)}/${flags}`);
 }
 
-/** The patterns that no TypeScript source has with the same flags. */
+/** The patterns that find the functions, the imports and the calls of a language. */
+const patternsOf = (spec: RegexLangSpec): RegExp[] => [spec.functionPatterns, spec.importPatterns, spec.callPatterns ?? []].flat().map(({ pattern }) => pattern);
+const readInRust = REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust);
+
+/** The patterns that no TypeScript source has with the same flags, nor makes for a language. */
 function strangers(): Pattern[] {
-  const ours = plain(ported.map(read).flatMap((source) => [source, ...composed(source)]).join("\n"));
+  const made = readInRust.flatMap((language) => regexSpecFor(language) ?? []).flatMap(patternsOf).map(String);
+  const ours = plain([...ported.map(read).flatMap((source) => [source, ...composed(source)]), ...made].join("\n"));
   const flagsOf = (pattern: string) => ours.split(pattern).slice(1).map((rest) => which(/^\w*/.exec(rest)![0]));
   return patterns.filter(({ pattern, flags }) => !flagsOf(pattern).includes(flags));
 }
@@ -70,9 +76,9 @@ describe("the patterns and words of what Rust reads of a file", () => {
 
   const known = ({ source, flags }: RegExp) => patterns.some((p) => p.pattern === `/${plain(source)}/` && p.flags === which(flags));
 
-  it.each(REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust && regexSpecFor(language)))("have every pattern of %s", (language) => {
+  it.each(readInRust.filter((language) => regexSpecFor(language)))("have every pattern of %s", (language) => {
     const spec = regexSpecFor(language)!;
-    const own = [spec.functionPatterns, spec.importPatterns, spec.callPatterns ?? []].flat().map(({ pattern }) => pattern);
+    const own = patternsOf(spec);
     // One without patterns is read by code of its own.
     expect(own.length > 2 || Object.keys(spec).some((key) => key.startsWith("extract"))).toBe(true);
     expect(own.filter((pattern) => !known(pattern))).toEqual([]);
@@ -110,7 +116,7 @@ describe("the patterns and words of what Rust reads of a file", () => {
   };
 
   it("know the same words", () => {
-    expect(words("file-core/src/calls.rs", "pub fn is_keyword(", "\n}\n")).toEqual(sorted(CONTROL_FLOW_KEYWORDS));
+    expect(words("file-core/src/calls.rs", "fn is_small_keyword(", "\n}\n")).toEqual(sorted(CONTROL_FLOW_KEYWORDS));
     expect(words("file-core/src/calls.rs", "fn is_noise(", "\n}\n")).toEqual(sorted(CALL_NOISE));
     expect(words("file-stylesheet/src/builtins.rs", "pub fn is_module(", "\n}\n")).toEqual(sorted(quoted(constant(SHEET, "SASS_MODULES"))));
   });
@@ -122,7 +128,7 @@ describe("the patterns and words of what Rust reads of a file", () => {
   it.each(lists)("know the words of %s", (name, path, own) => expect(sorted(quoted(own))).toEqual(sorted(quoted(constant(path, name)))));
   it("find those lists", () => expect(lists.length).toBeGreaterThan(7));
 
-  it.each(REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust))("say of %s what its manifest says", (language) => {
+  it.each(readInRust)("say of %s what its manifest says", (language) => {
     // `("club", &kit::CLUB)` in the crate of the language, and the table of that name.
     const crate = rust.filter(({ file }) => !file.startsWith("file-core"));
     const table = crate.flatMap(({ text }) => [...text.matchAll(/\("(\w+)", &(?:\w+::)*(\w+)\)/g)]).find(([, name]) => name === language)![2]!;
@@ -134,7 +140,7 @@ describe("the patterns and words of what Rust reads of a file", () => {
   it("put the lists of an analysis where the TypeScript has them", () => {
     const list = (name: string) => quoted(new RegExp(`pub const ${name}: [^=]*= (\\[[^\\]]*\\])`).exec(read(`${RUST}file-core/src/records.rs`))![1]!);
     const empty = Object.entries(createEmptyAnalysis("", "scss")).filter(([, value]) => Array.isArray(value)).map(([key]) => key);
-    expect(empty).toEqual(["frameworks", "imports", "exports", "functions", ...list("LISTS")]);
+    expect(empty).toEqual(["frameworks", "imports", "exports", "functions", "classes", ...list("LISTS")]);
     // What a grammar has read comes in earlier; a key that is set twice stands where the patterns set it.
     const set = [...read("regex-extractor.ts").matchAll(/^ .*\banalysis\.(\w+) = /gm)].map(([, key]) => key!);
     const further = list("FURTHER_LISTS");

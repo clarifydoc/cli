@@ -19,11 +19,22 @@ impl Blanked {
         }
         self.0.clear();
         self.0.extend_from_slice(line.text.as_bytes());
-        blank_strings(&mut self.0);
+        blank_strings(&mut self.0, true);
         self.text()
     }
 
-    /// The same with what stands between two backticks blanked before.
+    /// The line with its strings blanked alone: a `//` in it is no comment.
+    pub fn strings<'a>(&'a mut self, line: &Line<'a>) -> &'a str {
+        if !line.has(has::QUOTE) {
+            return line.text;
+        }
+        self.0.clear();
+        self.0.extend_from_slice(line.text.as_bytes());
+        blank_strings(&mut self.0, false);
+        self.text()
+    }
+
+    /// `line` with what stands between two backticks blanked before.
     pub fn line_without_backticks<'a>(&'a mut self, line: &Line<'a>) -> &'a str {
         if !line.has(has::BACKTICK) {
             return self.line(line);
@@ -36,7 +47,7 @@ impl Blanked {
             self.0[open..=close].fill(b' ');
             from = close + 1;
         }
-        blank_strings(&mut self.0);
+        blank_strings(&mut self.0, true);
         self.text()
     }
 
@@ -49,7 +60,7 @@ fn find(text: &[u8], byte: u8, from: usize) -> Option<usize> {
     text[from..].iter().position(|b| *b == byte).map(|at| from + at)
 }
 
-fn blank_strings(text: &mut [u8]) {
+fn blank_strings(text: &mut [u8], has_comments: bool) {
     let mut at = 0;
     while at < text.len() {
         let quote = text[at];
@@ -58,7 +69,7 @@ fn blank_strings(text: &mut [u8]) {
             b'"' => true,
             // Not after a letter or another quote: `don't`, `''`.
             b'\'' => !before(1).is_some_and(|b| is_word_byte(b) || matches!(b, b'&' | b'<' | b'\'' | b'"')),
-            b'/' if text.get(at + 1) == Some(&b'/') => {
+            b'/' if has_comments && text.get(at + 1) == Some(&b'/') => {
                 text[at..].fill(b' ');
                 return;
             }
@@ -125,6 +136,7 @@ mod tests {
     fn strings_and_comments_are_blanked() {
         assert_eq!(blanked(r#"a("goal", 'x') // away"#), r#"a("    ", ' ')        "#);
         assert_eq!(blanked("url(//club)"), "url(       ");
+        assert_eq!(Blanked::default().strings(&Line::new("url(//club, 'x')")), "url(//club, ' ')");
         assert_eq!(blanked(r#""\"x" y"#), r#""   " y"#);
         assert_eq!(blanked("don't stop('x')"), "don't stop(' ')");
         assert_eq!(blanked(r#"a "open // x"#), r#"a "open // x"#);

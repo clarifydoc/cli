@@ -228,7 +228,7 @@ impl TypeReference<'_> {
 }
 
 /// The lists that every analysis has, where they stand in it.
-pub const LISTS: [&str; 9] = ["classes", "routes", "dataSources", "dataMutations", "subComponents", "interactiveElements", "templateTree", "events", "screens"];
+pub const LISTS: [&str; 8] = ["routes", "dataSources", "dataMutations", "subComponents", "interactiveElements", "templateTree", "events", "screens"];
 
 /// What stands behind them where there is something in it. The texts of constants (`stringConstants`) are none of them, and
 /// who gives `moduleValues` has taken every credential out of them first: nothing here does.
@@ -319,7 +319,7 @@ impl<'a> Facts<'a> {
     }
 
     fn put<R: Record>(&mut self, key: &'static str, records: &[R]) {
-        assert!(self.is_after || LISTS.contains(&key) || FURTHER_LISTS.contains(&key), "{key} is no list of an analysis");
+        assert!(self.is_after || key == "classes" || LISTS.contains(&key) || FURTHER_LISTS.contains(&key), "{key} is no list of an analysis");
         if records.is_empty() || (self.in_test && key == "routes") {
             return;
         }
@@ -390,17 +390,22 @@ impl<'a> Facts<'a> {
 
     /// Writes the lists where an analysis has them. Each is dropped once it stands there.
     pub fn write_lists(mut self, out: &mut Writer) {
+        self.write_list("classes", out);
         self.write_first_lists(out);
         self.write_further_lists(out);
     }
 
-    /// Writes the lists that every analysis has.
+    /// Writes the lists behind the classes that every analysis has.
     pub fn write_first_lists(&mut self, out: &mut Writer) {
         for key in LISTS {
-            match self.take(key) {
-                Some(list) => out.key(key).json(&list),
-                None => out.key(key).empty_list(),
-            }
+            self.write_list(key, out);
+        }
+    }
+
+    fn write_list(&mut self, key: &'static str, out: &mut Writer) {
+        match self.take(key) {
+            Some(list) => out.key(key).json(&list),
+            None => out.key(key).empty_list(),
         }
     }
 
