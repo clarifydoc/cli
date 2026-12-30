@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { CALL_NOISE, CONTROL_FLOW_KEYWORDS } from "../extractors/plugins/shared/regex-base.js";
 import { REGISTERED_LANGUAGES, manifestFor, regexSpecFor } from "../extractors/registry.js";
 import { REGEX_COMPLEXITY_DEFAULT } from "../extractors/shared/complexity-defaults.js";
+import { createEmptyAnalysis } from "../types/analysis.js";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const RUST = "../../native/file/";
@@ -38,6 +39,7 @@ function strangers(): Pattern[] {
 describe("the patterns and words of what Rust reads of a file", () => {
   const BASE = "../extractors/plugins/shared/regex-base.ts";
   const SHEET = "../extractors/plugins/stylesheet/index.ts";
+  const SCHEMA = "../extractors/plugins/shared/graphql-sdl.ts";
   const constant = (path: string, name: string) => {
     const text = read(path);
     const at = text.search(new RegExp(`^(?:export )?const ${name}\\b`, "m"));
@@ -52,8 +54,8 @@ describe("the patterns and words of what Rust reads of a file", () => {
   });
 
   it("are those of the TypeScript, from the first sign to the flags", () => {
-    /** `closers` behind its `end`, and the run of blanks that is one longer than what is read of it. */
-    const made = [`/^${REGEX_COMPLEXITY_DEFAULT.closers.source.replace("\\bend", "")}/`, `/\\s{${Number(/= (\d+)/.exec(constant("../extractors/shared/source-lines.ts", "MAX_READ_RUN"))![1]) + 1},}/`];
+    /** `closers` behind its `end`, the run of blanks that is one longer than what is read of it, and the pattern that `stripHashLines` stands for. */
+    const made = [`/^${REGEX_COMPLEXITY_DEFAULT.closers.source.replace("\\bend", "")}/`, `/\\s{${Number(/= (\d+)/.exec(constant("../extractors/shared/source-lines.ts", "MAX_READ_RUN"))![1]) + 1},}/`, "/^\\s*#.*$/"];
     expect(strangers().map(({ pattern }) => pattern).sort()).toEqual(made.sort());
   });
 
@@ -62,7 +64,8 @@ describe("the patterns and words of what Rust reads of a file", () => {
   it.each(REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust))("have every pattern of %s", (language) => {
     const spec = regexSpecFor(language)!;
     const own = [spec.functionPatterns, spec.importPatterns, spec.callPatterns ?? []].flat().map(({ pattern }) => pattern);
-    expect(own.length).toBeGreaterThan(2);
+    // One without patterns is read by code of its own.
+    expect(own.length > 2 || Object.keys(spec).some((key) => key.startsWith("extract"))).toBe(true);
     expect(own.filter((pattern) => !known(pattern))).toEqual([]);
   });
 
@@ -75,6 +78,12 @@ describe("the patterns and words of what Rust reads of a file", () => {
   ])("have %s %s", (path, name) => {
     const [, source, flags] = /= \/(.+)\/(\w*)$/.exec(constant(path, name))!;
     expect(known(new RegExp(source!, flags))).toBe(true);
+  });
+
+  it("have the words that say what a filter of a route does", () => {
+    const filters = [...constant("../extractors/shared/route-metadata.ts", "FILTER_VOCABULARY").matchAll(/\/(\^[^/]+\$)\//g)].map(([, source]) => new RegExp(source!));
+    expect(filters.length).toBeGreaterThan(30);
+    expect(filters.filter((pattern) => !known(pattern))).toEqual([]);
   });
 
   it("have the words that make a function complex", () => {
@@ -96,6 +105,23 @@ describe("the patterns and words of what Rust reads of a file", () => {
     expect(words("file-core/src/calls.rs", "fn is_noise(", "\n}\n")).toEqual(sorted(CALL_NOISE));
     expect(words("file-stylesheet/src/builtins.rs", "pub fn is_module(", "\n}\n")).toEqual(sorted(quoted(constant(SHEET, "SASS_MODULES"))));
     expect(words("file-stylesheet/src/builtins.rs", "const NAMES:", "\n];")).toEqual(sorted(quoted(constant(SHEET, "BUILTIN_FUNCTIONS"))));
+    for (const [path, name, original] of [
+      ["schema.rs", "BUILTIN", "BUILTIN_SCALARS"],
+      ["schema.rs", "ROOTS", "ROOT_TYPES"],
+      ["directives.rs", "GUARDS", "AUTH_DIRECTIVES"],
+      ["directives.rs", "OPEN", "ANONYMOUS_DIRECTIVES"],
+      ["directives.rs", "ROLE_ARGUMENTS", "ROLE_ARGS"],
+    ] as const) expect(words(`file-graphql/src/${path}`, `const ${name}:`, "];"), name).toEqual(sorted(quoted(constant(SCHEMA, original))));
+  });
+
+  it("put the lists of an analysis where the TypeScript has them", () => {
+    const list = (name: string) => quoted(new RegExp(`pub const ${name}: [^=]*= (\\[[^\\]]*\\])`).exec(read(`${RUST}file-core/src/records.rs`))![1]!);
+    const empty = Object.entries(createEmptyAnalysis("", "scss")).filter(([, value]) => Array.isArray(value)).map(([key]) => key);
+    expect(empty).toEqual(["frameworks", "imports", "exports", "functions", ...list("LISTS")]);
+    // What a grammar has read comes in earlier; a key that is set twice stands where the patterns set it.
+    const set = [...read("regex-extractor.ts").matchAll(/^ .*\banalysis\.(\w+) = /gm)].map(([, key]) => key!);
+    const further = list("FURTHER_LISTS");
+    expect(set.filter((key, at) => further.includes(key) && set.lastIndexOf(key) === at)).toEqual(further);
   });
 
   it("have the same limits", () => {

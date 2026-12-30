@@ -7,7 +7,7 @@ use crate::Done;
 
 /// The languages by the number a file is asked for with.
 pub fn languages() -> impl Iterator<Item = (&'static str, &'static Spec)> {
-    file_stylesheet::LANGUAGES.into_iter()
+    file_stylesheet::LANGUAGES.into_iter().chain(file_graphql::LANGUAGES)
 }
 
 /// Reads files one after the other.
@@ -50,7 +50,7 @@ mod tests {
     #[test]
     fn a_file_is_read() {
         let mut reader = Reader::default();
-        assert_eq!(reader.begin("league/kit\tleague\n").unwrap(), "scss\nsass\nless");
+        assert_eq!(reader.begin("league/kit\tleague\n").unwrap(), "scss\nsass\nless\ngraphql");
         let answer = reader.read(0, "path 6\na.scssproject 4\nroot\n@use 'league/kit';\n@import 'club';\n@mixin lap($a) { @include kit.goal; }").unwrap();
         let Answer::Json(json) = answer else { panic!("a stylesheet asks for no other file") };
         assert!(json.contains(r#""source":"./league/kit","specifiers":["kit"],"isDefault":false"#), "{json}");

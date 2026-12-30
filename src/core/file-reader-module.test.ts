@@ -2,6 +2,7 @@
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manifestFor, pluginFor, regexSpecFor, REGISTERED_LANGUAGES } from "../extractors/registry.js";
+import type { RegexLangSpec } from "../extractors/plugins/shared/regex-base.js";
 import type { FileAnalysis } from "../types/analysis.js";
 import { ENGINE_UNITS, takeEngineDifferences } from "./engine-switch.js";
 import { moduleLanguages } from "./file-reader-module.js";
@@ -46,7 +47,7 @@ it("what a preprocess made of a file is TypeScript's to read", () => {
 });
 
 /** Of one file, honoured in Rust. A key that is honoured only for some values has a check of its value. */
-const READ: Record<string, true | ((value: unknown) => boolean)> = {
+const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => boolean)> = {
   language: true,
   "regexSpec.functionPatterns": true,
   "regexSpec.functionPatterns.pattern": true,
@@ -62,35 +63,42 @@ const READ: Record<string, true | ((value: unknown) => boolean)> = {
   "regexSpec.blockEnds": true,
   "regexSpec.blockStyle": (style) => style === "brace" || style === "indent",
   "regexSpec.postProcessFunctions": true,
-  // It reads no class, takes only `//` for a comment that ends with its line, and always the calls outside functions.
+  "regexSpec.topLevelCalls": true,
+  // What a language reads with code of its own, its crate reads too: the port marks there say of which code.
+  "regexSpec.extractRoutes": true,
+  "regexSpec.extractClasses": true,
+  "regexSpec.extractEntityRelations": true,
+  "regexSpec.extractDataSources": true,
+  skipSecurityScan: true,
+  // It reads no class by a pattern, and takes only `//` for a comment that ends with its line, where it looks for functions.
   "regexSpec.classPatterns": (patterns) => (patterns as unknown[]).length === 0,
-  "regexSpec.lineCommentPrefixes": (prefixes) => String(prefixes) === "//",
-  "regexSpec.topLevelCalls": (calls) => calls === true,
+  "regexSpec.lineCommentPrefixes": (prefixes, spec) => String(prefixes) === "//" || spec.functionPatterns.length === 0,
 };
 /** Says which files are the language's, how it is read, or what is made of all files together: nothing the reader could miss. */
 const NOT_OF_ONE_FILE = new Set([
   "regexSpec", "regexSpec.language", "regexSpec.extensions",
   "family", "extensions", "parsing", "readInRust",
-  "packageEcosystems", "importsShareScope", "importLoadPaths", "partialPrefix",
+  "packageEcosystems", "importsShareScope", "importLoadPaths", "partialPrefix", "importTarget", "apiContract", "requestSchema",
 ]);
 
 it.each(stated)("knows all that %s says of itself", (language) => {
   const said = new Map<string, unknown[]>();
   const say = (key: string, value: unknown) => said.set(key, [...(said.get(key) ?? []), value]);
   for (const [key, value] of Object.entries({ ...manifestFor(language), ...pluginFor(language) })) if (value !== undefined) say(key, value);
-  for (const [key, value] of Object.entries(regexSpecFor(language)!)) {
+  const spec = regexSpecFor(language)!;
+  for (const [key, value] of Object.entries(spec)) {
     if (value === undefined) continue;
     say(`regexSpec.${key}`, value);
     if (key.endsWith("Patterns")) for (const pattern of value as object[]) for (const [part, own] of Object.entries(pattern)) say(`regexSpec.${key}.${part}`, own);
   }
   const honoured = (key: string, value: unknown) => {
     const read = READ[key] ?? NOT_OF_ONE_FILE.has(key);
-    return typeof read === "function" ? read(value) : read;
+    return typeof read === "function" ? read(value, spec) : read;
   };
   // A key named here is one that native/file does not know: teach it there, or say above that it is not of one file.
   expect([...said].filter(([key, values]) => !values.every((value) => honoured(key, value))).map(([key]) => key)).toEqual([]);
-  // Left out, these two mean what the reader does not do either.
-  expect([said.get("regexSpec.topLevelCalls"), said.get("regexSpec.callPatterns.replacesBaseline")?.[0]]).toEqual([[true], true]);
+  // Left out, this one means calls that the reader does not look for.
+  if (spec.functionPatterns.length > 0) expect(said.get("regexSpec.callPatterns.replacesBaseline")?.[0]).toBe(true);
 });
 
 describe("the file reader in Rust", () => {
@@ -149,6 +157,11 @@ describe("the file reader in Rust", () => {
     some((a) => a.generated && a.vendored);
     some((a) => a.minified);
     some((a) => a.securityIssues?.length);
+    some((a) => a.classes.length && a.exports.length && a.entityRelations?.length);
+    some((a) => a.routes.some((r) => r.auth && r.params && r.middleware.length > 1));
+    some((a) => a.dataSources.length > 1);
+    // A schema of a test declares entities and no route.
+    expect(all.filter((a) => a.filePath === "drills/kit.graphql").map((a) => [a.routes.length, a.classes.length])).toEqual([[0, 1]]);
     // A declared test folder is told from the others.
     const kinds = (path: string): string[] => all.find((a) => a.filePath === path)!.securityIssues!.map((issue) => issue.category);
     expect(kinds("garage/secret.scss")).toEqual(["hardcoded-secret", "eval-exec", "todo-fixme"]);

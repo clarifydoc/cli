@@ -4,6 +4,7 @@ members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "mod
 
 [workspace.dependencies]
 file-core = { path = "file/file-core" }
+file-graphql = { path = "file/file-graphql" }
 file-stylesheet = { path = "file/file-stylesheet" }
 js_regex = { path = "js-regex" }
 link-api = { path = "link/link-api" }
@@ -58,6 +59,7 @@ elixir = ["link/link-elixir"]
 erb = ["link/link-erb"]
 gdscript = ["link/link-gdscript"]
 go = ["go-reader", "link/link-go"]
+graphql = ["file/file-graphql"]
 groovy = ["link/link-groovy"]
 haskell = ["link/link-import-keys/src/haskell.rs"]
 haxe = ["link/link-import-keys/src/haxe.rs"]

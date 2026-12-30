@@ -37,6 +37,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "file-graphql"
+version = "0.1.0"
+dependencies = [
+ "file-core",
+ "js_regex",
+ "lookup",
+ "model",
+]
+
+[[package]]
 name = "file-stylesheet"
 version = "0.1.0"
 dependencies = [
@@ -51,6 +61,7 @@ name = "file_reader"
 version = "0.1.0"
 dependencies = [
  "file-core",
+ "file-graphql",
  "file-stylesheet",
 ]
 

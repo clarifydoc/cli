@@ -1,0 +1,14 @@
+[package]
+name = "file-graphql"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+file-core = { workspace = true }
+js_regex = { workspace = true }
+lookup = { workspace = true }
+model = { workspace = true }
+
+[dev-dependencies]
+file-core = { workspace = true, features = ["testing"] }
