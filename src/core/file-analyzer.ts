@@ -405,7 +405,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
         },
       );
       if ("refused" in reading) {
-        if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${reading.refused}`);
+        if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${visibleName(reading.refused)}`);
         return task.reportSkips ? { skipped: reading.refused } : null;
       }
       const { analysis, json } = reading;
@@ -428,7 +428,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     const pre = filePlugin?.preprocess?.(rawSource, file.relativePath, { absolutePath: file.absolutePath, projectRoot: task.projectRoot });
     if (pre) {
       if ("skip" in pre) {
-        if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${pre.skip}`);
+        if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${visibleName(pre.skip)}`);
         return task.reportSkips ? { skipped: pre.skip } : null;
       }
       sourceText = pre.sourceText;

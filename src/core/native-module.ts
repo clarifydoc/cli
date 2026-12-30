@@ -160,7 +160,8 @@ export interface NativeCalls {
 
 /** The calls of a state that the module has opened. All texts go through one buffer. */
 export function nativeCalls({ exports: x, said }: NativeInstance<AnsweringExports>, state: number): NativeCalls {
-  const decoder = new TextDecoder();
+  // A mark at the start of an answer (U+FEFF) is a sign of it: a reason can begin with a piece of a file.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   const roomFor = room(x);
   const put = textWriter(x, roomFor);
   const result = (): Uint8Array => new Uint8Array(x.memory.buffer, x.result_ptr(state) >>> 0, x.result_len(state));

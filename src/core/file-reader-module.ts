@@ -35,8 +35,23 @@ const KEPT_MEMORY = 32 << 20;
 let compiled: WebAssembly.Module | undefined;
 /** The instance of this thread. A file that ends in a trap leaves it in no known state, and the next file gets a new one. */
 let kept: Reader | undefined;
+/** Why this thread could not open the module. It is not tried again: the next file would fail for the same reason. */
+let unopened: { error: unknown } | undefined;
+
+/** Whether this thread has tried to open the module and could not. */
+export const isReaderClosed = (): boolean => unopened !== undefined;
 
 function openReader(): Reader {
+  if (unopened) throw unopened.error;
+  try {
+    return newReader();
+  } catch (error) {
+    unopened = { error };
+    throw error;
+  }
+}
+
+function newReader(): Reader {
   const instance = nativeInstance<ReaderExports>(READER, (compiled ??= nativeModule(READER)));
   const { exports: x } = instance;
   checkNativeVersion(READER, x.reader_version(), READER_VERSION);

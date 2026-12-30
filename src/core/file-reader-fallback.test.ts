@@ -40,10 +40,10 @@ afterEach(() => {
   takeEngineDifferences();
 });
 
-const read = (path: string, engine = "rust") => {
+const read = (path: string, engine = "rust", readFile = readRegexFile) => {
   const warnings: string[] = [];
   vi.stubEnv("CLARIFYDOC_ENGINE", engine);
-  const reading = readRegexFile(readerFile(path, "@mixin park($car) { }\n"), {}, (message) => warnings.push(message));
+  const reading = readFile(readerFile(path, "@mixin park($car) { }\n"), {}, (message) => warnings.push(message));
   if (!("analysis" in reading)) throw new Error(`${path} is not read`);
   const { analysis } = reading;
   return { from: analysis.filePath, functions: analysis.functions?.map((fn) => fn.name), warnings };
@@ -98,10 +98,13 @@ it("an error that the module says is one of that file", () => {
   expect(read("bay.scss")).toEqual(BY_RUST);
 });
 
-it("a language that the module does not list, and a module of another version, are no reading", () => {
+it("a language that the module does not list is no reading", () => {
   expect(read("bay.sass")).toEqual(byTypeScript("bay.sass", "the module reads no sass"));
-  pit.version = 6;
-  expect(read("bay.scss").warnings).toEqual(["  The file reader in Rust failed on bay.scss, so TypeScript reads it: file-reader module is version 6, expected 5"]);
+});
+
+it("what the module says is shown with its hidden characters, on one line", () => {
+  pit.read = () => "no \x1b[2Jbay\n  at \u202egarage";
+  expect(read("flat.scss")).toEqual(byTypeScript("flat.scss", "no \\u{1b}[2Jbay\\u{a}  at \\u{202e}garage"));
 });
 
 it("where both run, a trap or another answer is a difference that names the file's path", () => {
@@ -154,6 +157,8 @@ describe("what a language makes of a file before it is read", () => {
     const opened = pit.opened;
     pit.read = () => [REFUSED, "no kit \u{1f3c6}"];
     expect(await outcome("rust")).toEqual({ refused: "no kit \u{1f3c6}", warnings: [], asked: 0 });
+    pit.read = () => [REFUSED, "\ufeff is no kit"];
+    expect(await outcome("rust")).toMatchObject({ refused: "\ufeff is no kit" });
     pit.read = () => "";
     expect(await outcome("rust")).toMatchObject({ from: "read 1", asked: 0 });
     expect(pit.opened).toBe(opened);
@@ -227,4 +232,19 @@ describe("what a language makes of a file before it is read", () => {
       expect(await changed()).toBeUndefined();
     }
   });
+});
+
+// The last of the tests: its thread gives the module up for good.
+it("a module that cannot be opened is tried once and said once, and TypeScript reads every file", async () => {
+  vi.resetModules();
+  await (await import("../extractors/registry.js")).ensureLanguagesLoaded(["scss"]);
+  const thread = await import("./regex-file.js");
+  pit.version = 6;
+  const opened = pit.opened;
+  const why = "file-reader module is version 6, expected 5";
+  const all = ["bay.scss", "lane.scss", "flat.scss"].map((path) => read(path, "rust", thread.readRegexFile));
+  expect(all.map(({ from, functions }) => [from, functions])).toEqual([["bay.scss", ["park"]], ["lane.scss", ["park"]], ["flat.scss", ["park"]]]);
+  expect(all.flatMap(({ warnings }) => warnings)).toEqual([`  The file reader in Rust cannot be opened, so TypeScript reads every file: ${why}`]);
+  expect(() => read("bay.scss", "both", thread.readRegexFile)).toThrow(`only Rust fails (${why})`);
+  expect(pit.opened).toBe(opened + 1);
 });

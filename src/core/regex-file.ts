@@ -15,7 +15,7 @@ import type { ParsedStructure, PreprocessOutcome } from "../types/language-plugi
 import { computeRegexComplexity } from "./complexity-regex.js";
 import { attachDocComments } from "./doc-comments.js";
 import { runUnit } from "./engine-switch.js";
-import { readWithModule } from "./file-reader-module.js";
+import { isReaderClosed, readWithModule } from "./file-reader-module.js";
 import { flagsOf, stampFlags, type FileFlags } from "./file-flags.js";
 import { fragmentClaim } from "./fragment-files.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
@@ -131,7 +131,12 @@ export function readRegexFile(file: RegexFile, parts: Pick<RegexParts, "prepared
   const ts = (given: RegexFile): RegexReading => readInTypeScript(given, parts);
   if (!readsInRust(file)) return ts(file);
   const path = visibleName(file.relativePath);
-  return runUnit("files", file, { ts, rust: readWithModule }, (why) => warn(`  The file reader in Rust failed on ${path}, so TypeScript reads it: ${why}`), path);
+  const wasClosed = isReaderClosed();
+  const failing = (why: string): void => {
+    // A module that cannot be opened fails for every file, which is said once.
+    if (!wasClosed) warn(`  The file reader in Rust ${isReaderClosed() ? "cannot be opened, so TypeScript reads every file" : `failed on ${path}, so TypeScript reads it`}: ${visibleName(why)}`);
+  };
+  return runUnit("files", file, { ts, rust: readWithModule }, failing, path);
 }
 
 function readInTypeScript(file: RegexFile, { prepared = ownPreprocess(file), flags }: RegexParts): RegexReading {
