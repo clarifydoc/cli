@@ -61,10 +61,10 @@ const trap = (): never => { throw new WebAssembly.RuntimeError("unreachable"); }
 it("without the module, asking for it is one error that says how to build it, and nothing else needs it", async () => {
   pit.there = false;
   for (const engine of ["rust", "both"]) {
-    await expect(read("bay.scss", engine)).rejects.toThrow("CLARIFYDOC_ENGINE asks for the file reader in Rust, and native/file-reader.wasm is not built: run `node scripts/build-engine.mjs`");
+    await expect(read("bay.scss", engine)).rejects.toThrow(/^CLARIFYDOC_ENGINE asks for the file reader in Rust, and native\/file-\w+\.wasm is not built: run `node scripts\/build-engine\.mjs`/);
     // A run asks before its first file, so that no file is lost to it.
-    expect(engineCheck).toThrow("native/file-reader.wasm is not built");
-    await expect(changed()).rejects.toThrow("native/file-reader.wasm is not built");
+    expect(engineCheck).toThrow(/native\/file-\w+\.wasm is not built/);
+    await expect(changed()).rejects.toThrow(/native\/file-\w+\.wasm is not built/);
   }
   for (const engine of ["ts", ""]) {
     expect(await read("bay.scss", engine)).toEqual({ from: "bay.scss", functions: ["park"], warnings: [] });

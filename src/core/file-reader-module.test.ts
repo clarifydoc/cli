@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manifestFor, pluginFor, regexSpecFor, REGISTERED_LANGUAGES } from "../extractors/registry.js";
 import type { RegexLangSpec } from "../extractors/plugins/shared/regex-base.js";
-import { HASH_DOCS } from "../extractors/shared/doc-comment-specs.js";
+import { C_STYLE_DOCS, HASH_DOCS } from "../extractors/shared/doc-comment-specs.js";
 import type { FileAnalysis } from "../types/analysis.js";
 import { ENGINE_UNITS, takeEngineDifferences } from "./engine-switch.js";
 import { expectOfItsSources } from "./engine-testkit.js";
@@ -67,10 +67,13 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   "complexity.logicalOps": true,
   "complexity.nestingNodes": true,
   "complexity.logicalOpNodes": true,
-  // Only comments of lines that begin with `#`.
-  docComments: (docs) => docs === HASH_DOCS,
+  // Comments of lines that begin with `#`, and those of C.
+  docComments: (docs) => docs === HASH_DOCS || docs === C_STYLE_DOCS,
   "regexSpec.functionPatterns": true,
   "regexSpec.functionPatterns.pattern": true,
+  "regexSpec.functionPatterns.isExported": true,
+  "regexSpec.functionPatterns.isAsync": true,
+  "regexSpec.functionPatterns.accept": true,
   "regexSpec.importPatterns": true,
   "regexSpec.importPatterns.pattern": true,
   "regexSpec.importPatterns.getSource": true,
@@ -89,6 +92,42 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   "regexSpec.extractClasses": true,
   "regexSpec.extractEntityRelations": true,
   "regexSpec.extractDataSources": true,
+  "regexSpec.postProcessClasses": true,
+  "regexSpec.extractImports": true,
+  "regexSpec.extractParams": true,
+  "regexSpec.parseReturnType": true,
+  "regexSpec.inlineBodyColumn": true,
+  "regexSpec.callSourceLines": true,
+  "regexSpec.referenceParam": true,
+  "regexSpec.extractDiBindings": true,
+  "regexSpec.extractTypeAliases": true,
+  "regexSpec.extractCollectionTypes": true,
+  "regexSpec.extractAddressedTypes": true,
+  "regexSpec.extractTestSuites": true,
+  "regexSpec.extractEntryPoints": true,
+  "regexSpec.extractModuleValues": true,
+  "regexSpec.extractHttpClientRegistrations": true,
+  "regexSpec.extractModuleBindings": true,
+  "regexSpec.extractPackageVariables": true,
+  "regexSpec.extractPackageClause": true,
+  "regexSpec.extractPathArgCalls": true,
+  "regexSpec.extractRequestAccess": true,
+  "regexSpec.extractResponses": true,
+  // How a program is read by its tree and its lines (native/file/file-program).
+  "regexSpec.keywordsCaseSensitive": (isSensitive) => isSensitive === true,
+  "regexSpec.indentBased": (isIndented) => isIndented === false,
+  "regexSpec.functionPatterns.keywordNames": (keywords) => keywords === true,
+  "regexSpec.postProcessKeepsStructure": (keeps) => keeps === true,
+  // The crate of the language has the grammar and the walk.
+  treeSitter: true,
+  // A tree with an error is left to TypeScript, which asks this grammar then.
+  antlr: true,
+  regexTaint: true,
+  regexControlFlow: true,
+  securityRules: true,
+  entities: true,
+  predeclaredCalls: true,
+  valuePathsNameNoType: true,
   skipSecurityScan: true,
   builtinTypes: true,
   // Held against what the crate of the language says by scan-patterns.test.ts.
@@ -107,6 +146,10 @@ const IN_PARTS = new Set(["calls", "complexity"]);
 const NOT_OF_ONE_FILE = new Set([
   "regexSpec", "regexSpec.language", "regexSpec.extensions",
   "family", "extensions", "parsing", "readInRust", "namedFiles", "shebangInterpreter", "shebangInterpreterNames", "shebangScriptDirs", "preprocessStamp", "reachability",
+  "migrationFiles", "testCommand", "projectCommands", "collectionElementOf", "composedTypeOf", "directoryScope", "importsNameDirectories", "packageDirectory", "importBindingNames",
+  "packageManagers", "typesSpanFiles", "typePartsInDirectory", "directoryMemberName", "directoryNamesShared", "structuralMatch", "testSubjectAffixes", "generatedFilePatterns",
+  "externalModulePrefixes", "frameworkImportHints", "frameworkRules", "activationFiles", "serviceConfig", "projectMarkers", "routeResolvers", "keepUncalledRoutes", "knownPackages",
+  "grpcStubService", "grpcServiceOf",
   "packageEcosystems", "importsShareScope", "importLoadPaths", "partialPrefix", "importTarget", "apiContract", "requestSchema", "generatedClientRoleWords",
 ]);
 
@@ -129,8 +172,8 @@ it.each(stated)("knows all that %s says of itself", (language) => {
   };
   // A key named here is one that native/file does not know: teach it there, or say above that it is not of one file.
   expect([...said].filter(([key, values]) => !values.every((value) => honoured(key, value))).map(([key]) => key)).toEqual([]);
-  // Left out, this one means calls that the reader does not look for.
-  if (spec?.functionPatterns.length) expect(said.get("regexSpec.callPatterns.replacesBaseline")?.[0]).toBe(true);
+  // Left out, this one means calls that only a reader of a program with a tree looks for.
+  if (spec?.functionPatterns.length && !pluginFor(language)!.treeSitter) expect(said.get("regexSpec.callPatterns.replacesBaseline")?.[0]).toBe(true);
 });
 
 describe.each(modules)("the module %s", (name) => {

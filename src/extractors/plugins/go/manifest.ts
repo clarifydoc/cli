@@ -38,6 +38,7 @@ export const goManifest: LanguagePluginManifest = {
   packageManagers: [goPackageManager],
   packageEcosystems: ["go"],
   parsing: "regex",
+  readInRust: "file-go",
   // Read by the taint reader only (meta.regexTaint): the wasm tree-sitter-go ships.
   grammar: { variants: { go: { pkg: "tree-sitter-go", wasm: "tree-sitter-go.wasm" } } },
   extensions: [".go"],
