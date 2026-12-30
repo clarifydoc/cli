@@ -1,7 +1,472 @@
-//! The types of a file.
+//! The types of a file and what the file says they do.
+//!
+//! The methods of a type stand in the `impl` blocks beside it. Each belongs to the type that its block is for. A block for a
+//! type of another file makes a class of its own here, with `is_extension`.
 
-use file_program::{Class, Forms, Function};
+use std::borrow::Cow;
 
-pub fn classes<'t>(_forms: &'t Forms<'t>, _functions: &mut Vec<Function<'t>>, _is_parsed: bool) -> Vec<Class<'t>> {
-    Vec::new()
+use file_core::split_list;
+use file_program::{adopt_made, tell_made, Class, ClassKind, Code, Forms, Function, Layout};
+use js_regex::js_regex;
+use lookup::{LookupMap, LookupSet};
+use model::{trim, trim_start};
+
+use crate::class_bodies::{declared, fields_in, methods_in};
+use crate::generics::{begins_impl, function_head, head_of, names_of, substituted, Bounds, Impl};
+use crate::module_privacy::{Item, Privacy};
+use crate::program::Program;
+use crate::type_steps::Stated;
+use crate::{element_types, member_effects, text};
+
+/// How many lines the attributes above an `impl` can have, and the longest one of them.
+const ATTRIBUTES: usize = 12;
+const LONGEST_ATTRIBUTE: usize = 8;
+
+/// How many lines can lie between a function and its body.
+const LONGEST_HEAD: usize = 10;
+
+/// A text of a type as long as the file's.
+fn lasting<'t>(forms: &'t Forms<'t>, row: usize, text: &Cow<'t, str>) -> &'t str {
+    match text {
+        Cow::Borrowed(text) => text,
+        Cow::Owned(text) => forms.hold(row, text.clone()),
+    }
+}
+
+/// The declarations of one name.
+#[derive(Default)]
+struct Declarations {
+    first: usize,
+    /// The first one that no function has in its body.
+    open: Option<usize>,
+    /// The others, with the lines of the function around each.
+    held: Vec<(usize, (u32, u32))>,
+}
+
+impl Declarations {
+    /// The one that a block sees: that of the narrowest function around both, and else the one that no function holds.
+    ///
+    // port: src/extractors/plugins/rust/classes.ts#declarationSeen@6a5f2ead923a
+    fn seen(&self, line: u32, end_line: u32) -> usize {
+        let around = self.held.iter().filter(|(_, (from, to))| *from <= line && end_line <= *to);
+        around.min_by_key(|(_, (from, to))| to - from).map_or(self.open.unwrap_or(self.first), |(at, _)| *at)
+    }
+}
+
+/// The lines of the narrowest function that has a type in its body.
+///
+// port: src/core/class-nesting.ts#classHolders@5cad0fc76e94
+// port: src/core/class-nesting.ts#narrowerHolder@87471cd4262f
+fn holder(class: &Class, functions: &[Function]) -> Option<(u32, u32)> {
+    let extents = functions.iter().map(|function| (function.line, function.end_line));
+    let holds = |(line, end): &(u32, u32)| *line <= class.line && class.end_line <= *end && (*line < class.line || class.end_line < *end);
+    extents.filter(holds).min_by_key(|(line, end)| (end - line, *line))
+}
+
+// port: src/extractors/plugins/rust/classes.ts#declarationsByName@36344d37f9d6
+fn by_name<'t>(classes: &[Class<'t>], functions: &[Function]) -> LookupMap<Cow<'t, str>, Declarations> {
+    let mut all: LookupMap<Cow<str>, Vec<usize>> = LookupMap::new();
+    for (at, class) in classes.iter().enumerate() {
+        all.entry(class.name.clone()).or_default().push(at);
+    }
+    let mut out = LookupMap::new();
+    for (at, class) in classes.iter().enumerate() {
+        let known: &mut Declarations = out.entry(class.name.clone()).or_insert_with(|| Declarations { first: at, ..Declarations::default() });
+        let is_alone = all.get(&class.name).is_none_or(|all| all.len() == 1);
+        match (!is_alone).then(|| holder(class, functions)).flatten() {
+            Some(holder) => known.held.push((at, holder)),
+            None => known.open = known.open.or(Some(at)),
+        }
+    }
+    out
+}
+
+/// What is known of the file while its functions get the types that it says.
+struct Reader<'t, 'r> {
+    forms: &'t Forms<'t>,
+    plain: &'r Code<'t>,
+    privacy: Privacy<'t>,
+    stated: Stated<'t>,
+}
+
+/// What stands around a function: the bounds and names of its block, and the type of `self`.
+#[derive(Clone, Copy)]
+struct Around<'t, 'i> {
+    bounds: &'i Bounds,
+    names: &'i [String],
+    own: Option<&'t str>,
+}
+
+/// The block that a function stands in.
+struct Block<'t> {
+    of: Impl,
+    own: &'t str,
+    is_extension: bool,
+    /// The names of the attributes that hand each function out to another language.
+    handed_out: Vec<String>,
+}
+
+impl<'t> Reader<'t, '_> {
+    /// Writes the bounds of type parameters for them, and the type for `Self`, in what a function says of types. Then the
+    /// names get their types that only its body tells.
+    ///
+    // port: src/extractors/plugins/rust/classes.ts#resolveGenerics@1f40d0f50146
+    fn resolve(&self, function: &mut Function<'t>, around: Around<'t, '_>) {
+        let head = function_head(&head_of(self.forms, function.line as usize - 1).text, &function.name);
+        let names = names_of(&head).into_iter();
+        let names: Vec<Cow<str>> = around.names.iter().cloned().chain(names.map(str::to_owned)).map(Cow::Owned).collect();
+        if !names.is_empty() {
+            function.type_parameters = names;
+        }
+        let own = Bounds::of(&head);
+        let write = |of: &mut Cow<'t, str>| {
+            if let Some(changed) = substituted(of, &[&own, around.bounds], around.own) {
+                *of = changed.into();
+            }
+        };
+        function.params.iter_mut().filter_map(|param| param.of.as_mut()).for_each(write);
+        function.locals.iter_mut().map(|local| &mut local.of).for_each(write);
+        if function.end_line > function.line {
+            element_types::add(function, self.plain, &self.stated, around.own);
+        }
+    }
+
+    /// A function of a block belongs to the trait that the block implements, or is kept to a module.
+    ///
+    // port: src/extractors/plugins/rust/classes.ts#stateOrigin@7acd35c34443
+    // port: src/extractors/plugins/rust/classes.ts#inheritBindingAttributes@6532a83f4d30
+    fn read_member(&self, function: &mut Function<'t>, block: &Block<'t>) {
+        if let Some(interface) = &block.of.interface {
+            function.implements = Some(interface.clone().into());
+        } else if !block.is_extension {
+            function.restricted_to = self.privacy.scope_of(function.line, &function.name, Item::Function).map(Into::into);
+        }
+        self.resolve(function, Around { bounds: &block.of.bounds, names: &block.of.names, own: Some(block.own) });
+        for name in &block.handed_out {
+            if !function.decorators.iter().any(|attribute| before_bracket(attribute) == name) {
+                function.decorators.push(name.clone().into());
+            }
+        }
+    }
+
+    // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@6ec9c754f27f
+    fn read_declaration(&self, class: &mut Class<'t>) {
+        let row = class.line as usize - 1;
+        class.restricted_to = self.privacy.scope_of(class.line, &class.name, Item::Type).map(Into::into);
+        if class.kind == Some(ClassKind::Interface) {
+            return;
+        }
+        for name in derived(&class.decorators) {
+            if !class.implements.iter().any(|known| *known == name) {
+                class.implements.push(name.into());
+            }
+        }
+        if class.line == class.end_line && class.fields.is_empty() {
+            class.fields = fields_in(self.forms, row);
+        }
+        let head = head_of(self.forms, row);
+        class.is_not_called = head.is_built_by_literal();
+        let bounds = Bounds::of(&head.text);
+        for of in class.fields.iter_mut().filter_map(|field| field.of.as_mut()) {
+            if let Some(changed) = substituted(of, &[&bounds], None) {
+                *of = changed.into();
+            }
+        }
+        class.type_parameters = names_of(&head.text).into_iter().map(|name| name.to_owned().into()).collect();
+    }
+
+    fn block(&self, row: usize) -> Option<Block<'t>> {
+        let of = Impl::of(&head_of(self.forms, row).text)?;
+        let attributes = attributes(self.forms, row);
+        // A macro writes a trait of the methods, that every file can import.
+        // port: src/extractors/plugins/rust/classes.ts#EXTENSION_ATTRIBUTE@cb6136b63b91
+        let is_extension = trim_start(self.forms.raw[row].text).starts_with("pub")
+            || attributes.iter().any(|text| js_regex!(r"^(?:\w+::)*(?:ext|extension)(?:\s*\(.*\))?$", "s").test(&**text));
+        // port: src/extractors/plugins/rust/classes.ts#BINDING_ATTRIBUTE@f59ef1e5a56e
+        let hands_out = |text: &&Cow<str>| js_regex!(r"^(?:wasm_bindgen|uniffi::export)(?:\s*\(.*\))?$", "s").test(&***text);
+        let handed_out = attributes.iter().filter(hands_out).map(|text| before_bracket(text).to_owned()).collect();
+        Some(Block { own: self.forms.hold(row, of.of.clone()), of, is_extension, handed_out })
+    }
+}
+
+/// An attribute without what stands in its brackets.
+fn before_bracket(attribute: &str) -> &str {
+    attribute.find('(').map_or(attribute, |at| model::trim_end(&attribute[..at]))
+}
+
+/// The attributes above an `impl`, the nearest one first.
+///
+// port: src/extractors/plugins/rust/classes.ts#implAttributes@11038cace0be
+fn attributes<'t>(forms: &Forms<'t>, row: usize) -> Vec<Cow<'t, str>> {
+    fn alone(line: &str) -> Option<&str> {
+        js_regex!(r"^\s*#\[(.*)\]\s*$").first_group(line).map(trim)
+    }
+    let mut out = Vec::new();
+    let mut at = row;
+    while at > 0 && at + ATTRIBUTES > row {
+        at -= 1;
+        let line = &forms.raw[at];
+        if let Some(text) = alone(line.text) {
+            out.push(text.into());
+            continue;
+        }
+        if js_regex!(r"\)\]\s*$").test(line.text) {
+            let mut first = at;
+            let goes_on = |row: usize| !trim_start(forms.raw[row].text).starts_with("#[") && !forms.raw[row].text.contains([';', '{', '}']);
+            while first > 0 && first + LONGEST_ATTRIBUTE > at && goes_on(first) {
+                first -= 1;
+            }
+            if js_regex!(r"^\s*#\[\w[\w:]*\s*\(").test(forms.raw[first].text) {
+                let joined = forms.raw[first..=at].iter().map(|line| line.text).collect::<Vec<_>>().join(" ");
+                let joined = js_regex!(r",\s*\)\]").replace(&*js_regex!(r"\s+", "g").replace(&*joined, " "), ")]");
+                let count = |byte| joined.bytes().filter(|of| *of == byte).count();
+                if let Some(text) = alone(&joined).filter(|_| count(b'(') == count(b')')) {
+                    out.push(text.to_owned().into());
+                    at = first;
+                    continue;
+                }
+            }
+        }
+        if !line.is_blank() && !line.trimmed_start().starts_with("//") {
+            break;
+        }
+    }
+    out
+}
+
+/// The traits that the attributes of a type write an `impl` of.
+///
+// port: src/extractors/plugins/rust/classes.ts#derivedTraits@763609be71fe
+fn derived(decorators: &[Cow<str>]) -> Vec<String> {
+    let mut out = Vec::new();
+    for attribute in decorators {
+        let Some(list) = js_regex!(r"^derive\s*\(([\s\S]*)\)\s*$").first_group(trim(attribute)) else { continue };
+        let names = split_list(list).into_iter().filter_map(|path| trim(path).rsplit("::").next().map(trim));
+        out.extend(names.filter(|name| js_regex!(r"^[A-Za-z_]\w*$").test(*name)).map(str::to_owned));
+    }
+    out
+}
+
+/// Whether a function of a trait has a body there.
+///
+// port: src/extractors/plugins/rust/classes.ts#declaresBody@e102eb566203
+fn has_body(forms: &Forms, row: usize) -> bool {
+    let mut depth = 0u32;
+    for line in forms.raw.iter().skip(row).take(LONGEST_HEAD) {
+        for byte in text::before_slashes(line.text).bytes() {
+            match byte {
+                b'(' | b'[' => depth += 1,
+                b')' | b']' => depth = depth.saturating_sub(1),
+                b'{' | b';' if depth == 0 => return byte == b'{',
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// Whether a value answers with the methods of what it points to.
+///
+// port: src/extractors/plugins/rust/classes.ts#forwardsMembers@b90cd1d8b02b
+fn forwards(class: &Class) -> bool {
+    class.implements.iter().any(|name| js_regex!(r"(?:^|::)Deref(?:Mut)?$").test(trim(name)))
+        || class.decorators.iter().any(|attribute| js_regex!(r"\b(?:Deref|Shrinkwrap)").test(&**attribute))
+}
+
+/// The types that a macro outside of all functions gets: no line says what it writes for them.
+///
+// port: src/extractors/plugins/rust/classes.ts#namesGivenToItemMacros@7189df074631
+fn given_to_macros<'t>(forms: &Forms<'t>, functions: &[Function], in_order: &[usize]) -> LookupSet<&'t str> {
+    let mut out = Vec::new();
+    let mut next = in_order.iter().map(|at| &functions[*at]).peekable();
+    let mut body_end = 0;
+    let mut row = 0;
+    while row < forms.count() {
+        while let Some(function) = next.next_if(|function| function.line as usize <= row + 1) {
+            body_end = body_end.max(function.end_line as usize);
+        }
+        let line = forms.raw[row].text;
+        let first = row;
+        row += 1;
+        if first < body_end || !line.contains('!') {
+            continue;
+        }
+        let Some(open) = js_regex!(r"^\s*(?:::)?[a-z_][\w:]*!\s*([({[].*)$").exec(line, 0).and_then(|found| found.span(1)) else { continue };
+        let start = forms.start_of(first) + open.start;
+        let mut depth = 0;
+        let mut last = first;
+        loop {
+            let text = if last == first { &line[open.start..] } else { forms.raw[last].text };
+            depth += text.bytes().map(|byte| i32::from(matches!(byte, b'(' | b'[' | b'{')) - i32::from(matches!(byte, b')' | b']' | b'}'))).sum::<i32>();
+            if depth <= 0 || last + 1 == forms.count() {
+                break;
+            }
+            last += 1;
+        }
+        row = last + 1;
+        let given = &forms.text[start..forms.start_of(last) + forms.raw[last].text.len()];
+        if js_regex!(r"\b(?:static|const|fn)\b").test(given) {
+            out.extend(js_regex!(r"\b(?:struct|enum|union)\s+([A-Z]\w*)", "g").match_all(given).filter_map(|found| found.get(1)));
+        } else {
+            out.extend(js_regex!(r"\b[A-Z]\w*", "g").match_all(given).map(|found| found.as_str()));
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The condition of a `#[cfg(…)]`.
+fn condition(decorators: &[Cow<str>]) -> Option<String> {
+    let attribute = decorators.iter().find(|attribute| js_regex!(r"^cfg\b").test(&***attribute))?;
+    let written = js_regex!(r"^cfg\s*\((.*)\)\s*$", "s").first_group(&**attribute);
+    let written = text::one_spaced(written.unwrap_or_else(|| trim(&attribute["cfg".len()..]))).into_owned();
+    (!written.is_empty()).then_some(written)
+}
+
+// port: src/extractors/plugins/rust/classes.ts#extractRustClasses@6ec9c754f27f
+pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
+    let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default() };
+    let mut classes = declared(forms, program);
+    classes.iter_mut().for_each(|class| reader.read_declaration(class));
+    for class in &classes {
+        let row = class.line as usize - 1;
+        let name = lasting(forms, row, &class.name);
+        for field in &class.fields {
+            if let Some(of) = field.of.as_ref().filter(|of| !of.is_empty()) {
+                reader.stated.fields.insert((name, lasting(forms, row, &field.name)), lasting(forms, row, of));
+            }
+        }
+    }
+    for function in functions.iter() {
+        let row = function.line as usize - 1;
+        let Some(of) = function.return_type.as_ref().filter(|of| !of.is_empty()) else { continue };
+        if js_regex!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\b").test(forms.raw[row].text) {
+            reader.stated.results.insert(lasting(forms, row, &function.name), lasting(forms, row, of));
+        }
+    }
+
+    let owners = by_name(&classes, functions);
+    let declared = classes.len();
+    let mut others: LookupMap<&str, usize> = LookupMap::new();
+    let mut in_order: Vec<usize> = (0..functions.len()).collect();
+    in_order.sort_by_key(|at| functions[*at].line);
+    // The functions stay where they are until all of them are read: which one goes into which class.
+    let mut moves: Vec<(usize, usize)> = Vec::new();
+    let mut is_attached = vec![false; functions.len()];
+    for row in 0..forms.count() {
+        if begins_impl(forms.raw[row].text).is_none() {
+            continue;
+        }
+        let Some(block) = reader.block(row) else { continue };
+        let (line, end) = (row as u32 + 1, forms.block_end(row) as u32);
+        let owner = owners.get(block.own).map(|all| all.seen(line, end)).or_else(|| others.get(block.own).copied()).unwrap_or_else(|| {
+            others.insert(block.own, classes.len());
+            let layout = Layout::KindBehindTheEnd;
+            classes.push(Class { name: block.own.into(), is_exported: true, is_extension: true, line, end_line: end, layout, ..Class::default() });
+            classes.len() - 1
+        });
+        let class = &mut classes[owner];
+        if owner >= declared {
+            class.end_line = class.end_line.max(end);
+        }
+        if let Some(interface) = &block.of.interface {
+            if !class.implements.iter().any(|known| known == interface) {
+                class.implements.push(interface.clone().into());
+            }
+        }
+        let first = in_order.partition_point(|at| functions[*at].line < line);
+        // A line of a file without a tree gives one function, and a block on one line can have several.
+        if end == line {
+            let on_line = in_order[first..].iter().take_while(|at| functions[**at].line == line).count();
+            let mut split = methods_in(forms.raw[row].text, row);
+            if split.len() > on_line {
+                in_order[first..first + on_line].iter().for_each(|at| is_attached[*at] = true);
+                split.iter_mut().for_each(|function| reader.read_member(function, &block));
+                class.methods.append(&mut split);
+                continue;
+            }
+        }
+        // A function in the body of another one stays where it is.
+        let (mut covered, mut last) = (0, 0);
+        for &at in &in_order[first..] {
+            let function = &mut functions[at];
+            if function.line > end {
+                break;
+            }
+            if function.line < covered || (function.line == covered && function.line != last) || is_attached[at] {
+                continue;
+            }
+            covered = function.end_line;
+            last = function.line;
+            is_attached[at] = true;
+            reader.read_member(function, &block);
+            moves.push((at, owner));
+        }
+    }
+
+    let interfaces: Vec<(u32, u32)> =
+        classes[..declared].iter().filter(|class| class.kind == Some(ClassKind::Interface)).map(|class| (class.line, class.end_line)).collect();
+    let nothing = Bounds::default();
+    for (function, _) in functions.iter_mut().zip(&is_attached).filter(|(_, is_attached)| !**is_attached) {
+        reader.resolve(function, Around { bounds: &nothing, names: &[], own: None });
+        // One of a trait is as open as the trait, and one with a name for linkers is everyone's.
+        // port: src/extractors/plugins/rust/classes.ts#EXPORTED_SYMBOL@76ea570a50eb
+        let is_open = interfaces.iter().any(|(line, end)| *line <= function.line && function.line <= *end)
+            || function.decorators.iter().any(|attribute| js_regex!(r"^(?:unsafe\s*\(\s*)?(?:no_mangle|export_name)\b").test(&**attribute));
+        if !is_open {
+            function.restricted_to = reader.privacy.scope_of(function.line, &function.name, Item::Function).map(Into::into);
+            function.restricted_late = true;
+        }
+    }
+    let statics = member_effects::statics(forms);
+    let own = classes.iter_mut().filter(|class| class.kind != Some(ClassKind::Interface)).flat_map(|class| &mut class.methods);
+    for function in functions.iter_mut().chain(own) {
+        member_effects::add(function, forms, &statics);
+        function.built_if = condition(&function.decorators).map(Into::into);
+    }
+    let asked: Vec<Option<(Bounds, Vec<String>)>> = {
+        let told = |class: &Class| {
+            let head = head_of(forms, class.line as usize - 1).text;
+            (Bounds::of(&head), names_of(&head).into_iter().map(str::to_owned).collect())
+        };
+        classes.iter().map(|class| (class.kind == Some(ClassKind::Interface)).then(|| told(class))).collect()
+    };
+    let as_provided = |function: &mut Function<'t>, (bounds, names): &(Bounds, Vec<String>)| {
+        reader.resolve(function, Around { bounds, names, own: None });
+        function.has_default_body = has_body(forms, function.line as usize - 1);
+    };
+    for (class, told) in classes.iter_mut().zip(&asked) {
+        if let Some(told) = told {
+            class.methods.iter_mut().for_each(|method| as_provided(method, told));
+        }
+    }
+    for (at, owner) in &moves {
+        if let Some(told) = &asked[*owner] {
+            as_provided(&mut functions[*at], told);
+        }
+    }
+    let given = given_to_macros(forms, functions, &in_order);
+    for class in &mut classes {
+        class.open_members = class.kind != Some(ClassKind::Interface) && (forwards(class) || given.contains(&*class.name));
+    }
+    move_methods(&mut classes, functions, &moves, is_parsed);
+    classes.sort_by_key(|class| class.line);
+    classes
+}
+
+/// Moves each function into its class. What a tree says of a function is so of the method that was made of its lines.
+fn move_methods<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t>>, moves: &[(usize, usize)], is_parsed: bool) {
+    let mut places = LookupSet::new();
+    if is_parsed && functions.iter().any(|function| !places.insert((function.line, &*function.name))) {
+        // Of two with one name on a line the last one counts for both, and the first one is a function as well.
+        moves.iter().for_each(|(at, owner)| classes[*owner].methods.push(functions[*at].clone()));
+        adopt_made(classes, functions);
+    } else {
+        let taken = if is_parsed { tell_made(classes, functions) } else { vec![false; functions.len()] };
+        let mut all: Vec<Option<Function>> = std::mem::take(functions).into_iter().map(Some).collect();
+        for (at, owner) in moves {
+            classes[*owner].methods.extend(all[*at].take());
+        }
+        functions.extend(all.into_iter().zip(taken).filter_map(|(function, taken)| function.filter(|_| !taken)));
+    }
+    classes.iter_mut().for_each(|class| class.methods.sort_by_key(|method| method.line));
 }

@@ -1,15 +1,17 @@
 //! One Rust file and what is read of it, in the order in which the TypeScript asks (`index.ts`, `rustSpec`).
 
-use file_core::{Facts, File};
+use file_core::{is_keyword, Facts, File};
 use file_program::{inline_body_column, place_of_name, Body, Class, Code, Declared, Draft, Function, Head, Import, LiteralRules, Made, Texts};
 use js_regex::js_regex;
 
-use crate::{classes, imports, inline_tests, locals, params, struct_receivers, text, type_aliases, Rust};
+use crate::{classes, imports, inline_tests, locals, module_calls, module_refs, params, path_heads, struct_receivers, text, type_aliases, Rust};
 
 pub struct Program<'t> {
     texts: Texts<'t>,
     /// The lines as bodies are read.
     plain: Code<'t>,
+    /// It is the file at the root of a crate.
+    is_root: bool,
 }
 
 /// `Club { … }` and `league::Club { … }` make a value of a type.
@@ -22,23 +24,29 @@ const LITERALS: LiteralRules = LiteralRules {
 };
 
 /// The name of the function that a line declares.
-fn declared_name(line: &str) -> Option<(&str, usize)> {
+pub fn declared_name(line: &str) -> Option<(&str, usize)> {
     let found = js_regex!(r"(?:pub\s+)?(?:async\s+)?fn\s+([a-zA-Z_]\w*)\s*[<(]").exec(line, 0)?;
     let name = found.get(1)?;
     let at = found.start() + line[found.start()..].find(name)?;
     Some((name, at))
 }
 
+/// Whether another file can call the function that a line declares.
+pub fn is_open(line: &str) -> bool {
+    model::trim_start(line).starts_with("pub") || declared_name(line).is_none()
+}
+
 impl<'t> file_program::Program<'t> for Program<'t> {
-    fn new(texts: Texts<'t>, _file: &File<'t>) -> Self {
-        Program { texts, plain: text::plain(texts.forms) }
+    fn new(texts: Texts<'t>, file: &File<'t>) -> Self {
+        let name = file.path.rsplit('/').next();
+        Program { texts, plain: text::plain(texts.forms), is_root: matches!(name, Some("main.rs" | "lib.rs")) }
     }
 
     // port: src/extractors/plugins/rust/index.ts#rustSpec@68c6a266a9a1
     fn declared(&self, row: usize) -> Option<Declared<'t>> {
         let line = &self.texts.forms.raw[row];
         let (name, at) = declared_name(line.text)?;
-        self.texts.forms.starts_in_code(row).then_some(Declared { name, at })
+        (!is_keyword(name) && self.texts.forms.starts_in_code(row)).then_some(Declared { name, at })
     }
 
     fn body_column(&self, row: usize, from: usize) -> Option<usize> {
@@ -53,8 +61,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     }
 
     fn is_exported(&self, row: usize, _name: &str) -> bool {
-        let line = self.texts.forms.raw[row].text;
-        model::trim_start(line).starts_with("pub") || declared_name(line).is_none()
+        is_open(self.texts.forms.raw[row].text)
     }
 
     fn handler(&self, function: &mut Function<'t>) {
@@ -70,7 +77,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     }
 
     fn classes(&self, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
-        classes::classes(self.texts.forms, functions, is_parsed)
+        classes::classes(self.texts.forms, &self.plain, self, functions, is_parsed)
     }
 
     fn imports(&self) -> Vec<Import<'t>> {
@@ -86,6 +93,19 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     }
 
     fn lists(&self, _draft: &Draft<'t>, facts: &mut Facts) {
+        tell(facts, "pathReferences", &module_refs::files(self.texts.forms));
         facts.list("typeAliases", &type_aliases::aliases(self.texts.forms));
+    }
+    // port: src/extractors/plugins/rust/meta.ts#rustMeta@8ec1e62055e3
+    fn settle(&self, draft: &mut Draft<'t>, imports: &[Import<'t>], facts: &mut Facts) {
+        module_calls::follow(self.texts.forms, self.is_root, draft, imports, facts);
+        tell(facts, "packageReferences", &path_heads::crates(self.texts.text, imports));
+    }
+}
+
+/// Gives a list of texts, if there is something in it.
+fn tell<S: AsRef<str>>(facts: &mut Facts, key: &'static str, texts: &[S]) {
+    if !texts.is_empty() {
+        facts.value(key, |out| out.list(texts, |out, text| out.text(text.as_ref())));
     }
 }

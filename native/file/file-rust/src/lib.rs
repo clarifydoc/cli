@@ -4,12 +4,20 @@
 //! TypeScript does. A file whose tree has an error is left to the TypeScript, which has a second grammar for it.
 
 mod calls;
+mod class_bodies;
 mod classes;
+mod element_types;
+mod generics;
 mod imports;
 mod initializer;
 mod inline_tests;
 mod locals;
+mod member_effects;
+mod module_calls;
+mod module_privacy;
+mod module_refs;
 mod params;
+mod path_heads;
 mod program;
 mod qualified_self;
 mod source;
@@ -18,6 +26,7 @@ mod struct_receivers;
 mod testkit;
 mod text;
 mod type_aliases;
+mod type_steps;
 
 use std::borrow::Cow;
 use std::ops::Range;

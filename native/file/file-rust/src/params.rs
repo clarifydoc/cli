@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::{param_list, split_list, undecorated};
+use file_core::{param_list, split_list, undecorated, Line};
 use file_program::{Forms, Param};
 use js_regex::js_regex;
 use model::trim;
@@ -11,12 +11,23 @@ use model::trim;
 ///
 // port: src/extractors/plugins/rust/params.ts#parseRustParam@6e5124f19512
 pub fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<Param<'t>> {
-    let list = match param_list(&forms.raw[row..], name) {
-        Some(Cow::Borrowed(list)) => list,
+    match param_list(&forms.raw[row..], name) {
+        Some(Cow::Borrowed(list)) => of_list(list),
         // It goes on below.
-        Some(Cow::Owned(list)) => forms.hold(row, list),
-        None => return Vec::new(),
-    };
+        Some(Cow::Owned(list)) => of_list(forms.hold(row, list)),
+        None => Vec::new(),
+    }
+}
+
+/// The same of a declaration that is a part of a line.
+pub fn params_in<'t>(text: &'t str, name: &str) -> Vec<Param<'t>> {
+    match param_list(&[Line::new(text)], name) {
+        Some(Cow::Borrowed(list)) => of_list(list),
+        _ => Vec::new(),
+    }
+}
+
+fn of_list(list: &str) -> Vec<Param<'_>> {
     split_list(list).into_iter().filter_map(param).collect()
 }
 
