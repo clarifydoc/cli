@@ -89,12 +89,12 @@ describe("a list whose items a pattern read in two ways is read once", () => {
   });
 
   it("the qualifiers behind a type (Objective-C)", async () => {
-    const { classes } = await analyze("Club.m", `@implementation Club\n- (void)kick {\n  Bay * const _Nonnull bay = 1;\n  Bay ${"const ".repeat(27)}];\n}\n@end\n`);
+    const { classes } = await analyze("Club.m", `@implementation Club {\n  Bay *_home;\n}\n- (void)kick {\n  Bay * const _Nonnull bay = 1;\n  _home = bay;\n  Bay ${"const ".repeat(27)}(bay);\n}\n@end\n`);
     expect(classes[0]!.methods.map((m) => m.name)).toContain("kick");
   });
 
   it("the parts of a qualified name (Raku)", async () => {
-    const { functions } = await analyze("Club.raku", `sub kick() {\n  League::Match-day::start(1);\n  ${"League::".repeat(26)}Cup;\n}\n`);
+    const { functions } = await analyze("Club.raku", `sub kick() {\n  League::Match-day::start(1);\n  ${"League::".repeat(28)}Cup - kick(1);\n}\n`);
     expect(functions[0]!.calls.map((c) => c.name)).toContain("League::Match-day::start");
   });
 });
