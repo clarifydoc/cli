@@ -1,13 +1,19 @@
 //! One Rust file and what is read of it, in the order in which the TypeScript asks (`index.ts`, `rustSpec`).
 
 use file_core::{is_keyword, Facts, File};
-use file_program::{inline_body_column, place_of_name, Body, Class, Code, Declared, Draft, Function, Head, Import, LiteralRules, Made, Texts};
+use file_program::{inline_body_column, place_of_name, Body, Class, Code, Declared, Draft, Entities, Function, Head, Import, LiteralRules, Made, Texts};
 use js_regex::js_regex;
 
-use crate::{classes, imports, inline_tests, locals, module_calls, module_refs, params, path_heads, struct_receivers, text, type_aliases, Rust};
+use crate::test_modules::TestModules;
+use crate::{
+    classes, data_sources, embedded_files, entities, event_dispatch, imports, inline_tests, locals, member_effects, module_calls, module_refs, own_servers,
+    params, path_heads, request_wrappers, rocket_mounts, routes, struct_receivers, text, type_aliases, url_helpers, Rust,
+};
 
 pub struct Program<'t> {
     texts: Texts<'t>,
+    /// The text of the file as it is written.
+    source: &'t str,
     /// The lines as bodies are read.
     plain: Code<'t>,
     /// It is the file at the root of a crate.
@@ -39,7 +45,7 @@ pub fn is_open(line: &str) -> bool {
 impl<'t> file_program::Program<'t> for Program<'t> {
     fn new(texts: Texts<'t>, file: &File<'t>) -> Self {
         let name = file.path.rsplit('/').next();
-        Program { texts, plain: text::plain(texts.forms), is_root: matches!(name, Some("main.rs" | "lib.rs")) }
+        Program { texts, source: file.text, plain: text::plain(texts.forms), is_root: matches!(name, Some("main.rs" | "lib.rs")) }
     }
 
     // port: src/extractors/plugins/rust/index.ts#rustSpec@68c6a266a9a1
@@ -84,6 +90,27 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         imports::imports(self.texts.forms)
     }
 
+    /// They are read of the lines without comments. What a test serves is there for it alone.
+    fn routes(&self, draft: &mut Draft<'t>, facts: &mut Facts) {
+        let forms = self.texts.forms;
+        let tests = TestModules::of(forms);
+        let mut told: Vec<_> = rocket_mounts::fact(forms).into_iter().chain(tests.fact()).collect();
+        draft.routes = routes::routes(forms, &mut told);
+        draft.routes.retain(|route| !tests.hold(route.line));
+        facts.list("routeFacts", &told);
+    }
+
+    /// The TypeScript reads a file again of which it blanked strings, and does not look for the servers of its tests then.
+    fn data_sources(&self, _draft: &Draft<'t>, facts: &mut Facts) -> Vec<u32> {
+        let Texts { forms, written, .. } = self.texts;
+        let mut sources = data_sources::sources(written);
+        if std::ptr::eq(forms, written) {
+            own_servers::mark_requests(forms, &mut sources);
+        }
+        facts.list("dataSources", &sources);
+        Vec::new()
+    }
+
     fn finish(&self, draft: &mut Draft<'t>) {
         let forms = self.texts.forms;
         struct_receivers::name_receivers(forms, &mut draft.functions);
@@ -94,12 +121,26 @@ impl<'t> file_program::Program<'t> for Program<'t> {
 
     fn lists(&self, _draft: &Draft<'t>, facts: &mut Facts) {
         tell(facts, "pathReferences", &module_refs::files(self.texts.forms));
-        facts.list("typeAliases", &type_aliases::aliases(self.texts.forms));
+        let forms = self.texts.forms;
+        facts.list("typeAliases", &type_aliases::aliases(forms));
+        facts.list("messageHandlers", &event_dispatch::registrations(forms));
+        let mut calls = request_wrappers::path_calls(forms);
+        own_servers::mark_arguments(forms, &mut calls);
+        facts.list("pathArgCalls", &calls);
+        facts.list("packageVariables", &member_effects::static_variables(forms));
     }
+
+    fn entities(&self, draft: &mut Draft<'t>) -> Entities<'t> {
+        entities::entities(&self.texts, draft)
+    }
+
     // port: src/extractors/plugins/rust/meta.ts#rustMeta@8ec1e62055e3
     fn settle(&self, draft: &mut Draft<'t>, imports: &[Import<'t>], facts: &mut Facts) {
         module_calls::follow(self.texts.forms, self.is_root, draft, imports, facts);
+        facts.list("routes", &draft.routes);
+        url_helpers::add(self.texts.written, &mut draft.functions);
         tell(facts, "packageReferences", &path_heads::crates(self.texts.text, imports));
+        facts.list("filePathReads", &embedded_files::files(self.source, self.texts.written));
     }
 }
 

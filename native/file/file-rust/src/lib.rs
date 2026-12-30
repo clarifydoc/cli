@@ -6,7 +6,13 @@
 mod calls;
 mod class_bodies;
 mod classes;
+mod data_sources;
 mod element_types;
+mod embedded_files;
+mod entities;
+mod event_dispatch;
+#[cfg_attr(not(test), expect(dead_code, reason = "the extractors that ask for it are not here yet"))]
+mod format_text;
 mod generics;
 mod imports;
 mod initializer;
@@ -16,17 +22,30 @@ mod member_effects;
 mod module_calls;
 mod module_privacy;
 mod module_refs;
+mod nest_spans;
+mod own_servers;
 mod params;
 mod path_heads;
 mod program;
 mod qualified_self;
+mod request_schema;
+mod request_wrappers;
+mod rocket_mounts;
+mod routes;
+#[cfg_attr(not(test), expect(dead_code, reason = "the extractors that ask for it are not here yet"))]
+mod rust_code;
+mod security_rules;
 mod source;
 mod struct_receivers;
+mod syntax;
+mod taint;
+mod test_modules;
 #[cfg(test)]
 mod testkit;
 mod text;
 mod type_aliases;
 mod type_steps;
+mod url_helpers;
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -34,13 +53,13 @@ use std::ops::Range;
 use file_core::docs::{DocComments, C_STYLE_DOCS};
 use file_core::Spec;
 use file_module::{Language as Reads, Open};
-use file_program::{Blocks, CallLine, FoundCall, Language, Lexicon, Quoted};
+use file_program::{Blocks, CallLine, FoundCall, Language, Lexicon, Quoted, Taint};
 use js_regex::{js_regex, JsRegex};
 
 pub const LANGUAGES: [Reads; 1] = [("rust", &RUST)];
 
 // port: src/extractors/plugins/rust/manifest.ts#rustManifest@b960ec597a71
-const RUST: Spec = Spec { read: Some(file_program::read::<Rust>), ..Spec::NONE };
+const RUST: Spec = Spec { read: Some(file_program::read::<Rust>), search: security_rules::search, ..Spec::NONE };
 
 struct Rust;
 
@@ -75,6 +94,10 @@ impl Language for Rust {
 
     fn parse(text: &str) -> Option<String> {
         walk_rust::read_text(text)
+    }
+
+    fn taint(text: &str) -> Option<Taint<'_>> {
+        taint::taint(text)
     }
 
     fn call_code(line: &mut [u8]) {

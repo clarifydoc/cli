@@ -1,11 +1,17 @@
-//! What a function stores in and reads of fields, and of the `static mut` items of the file.
+//! What a function stores in and reads of fields, and of the `static mut` items of the file
+//! (`src/extractors/plugins/rust/member-effects.ts`).
 
-use file_program::{Forms, Function};
+use file_program::{Forms, Function, Variable};
 use lookup::LookupSet;
 
-/// The names of the `static mut` items.
-pub fn statics<'t>(_forms: &Forms<'t>) -> LookupSet<&'t str> {
-    LookupSet::new()
+/// The `static mut` items of a file.
+pub fn static_variables<'t>(_forms: &Forms<'t>) -> Vec<Variable<'t>> {
+    Vec::new()
+}
+
+/// Their names.
+pub fn statics<'t>(forms: &Forms<'t>) -> LookupSet<&'t str> {
+    static_variables(forms).into_iter().map(|variable| variable.name).collect()
 }
 
 /// Adds to a function what its body stores and reads.
