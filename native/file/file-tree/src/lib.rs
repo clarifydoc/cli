@@ -1,12 +1,14 @@
 //! The syntax tree of a file, read with a grammar of tree-sitter and copied once.
 //!
-//! A language has its grammar and the numbers of its kinds and fields in its own crate; this one names none. A module
-//! holds one grammar and one [`Reader`], which reads one file after the other.
+//! A language has its grammar in its own crate and says there which kinds and fields it reads ([`kinds!`]); this one names
+//! none.
 
+mod grammar;
 mod offsets;
-mod reader;
+mod read;
 mod tree;
 
-pub use reader::Reader;
+pub use grammar::Names;
+pub use read::read;
 pub use tree::{Children, Node, Tree, Walk};
 pub use tree_sitter_language::LanguageFn;

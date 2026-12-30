@@ -10,16 +10,18 @@ mod kinds;
 mod path;
 mod sources;
 
+use std::sync::LazyLock;
+
 use file_core::docs::HASH_DOCS;
 use file_core::{Calls, Function, Spec};
 use file_module::{Language, Open};
-use file_syntax::{take_call, Found, Places, Syntax};
+use file_syntax::{take_call, Complexity, Found, Places, Syntax};
 use file_tree::{LanguageFn, Node, Tree};
 use js_regex::js_regex;
 
 use crate::commands::{is_call, program};
 use crate::imports::Imports;
-use crate::kinds::kinds;
+use crate::kinds::{kinds, DECISIONS};
 use crate::sources::Sources;
 
 unsafe extern "C" {
@@ -44,7 +46,7 @@ static SYNTAX: Syntax = Syntax {
     grammar: GRAMMAR,
     prepare: Some(bats::prepare),
     read,
-    complexity: kinds::complexity,
+    complexity: LazyLock::new(|| Complexity::new(GRAMMAR, &DECISIONS)),
     // port: src/extractors/plugins/bash/meta.ts#bashMeta@489bfe186993
     request_roots: &["curl", "wget", "http", "https"],
     docs: Some(&HASH_DOCS),

@@ -2,7 +2,7 @@
 //!
 //! A function that is written inside a list of parameters (`parameterListNodes` in TypeScript) is not known here yet.
 
-use file_tree::{Node, Reader, Tree};
+use file_tree::{LanguageFn, Names, Node, Tree};
 use js_regex::js_regex;
 
 /// What a grammar calls the places where a way divides. The names are those of its kinds.
@@ -42,9 +42,10 @@ pub(crate) struct Measured {
 
 impl Complexity {
     // port: src/core/complexity-analyzer.ts#ELSE_LIKE@b1020e120d09
-    pub fn new(reader: &Reader, decisions: &Decisions) -> Self {
+    pub fn new(grammar: LanguageFn, decisions: &Decisions) -> Self {
+        let names = Names::of(grammar);
         let mut kinds = Vec::new();
-        for (kind, name, is_named) in reader.kinds() {
+        for (kind, name, is_named) in names.kinds() {
             let flag = |is: bool, flag: u8| if is { flag } else { 0 };
             let flags = flag(decisions.branches.contains(&name), BRANCH)
                 | flag(js_regex!(r"^else|^elif|else_if|elseif").test(name), ELSE)
@@ -55,7 +56,7 @@ impl Complexity {
             kinds.resize(kinds.len().max(kind as usize + 1), 0);
             kinds[kind as usize] = flags;
         }
-        Complexity { kinds, operator: reader.field("operator"), operators: decisions.operators }
+        Complexity { kinds, operator: names.field("operator"), operators: decisions.operators }
     }
 
     /// An error is of no kind of the grammar.

@@ -2,12 +2,11 @@
 
 use file_core::pieces::{json_of, values};
 use file_syntax::Found;
-use file_tree::Reader;
 
 use crate::{read, GRAMMAR, LANGUAGES};
 
 fn found<T>(text: &str, look: impl FnOnce(&Found) -> T) -> T {
-    let tree = Reader::new(GRAMMAR).unwrap().read(text).unwrap();
+    let tree = file_tree::read(GRAMMAR, text).unwrap();
     look(&read(&tree))
 }
 

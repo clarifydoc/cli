@@ -1,10 +1,11 @@
 //! All that is read of a file with a grammar, and its JSON.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
 use file_core::docs::{DocComments, Docs};
 use file_core::{is_test, type_references, write_record, DataSource, Facts, File, FrameworkHints, Function, OfText, Source, Spec, SETUP};
-use file_tree::{LanguageFn, Reader, Tree};
+use file_tree::{LanguageFn, Tree};
 use js_regex::{js_regex, units};
 use lookup::LookupSet;
 use model::{trim_start, Kind, Writer};
@@ -20,7 +21,7 @@ pub struct Syntax {
     pub prepare: Option<fn(&File) -> Option<Prepared>>,
     /// Walks the tree, once where that is possible, and gives what it finds.
     pub read: for<'t> fn(&'t Tree<'t>) -> Found<'t>,
-    pub complexity: fn() -> &'static Complexity,
+    pub complexity: LazyLock<Complexity>,
     /// The names of what sends requests: such a call is one, as is each member of it.
     pub request_roots: &'static [&'static str],
     pub docs: Option<&'static DocComments>,
@@ -38,8 +39,7 @@ pub struct Prepared {
 pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Syntax) -> Result<String, String> {
     let (prepared, finish) = syntax.prepare.and_then(|prepare| prepare(file)).map(|prepared| (prepared.text, prepared.finish)).unzip();
     let text = prepared.as_deref().unwrap_or(file.text);
-    let mut reader = Reader::new(syntax.grammar).map_err(|error| error.to_string())?;
-    let tree = reader.read(text).ok_or("the runtime gives no tree")?;
+    let tree = file_tree::read(syntax.grammar, text)?;
 
     let mut found = (syntax.read)(&tree);
     if let Some(why) = found.failed {
@@ -92,9 +92,8 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     }
     of_text.write_flags(&mut out);
     let measured: Vec<&Function> = found.functions.iter().filter(|function| is_measured(function.called())).collect();
-    let complexity = (syntax.complexity)();
     out.some_list("complexities", &measured, |out, function| {
-        let measured = complexity.of(&tree, function.line, function.end_line);
+        let measured = syntax.complexity.of(&tree, function.line, function.end_line);
         out.object(|out| {
             out.key("functionName").text(function.called());
             out.key("complexity").whole(1 + measured.branches);
