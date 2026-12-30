@@ -37,7 +37,7 @@ export function braceDelta(line: string): number {
   return d;
 }
 
-/** Split `a + "b" + c` at top-level `+`, quotes honoured. */
+/** Split `a + "b" + ids[i+1]` at its top-level `+`: one inside a literal or a bracket is none. */
 export function terms(expr: string): string[] {
   const out: string[] = [];
   let cur = "";
@@ -47,13 +47,13 @@ export function terms(expr: string): string[] {
     const ch = expr[i]!;
     if (quote) {
       cur += ch;
-      if (ch === "\\" && quote === '"') cur += expr[++i] ?? "";
+      if (ch === "\\" && quote !== "`") cur += expr[++i] ?? "";
       else if (ch === quote) quote = null;
       continue;
     }
-    if (ch === '"' || ch === "`") quote = ch;
-    else if (ch === "(") depth++;
-    else if (ch === ")") depth--;
+    if (ch === '"' || ch === "`" || ch === "'") quote = ch;
+    else if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") depth--;
     else if (ch === "+" && depth === 0) {
       out.push(cur.trim());
       cur = "";

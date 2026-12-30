@@ -25,11 +25,11 @@ pub fn values<'t>(text: &Text<'t>) -> Values<'t> {
     all
 }
 
-/// The terms of a sum: `a + "b" + c`.
+/// The terms of a sum: `a + "b" + ids[i+1]`.
 ///
-// port: src/extractors/plugins/go/module-values.ts#terms@5733e155389c
+// port: src/extractors/plugins/go/module-values.ts#terms@5e3607095f21
 pub fn terms(value: &str) -> Vec<&str> {
-    split_top_level(value, Split { separator: '+', brackets: "()", quotes: "\"`", escapes: "\"", trim: true, tail: Tail::Keep, ..Split::default() })
+    split_top_level(value, Split { separator: '+', quotes: "\"`'", escapes: "\"'", trim: true, tail: Tail::Keep, ..Split::default() })
 }
 
 /// The lines of the body that a line opens.
@@ -230,6 +230,7 @@ mod tests {
     #[test]
     fn a_sum_has_terms() {
         assert_eq!(terms("a + \"b+\\\"+\" + f(c + d) + `+`"), ["a", "\"b+\\\"+\"", "f(c + d)", "`+`"]);
+        assert_eq!(terms("a[i+1] + string('(') + key{b + c}.d"), ["a[i+1]", "string('(')", "key{b + c}.d"]);
         assert_eq!(terms("a +"), ["a", ""]);
     }
 

@@ -3,6 +3,7 @@ import { argValue, awsMessagingCall, callArgs, consumeDestination, publishDestin
 import { stringConstants } from "./routes.js";
 import { terms as plusTerms } from "./module-values.js";
 import { goFunctions, goRequestFactoryRows, servedInProcess, sprintfText, stringLiteral } from "./path-arg-calls.js";
+import { codeOfLine } from "./syntax.js";
 import { dbAccessFor, dbVerbTable } from "../shared/db-access.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractXormDataSources } from "./xorm.js";
@@ -100,6 +101,8 @@ const CLIENT_VERB_RE = /\b(\w*[Cc]lient)\.\s*(Get|Post|Put|Patch|Delete|Head)\s*
  */
 const RESTY_RE = /\.R\(\)(?:\s*\.\s*\w+\((?:[^()]|\([^()]*\))*\))*\s*\.\s*(Get|Post|Put|Patch|Delete|Head)\s*\(\s*/;
 
+/** What a client of a cache or a key-value store is called, or what holds it: `cacheClient`, `l.redis.client`. */
+const STORE_CLIENT_RE = /(?:cache|redis|valkey|etcd|\bkv)\w*(?:\.\w+)?$/i;
 /** An import of a cache or key-value store client, whose Get/Delete are no HTTP requests. */
 const KV_CLIENT_IMPORT_RE = /"[^"]*(?:\/go-redis\/|redis\/go-redis|gomodule\/redigo|\/gomemcache\/|\/memcache"|\/bigcache|\/groupcache|\/etcd\/client|hashicorp\/consul\/api|\/ristretto|\/badger)[^"]*"/;
 
@@ -128,11 +131,12 @@ const LISTENER_ARG_RE = /^&?(?:\w+\.)?([A-Z]\w*)\s*\{/;
 /** An argument that is one local name. */
 const NAME = /^[A-Za-z_]\w*$/;
 /** A string, a comment, or one character of Go: what an expression is read in. */
-const PIECE = /"(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])+'|\/\/[^\n]*|[\s\S]/g;
+const PIECE = /"(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])+'|\/\/[^\n]*|\/\*[\s\S]*?\*\/|[\s\S]/g;
 
 /**
  * The expression that starts at column `from` of line `i`, without its comments: an argument up to its comma or the
- * bracket closing the call, a value up to the end of its statement. It may go on for seven lines more.
+ * bracket closing the call, a value up to the end of its statement. It may go on for seven lines more; one that goes on
+ * for longer is not read (empty), as its text would be cut.
  */
 function expressionAt(lines: readonly string[], i: number, from: number): string {
   return expressionOf([lines[i]!.slice(from), ...lines.slice(i + 1, i + 8)].join("\n"));
@@ -143,59 +147,109 @@ function expressionOf(text: string): string {
   let out = "";
   let depth = 0;
   for (const [piece] of text.matchAll(PIECE)) {
-    if (piece.startsWith("//")) continue;
+    if (/^\/[/*]/.test(piece)) continue;
     if (depth === 0) {
-      if (/^[,;)}\]]$/.test(piece)) break;
-      if (piece === "\n" && !/(?:^|\+)\s*$/.test(out)) break;
+      if (/^[,;)}\]]$/.test(piece)) return out.trim();
+      if (piece === "\n" && !/(?:^|\+)\s*$/.test(out)) return out.trim();
     }
     if (/^[({[]$/.test(piece)) depth++;
     else if (/^[)}\]]$/.test(piece)) depth--;
     out += piece;
   }
-  return out.trim();
+  return "";
 }
 
 /** A part of an address that is no text, as its hole: `${id}`, or `{}` when the hole could not be read back. */
 const urlHole = (part: string): string => (/[{}]|\.\.\.$/.test(part) ? "{}" : `\${${part.replace(/\s+/g, " ")}}`);
+
+/** The text an expression builds: a literal as written, of texts put together every part, one that is no literal as a hole. */
+const builtText = (expr: string): string =>
+  plusTerms(expr).filter(Boolean).map((part) => stringLiteral(part) ?? sprintfText(part, builtText) ?? urlHole(part)).join("");
+
+/** Whether an address is more than holes. */
+const hasText = (url: string): boolean => url.replace(/\$\{[^{}]*\}|\{\}/g, "") !== "";
 
 /**
  * The address an expression builds: a literal as written, and of texts put together (`cs.shippingAddr+"/get-quote"`,
  * `fmt.Sprintf("%s/cars/%d", base, id)`) every part, one that is no literal as a `${…}` hole. Null when no part is text.
  */
 function urlText(expr: string): string | null {
-  const parts = plusTerms(expr).filter(Boolean);
-  const texts = parts.map((part) => stringLiteral(part) ?? sprintfText(part, (arg) => urlText(arg) ?? urlHole(arg)));
-  const url = parts.map((part, k) => texts[k] ?? urlHole(part)).join("");
-  if (parts.length === 1 && stringLiteral(parts[0]!) !== null) return url;
-  return url.replace(/\$\{[^{}]*\}|\{\}/g, "") ? url : null;
+  const url = stringLiteral(expr) ?? builtText(expr);
+  return hasText(url) || stringLiteral(expr) !== null ? url : null;
 }
 
+/** The longest address that is put together from what one local is given again and again. */
+const LONGEST_ADDRESS = 2000;
+
 /**
- * The URL a local holds where a request reads it: its latest `name := …` / `name = …`
- * in the function above line `i`, built by concatenation with a literal
- * (`"http://" + fe.ordersAddr`) or `fmt.Sprintf`. A field of the method's receiver is named by
- * the receiver's type (`${frontendServer.ordersAddr}`), which the project's
- * module values resolve wherever the program sets the field.
+ * The URL a local holds where a request on line `i` reads it, built by concatenation with a literal
+ * (`"http://" + fe.ordersAddr`) or `fmt.Sprintf`: its latest `name := …` / `name = …` in the function above, with what a
+ * later `name += …` or `name = name + …` adds. A name declared in a block that is closed, or set in another branch or `case`
+ * than the request's, is not the one read; one bound nearer to something else (`name, err := …`, a range, a closure's
+ * parameter) is unknown. A field of the method's receiver is named by the receiver's type (`${frontendServer.ordersAddr}`),
+ * which the project's module values resolve wherever the program sets the field.
  */
 function localUrl(lines: readonly string[], i: number, name: string): string | null {
-  const assign = new RegExp(String.raw`^\s*${name}\s*:?=`);
-  let receiver: { name: string; type: string } | null = null;
-  let value: string | null = null;
-  for (let k = i - 1; k >= 0 && i - k < 80; k--) {
+  const given = new RegExp(String.raw`^\s*((?:var|const)\s+)?${name}(?:\s+string)?\s*(:=|\+=|=)(?!=)`);
+  const bound = new RegExp(String.raw`^\s*(?:(if|for|switch|case|\}\s*else\s+if)\s+)?(?:[\w.]+\s*,\s*)*${name}\s*(?:,[\w.,\s]*)?(:?=)(?!=)`);
+  const declared = new RegExp(String.raw`^\s*var\s+${name}\b`);
+  const parameter = new RegExp(String.raw`\bfunc\s*\((?:[^()]*,)?\s*${name}\b`);
+  const hole = `\${${name}}`;
+  // What the name holds, with its own hole for what it held further up.
+  let value = hole;
+  let settled = false;
+  // The blocks that end between a line and the request, and whether the line stands in another branch or `case` of a
+  // statement the request stands in.
+  let closed = 0;
+  let branch = false;
+  let clause = false;
+  for (let k = i; k >= 0 && i - k < 80; k--) {
     const l = lines[k]!;
-    const fn = /^func\s*(?:\(\s*([A-Za-z_]\w*)\s+\*?([A-Za-z_]\w*)\s*\))?/.exec(l);
-    if (fn && /^func\b/.test(l)) {
-      if (fn[1]) receiver = { name: fn[1], type: fn[2]! };
+    const fn = /^func\b\s*(?:\(\s*([A-Za-z_]\w*)\s+\*?([A-Za-z_]\w*)\s*\))?/.exec(l);
+    if (fn) {
+      if (fn[1]) value = value.replaceAll(`\${${fn[1]}.`, () => `\${${fn[2]!}.`);
       break;
     }
-    if (value === null) {
-      const m = assign.exec(l);
-      if (m) value = urlText(expressionAt(lines, k, m[0].length));
-      if (m && value === null) return null;
+    if (settled) continue;
+    const code = codeOfLine(lines, k + 1);
+    let opens = false;
+    for (let c = code.length - 1; c >= 0; c--) {
+      if (code[c] === "}") closed++;
+      else if (code[c] === "{" && closed > 0) closed--;
+      else if (code[c] === "{") opens = true;
+    }
+    const heads = opens || (branch && closed === 0);
+    const labels = closed === 0 && !opens && /^\s*(?:case\b|default\s*:)/.test(code);
+    const own = labels && !clause;
+    if (opens) clause = false;
+    if (opens || closed === 0) branch = opens && closed > 0;
+    if (labels) clause = true;
+    const apart = branch || clause;
+    const visible = closed === 0 && !apart;
+
+    if (parameter.test(code) && (opens || k === i)) {
+      if (value === hole) return null;
+      settled = true;
+    }
+    if (k === i || settled) continue;
+    const m = given.exec(code);
+    if (m) {
+      // A plain `=` in a block that ended may have run: what it sets is one address the request can have.
+      if (m[2] === "=" && !m[1] ? apart : !visible) continue;
+      const text = builtText(expressionAt(lines, k, m[0].length));
+      if (text === "" && m[2] === "+=") return null;
+      value = value.replaceAll(hole, () => (m[2] === "+=" ? hole + text : text));
+      if (value.length > LONGEST_ADDRESS) return null;
+      settled = !value.includes(hole);
+      continue;
+    }
+    const other = bound.exec(code);
+    if (other ? (other[1] === "case" ? own : other[1] ? heads : other[2] === "=" ? !apart : visible) : visible && declared.test(code)) {
+      if (value === hole) return null;
+      settled = true;
     }
   }
-  if (value === null) return null;
-  return receiver ? value.replace(new RegExp(String.raw`\$\{${receiver.name}\.`, "g"), `\${${receiver.type}.`) : value;
+  return hasText(value) ? value : null;
 }
 
 export function extractGoDataSources(lines: string[]): DataSourceInfo[] {
@@ -217,7 +271,19 @@ export function extractGoDataSources(lines: string[]): DataSourceInfo[] {
   };
 
   // The address a request names: built where it is passed, or what the local holding it was built as.
-  const addressOf = (arg: string, at: number): string | null => (NAME.test(arg) ? localUrl(lines, at, arg) : urlText(arg));
+  const addressOf = (arg: string, at: number): string | null => {
+    let url = NAME.test(arg) ? localUrl(lines, at, arg) : urlText(arg);
+    // `clubURL + "/players"` with `clubURL := base + "/clubs/" + id`: a local it starts with has a path of its own.
+    for (const seen = new Set([arg]); url !== null && seen.size < 4; ) {
+      const start = /^\$\{([A-Za-z_]\w*)\}/.exec(url);
+      if (!start || seen.has(start[1]!) || baseClients.has(start[1]!)) break;
+      seen.add(start[1]!);
+      const before = localUrl(lines, at, start[1]!);
+      if (!before || !/\/./.test(before.replace(/^https?:\/\//, ""))) break;
+      url = before + url.slice(start[0].length);
+    }
+    return url;
+  };
   const constantOf = (arg: string): string | null => (NAME.test(arg) ? (constants ??= stringConstants(lines)).get(arg) ?? null : null);
 
   for (let i = 0; i < lines.length; i++) {
@@ -278,7 +344,9 @@ export function extractGoDataSources(lines: string[]): DataSourceInfo[] {
     const newReq = helper ? null : line.match(NEW_REQUEST_RE);
     let clientVerb = helper || newReq ? null : line.match(CLIENT_VERB_RE);
     // A cache or key-value client shares the verbs: `c.client.Get(key)` (memcache), `client.Get(ctx, key)`
-    // (redis) — with no URL literal, a context first or a file using such a client says it is no request.
+    // (redis) — with no URL literal, a context first or a file using such a client says it is no request. One called after
+    // a store (`cacheClient.Get("clubs/" + id)`) requests only what is an address with a scheme.
+    if (clientVerb && STORE_CLIENT_RE.test(line.slice(0, clientVerb.index! + clientVerb[1]!.length).split(/[^\w.]/).at(-1)!) && !/^["`]https?:/.test(line.slice(clientVerb.index! + clientVerb[0].length))) clientVerb = null;
     if (clientVerb && !/^["`]/.test(line.slice(clientVerb.index! + clientVerb[0].length))) {
       const first = /^\s*([\w.]+)/.exec(line.slice(clientVerb.index! + clientVerb[0].length))?.[1] ?? "";
       kvClient ??= lines.some((l) => KV_CLIENT_IMPORT_RE.test(l));
@@ -304,7 +372,9 @@ export function extractGoDataSources(lines: string[]): DataSourceInfo[] {
       continue;
     }
     if (clientVerb) {
-      const target = addressOf(expressionAt(lines, i, clientVerb.index! + clientVerb[0].length), i);
+      const arg = expressionAt(lines, i, clientVerb.index! + clientVerb[0].length);
+      // `client.Get(clubKey)`: what is called a key is looked up in a store, whatever it is built from.
+      const target = /^\w*key$/i.test(arg) ? null : addressOf(arg, i) || null;
       sources.push({ kind: "api-call", name: clientVerb[2]!.toUpperCase(), target, calls: [], line: lineNo, column: clientVerb.index! });
       continue;
     }

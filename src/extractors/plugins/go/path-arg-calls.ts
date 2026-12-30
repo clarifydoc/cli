@@ -87,26 +87,28 @@ export function stringLiteral(expr: string): string | null {
   return lit ? lit[1] ?? lit[2] ?? "" : null;
 }
 
-/** A verb of a format, with the number of its argument when it names one: `%s`, `%05d`, `%[2]s`; `%%` is a percent sign. */
-const FORMAT_VERB = /%(?:%|[-+# 0-9.]*(?:\[(\d+)\])?[A-Za-z])/g;
+/** A verb of a format, with its flags, its widths and the number of its argument: `%s`, `%05d`, `%*d`, `%[2]s`; `%%` is a percent sign. */
+const FORMAT_VERB = /%(?:%|((?:[-+# 0-9.*]|\[\d+\])*)[A-Za-z])/g;
 
 /**
  * The text of `fmt.Sprintf("a/%s/%d", x, f(y))`, each verb the `text` of its argument, or `{}` where the call has none for
- * it. Null for anything else and for a format that is no literal.
+ * it. A format put together (`base+"/a/%s"`) has the `text` of each part that is no literal. Null for anything else and for
+ * a format without a literal.
  */
 export function sprintfText(expr: string, text: (arg: string) => string): string | null {
   const sprintf = /^fmt\.Sprintf\s*\(/.exec(expr);
   if (!sprintf) return null;
   const args = callArgs(expr.split("\n"), 0, sprintf[0].length - 1);
-  const format = stringLiteral(args[0] ?? "");
-  if (format === null) return null;
+  const format = plusTerms(args[0] ?? "");
+  if (!format.some((part) => stringLiteral(part) !== null)) return null;
   let k = 1;
-  return format.replace(FORMAT_VERB, (verb, at?: string) => {
+  return format.map((part) => stringLiteral(part)?.replace(FORMAT_VERB, (verb, flags?: string) => {
     if (verb === "%%") return "%";
-    if (at) k = Number(at);
+    // `*` is a width that takes an argument of its own; `[2]` says which argument comes next.
+    for (const [flag, at] of (flags ?? "").matchAll(/\*|\[(\d+)\]/g)) k = flag === "*" ? k + 1 : Number(at);
     const arg = args[k++];
     return arg ? text(arg) : "{}";
-  });
+  }) ?? text(part)).join("");
 }
 
 /**

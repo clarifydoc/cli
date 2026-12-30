@@ -6,7 +6,7 @@ use std::cell::LazyCell;
 
 use file_core::is_http_verb;
 use file_program::{DataSource, PathCall};
-use js_regex::{column, dynamic, js_regex};
+use js_regex::{column, dynamic, js_regex, Match};
 use lookup::{LookupMap, LookupSet};
 
 use crate::functions::{function_at, GoFunction};
@@ -63,24 +63,39 @@ pub fn is_served(text: &Text, row: usize, functions: &[GoFunction]) -> bool {
     })
 }
 
-/// The text of `fmt.Sprintf("clubs/%d", id)`, with the text of its argument for each verb. None for any other value.
+/// The text of `fmt.Sprintf("clubs/%d", id)`, with the text of its argument for each verb, and for each part of a format that is
+/// no literal (`base+"/clubs/%d"`). None for any other value.
 ///
-// port: src/extractors/plugins/go/path-arg-calls.ts#sprintfText@6346cea5baac
-// port: src/extractors/plugins/go/path-arg-calls.ts#FORMAT_VERB@0c8beb8a0a62
+// port: src/extractors/plugins/go/path-arg-calls.ts#sprintfText@f2dad0d3e832
+// port: src/extractors/plugins/go/path-arg-calls.ts#FORMAT_VERB@321c8131ad85
 pub fn formatted(value: &str, text: &dyn Fn(&str) -> String) -> Option<String> {
     let call = value.starts_with("fmt.").then(|| js_regex!(r"^fmt\.Sprintf\s*\(").exec(value, 0)).flatten()?;
     let given = arguments(&value[call.end()..]);
-    let format = string_literal(given.first()?)?;
+    let format = terms(given.first()?);
+    if !format.iter().any(|part| string_literal(part).is_some()) {
+        return None;
+    }
     let mut next = 1;
-    Some(js_regex!(r"%(?:%|[-+# 0-9.]*(?:\[(\d+)\])?[A-Za-z])", "g").replace_with(format, |verb| {
+    let mut filled = |verb: &Match| {
         if verb.as_str() == "%%" {
             return "%".to_owned();
         }
-        // One of a number that no call has names nothing.
-        let at = verb.get(1).map_or(next, |at| at.parse().unwrap_or(usize::MAX - 1));
-        next = at + 1;
-        given.get(at).filter(|argument| !argument.is_empty()).map_or_else(|| "{}".to_owned(), |argument| text(argument))
-    }))
+        // `*` is a width that takes an argument of its own; `[2]` says which argument comes next.
+        for flag in js_regex!(r"\*|\[(\d+)\]", "g").match_all(verb.get(1).unwrap_or_default()) {
+            // One of a number that no call has names nothing.
+            next = flag.get(1).map_or(next + 1, |at| at.parse().unwrap_or(usize::MAX / 2));
+        }
+        next += 1;
+        given.get(next - 1).filter(|argument| !argument.is_empty()).map_or_else(|| "{}".to_owned(), |argument| text(argument))
+    };
+    let mut all = String::new();
+    for part in format {
+        match string_literal(part) {
+            Some(literal) => all.push_str(&js_regex!(r"%(?:%|((?:[-+# 0-9.*]|\[\d+\])*)[A-Za-z])", "g").replace_with(literal, &mut filled)),
+            None => all.push_str(&text(part)),
+        }
+    }
+    Some(all)
 }
 
 /// The text of an address with a hole for each name in it: `"/clubs/" + id`, `fmt.Sprintf("clubs/%d", id)`. A local variable

@@ -3,9 +3,10 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::rc::Rc;
 
 use file_program::{dapr, sql_strings, DataSource, DbVerbs};
-use js_regex::{column, dynamic, js_regex, Match};
+use js_regex::{column, dynamic, js_regex, JsRegex, Match};
 use lookup::LookupSet;
 use model::{trim, trim_end, trim_start};
 
@@ -20,7 +21,7 @@ use crate::xorm::statements;
 
 /// All of them, in the order in which the TypeScript finds them.
 ///
-// port: src/extractors/plugins/go/data-sources.ts#extractGoDataSources@1e80953e6c9c
+// port: src/extractors/plugins/go/data-sources.ts#extractGoDataSources@5e9a5e2f27c2
 pub fn sources<'t>(text: &Text<'t>, functions: &[GoFunction<'t>]) -> Vec<DataSource<'t>> {
     let whole = text.forms.text;
     let has_resty = js_regex!(r"go-resty|resty\.New").test(whole);
@@ -188,7 +189,7 @@ impl<'t> Reader<'_, 't> {
             (row, call.exec(self.text.raw(row), 0).map(|call| call.start()))
         };
         let argument = expression(&[&chain[found.end()..], self.text.forms.rows(self.text.forms.text, end + 1, end + 8)].join("\n"));
-        let target = address(self.text, row, &argument).map(Cow::Owned).or_else(|| self.constant(&argument));
+        let target = self.address(row, &argument).map(Cow::Owned).or_else(|| self.constant(&argument));
         let client = js_regex!(r"(?:\w+\.)*(\w+)\s*\.R\(\)").first_group(&*chain).filter(|name| self.clients.contains(*name));
         let mut request = api_call(verb, target, self.text.raw(row), row, column);
         request.client = client.map(|name| name.to_owned().into());
@@ -202,7 +203,7 @@ impl<'t> Reader<'_, 't> {
         if line.contains("http") {
             // port: src/extractors/plugins/go/data-sources.ts#HTTP_HELPER_RE@78f55620a77f
             if let Some(found) = js_regex!(r"\bhttp\.(Get|Post|PostForm|Head)\s*\(\s*").exec(line, 0) {
-                let target = address(self.text, row, &argument_at(self.text, row, found.end())).map(Cow::Owned);
+                let target = self.address(row, &argument_at(self.text, row, found.end())).map(Cow::Owned);
                 let verb = found.get(1).map(|verb| verb.strip_suffix("Form").unwrap_or(verb));
                 return Some(Some(api_call(verb.unwrap_or_default(), target, line, row, Some(found.start()))));
             }
@@ -216,14 +217,26 @@ impl<'t> Reader<'_, 't> {
         }
         // port: src/extractors/plugins/go/data-sources.ts#CLIENT_VERB_RE@c7b278ae5fe8
         let found = js_regex!(r"\b(\w*[Cc]lient)\.\s*(Get|Post|Put|Patch|Delete|Head)\s*\(\s*").exec(line, 0)?;
-        if !line[found.end()..].starts_with(['"', '`']) {
+        let argument = &line[found.end()..];
+        // One called after a store requests only what is an address with a scheme.
+        //
+        // port: src/extractors/plugins/go/data-sources.ts#STORE_CLIENT_RE@32eca2f29141
+        let caller = &line[..found.start() + found.get(1).unwrap_or_default().len()];
+        let caller = &caller[caller.trim_end_matches(|c: char| c == '.' || c == '_' || c.is_ascii_alphanumeric()).len()..];
+        if js_regex!(r"(?:cache|redis|valkey|etcd|\bkv)\w*(?:\.\w+)?$", "i").test(caller) && !js_regex!(r#"^["`]https?:"#).test(argument) {
+            return None;
+        }
+        if !argument.starts_with(['"', '`']) {
             // The client of a store has the same verbs: `client.Get(ctx, key)`.
-            let first = js_regex!(r"^\s*([\w.]+)").first_group(&line[found.end()..]).unwrap_or_default();
+            let first = js_regex!(r"^\s*([\w.]+)").first_group(argument).unwrap_or_default();
             if js_regex!(r"^(?:ctx|c|context\.\w+)$").test(first) || self.has_store() {
                 return None;
             }
         }
-        let target = address(self.text, row, &argument_at(self.text, row, found.end())).map(Cow::Owned);
+        // What is called a key is looked up in a store, whatever it is built from.
+        let argument = argument_at(self.text, row, found.end());
+        let is_key = is_name(&argument) && argument.len() > 2 && argument[argument.len() - 3..].eq_ignore_ascii_case("key");
+        let target = if is_key { None } else { self.address(row, &argument) }.filter(|target| !target.is_empty()).map(Cow::Owned);
         Some(Some(api_call(found.get(2).unwrap_or_default(), target, line, row, Some(found.start()))))
     }
 
@@ -237,12 +250,33 @@ impl<'t> Reader<'_, 't> {
         *self.has_store.get_or_init(|| self.text.forms.raw.iter().any(|line| import.test(line.text)))
     }
 
+    /// The address that an argument is: a name that holds one, or texts that are put together. A local variable that it begins
+    /// with stands for what it holds where that has a path: `club + "/players"`.
+    fn address(&self, row: usize, argument: &str) -> Option<String> {
+        let mut address = if is_name(argument) { held_address(self.text, row, argument) } else { joined(argument) }?;
+        let mut seen = vec![argument.to_owned()];
+        while seen.len() < 4 {
+            let Some(start) = js_regex!(r"^\$\{([A-Za-z_]\w*)\}").exec(&*address, 0) else { break };
+            let name = start.get(1).unwrap_or_default().to_owned();
+            if seen.contains(&name) || self.clients.contains(&*name) {
+                break;
+            }
+            let Some(before) = held_address(self.text, row, &name) else { break };
+            if !js_regex!(r"\/.").test(&*js_regex!(r"^https?:\/\/").replace(&*before, "")) {
+                break;
+            }
+            address = before + &address[start.end()..];
+            seen.push(name);
+        }
+        Some(address)
+    }
+
     fn new_request(&self, found: &Match<'t>, line: &'t str, row: usize) -> Option<DataSource<'t>> {
         let in_process = found.get(1) == Some("httptest");
         let argument = argument_at(self.text, row, found.end());
         let makes = |function: &&GoFunction| (in_process || !function.helps_a_test()) && function.params.iter().any(|param| *param == argument);
         let is_given = is_name(&argument) && function_at(self.functions, row).filter(makes).is_some();
-        let target = if is_given { Some(hole(&argument)) } else { address(self.text, row, &argument) }.map(Cow::Owned);
+        let target = if is_given { Some(hole(&argument)) } else { self.address(row, &argument) }.map(Cow::Owned);
         let target = target.or_else(|| in_process.then(|| self.constant(&argument)).flatten());
         if in_process && (target.as_deref().is_none_or(|target| target == "/") || !is_served(self.text, row, self.functions)) {
             return None;
@@ -480,21 +514,21 @@ fn argument_at(text: &Text, row: usize, from: usize) -> String {
 }
 
 /// The expression that a text begins with, without its comments: an argument to its comma or to the bracket that closes the
-/// call, a value to the end of its statement.
+/// call, a value to the end of its statement. Empty where the text ends before it does.
 ///
-// port: src/extractors/plugins/go/data-sources.ts#expressionOf@36637d470c20
-// port: src/extractors/plugins/go/data-sources.ts#PIECE@fdf6c65a3a38
+// port: src/extractors/plugins/go/data-sources.ts#expressionOf@dcc07629c9d9
+// port: src/extractors/plugins/go/data-sources.ts#PIECE@d31caf006840
 fn expression(text: &str) -> String {
     let (mut all, mut depth) = (String::new(), 0);
-    let pieces = js_regex!(r#""(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])+'|\/\/[^\n]*|[\s\S]"#, "g");
-    for piece in pieces.match_all(text).map(|piece| piece.as_str()).filter(|piece| !piece.starts_with("//")) {
+    let pieces = js_regex!(r#""(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])+'|\/\/[^\n]*|\/\*[\s\S]*?\*\/|[\s\S]"#, "g");
+    for piece in pieces.match_all(text).map(|piece| piece.as_str()).filter(|piece| !piece.starts_with("//") && !piece.starts_with("/*")) {
         let ends = match piece {
             "," | ";" | ")" | "}" | "]" => true,
             "\n" => !matches!(trim_end(&all).as_bytes().last(), None | Some(b'+')),
             _ => false,
         };
         if ends && depth == 0 {
-            break;
+            return trim(&all).to_owned();
         }
         match piece {
             "(" | "{" | "[" => depth += 1,
@@ -503,7 +537,7 @@ fn expression(text: &str) -> String {
         }
         all.push_str(piece);
     }
-    trim(&all).to_owned()
+    String::new()
 }
 
 /// A part of an address that is no text.
@@ -516,58 +550,175 @@ fn hole(part: &str) -> String {
     ["${", &js_regex!(r"\s+", "g").replace(part, " "), "}"].concat()
 }
 
-/// The address that an expression puts together, with a hole for each part that is no text. None where all of it is holes.
+/// The text that an expression puts together, with a hole for each part that is no text.
 ///
-// port: src/extractors/plugins/go/data-sources.ts#urlText@8eab48ceba6d
+// port: src/extractors/plugins/go/data-sources.ts#builtText@97bbb1d7de63
+fn built(value: &str) -> String {
+    let of = |part: &str| string_literal(part).map(str::to_owned).or_else(|| formatted(part, &built)).unwrap_or_else(|| hole(part));
+    terms(value).into_iter().filter(|part| !part.is_empty()).map(of).collect()
+}
+
+/// Whether an address is more than holes.
+///
+// port: src/extractors/plugins/go/data-sources.ts#hasText@f6901a45d962
+fn has_text(address: &str) -> bool {
+    !js_regex!(r"\$\{[^{}]*\}|\{\}", "g").replace(address, "").is_empty()
+}
+
+/// The address that an expression puts together. None where all of it is holes.
+///
+// port: src/extractors/plugins/go/data-sources.ts#urlText@62485bfa431f
 fn joined(value: &str) -> Option<String> {
-    if let Some(text) = string_literal(value) {
-        return Some(text.to_owned());
-    }
-    let filled = |argument: &str| joined(argument).unwrap_or_else(|| hole(argument));
-    let mut all = String::new();
-    for part in terms(value).into_iter().filter(|part| !part.is_empty()) {
-        match string_literal(part) {
-            Some(text) => all.push_str(text),
-            None => all.push_str(&formatted(part, &filled).unwrap_or_else(|| hole(part))),
-        }
-    }
-    let has_text = !js_regex!(r"\$\{[^{}]*\}|\{\}", "g").replace(&*all, "").is_empty();
-    has_text.then_some(all)
+    string_literal(value).map(str::to_owned).or_else(|| Some(built(value)).filter(|address| has_text(address)))
 }
 
-/// The address that an argument is: a name that holds one, or texts that are put together.
-fn address(text: &Text, row: usize, argument: &str) -> Option<String> {
-    if is_name(argument) {
-        held_address(text, row, argument)
-    } else {
-        joined(argument)
-    }
-}
-
-/// The address that a local variable was given last above a line. A field of the receiver has the name of its type.
+/// The longest address that is put together from what one name is given again and again.
 ///
-// port: src/extractors/plugins/go/data-sources.ts#localUrl@707dd9456026
-fn held_address(text: &Text, row: usize, name: &str) -> Option<String> {
-    let given = dynamic(&[r"^\s*", name, r"\s*:?="].concat(), "").expect("a name is a pattern");
-    let mut address = None;
-    for row in (row.saturating_sub(79)..row).rev() {
-        let line = text.raw(row);
-        if let Some(function) = js_regex!(r"^func\s*(?:\(\s*([A-Za-z_]\w*)\s+\*?([A-Za-z_]\w*)\s*\))?").exec(line, 0) {
-            if js_regex!(r"^func\b").test(line) {
-                let receiver = function.get(1).zip(function.get(2));
-                return address.map(|address: String| match receiver {
-                    Some((name, of)) => address.replace(&["${", name, "."].concat(), &["${", of, "."].concat()),
-                    None => address,
-                });
-            }
-        }
-        if address.is_none() {
-            if let Some(value) = given.exec(line, 0) {
-                address = Some(joined(&argument_at(text, row, value.end()))?);
-            }
+// port: src/extractors/plugins/go/data-sources.ts#LONGEST_ADDRESS@e1a96adfc545
+const LONGEST_ADDRESS: usize = 2000;
+
+/// How a line gives a name something.
+enum Given {
+    /// `club := …`, `var club = …`.
+    New,
+    /// `club = …`
+    Again,
+    /// `club += …`
+    More,
+}
+
+/// The patterns of the lines that give one name something.
+struct Holder {
+    given: Rc<JsRegex>,
+    /// Together with others, or in the head of a statement: `club, err := …`, `for _, club := range …`.
+    bound: Rc<JsRegex>,
+    declared: Rc<JsRegex>,
+    parameter: Rc<JsRegex>,
+}
+
+impl Holder {
+    fn of(name: &str) -> Self {
+        const IS_ONE: &str = "a name is a pattern";
+        Holder {
+            given: dynamic(&[r"^\s*((?:var|const)\s+)?", name, r"(?:\s+string)?\s*(:=|\+=|=)(?!=)"].concat(), "").expect(IS_ONE),
+            bound: dynamic(&[r"^\s*(?:(if|for|switch|case|\}\s*else\s+if)\s+)?(?:[\w.]+\s*,\s*)*", name, r"\s*(?:,[\w.,\s]*)?(:?=)(?!=)"].concat(), "").expect(IS_ONE),
+            declared: dynamic(&[r"^\s*var\s+", name, r"\b"].concat(), "").expect(IS_ONE),
+            parameter: dynamic(&[r"\bfunc\s*\((?:[^()]*,)?\s*", name, r"\b"].concat(), "").expect(IS_ONE),
         }
     }
-    address
+}
+
+/// Where a line stands to a request below it, read from the request up.
+#[derive(Default)]
+struct Above {
+    /// The blocks that end between the line and the request.
+    closed: usize,
+    /// The line stands in another branch of an `if` that the request stands in, or in another `case`.
+    branch: bool,
+    clause: bool,
+    /// The line opens a block that the request stands in.
+    opens: bool,
+    /// What the line's own head binds is seen by the request: that of an `if` too whose other branch the request stands in.
+    heads: bool,
+    /// The line is the `case` that the request stands in.
+    own_case: bool,
+}
+
+impl Above {
+    fn pass(&mut self, code: &str) {
+        self.opens = false;
+        for byte in code.bytes().rev() {
+            match byte {
+                b'}' => self.closed += 1,
+                b'{' if self.closed > 0 => self.closed -= 1,
+                b'{' => self.opens = true,
+                _ => {}
+            }
+        }
+        self.heads = self.opens || self.branch && self.closed == 0;
+        let labels = self.closed == 0 && !self.opens && js_regex!(r"^\s*(?:case\b|default\s*:)").test(code);
+        self.own_case = labels && !self.clause;
+        self.clause = labels || self.clause && !self.opens;
+        if self.opens || self.closed == 0 {
+            self.branch = self.opens && self.closed > 0;
+        }
+    }
+
+    /// In a branch that the program does not go through on its way to the request.
+    fn is_apart(&self) -> bool {
+        self.branch || self.clause
+    }
+
+    fn is_visible(&self) -> bool {
+        self.closed == 0 && !self.is_apart()
+    }
+}
+
+/// The address that a local variable holds at a line: what it was given last above it, and what was added to that. None where
+/// something nearer binds the name to what is not told. A field of the receiver has the name of its type.
+///
+// port: src/extractors/plugins/go/data-sources.ts#localUrl@9dbab5d2483d
+fn held_address(text: &Text, row: usize, name: &str) -> Option<String> {
+    let holder = Holder::of(name);
+    let own = hole(name);
+    let (mut address, mut is_settled, mut above) = (own.clone(), false, Above::default());
+    for at in (row.saturating_sub(79)..=row).rev() {
+        let line = text.raw(at);
+        if let Some(function) = js_regex!(r"^func\b\s*(?:\(\s*([A-Za-z_]\w*)\s+\*?([A-Za-z_]\w*)\s*\))?").exec(line, 0) {
+            if let Some((name, of)) = function.get(1).zip(function.get(2)) {
+                address = address.replace(&["${", name, "."].concat(), &["${", of, "."].concat());
+            }
+            break;
+        }
+        if is_settled {
+            continue;
+        }
+        let code = text.code(at);
+        above.pass(code);
+        let mut binds = (above.opens || at == row) && holder.parameter.test(code);
+        if at < row && !binds {
+            if let Some(found) = holder.given.exec(code, 0) {
+                let how = match found.get(2) {
+                    Some("+=") => Given::More,
+                    Some("=") if found.get(1).is_none() => Given::Again,
+                    _ => Given::New,
+                };
+                // What a block sets that ended may be what the request has: the block may have run.
+                if if let Given::Again = how { above.is_apart() } else { !above.is_visible() } {
+                    continue;
+                }
+                let mut value = built(&argument_at(text, at, found.end()));
+                if let Given::More = how {
+                    if value.is_empty() {
+                        return None;
+                    }
+                    value.insert_str(0, &own);
+                }
+                address = address.replace(&own, &value);
+                if address.encode_utf16().count() > LONGEST_ADDRESS {
+                    return None;
+                }
+                is_settled = !address.contains(&own);
+                continue;
+            }
+            binds = match holder.bound.exec(code, 0) {
+                Some(found) => match (found.get(1), found.get(2)) {
+                    (Some("case"), _) => above.own_case,
+                    (Some(_), _) => above.heads,
+                    (None, Some("=")) => !above.is_apart(),
+                    _ => above.is_visible(),
+                },
+                None => above.is_visible() && holder.declared.test(code),
+            };
+        }
+        if binds {
+            if address == own {
+                return None;
+            }
+            is_settled = true;
+        }
+    }
+    has_text(&address).then_some(address)
 }
 
 #[cfg(test)]

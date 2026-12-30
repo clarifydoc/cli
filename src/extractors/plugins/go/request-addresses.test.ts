@@ -59,8 +59,80 @@ describe("the address of a Go request", () => {
     ]);
   });
 
+  it("goes through widths, a format put together, and brackets and runes that hold a sign", () => {
+    expect(requests(
+      '\thttp.Get(fmt.Sprintf("/cars/%*d/bays/%.*f", width, id, digits, size))',
+      '\thttp.Get(fmt.Sprintf("/cars/%[2]*[1]d/bays/%s", id, width, bay))',
+      '\thttp.Get(fmt.Sprintf(g.base+"/cars/%s", id))',
+      '\thttp.Get("/cars/" + ids[i+1] + "/bays")',
+      "\thttp.Get(\"/cars/\" + cut(id, '\"') + string('(') + \"/bays\")",
+      '\thttp.Get(/* the "first" */ "/cars/" /* , ) */ + id)',
+    )).toEqual([
+      "/cars/${id}/bays/${size}", "/cars/${id}/bays/${width}", "${g.base}/cars/${id}", "/cars/${ids[i+1]}/bays",
+      "/cars/${cut(id, '\"')}${string('(')}/bays", "/cars/${id}",
+    ]);
+  });
+
+  it("is unknown where it is not read to its end", () => {
+    expect(requests('\thttp.Get("/cars/" +', ...Array.from({ length: 8 }, (_, part) => `\t\tpart${part} +`), '\t\t"/bays")')).toEqual([null]);
+  });
+
   it("is unknown without a text", () => {
     expect(requests("\thttp.Get(base + id)", '\thttp.Get(fmt.Sprintf("%s%s", base, id))', "\thttp.Get(g.address())", "\tclient.Get(g.address)")).toEqual([null, null, null, null]);
+  });
+});
+
+describe("the address that a local of Go holds", () => {
+  const held = (...body: string[]) => requests(...body.map((line) => `\t${line}`), "\tg.client.Get(address)")[0];
+
+  it("is the one of the request's own function", () => {
+    const told = extractGoDataSources([
+      "func a() {", '\taddress := "/cars"', "}", "func b(address string) { http.Get(address) }", "var c = func(address string) {", "\thttp.Get(address)", "}",
+    ]).map((source) => source.target);
+    expect(told).toEqual([null, null]);
+  });
+
+  it("is none that a closed block declares", () => {
+    expect(held('if id == "" {', '\taddress := "/errors"', "\tlog(address)", "}")).toBeNull();
+    expect(held('address := "/cars"', 'if id == "" {', '\taddress := "/errors"', "\tlog(address)", "}")).toBe("/cars");
+    expect(held('address := "/cars"', 'if address := next(); address == "" {', "\tstop()", "}")).toBe("/cars");
+  });
+
+  it("is the one a block may have set, not one of another branch or case", () => {
+    expect(held('address := "/cars"', "if old {", '\taddress = "/clubs"', "}")).toBe("/clubs");
+    expect(requests('\taddress := "/cars"', "\tif old {", '\t\taddress = "/clubs"', "\t} else if new {", '\t\taddress = "/bays"', "\t} else {", "\t\thttp.Get(address)", "\t}")).toEqual(["/cars"]);
+    expect(requests('\taddress := "/cars"', "\tswitch id {", '\tcase "a":', "\t\tif old {", '\t\t\taddress = "/clubs"', "\t\t}", '\tcase "b":', "\t\thttp.Get(address)", "\tdefault:", '\t\taddress = "/bays"', "\t\thttp.Get(address)", "\t}")).toEqual(["/cars", "/bays"]);
+  });
+
+  it("is unknown where something nearer binds the name", () => {
+    const first = '\taddress := "/cars"';
+    for (const [open, close] of [
+      ["address, err := g.build(id)"], ["err, address = g.build(id)"], ["var address string"], ["for _, address := range g.all {", "}"], ["if address, ok := g.all[id]; ok {", "}"],
+      ["each(func(id int, address string) {", "})"], ["if address := next(); id == \"\" {\n\t\tstop()\n\t} else {", "}"], ["select {\n\tcase address := <-g.next:", "}"],
+    ]) expect(requests(first, ...`\t${open}`.split("\n"), "\t\thttp.Get(address)", ...(close ? [`\t${close}`] : [])), open).toEqual([null]);
+    expect(requests(first, "\teach(func(address string) { http.Get(address) })")).toEqual([null]);
+  });
+
+  it("has what is added to it", () => {
+    expect(held('address := "/cars/"', "address += id", 'address += "/bays"')).toBe("/cars/${id}/bays");
+    expect(held("address := g.base", 'address = address + "/cars"', 'address = fmt.Sprintf("%s/%s", address, id)')).toBe("${Garage.base}/cars/${id}");
+    expect(held('address := "/cars"', 'if id != "" {', '\taddress += "?id=" + id', "}")).toBe("/cars");
+    expect(held('address := "/cars"', ...Array.from({ length: 40 }, (_, part) => `address = address + address + "${part}"`))).toBeNull();
+  });
+
+  it("goes before what is put behind it", () => {
+    expect(requests('\tcar := fmt.Sprintf("%s/cars/%s", g.base, id)', '\thttp.Get(car + "/bays")', '\tg.client.Get(fmt.Sprintf("%s/bays", car))')).toEqual(["${Garage.base}/cars/${id}/bays", "${Garage.base}/cars/${id}/bays"]);
+    expect(requests('\troot := "http://localhost:8080"', '\thttp.Get(root + "/cars")')).toEqual(["${root}/cars"]);
+    expect(requests('\tid = id + "/bays"', '\thttp.Get(id + "/parts")')).toEqual(["${id}/bays/parts"]);
+  });
+});
+
+describe("a client of a store", () => {
+  it("makes no request of its keys", () => {
+    expect(requests(
+      '\tg.cacheClient.Get("cars/" + id)', '\tredisClient.Delete(fmt.Sprintf("/cars/%s", id))', '\tg.cache.client.Get("/cars/" + id)', '\tkvClient.Get("/cars/all")',
+    )).toEqual([]);
+    expect(requests('\tg.cacheClient.Get("http://localhost:8080/cars/" + id)', '\tkey := "/cars/" + id', "\tg.client.Get(key)", '\tcarKey := "/cars/" + id', "\tg.client.Get(carKey)")).toEqual(["http://localhost:8080/cars/${id}", null, null]);
   });
 });
 
@@ -101,6 +173,12 @@ func based(base, id string) { http.Get(base + "/cars/" + id + "/bays") }
 func asked(id string)   { http.Get("http://localhost:8080/cars?id=" + id) }
 func listed()           { http.Get("http://localhost:8080/cars") }
 func trimmed(id string) { http.Get("http://localhost:8080/cars/" + strings.Trim(id, "/?") + "/bays") }
+func cached(id string)  { cacheClient.Get(fmt.Sprintf("/cars/%s", id)) }
+func looked(id string) {
+	place := "/cars"
+	place = place + "/lots"
+	l.client.Get(place)
+}
 func unknown(base, path string) { http.Get(fmt.Sprintf("%s/%s", base, path)) }
 `,
     };

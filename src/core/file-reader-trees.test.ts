@@ -62,6 +62,15 @@ const GO_LINES: Record<string, string> = {
     '\treq, err := http.NewRequest("GET", path, nil)', '\treq, err = http.NewRequestWithContext(ctx, http.MethodPut, fmt.Sprintf("%s/bays/%v", g.base, id), body)', '\treq, err = http.NewRequest("POST",\n\t\tg.base+"/bays", body)', '\treq, err = http.NewRequest("POST", id, body)',
     '\tclient.R().SetBody(car).Put("/cars/" + id)', "\tclient.R().\n\t\tSetBody(car).\n\t\tPost(carsPath)", '\tclient.R().\n\t\tGet("/cars/" +\n\t\t\tid)', "\tclient.R().Get(GetAddress())", '\task(fmt.Sprintf("/api/bays/%[1]s/%s/%%", id, g.name()))', "}", "",
   ].join("\n"),
+  // Addresses that a local holds: set in blocks that are closed or stand beside, bound to something else, added to; and clients of a store.
+  "garage/lines-held.go": [
+    "package garage", "", 'import (\n\t"fmt"\n\t"net/http"\n)', "", 'func early(path string) {', '\tpath = "/first" + path', "}", 'func one(path string) { http.Get(path) }', "", "func (g *Garage) held(id, address string) {",
+    '\tpath := g.base + "/cars"', "\tif id == \"\" {", '\t\tpath := "/errors"', "\t\tlog(path)", "\t}", "\thttp.Get(path)", '\tpath += "/é🚗" // more', "\tpath = fmt.Sprintf(\"%s/%*d/%[1]s\", path, 5, id)", "\tg.client.Get(path)", '\thttp.Get(path + "/bays")',
+    "\tif old {", '\t\tpath = "/old"', "\t} else if path := next(); path != \"\" {", "\t\tlog(path)", "\t} else {", "\t\thttp.Get(path)", "\t}", "\tswitch id {", '\tcase "a":', '\t\tpath = "/a"', "\t\thttp.Get(path)", '\tcase "b":', "\t\thttp.Get(path)", "\tdefault:", "\t\tif id > path {\r", "\t\t\thttp.Get(path)\r", "\t\t}", "\t}",
+    "\teach(func(id int, path string) {", "\t\thttp.Get(path)", "\t})", "\tfor _, path := range g.all {", "\t\thttp.Get(path)", "\t}", "\thttp.Get(path)", "\tpath, err := g.build()", "\thttp.Get(path)", '\tpath += "/late"', "\thttp.Get(path)", "\tvar path string", "\tg.client.Get(path)", '\tpath = path + path + "/x"', "\thttp.Get(path)",
+    '\tg.cacheClient.Get("cars/" + id)', '\tg.Redis.client.Get("/cars/" + id)', '\tg.cacheClient.Get("https://garage.example/" + id)', '\tcarKey := "/cars/" + id', "\tg.client.Get(carKey)", '\tg.client.Get("")', '\thttp.Get("/cars/" + ids[i+1] + cut(id, \'"\') + "/bays")', '\thttp.Get(/* the "first" */ fmt.Sprintf(g.base+"/cars/%s", id))',
+    "\thttp.Get(\"/cars/\" +", ...Array.from({ length: 9 }, (_, part) => `\t\tpart${part} +`), '\t\t"/bays")', ...Array.from({ length: 14 }, (_, part) => `\taddress = address + address + "/${part}"`), "\thttp.Get(address)", "}", "",
+  ].join("\n"),
   "garage/lines-handlers.go": [
     "package garage", "", "func Show(c *gin.Context) {", "\tvar club Club", "\tif err := c.ShouldBindJSON(&club); err != nil {", '\t\tc.JSON(http.StatusBadRequest, gin.H{"message": "é", "code": 1})', "\t}", '\tid, page := c.Param("id"), c.Query("page")',
     "\tc.JSON(200, gin.H{})", "\tc.Status(201).JSON(club)", "\tc.Status(204)", "}", "", "func List(w http.ResponseWriter, r *http.Request) {", "\tvars := mux.Vars(r)", "\tq := r.URL.Query()", '\tuse(vars["club"], q.Get("size"))', "\tw.WriteHeader(http.StatusAccepted)", "\tjson.NewEncoder(w).Encode([]Club{a})", "}", "",
