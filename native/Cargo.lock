@@ -176,9 +176,12 @@ dependencies = [
  "file-core",
  "file-module",
  "file-program",
+ "file-taint",
  "js_regex",
  "lookup",
  "model",
+ "tree-sitter",
+ "tree-sitter-rust",
  "walk-rust",
 ]
 
