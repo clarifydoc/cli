@@ -206,7 +206,6 @@ pub fn depth_of(byte: u8) -> i32 {
 /// The name of one type without its package and what it is made of. None: a list, a function, a type without a name.
 ///
 // port: src/extractors/plugins/go/syntax.ts#goSimpleTypeName@60207b69b1de
-#[cfg_attr(not(test), expect(dead_code, reason = "what the bindings of a container read"))]
 pub fn simple_type_name(written: &str) -> Option<&str> {
     let of = trim(written);
     let of = js_regex!(r"^\*+\s*").exec(of, 0).map_or(of, |stars| &of[stars.end()..]);
