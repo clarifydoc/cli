@@ -45,10 +45,14 @@ fn import<'t>(found: &Match<'t>, row: usize) -> Import<'t> {
 // port: src/extractors/plugins/go/imports.ts#SINGLE@f870207715c4
 // port: src/extractors/plugins/go/imports.ts#BLOCK_OPEN@9cfd127606ed
 pub fn imports<'t>(text: &Text<'t>) -> Vec<Import<'t>> {
+    imports_in((0..text.count()).map(|row| text.raw(row)))
+}
+
+/// The same of the lines of a file in one of their forms.
+pub fn imports_in<'t>(lines: impl Iterator<Item = &'t str>) -> Vec<Import<'t>> {
     let mut all = Vec::new();
     let mut in_block = false;
-    for row in 0..text.count() {
-        let line = text.raw(row);
+    for (row, line) in lines.enumerate() {
         // A comment ends an import: what stands in quotes there is a path.
         let line = line.find("//").map_or(line, |comment| &line[..comment]);
         if in_block {
@@ -148,6 +152,12 @@ mod tests {
 
     fn row(source: &str, names: &str, line: u32) -> (String, String, u32) {
         (source.into(), names.into(), line)
+    }
+
+    #[test]
+    fn lines_have_their_imports() {
+        let all: Vec<_> = imports_in(["import (", "\t\"a/club\"", ")"].into_iter()).iter().map(|import| (import.source.to_string(), import.line)).collect();
+        assert_eq!(all, [("a/club".to_owned(), 2)]);
     }
 
     #[test]
