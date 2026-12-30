@@ -136,6 +136,30 @@ const RUST_LINES: Record<string, string> = {
   "garage/src/torn.rs": "fn park(club: &Club) -> u8 {\n    if club.full() { return wash(club); }\n    club.fold(\n}\n",
   "garage/src/empty.rs": "",
 };
+/** The tables of Rust files, and what their functions store and read. */
+const RUST_TABLES: Record<string, string> = {
+  "garage/src/schema.rs": [
+    "diesel::table! {", "    #[cfg(any())]", "    // clubs (id) {", "    club_kits (id) {", "        id -> Int4, // the key", "        size -> Nullable<", "            Array<Text>>,", "        #[max_length = 9]", "        id -> Text,", "        city -> Text", "    }", "}",
+    "table! { /* } */", "  Press { /*", " } */ id -> Int4, // }", "    a -> Text, b -> Int4,", "    c -> ,", '    name -> "}", /* a */', "    d -> Nullable<Text>, e -> Vec<Text>,", "  }", "}", "", "// table!", "car {", "}", "table! {", "  goals {", "/*", " }", "}", "*/ }", "}", "table! { bays (id) { id -> Int4, } }",
+    "joinable!(players -> clubs (club_id));", "diesel::joinable!(", "  goals -> matches(played_in)", ");", "joinable!(a -> b);", "allow_tables_to_appear_in_same_query!(clubs, press,);", "allow_tables_to_appear_in_same_query!(a, b, c);",
+    "table! {", "  trainers (id) {", "    id -> Int4,", "",
+  ].join("\n"),
+  "garage/src/players.rs": [
+    "use diesel::prelude::*;", "", "#[derive(Queryable)]", "#[belongs_to(super::clubs::HomeClub)]", '#[table_name = "players"]', "pub struct Player {", "    id: i32,", "}", "", '#[belongs_to(Car, foreign_key = "main_car")]', "struct Garage;", "",
+    "#[belongs_to(::)]", "#[belongs_to(Club)]", "",
+  ].join("\n"),
+  "garage/src/models.rs": [
+    "use sea_orm::entity::prelude::*;", "", "#[derive(Clone,", "  DeriveEntityModel)]", '#[sea_orm(table_name = "match_reports")]', "pub struct Model {", "    #[sea_orm(primary_key)]", "    pub id: i32,", "    pub(crate) note: Option<String>,",
+    "    pub kits: Vec<Box<league::Kit>>, pub shirt: &'static mut str,", '    #[sea_orm(has_many = "x")]', "    pub goals: i32,", "    pub club: Related<Club>,", "    pub id: i64,", "    pub by: HashMap<String, Player>,", "    pub at: (i32, i32),", "    pub none: Option< >,", "}", "",
+    "#[derive(DeriveEntityModel)] struct player { name: String, age: i32 }", "struct Car { id: i32 }", "", "pub enum Relation {", "    #[sea_orm(", '        belongs_to = "super::clubs::Entity",', '        from = "Column::HomeClubId",', '        to = "super::clubs::Column::Id",', "        optional", "    )]", "    HomeClub,",
+    '    #[sea_orm(has_many = "super::clubs::Entity")]', "    Clubs,", '    #[sea_orm(has_one = "crate::car::Entity")] Car,', '    #[sea_orm(relation = "Entity")]', "    Own,", '    #[sea_orm(has_one = "::")]', "    Garages,", '    #[other(has_one = "a")]', "    Bay,", "    Plain,", "}", "",
+    "#[sea_orm(table_name = NAME)]", "struct Model;", "",
+  ].join("\n"),
+  "garage/src/counts.rs": [
+    "use league::{stats, cup as round, TOTAL};", "", "static mut GOALS: u32 = 0;", "", "impl Club {", "    fn score(&mut self, kit: &mut Kit, soft: &Soft) {", "        self.name = n; *self.goals += 1;", "        self.list[i] = x; if a { self.stats.goals <<= 1 }", "        self.stats.borrow_mut().goals += 1;",
+    "        kit.size = 1; kit.write().expect(\"no\").size = 1;", "        unsafe { GOALS += 1; stats::TOTAL = 0; round::a::TOTAL = 1; crate::cup::TOTAL = 1; TOTAL = 1; }", "        let a = self.stats.goals + kit.name.len(); self.kick(kit.city);", "    }", "}", "",
+  ].join("\n"),
+};
 /** The files of a project, those that are read by a grammar and those that they name. */
 const FILES: Record<string, string> = {
   "garage/kickoff.sh": [
@@ -179,6 +203,7 @@ const FILES: Record<string, string> = {
   "libexec/wash": "#!/bin/sh\n",
   ...GO_LINES,
   ...RUST_LINES,
+  ...RUST_TABLES,
   ...REGISTERING,
 };
 const ROOT = join(tmpdir(), "clarifydoc-trees");
@@ -292,6 +317,23 @@ describe("the languages whose grammar is in a module in Rust", () => {
     expect(await handed("garage/src/own.rs")).toEqual([["fetch_clubs", "/cars", [null, "address", null]]]);
     expect((await of("garage/src/made.rs")).frontEnd!.fallback).toBe("generated");
     expect((await of("garage/src/torn.rs")).frontEnd!.parser).toBe("antlr");
+  });
+
+  it("say the tables of a Rust file and what its functions store", async () => {
+    const of = async (name: string) => JSON.parse(await json("rust", `garage/src/${name}.rs`)) as FileAnalysis;
+    const relations = ({ entityRelations }: FileAnalysis) => entityRelations?.map(({ fromEntity, fromField, toEntity, foreignKey, inverseField, optional }) => [`${fromEntity}.${fromField}`, toEntity, foreignKey ?? "-", inverseField ?? "-", ...(optional ? ["optional"] : [])].join(" "));
+    const schema = await of("schema");
+    expect(schema.classes.map(({ name, properties }) => [name, ...properties.map((property) => property.name)].join(" "))).toEqual(["Club_kit id size city", "Press c name d", "Car", "Goal", "Trainer id"]);
+    expect(relations(schema)).toEqual(["Player.club Club club_id -", "Goal.played_in Matche played_in -", "Club.press Press - -"]);
+    expect(relations(await of("players"))).toEqual(["Player.homeClub HomeClub home_club_id -", "Garage.car Car main_car -"]);
+    const models = await of("models");
+    expect(models.classes.map(({ name, properties }) => [name, ...properties.map((property) => property.name)].join(" "))).toEqual(["Model id note kits goals club id by none", "Car id", "Relation", "Model", "Match_report id note kits shirt by at none", "Player name age"]);
+    expect(relations(models)).toEqual(["Model.homeClub Club home_club_id clubs optional", "Model.clubs Club - homeClub", "Model.car Car - -", "Model.own Entity - -", "Model.garages Garage - -"]);
+    const score = (await of("counts")).classes[0]!.methods[0]!;
+    expect(score.fieldWrites?.map(({ line, receiver, member }) => `${line} ${receiver}.${member}`)).toEqual([
+      "7 this.name", "7 this.goals", "8 this.list", "8 this.stats.goals", "9 this.stats.goals", "10 kit.size", "11 .GOALS", "11 league::stats.TOTAL", "11 league::cup::a.TOTAL", "11 crate::cup.TOTAL", "11 league.TOTAL",
+    ]);
+    expect(score.fieldReads?.map(({ line, receiver, member }) => `${line} ${receiver}.${member}`)).toEqual(["7 this.goals", "8 this.list", "8 this.stats", "8 this.stats.goals", "12 kit.name", "12 kit.city"]);
   });
 
   it("say what the lines of a Go file hold", async () => {
