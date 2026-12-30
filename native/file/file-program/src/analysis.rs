@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use file_core::docs::Docs;
 use file_core::{complexity, is_test, write_export, write_record, Answer, Blanked, Facts, File, FrameworkHints, OfText, Source, Spec, SETUP};
 use js_regex::{js_regex, units};
-use model::{Kind, Writer};
+use model::{is_space, Kind, Writer};
 
 use crate::entities::merge;
 use crate::forms::{Blankings, Forms};
@@ -65,16 +65,24 @@ struct OfFile<'a, 't> {
     taint: Option<Taint<'t>>,
 }
 
-/// The text without a mark of its byte order, and with `\n` at the end of each line.
+/// The text without a mark of its byte order or of its end, and with `\n` at the end of each line.
 ///
-// port: src/parsers/normalize-source.ts#normalizeSource@30e4f381e5ed
+// port: src/parsers/normalize-source.ts#normalizeSource@bc75fa70fda1
 fn normalized(text: &str) -> Cow<'_, str> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = without_end_mark(text.strip_prefix('\u{feff}').unwrap_or(text));
     if text.contains('\r') {
         js_regex!(r"\r\n?", "g").replace(text, "\n").into()
     } else {
         text.into()
     }
+}
+
+/// `text` up to a Ctrl-Z that only blank space or another Ctrl-Z follows.
+///
+// port: src/parsers/normalize-source.ts#withoutEndMark@33c687db9a60
+fn without_end_mark(text: &str) -> &str {
+    let blank = text.trim_end_matches(|c| matches!(c, '\x1a' | '\0') || is_space(c)).len();
+    text[blank..].find('\x1a').map_or(text, |mark| &text[..blank + mark])
 }
 
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
@@ -205,4 +213,18 @@ fn write_complexities<L: Language>(out: &mut Writer, forms: &Forms, draft: &Draf
             out.key("approximate").boolean(true);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalized;
+
+    #[test]
+    fn a_text_ends_at_the_mark_of_its_end() {
+        assert_eq!(normalized("\u{feff}club\r\nplayer\r"), "club\nplayer\n");
+        assert_eq!(normalized("club\r\n\x1a"), "club\n");
+        assert_eq!(normalized("club \x1a\n\0\x1a \0"), "club ");
+        assert_eq!(normalized("club\x1aplayer\n\0"), "club\x1aplayer\n\0");
+        assert_eq!(normalized("\x1a"), "");
+    }
 }
