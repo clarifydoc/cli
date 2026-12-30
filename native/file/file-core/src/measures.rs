@@ -93,18 +93,22 @@ fn closes(behind: &str) -> bool {
     js_regex!(r"^\s+(?:if|do|select|while|for|case|match|loop|try|with)\b", "i").test(behind)
 }
 
-/// The types that the functions name in a call of one of their members, each once a line.
+/// The types that the functions name in a call of one of their members, each once a line. A function is its name and its
+/// calls, a call its name and its line.
 ///
 // port: src/core/type-reference-extractor.ts#extractTypeReferences@c16784f31b0f
 // port: src/core/type-reference-extractor.ts#emitClassMethodCallRefs@759e37d8da1d
-pub fn type_references<'f>(functions: &'f [Function], builtin_types: &[&str]) -> Vec<TypeReference<'f>> {
+pub fn type_references<'f, C>(functions: impl Iterator<Item = (&'f str, C)>, builtin_types: &[&str]) -> Vec<TypeReference<'f>>
+where
+    C: Iterator<Item = (&'f str, u32)>,
+{
     let mut found: Vec<TypeReference> = Vec::new();
-    for function in functions {
+    for (function, calls) in functions {
         let first = found.len();
-        for call in &function.calls {
-            let Some(name) = named_type(&call.name).filter(|name| !builtin_types.contains(name)) else { continue };
-            if !found[first..].iter().any(|known| known.name == name && known.line == call.line) {
-                let (line, symbol) = (call.line, function.name.into());
+        for (call, line) in calls {
+            let Some(name) = named_type(call).filter(|name| !builtin_types.contains(name)) else { continue };
+            if !found[first..].iter().any(|known| known.name == name && known.line == line) {
+                let symbol = function.into();
                 found.push(TypeReference { raw: name, name, usage: "instantiation", line, symbol, confidence: "INFERRED", class: None });
             }
         }

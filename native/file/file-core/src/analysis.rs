@@ -1,17 +1,15 @@
 //! All that is read of one file, and its JSON.
 
-use model::{is_test_path, Kind, Value, Writer};
+use model::{Kind, Writer};
 
 use crate::code::Blanked;
 use crate::facts::{Function, Param};
-use crate::flags;
 use crate::frameworks::FrameworkHints;
 use crate::functions::{functions, setup};
 use crate::lines::Texts;
-use crate::marks::Marks;
 use crate::measures::{complexities, type_references};
+use crate::of_text::{is_test, OfText};
 use crate::records::{write_export, Facts};
-use crate::security::scan;
 use crate::source::Source;
 use crate::spec::{imports, Claim, Reading, Spec};
 
@@ -29,6 +27,8 @@ pub struct File<'a> {
     pub other_files: &'a [OtherFile<'a>],
     /// The language whose file it is, where that one has handed it on to the one that reads it (`Claim::ReadAs`).
     pub owner: Option<&'a Spec>,
+    /// What the project calls a module besides what the file does: each as the file writes it, and that name.
+    pub renamed: &'a [(&'a str, &'a str)],
 }
 
 /// Another file of the project, by the path it was asked for with.
@@ -69,7 +69,7 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
     let mut asks: Vec<String> = spec.other_files.map(|of| of(file)).unwrap_or_default();
     asks.retain(|path| file.other_files.iter().all(|other| other.path != path));
     if asks.is_empty() {
-        analysis(file, spec, hints).map_or_else(Answer::Failed, Answer::Json)
+        spec.read.unwrap_or(analysis)(file, spec, hints).map_or_else(Answer::Failed, Answer::Json)
     } else {
         Answer::Asks(asks)
     }
@@ -77,20 +77,16 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
 
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
 fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, String> {
-    // What the text is searched for and which names are types is what the language whose file it is says.
+    // Which names are types is what the language whose file it is says.
     let owner = file.owner.unwrap_or(spec);
     let source = Source::new(file.text);
-    let search = (owner.search)();
-    let marks = Marks::of(file.text, &search.words);
-    let flags = flags::of(&source, &marks);
-    let is_test = |of: &Spec| is_test_path(file.path, file.test_directories.iter().copied(), of.names_test, of.test_folder_counts);
-    let issues = if owner.searched { scan(&source, &marks, &flags, search, file.path, is_test(owner)) } else { Vec::new() };
+    let of_text = OfText::new(&source, None, file, spec);
     let texts = Texts::of(&source);
     let lines = texts.lines();
     let mut blanked = Blanked::default();
     let mut functions = functions(&lines, spec, &mut blanked);
     let imports = imports(&lines, spec);
-    let mut facts = Facts::new(file.path, is_test(spec), owner.builtin_types);
+    let mut facts = Facts::new(file.path, is_test(file, spec), owner.builtin_types);
     if let Some(read) = spec.facts {
         read(&Reading::new(file.path, file.text, &lines, &functions), &mut facts);
         if let Some(why) = facts.failed.take() {
@@ -130,27 +126,11 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     out.key("functions").list(functions.iter().enumerate(), |out, (n, function)| write_function(out, function, n >= exported));
     let of_classes = std::mem::take(&mut facts.type_references).finish();
     facts.write_lists(&mut out);
-    out.key("lineCount").whole(flags.lines as i64);
-    // port: src/core/file-flags.ts#stampFlags@f9db33a858c9
-    for (key, is) in [("minified", flags.minified), ("vendored", flags.vendored), ("generated", flags.generated)] {
-        if is {
-            out.key(key).boolean(true);
-        }
-    }
-    out.some_list("securityIssues", &issues, |out, issue| {
-        out.open(Kind::Object);
-        issue.category.write(out.key("category"), &());
-        issue.severity.write(out.key("severity"), &());
-        out.key("message").text(&issue.message);
-        out.key("filePath").text(file.path);
-        out.key("line").whole(issue.line as i64);
-        out.key("snippet").text(&issue.snippet);
-        if let Some(cwe) = issue.cwe {
-            out.key("cwe").text(cwe);
-        }
-        out.close(Kind::Object);
-    });
-    let references = type_references(&functions, owner.builtin_types);
+    of_text.write_lines(&mut out);
+    of_text.write_flags(&mut out);
+    of_text.write_issues(&mut out, file.path);
+    let references =
+        type_references(functions.iter().map(|function| (function.name, function.calls.iter().map(|call| (&*call.name, call.line)))), owner.builtin_types);
     if !(references.is_empty() && of_classes.is_empty()) {
         out.key("typeReferences").open(Kind::List);
         write_items(&mut out, &of_classes);
@@ -173,7 +153,7 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
 }
 
 /// Goes on in a list with items that are JSON already.
-fn write_items(out: &mut Writer, items: &str) {
+pub(crate) fn write_items(out: &mut Writer, items: &str) {
     if !items.is_empty() {
         out.item();
         out.json(items);

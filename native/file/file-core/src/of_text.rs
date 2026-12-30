@@ -1,0 +1,71 @@
+//! What the text of a file says as a whole: its flags, and what it should not hold.
+
+use model::{is_test_path, Kind, Value, Writer};
+
+use crate::analysis::File;
+use crate::flags::{self, Flags};
+use crate::marks::Marks;
+use crate::security::{scan, Finding};
+use crate::source::Source;
+use crate::spec::Spec;
+
+pub struct OfText {
+    flags: Flags,
+    issues: Vec<Finding>,
+}
+
+impl OfText {
+    /// `source` is the text of the file. `read` is what its language has made of it, where it has: that is what is searched.
+    pub fn new(source: &Source, read: Option<&Source>, file: &File, spec: &Spec) -> Self {
+        // What the text is searched for is what the language whose file it is says.
+        let owner = file.owner.unwrap_or(spec);
+        let search = (owner.search)();
+        let marks = Marks::of(source.text().as_str(), &search.words);
+        let flags = flags::of(source, &marks);
+        let issues = |source: &Source, marks: &Marks, flags: &Flags| scan(source, marks, flags, search, file.path, is_test(file, owner));
+        let issues = match read {
+            _ if !owner.searched => Vec::new(),
+            None => issues(source, &marks, &flags),
+            Some(read) => {
+                let marks = Marks::of(read.text().as_str(), &search.words);
+                issues(read, &marks, &flags::of(read, &marks))
+            }
+        };
+        OfText { flags, issues }
+    }
+
+    /// Writes the flags that are up.
+    // port: src/core/file-flags.ts#stampFlags@f9db33a858c9
+    pub fn write_flags(&self, out: &mut Writer) {
+        for (key, is) in [("minified", self.flags.minified), ("vendored", self.flags.vendored), ("generated", self.flags.generated)] {
+            if is {
+                out.key(key).boolean(true);
+            }
+        }
+    }
+
+    pub fn write_lines(&self, out: &mut Writer) {
+        out.key("lineCount").whole(self.flags.lines as i64);
+    }
+
+    pub fn write_issues(&self, out: &mut Writer, path: &str) {
+        out.some_list("securityIssues", &self.issues, |out, issue| {
+            out.open(Kind::Object);
+            issue.category.write(out.key("category"), &());
+            issue.severity.write(out.key("severity"), &());
+            out.key("message").text(&issue.message);
+            out.key("filePath").text(path);
+            out.key("line").whole(issue.line as i64);
+            out.key("snippet").text(&issue.snippet);
+            if let Some(cwe) = issue.cwe {
+                out.key("cwe").text(cwe);
+            }
+            out.close(Kind::Object);
+        });
+    }
+}
+
+/// Whether the file is a test by the rules of a language.
+pub(crate) fn is_test(file: &File, of: &Spec) -> bool {
+    is_test_path(file.path, file.test_directories.iter().copied(), of.names_test, of.test_folder_counts)
+}

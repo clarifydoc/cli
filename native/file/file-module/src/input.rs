@@ -15,6 +15,7 @@ pub struct Input<'a> {
     pub owner: Option<&'a str>,
     pub test_directories: Vec<&'a str>,
     pub other_files: Vec<OtherFile<'a>>,
+    pub renamed: Vec<(&'a str, &'a str)>,
     pub text: &'a str,
 }
 
@@ -37,6 +38,8 @@ impl<'a> Input<'a> {
                 "owner" => given.owner = Some(value),
                 "tests" => given.test_directories.push(value),
                 "other" => given.other_files.push(OtherFile { path: value, text: None }),
+                "module" => given.renamed.push((value, value)),
+                "named" => given.renamed.last_mut().ok_or_else(wrong)?.1 = value,
                 "holds" => given.other_files.last_mut().ok_or_else(wrong)?.text = Some(value),
                 _ => return Err(wrong()),
             }
@@ -69,18 +72,21 @@ mod tests {
             ("other", "c"),
             ("other", "d"),
             ("holds", "\n\n"),
+            ("module", "@kit"),
+            ("named", "src/kit"),
         ];
         let input = head.map(|(name, value)| field(name, value)).concat() + "\npath 3\n@use";
         let given = Input::of(&input).unwrap();
         assert_eq!((given.path, given.project, given.owner, given.text), ("\u{e9}\nb.scss", "a\0b", Some("kit"), "path 3\n@use"));
         assert_eq!(given.test_directories, ["", "path 1\n"]);
         assert_eq!(given.other_files, [OtherFile { path: "c", text: None }, OtherFile { path: "d", text: Some("\n\n") }]);
+        assert_eq!(given.renamed, [("@kit", "src/kit")]);
         assert_eq!(Input::of("\n").unwrap().text, "");
     }
 
     #[test]
     fn what_is_no_field_is_an_error() {
-        for wrong in ["", "path 1\na", "path\n\n", "path x\na\n", "path 9\na\n", "path 1\n\u{e9}\n", "Path 1\na\n", "holds 1\na\n"] {
+        for wrong in ["", "path 1\na", "path\n\n", "path x\na\n", "path 9\na\n", "path 1\n\u{e9}\n", "Path 1\na\n", "holds 1\na\n", "named 1\na\n"] {
             assert!(Input::of(wrong).is_err(), "{wrong:?}");
         }
     }

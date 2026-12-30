@@ -14,6 +14,8 @@
 //! | `owner` | the language whose file it is, where that one has handed it on |
 //! | `other` | the path of another file that the reading has asked for; one field for each |
 //! | `holds` | the text of the `other` before it; without one there is no such file |
+//! | `module` | a module as the file writes its name, which the project calls by another one; one field for each |
+//! | `named` | what the project calls the `module` before it |
 //!
 //! What a language needs more is a field more, and a new `VERSION`: a feature that is switched on (one field for each). A
 //! field that a file does not need is left out, so it costs that file nothing.
@@ -31,6 +33,10 @@
 //! again with the same input and, for each path, `other` with or without `holds`. A language can then ask for what those
 //! files name in turn. A path is asked for once, so it comes to an end. A path that ends in `/` is a folder: what it
 //! `holds` are the names of the scripts in it, each on a line.
+//!
+//! **Names of modules.** What the project calls a module, by its configuration, only the other side knows. It looks at the
+//! imports of an analysis it got. Where a kind of call or a framework follows from the name (`Spec::read`), it calls again
+//! with each `module` that has another one.
 
 mod exports;
 mod input;
@@ -41,7 +47,7 @@ pub use reader::{Language, Reader};
 
 /// What the two sides agree on: the exports and what goes through them. `READER_VERSION` of
 /// `src/core/file-reader-module.ts` is the same number.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// Why there is no output.
 pub type Done<T> = Result<T, String>;

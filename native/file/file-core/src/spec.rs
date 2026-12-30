@@ -8,6 +8,7 @@ use js_regex::{JsRegex, Match};
 use crate::analysis::File;
 use crate::calls::Calls;
 use crate::facts::{Function, Import};
+use crate::frameworks::FrameworkHints;
 use crate::lines::Line;
 use crate::params::ParamParser;
 use crate::records::Facts;
@@ -26,6 +27,9 @@ pub enum Claim {
 
 /// How a language declares, imports and calls. `//` begins a comment in all of them.
 pub struct Spec {
+    /// Reads the file in another way than by the patterns below, once the other files are there: its analysis as JSON, or why
+    /// it cannot be read here. The fields that say what a file or a path is hold there too.
+    pub read: Option<ReadFile>,
     /// Asked before anything of a file is read, and before other files are asked for. Nothing: every file with its ending is
     /// one of its own.
     pub claim: Option<fn(&File) -> Claim>,
@@ -87,6 +91,7 @@ impl<'a> Reading<'a> {
 impl Spec {
     /// A language that nothing is read of: one names what it has and takes the rest from here.
     pub const NONE: Spec = Spec {
+        read: None,
         claim: None,
         functions: &[],
         imports: &[],
@@ -104,6 +109,8 @@ impl Spec {
         facts: None,
     };
 }
+
+pub type ReadFile = fn(&File, &Spec, &FrameworkHints) -> Result<String, String>;
 
 pub type AfterFunctions = for<'t> fn(&[Line<'t>], &mut [Function<'t>]);
 

@@ -1,5 +1,5 @@
 import { isUtf8 } from "node:buffer";
-import { FRAMEWORK_IMPORT_HINTS } from "../extractors/registry.js";
+import { FRAMEWORK_IMPORT_HINTS, manifestFor } from "../extractors/registry.js";
 import type { FileAnalysis, Language } from "../types/analysis.js";
 import { rewriteModuleSources } from "./module-sources.js";
 import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls, type TextPiece } from "./native-module.js";
@@ -8,7 +8,7 @@ import { encodeFileAnalysis } from "./output-writer.js";
 import type { RegexFile, RegexReading } from "./regex-file.js";
 
 /** The `VERSION` of native/file/file-module: what the two sides hand each other. */
-const READER_VERSION = 5;
+const READER_VERSION = 6;
 /** What a module answers instead of an analysis: the other files it asks for, why the file is none of its language, or the language that reads it. */
 const [ASKS, REFUSED, READ_AS] = [2, 3, 4];
 
@@ -79,9 +79,9 @@ function newReader(name: string, module: ReaderModule): Reader {
 /** A field of the input, as the crate's comment says it: its name, how many bytes its value has, and the value. */
 const field = (name: string, value: string): string => `${name} ${Buffer.byteLength(value)}\n${value}`;
 
-/** What the module is handed for a file: the fields, those of the `others` it has asked for among them, an empty line and the text. */
-const inputOf = (file: RegexFile, bytes: Uint8Array | undefined, others: string): TextPiece[] => [
-  `${field("path", file.relativePath)}${field("project", file.projectId)}${file.readAs ? field("owner", file.language) : ""}${file.testDirectories.map((folder) => field("tests", folder)).join("")}${others}\n`,
+/** What the module is handed for a file: the fields, the `further` ones among them, an empty line and the text. */
+const inputOf = (file: RegexFile, bytes: Uint8Array | undefined, further: string): TextPiece[] => [
+  `${field("path", file.relativePath)}${field("project", file.projectId)}${file.readAs ? field("owner", file.language) : ""}${file.testDirectories.map((folder) => field("tests", folder)).join("")}${further}\n`,
   // The bytes of a file in UTF-8 are its text as the module wants it, and to encode that again takes longer than most readings.
   bytes && isUtf8(bytes) ? bytes : file.source,
 ];
@@ -101,13 +101,22 @@ function answersTo(asked: string, projectRoot: string): string {
   return answers;
 }
 
+/** The fields for the modules that the project calls by another name than the file: none where it has read them all. */
+function renamedOf(analysis: FileAnalysis, file: RegexFile): string {
+  const known = analysis.imports.map(({ source }) => ({ source }));
+  rewriteModuleSources(known, analysis.language, file);
+  const renamed = new Map(analysis.imports.map(({ source }, i) => [source, known[i]!.source]));
+  return [...renamed].map(([written, name]) => (written === name ? "" : field("module", written) + field("named", name))).join("");
+}
+
 /** The languages the module reads. */
 export const moduleLanguages = (name: string): readonly string[] => openReader(name).languages;
 
 /**
  * Reads a file with the module `name` of native/: the text goes in, and the JSON of its analysis comes out, from which the analysis
  * in memory is parsed. What the project calls the modules it imports only this side knows: where it gives an import
- * another source, and where the JSON is to have a value on each line, the JSON is written here from the analysis. A file
+ * another source, and where the JSON is to have a value on each line, the JSON is written here from the analysis. In a language
+ * with a grammar the source says what a call reaches, so there the module reads the file once more, with the other names. A file
  * that is none of its language comes back as the reason for it, or as the language that reads it. `bytes`: what the text was
  * read from, where the caller has it.
  */
@@ -119,21 +128,30 @@ export function readWithModule(name: string, file: RegexFile, bytes?: Uint8Array
   const asked = file.readAs ?? file.language;
   const language = reader.languages.indexOf(asked);
   if (language < 0) throw new Error(`the module reads no ${asked}`);
-  const readFile = (others: string): number => reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), inputOf(file, bytes, others));
+  const readFile = (further: string): number => reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), inputOf(file, bytes, further));
   let others = "";
   let status = readFile(others);
   // It asks for a path once, and then for those which what it got names.
   while (status === ASKS) status = readFile((others += answersTo(reader.text(), file.projectRoot)));
-  const read = reader.result();
   const keep = <R>(reading: R): R => {
-    if (read.buffer.byteLength <= KEPT_MEMORY) module.kept = reader;
+    if (reader.result().buffer.byteLength <= KEPT_MEMORY) module.kept = reader;
     return reading;
   };
   if (status === REFUSED) return keep({ refused: reader.text() });
   if (status === READ_AS) return keep({ readAs: reader.text() as Language });
-  const analysis = JSON.parse(reader.text()) as FileAnalysis;
-  rewriteModuleSources(analysis.imports, analysis.language, file);
-  const asRead = file.json === "compact" && !analysis.imports.some((imported) => imported.rewritten);
-  const json = asRead ? read.slice() : file.json && encodeFileAnalysis(analysis, { pretty: file.json === "indented" });
+  let analysis = JSON.parse(reader.text()) as FileAnalysis;
+  let isWhole = true;
+  if (manifestFor(asked)?.parsing === "tree-sitter") {
+    const renamed = renamedOf(analysis, file);
+    if (renamed) {
+      status = readFile(others + renamed);
+      if (status !== 0) throw new Error(`the module answers ${status} for a file it has read`);
+      analysis = JSON.parse(reader.text()) as FileAnalysis;
+    }
+  } else {
+    rewriteModuleSources(analysis.imports, analysis.language, file);
+    isWhole = !analysis.imports.some((imported) => imported.rewritten);
+  }
+  const json = file.json === "compact" && isWhole ? reader.result().slice() : file.json && encodeFileAnalysis(analysis, { pretty: file.json === "indented" });
   return keep(json ? { analysis, json } : { analysis });
 }

@@ -4,9 +4,10 @@
  *
  * {@link readPreparedFile} is the one way through here. A file of a language that says so (`readInRust`) is an input of
  * the unit `files` (engine-switch.ts), which a module of native/ can answer too: {@link readRegexFile}, where no step
- * waits for anything. A file with a grammar goes to the same unit from file-analyzer.ts ({@link readEither}). What the language makes of the file before it is read (`preprocess`) belongs to the unit. It can
- * refuse the file, or hand it on to another language: then the unit has ended, that language is loaded, and it is asked
- * again where the module reads that language too.
+ * waits for anything. A file with a grammar goes to the same unit from file-analyzer.ts ({@link readEither}). What the
+ * language makes of the file before it is read (`preprocess`) belongs to the unit. It can refuse the file, or hand it on to
+ * another language: then the unit has ended, that language is loaded, and it is asked again where the module reads that
+ * language too.
  */
 import { splitLines, countLines } from "../extractors/shared/source-lines.js";
 import { ensureLanguagesLoaded, manifestFor, inferFileFrameworks, pluginFor, regexSpecFor } from "../extractors/registry.js";
