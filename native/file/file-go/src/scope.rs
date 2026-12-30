@@ -374,6 +374,16 @@ impl<'a, 't> Scope<'a, 't> {
         all
     }
 
+    /// The name whose value a name holds a copy of, which it is given once: `club = *c`.
+    pub fn copied(&self, name: &str) -> Option<&'t str> {
+        let given = self.given(name);
+        if given.count == 1 {
+            js_regex!(r"^\*?([A-Za-z_]\w*)$").first_group(given.value)
+        } else {
+            None
+        }
+    }
+
     /// Whether the body changes a name in place before a line, or in a loop around it. A loop that gives the name its value
     /// anew (`given`) brings no change back.
     ///

@@ -6,7 +6,6 @@ use lookup::LookupMap;
 /// The constants with a text, by their names. One that is declared again with another text is left out.
 ///
 // port: src/extractors/plugins/go/routes.ts#stringConstants@0e71d77505c0
-#[cfg_attr(not(test), expect(dead_code, reason = "what the path of a route and the address of a request are made of"))]
 pub fn constants<'t>(lines: impl Iterator<Item = &'t str>) -> LookupMap<&'t str, &'t str> {
     let mut all = LookupMap::new();
     let mut unclear = Vec::new();
