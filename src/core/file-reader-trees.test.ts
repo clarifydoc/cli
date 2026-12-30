@@ -219,7 +219,7 @@ describe("the languages whose grammar is in a module in Rust", () => {
     ]);
     expect((await facts("garage/lines-made.go")).entryPoints?.map(({ name, handler }) => [name, handler])).toEqual([["", undefined]]);
     const ends = await facts("garage/lines-ends.go");
-    expect([ends.pathArgCalls?.map(({ path }) => path), ends.moduleValues]).toEqual([["/clubs", "/cars"], undefined]);
+    expect([ends.pathArgCalls?.flatMap(({ args }) => args), ends.moduleValues]).toEqual([["/clubs", "/cars"], undefined]);
     const handlers = await facts("garage/lines-handlers.go");
     expect(handlers.handlers.map(({ responses, requestAccess }) => [responses?.map(({ status, type, keys }) => [status, type ?? keys]), requestAccess?.map(({ binding, name }) => `${binding} ${name}`)])).toEqual([
       [[[400, ["code", "message"]], [200, []], [201, "Club"], [204, undefined]], ["body club", "route id", "query page"]],
