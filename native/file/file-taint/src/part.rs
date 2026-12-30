@@ -76,6 +76,16 @@ impl<'a> Part<'a> {
         self.node.parent().map(|node| self.with(node))
     }
 
+    /// The named part before this one in the same parent.
+    pub fn previous_named(self) -> Option<Self> {
+        self.node.prev_named_sibling().map(|node| self.with(node))
+    }
+
+    /// The named part behind this one in the same parent.
+    pub fn next_named(self) -> Option<Self> {
+        self.node.next_named_sibling().map(|node| self.with(node))
+    }
+
     /// Calls `each` for this part and all named ones in it, in the order of the text.
     pub fn each_named(self, each: &mut impl FnMut(Self)) {
         each(self);
