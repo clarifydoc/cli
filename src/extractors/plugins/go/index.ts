@@ -7,7 +7,7 @@ import { goPackageVars } from "./locals.js";
 import { extractGoScheduledJobs } from "./scheduled-jobs.js";
 import { withCompositeArgs, withCompositeArgsInClasses } from "./call-args.js";
 import { addGoWhereFields, withGoArgOrigins, withGoArgOriginsInClasses } from "./arg-origins.js";
-import type { FunctionInfo, ParamInfo, RouteInfo } from "../../../types/analysis.js";
+import type { FunctionInfo, RouteInfo } from "../../../types/analysis.js";
 import { extractCallsFromBody, type RegexLangSpec } from "../shared/regex-base.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 import { addRegexMethodValues } from "./method-values-regex.js";
@@ -26,7 +26,8 @@ import { extractGoCollectionTypes } from "./collection-types.js";
 import { extractGoTypeAliases } from "./type-aliases.js";
 import { thriftHandlerFacts } from "../shared/thrift-handlers.js";
 import { grpcRegisterFacts } from "../shared/grpc-register.js";
-import { blankCodeInStrings, goContainerResult, goResultTextAt, goResultTypes } from "./syntax.js";
+import { blankCodeInStrings, goContainerResult } from "./syntax.js";
+import { goSignature, goStatedResult, groupedParams, parseGoParam } from "./signature.js";
 import { extractGoImports } from "./imports.js";
 import { extractGoResponses } from "./responses.js";
 import { spawnImports } from "../shared/process-spawns.js";
@@ -72,59 +73,24 @@ function dropRouteHandlerValues(routes: readonly RouteInfo[], fns: readonly Func
   }
 }
 
-/** Bare the Go type identifier — `*[]map[string]User` → `User`. */
-function stripGoTypeModifiers(raw: string): string {
-  return stripTypeModifiers(raw, "go");
-}
+/** Whether a line declares a function or method; any other function the reader found is a package variable's. */
+const isFuncLine = (line: string | undefined): boolean => /^\s*func\b/.test(line ?? "");
 
-function parseGoParam(paramText: string): ParamInfo | null {
-  const trimmed = paramText.trim();
-  if (!trimmed) return null;
-  const tokens = trimmed.split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return null;
-  if (tokens.length === 1) {
-    // Bare type — anonymous param (`func(int)` or interface method declaration).
-    return { name: "_", type: stripGoTypeModifiers(tokens[0]!), defaultValue: null };
-  }
-  // Everything after the name is the type: `ch chan int`, `f func(T) error`.
-  const name = tokens[0]!.replace(/[,]$/, "");
-  return { name, type: stripGoTypeModifiers(tokens.slice(1).join(" ")), defaultValue: null };
+/** The first result that is not `error`, its bare type, so the data-model graph sees the meaningful return. */
+function goReturnType(line: string, _nameColumn?: number, lines: readonly string[] = [line], i = 0): string | null {
+  const result = goStatedResult(goSignature(lines, i)?.results ?? []);
+  return result ? stripTypeModifiers(result, "go") : null;
 }
 
 /**
- * The declared result of a `func` line, read after the parameter list that
- * follows the NAME — a method's receiver `(r *Repo)` is not its parameter
- * list. Multi-result tuples `(T1, T2)` give the first non-`error` type so the
- * data-model graph sees the meaningful return.
+ * The declared result as written (`[]*Club`, `map[string]*Club`, `chan *Club`), where the stripped return type keeps
+ * only the element: a slice, a map and a channel have no methods of their own, so a call chained onto such a result
+ * links nothing.
  */
-function parseGoReturnType(line: string): string | null {
-  const head = /^\s*func\s+(?:\([^)]*\)\s*)?[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?\(/.exec(line);
-  if (!head) return null;
-  const results = goResultTextAt(line, head[0].length - 1);
-  if (!results) return null;
-  const types = goResultTypes(results.text);
-  const first = types.find((t) => stripGoTypeModifiers(t) !== "error") ?? types[0];
-  return first ? stripGoTypeModifiers(first) : null;
-}
-
-/**
- * The declared result of a `func` line as written (`[]*Club`, `map[string]*Club`, `chan *Club`), where the stripped
- * return type keeps only the element: a slice, a map and a channel have no methods of their own, so a call chained
- * onto such a result links nothing.
- */
-function declaredGoReturn(line: string): string | null {
-  const head = /^\s*func\s+(?:\([^)]*\)\s*)?[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?\(/.exec(line);
-  const results = head ? goResultTextAt(line, head[0].length - 1) : null;
-  if (!results) return null;
-  const types = goResultTypes(results.text);
-  const first = types.find((t) => stripGoTypeModifiers(t) !== "error") ?? types[0];
-  return goContainerResult(first);
-}
-
 function withGoDeclaredReturns(lines: string[], fns: FunctionInfo[]): FunctionInfo[] {
   for (const fn of fns) {
     if (fn.name === "<setup>" || fn.line < 1) continue;
-    const declared = declaredGoReturn(lines[fn.line - 1] ?? "");
+    const declared = goContainerResult(goStatedResult(goSignature(lines, fn.line - 1)?.results ?? []));
     if (declared) fn.declaredReturnType = declared;
   }
   return fns;
@@ -175,6 +141,8 @@ export const goSpec: RegexLangSpec = {
   topLevelCalls: true,
 
   parseParam: parseGoParam,
+  // Read to the end of the signature (signature.ts); a function variable's come from its literal (`extractGoClasses`).
+  extractParams: (lines, i, name) => (isFuncLine(lines[i]) ? groupedParams(goSignature(lines, i, name)?.params ?? [], parseGoParam) : undefined),
   // A method called on a call's result, named as the chain — `pb.NewOrderServiceClient(conn).GetOrder(ctx, req)`
   // is `pb.NewOrderServiceClient().GetOrder` (the gRPC stub pass reads that name too).
   callPatterns: [
@@ -182,7 +150,7 @@ export const goSpec: RegexLangSpec = {
   ],
   blockEnds: GO_CODE.blockEnds,
   callSourceLines: GO_CODE.callSourceLines,
-  parseReturnType: parseGoReturnType,
+  parseReturnType: goReturnType,
 
   /**
    * Structs, interfaces and the methods declared on them (see classes.ts):

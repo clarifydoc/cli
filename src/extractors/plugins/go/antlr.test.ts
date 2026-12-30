@@ -112,11 +112,12 @@ describe("Go through ANTLR", () => {
  */
 const KNOWN: Record<string, Record<string, [string[], string[]]>> = {
   // A chain wrapped over lines: the patterns read only the line `Scan(` is on, and record the bare leaf —
-  // or nothing, when a raw string sits in the arguments.
+  // or nothing, when a raw string or a nested call sits in the arguments.
   "test-fixtures/sample-go-gin/store/part_store.go": {
     GetPart: [["Scan"], ["db.QueryRowContext().Scan"]],
     CreatePart: [[], ["db.QueryRowContext().Scan"]],
   },
+  "test-fixtures/sample-go-fx/main.go": { main: [[], ["fx.New().Run"]] },
 };
 
 describe("Go: ANTLR and the patterns agree on the fixtures", () => {

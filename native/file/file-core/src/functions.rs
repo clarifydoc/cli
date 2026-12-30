@@ -10,7 +10,7 @@ use crate::spec::Spec;
 
 /// The functions that the lines declare, each with the calls of its body.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@ede02ec76aa8
+// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@4dc15f55043a
 // port: src/extractors/plugins/shared/regex-base.ts#extractCallsFromBody@58732f2e1100
 pub fn functions<'t>(lines: &[Line<'t>], spec: &Spec, blanked: &mut Blanked) -> Vec<Function<'t>> {
     let mut functions = Vec::new();

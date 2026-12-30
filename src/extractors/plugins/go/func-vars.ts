@@ -1,5 +1,5 @@
-import type { ParamInfo } from "../../../types/analysis.js";
-import { extractParamsFromDeclaration, inlineBodyColumn, type ParamParser } from "../shared/regex-base.js";
+import { inlineBodyColumn } from "../shared/regex-base.js";
+import { goLiteralParamList } from "./signature.js";
 import { goResultTextAt, goSignatureAt } from "./syntax.js";
 
 /**
@@ -113,14 +113,12 @@ function literalAt(line: string, from: number): { func: number; paren: number } 
 }
 
 /**
- * A function variable's parameters: those of the literal on its declaration line (`func(w http.ResponseWriter, r
- * *http.Request)`), never a `func(string)` the var's type spells before the `=`. None when the literal starts below.
+ * A function variable's parameters as written: those of the literal on its declaration line (`func(w http.ResponseWriter,
+ * r *http.Request)`), never a `func(string)` the var's type spells before the `=`. None when the literal starts below.
  */
-export function goFuncVarParams(lines: string[], i: number, name: string, parseParam: ParamParser): ParamInfo[] {
+export function goFuncVarParams(lines: readonly string[], i: number, name: string): string[] {
   const line = lines[i] ?? "";
   const at = line.indexOf(name);
-  if (at < 0) return [];
-  const literal = literalAt(line, at + name.length);
-  if (!literal) return [];
-  return extractParamsFromDeclaration([line.slice(literal.func), ...lines.slice(i + 1)], 0, "func", parseParam);
+  const literal = at < 0 ? null : literalAt(line, at + name.length);
+  return literal ? goLiteralParamList(lines, i, literal.func) : [];
 }

@@ -301,8 +301,9 @@ export interface RegexLangSpec {
    *  like Go (`func foo() Type`), Rust (`fn foo() -> Type`), or VB
    *  (`Function Foo() As Type`) need to override the default (null).
    *  `nameColumn` is where the function's name starts on the line, for a line
-   *  declaring several (`impl Club { fn new() -> Club {…} fn save(&self) {…} }`). */
-  parseReturnType?: (line: string, nameColumn?: number) => string | null;
+   *  declaring several (`impl Club { fn new() -> Club {…} fn save(&self) {…} }`). `lines` and `i` say where the line
+   *  stands, for a signature that ends on a later one; not given where only the declaration's text is at hand. */
+  parseReturnType?: (line: string, nameColumn?: number, lines?: readonly string[], i?: number) => string | null;
   /** Attribute-on-its-own-line syntax; see {@link AttributeLineSpec}. */
   attributeLine?: AttributeLineSpec;
   /**
@@ -719,7 +720,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
         const fn: FunctionInfo = {
           name: rename ? rename(m[1], line) : m[1],
           params: spec.extractParams?.(lines, i, m[1]) ?? extractParamsFromDeclaration(lines, i, m[1], spec.parseParam, false, spec.paramComments, spec.paramLines),
-          returnType: spec.parseReturnType?.(line, line.indexOf(m[1], m.index ?? 0)) ?? null,
+          returnType: spec.parseReturnType?.(line, line.indexOf(m[1], m.index ?? 0), lines, i) ?? null,
           isAsync: asyncCheck?.(line, lines, i) ?? false,
           isExported: isExported?.(line, m[1]) ?? true,
           decorators: attributeLinesAbove(lines, i, spec),
@@ -837,7 +838,7 @@ function functionsAfterHeaderLineClass(lines: string[], i: number, spec: RegexLa
     const fn: FunctionInfo = {
       name: rename ? rename(m[1], tail) : m[1],
       params: extractParamsFromDeclaration(view, 0, m[1], spec.parseParam, false, spec.paramComments, spec.paramLines),
-      returnType: spec.parseReturnType?.(tail, at) ?? null,
+      returnType: spec.parseReturnType?.(tail, at, view, 0) ?? null,
       isAsync: asyncCheck?.(tail, view, 0) ?? false,
       isExported: isExported?.(tail, m[1]) ?? true,
       decorators: [],
@@ -873,7 +874,7 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
     const fn: FunctionInfo = {
       name: span.name,
       params: spec.extractParams?.(lines, i, span.name) ?? extractParamsFromDeclaration(lines, i, span.name, spec.parseParam, false, spec.paramComments, spec.paramLines),
-      returnType: spec.parseReturnType?.(line, at) ?? null,
+      returnType: spec.parseReturnType?.(line, at, lines, i) ?? null,
       isAsync: pattern?.isAsync?.(line, lines, i) ?? false,
       isExported: span.isExported ?? pattern?.isExported?.(line, span.name) ?? true,
       decorators: attributeLinesAbove(lines, i, spec),
@@ -1056,7 +1057,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
               const method: FunctionInfo = {
                 name: rename ? rename(fm[1], bodyLine) : fm[1],
                 params: spec.extractParams?.(lines, methodStart, fm[1]) ?? extractParamsFromDeclaration(lines, methodStart, fm[1], spec.parseParam, false, spec.paramComments, spec.paramLines),
-                returnType: spec.parseReturnType?.(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0)) ?? null,
+                returnType: spec.parseReturnType?.(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0), lines, methodStart) ?? null,
                 isAsync: asyncCheck?.(bodyLine, lines, methodStart) ?? false,
                 isExported: isExported?.(bodyLine, fm[1]) ?? true,
                 decorators: attributeLinesAbove(lines, methodStart, spec),

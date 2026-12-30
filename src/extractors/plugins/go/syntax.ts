@@ -192,6 +192,17 @@ export function goSimpleTypeName(raw: string): string | null {
 /** Keywords that open a type literal rather than name a type. */
 export const GO_TYPE_KEYWORDS: ReadonlySet<string> = new Set(["struct", "interface", "map", "func", "chan"]);
 
+/** A Go name as pattern text; a letter outside ASCII (`func Ω(…)`) is one too. */
+export const GO_NAME = String.raw`[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*`;
+
+const NAMED_RESULT = new RegExp(String.raw`^${GO_NAME}\s+(.+)$`, "s");
+const NAMED_ENTRY = new RegExp(String.raw`^${GO_NAME}\s+\S`);
+
+/** Whether an entry of a parameter or result list writes a name before its type (`club *Club`), not a type alone (`chan int`, `func(a int) error`). */
+export function namesGoEntry(entry: string): boolean {
+  return NAMED_ENTRY.test(entry) && !/^(?:chan|func|map|struct|interface)\b/.test(entry);
+}
+
 /**
  * A function signature's result types, one entry per result, as written:
  * `*PgRepo` → [`*PgRepo`]; `(*PgRepo, error)` → [`*PgRepo`, `error`];
@@ -205,13 +216,12 @@ export function goResultTypes(text: string): string[] {
   const close = matchingClose(t, 0);
   if (close < 0) return [];
   const parts = splitGoTopLevel(t.slice(1, close));
-  const named = parts.some((p) => /^[A-Za-z_]\w*\s+\S/.test(p) && !/^(?:chan|func|map|struct|interface)\b/.test(p));
-  if (!named) return parts;
+  if (!parts.some(namesGoEntry)) return parts;
   // `(a, b int, err error)`: a bare name shares the type that follows it.
   const types: string[] = new Array(parts.length).fill("");
   let pending = "";
   for (let i = parts.length - 1; i >= 0; i--) {
-    const m = /^[A-Za-z_]\w*\s+(.+)$/s.exec(parts[i]!);
+    const m = NAMED_RESULT.exec(parts[i]!);
     if (m) pending = m[1]!.trim();
     types[i] = pending;
   }

@@ -1,5 +1,5 @@
 import type { CallInfo, ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from "../../../types/analysis.js";
-import { extractParamsFromDeclaration, findEndLine, type ParamParser } from "../shared/regex-base.js";
+import { findEndLine, type ParamParser } from "../shared/regex-base.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { goFuncVarParams, goInlineBodyColumn } from "./func-vars.js";
 import { GO_PREDECLARED_TYPES, extractGoLocalTypes, goPackageVars, initializerType, type GoBodyReading, type GoConstructors } from "./locals.js";
@@ -12,8 +12,8 @@ import { boundFromTags } from "./bound-tags.js";
 import { goGenericSignature, goTypeParameterNames } from "./generic-signature.js";
 import { libraryGenericResults } from "./library-generics.js";
 import { withHeadPathNames } from "./head-paths.js";
-import { bracketDelta, codeOfLine, goContainerResult, goResultTextAt, goResultTypes, splitGoStatements, splitGoTopLevel, stripGoComment } from "./syntax.js";
-import { matchingParen } from "../shared/text-scan.js";
+import { bracketDelta, codeOfLine, goContainerResult, splitGoStatements, stripGoComment } from "./syntax.js";
+import { goMethodSpecLists, goSignature, goStatedResult, groupedParams } from "./signature.js";
 import { goPackageTables, typeTableRowCalls } from "./table-rows.js";
 
 /** A call of `member` on the bare name `name` (`name.member(`, `name . member (`), never on a longer chain. */
@@ -68,8 +68,8 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
   for (const fn of fns) {
     const decl = lines[fn.line - 1] ?? "";
     // A package-level function variable takes its literal's parameters (func-vars.ts).
-    if (/^\s*func\b/.test(decl)) regroupParams(fn, lines, parseParam);
-    else fn.params = groupedParams(goFuncVarParams(lines, fn.line - 1, fn.name, (t) => ({ name: t.trim(), type: null, defaultValue: null })).map((p) => p.name), parseParam);
+    if (!/^\s*func\b/.test(decl)) fn.params = groupedParams(goFuncVarParams(lines, fn.line - 1, fn.name), parseParam);
+    const signature = goSignature(lines, fn.line - 1, fn.name);
     const recv = RECEIVER_RE.exec(decl);
     const receiver = recv && recv[5] === fn.name ? { name: recv[1], type: recv[3]! } : null;
     // `func (s *Squad[Car]) Add(c Car)`: the receiver's list names the type parameters this method sees.
@@ -81,7 +81,7 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     const body = lines.slice(fn.line, fn.endLine);
     if (inline >= 0) body.unshift(decl.slice(inline));
     const declared = new Set<string>();
-    const reading: GoBodyReading = { env, libraryGenerics, receiver: receiver?.name ? { name: receiver.name, type: receiver.type } : null, paramTypes: rawParamTypes(lines, fn) };
+    const reading: GoBodyReading = { env, libraryGenerics, receiver: receiver?.name ? { name: receiver.name, type: receiver.type } : null, paramTypes: rawParamTypes(signature?.params ?? []) };
     const locals = extractGoLocalTypes(body, fn.params, constructors, declared, reading);
     // A name a function literal of the body binds as well is that literal's parameter inside it.
     const literals = goLiteralParams(body);
@@ -91,7 +91,7 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
       const bare = (t: string | null | undefined): string | undefined => t?.replace(/^\*/, "");
       if (declared.has(name) || (outer && spans.some((s) => bare(s.type) !== bare(outer)))) literalLines.set(name, typeLiteralParamCalls(fn, literals, name, inline >= 0 ? fn.line : fn.line + 1));
     }
-    const generic = goGenericSignature(decl, fn.name, fn, reading.paramTypes ?? new Map());
+    const generic = goGenericSignature(signature, fn, reading.paramTypes ?? new Map());
     if (generic) fn.generic = generic;
     else delete fn.generic;
     if (receiver?.name && receiver.name !== "_") {
@@ -508,11 +508,9 @@ function bodySegments(lines: string[], declIdx: number, open: number, endLine: n
 }
 
 function methodSpec(name: string, seg: Segment, parseParam: ParamParser): FunctionInfo {
-  const open = seg.text.indexOf("(");
-  const close = matchingParen(seg.text, open);
-  const params = close > open ? groupedParams(splitGoTopLevel(seg.text.slice(open + 1, close)), parseParam) : [];
-  const results = close > open ? goResultTypes(seg.text.slice(close + 1)) : [];
-  const ret = results.find((r) => r !== "error") ?? results[0] ?? null;
+  const lists = goMethodSpecLists(seg.text);
+  const params = groupedParams(lists.params, parseParam);
+  const ret = goStatedResult(lists.results);
   const declared = goContainerResult(ret);
   return {
     name,
@@ -571,48 +569,14 @@ export function parseGoFields(member: string): PropertyInfo[] {
 }
 
 /**
- * Re-read a function's parameter list with Go's grouping rule: in
- * `(a, b *Repo, id int)` the bare `a` shares the type written after it. The
- * per-parameter parser cannot see that, and took `a` for an anonymous
- * parameter of type `a`.
- */
-function regroupParams(fn: FunctionInfo, lines: string[], parseParam: ParamParser): void {
-  if (!fn.params.some((p) => p.name === "_")) return;
-  const raw = extractParamsFromDeclaration(lines, fn.line - 1, fn.name, (t) => ({ name: t.trim(), type: null, defaultValue: null }));
-  if (raw.length !== fn.params.length) return;
-  fn.params = groupedParams(raw.map((p) => p.name), parseParam);
-}
-
-function groupedParams(raw: string[], parseParam: ParamParser): ParamInfo[] {
-  const parsed = raw.map((r) => parseParam(r)).filter((p): p is ParamInfo => p !== null);
-  if (parsed.length !== raw.length) return parsed;
-  const named = raw.some((r) => /^[A-Za-z_]\w*\s+\S/.test(r.trim()));
-  if (!named) return parsed;
-  let pendingType: string | null = null;
-  for (let i = raw.length - 1; i >= 0; i--) {
-    const token = raw[i]!.trim();
-    if (/^[A-Za-z_]\w*$/.test(token)) {
-      parsed[i] = { name: token, type: pendingType, defaultValue: null };
-    } else {
-      pendingType = parsed[i]!.type;
-    }
-  }
-  return parsed;
-}
-
-/**
  * Functions (not methods) declared in this file with their result types —
  * what `r := NewPgRepo()` initialises a local with.
  */
 function sameFileConstructors(lines: string[], fns: FunctionInfo[]): GoConstructors {
   const out = new Map<string, string[]>();
   for (const fn of fns) {
-    const decl = stripGoComment(lines[fn.line - 1] ?? "");
-    const head = new RegExp(`^func\\s+${fn.name}\\s*(?:\\[[^\\]]*\\]\\s*)?\\(`).exec(decl);
-    if (!head) continue;
-    const results = goResultTextAt(decl, head[0].length - 1);
-    const types = results ? goResultTypes(results.text) : [];
-    if (types.length > 0) out.set(fn.name, types);
+    const signature = goSignature(lines, fn.line - 1, fn.name);
+    if (signature && !signature.method && signature.name === fn.name && signature.results.length > 0) out.set(fn.name, signature.results);
   }
   return out;
 }
@@ -689,11 +653,8 @@ function typeSwitchCalls(lines: readonly string[], fn: FunctionInfo): void {
 }
 
 /** A function's parameter types as written (`clubs []Club`, `a, b map[string]*Club`), by name; grouped names share one. */
-function rawParamTypes(lines: string[], fn: FunctionInfo): Map<string, string> {
+function rawParamTypes(raw: readonly string[]): Map<string, string> {
   const out = new Map<string, string>();
-  const decl = lines[fn.line - 1] ?? "";
-  if (!/^\s*func\b/.test(decl)) return out;
-  const raw = extractParamsFromDeclaration(lines, fn.line - 1, fn.name, (t) => ({ name: t.trim(), type: null, defaultValue: null })).map((p) => p.name.trim());
   let pending: string | null = null;
   for (let i = raw.length - 1; i >= 0; i--) {
     const named = /^([A-Za-z_]\w*)\s+(\S.*)$/.exec(raw[i]!);
