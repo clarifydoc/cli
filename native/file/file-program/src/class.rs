@@ -22,6 +22,8 @@ pub enum Layout {
     #[default]
     KindLast,
     KindBeforeTheLine,
+    /// Right behind its last line, with what else is known of it at once.
+    KindBehindTheEnd,
     /// The type is known by what a mapper says of it alone.
     Entity,
 }
@@ -43,7 +45,15 @@ pub struct Class<'t> {
     pub end_line: u32,
     pub kind: Option<ClassKind>,
     pub layout: Layout,
+    /// It is a part of a type that another place declares.
+    pub is_extension: bool,
+    /// The part of the project that can name it.
+    pub restricted_to: Option<Cow<'t, str>>,
+    /// A call of its name makes none of it.
+    pub is_not_called: bool,
     pub type_parameters: Vec<Cow<'t, str>>,
+    /// It has members that its text does not say.
+    pub open_members: bool,
     pub embeds: Vec<Cow<'t, str>>,
     pub structural: bool,
     pub defined_over: Option<Cow<'t, str>>,
@@ -123,7 +133,16 @@ impl Record for Class<'_> {
         }
         out.key("line").whole(self.line.into());
         out.key("endLine").whole(self.end_line.into());
+        if self.layout == Layout::KindBehindTheEnd {
+            text(out, "kind", kind);
+        }
+        flag(out, "extension", self.is_extension);
+        text(out, "restrictedTo", self.restricted_to.as_deref());
+        if self.is_not_called {
+            out.key("callBuilds").boolean(false);
+        }
         names(out, "typeParameterNames", &self.type_parameters);
+        flag(out, "openMembers", self.open_members);
         if self.layout == Layout::KindLast {
             text(out, "kind", kind);
         }

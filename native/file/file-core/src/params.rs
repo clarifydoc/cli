@@ -17,11 +17,20 @@ const PARAM_LINES: usize = 12;
 
 /// The parameters of the function `name` that is declared on the first of `lines`; its list may go on below. None where
 /// there is no list, or no end of it.
+pub fn params<'t>(lines: &[Line<'t>], name: &str, parse: ParamParser) -> Vec<Param<'t>> {
+    match param_list(lines, name) {
+        Some(Cow::Borrowed(list)) => read_list(list, parse),
+        Some(Cow::Owned(list)) => read_list(&list, parse).into_iter().map(Param::into_owned).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// The list of these parameters as it is written, with a blank between two lines of it.
 ///
 // port: src/extractors/plugins/shared/regex-base.ts#extractParamsFromDeclaration@8c8b31dbadc3
 // port: src/extractors/plugins/shared/regex-base.ts#readParamList@047033dbc0bc
-pub fn params<'t>(lines: &[Line<'t>], name: &str, parse: ParamParser) -> Vec<Param<'t>> {
-    let Some(start) = list_start(&lines[0], name) else { return Vec::new() };
+pub fn param_list<'t>(lines: &[Line<'t>], name: &str) -> Option<Cow<'t, str>> {
+    let start = list_start(&lines[0], name)?;
     let mut depth = 1;
     let mut end_in = |text: &str| {
         text.bytes().position(|byte| {
@@ -31,18 +40,18 @@ pub fn params<'t>(lines: &[Line<'t>], name: &str, parse: ParamParser) -> Vec<Par
     };
     let first = &lines[0].text[start..];
     if let Some(end) = end_in(first) {
-        return read_list(&first[..end], parse);
+        return Some(first[..end].into());
     }
     let mut list = format!("{first} ");
     for line in lines.iter().take(PARAM_LINES).skip(1) {
         if let Some(end) = end_in(line.text) {
             list.push_str(&line.text[..end]);
-            return read_list(&list, parse).into_iter().map(Param::into_owned).collect();
+            return Some(list.into());
         }
         list.push_str(line.text);
         list.push(' ');
     }
-    Vec::new()
+    None
 }
 
 impl Param<'_> {

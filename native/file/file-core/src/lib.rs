@@ -46,7 +46,7 @@ pub use lines::{has, Line, Texts};
 pub use marks::{Mark, Word};
 pub use measures::{complexity, type_references};
 pub use of_text::{is_test, OfText};
-pub use params::split_list;
+pub use params::{param_list, split_list};
 pub use records::{
     call_head, is_column, stands_for_another, write_export, write_record, Class, DataSource, Facts, Field, Record, Relation, SaidBy, TypeReference,
 };

@@ -48,7 +48,7 @@ fn of_head<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, row: us
 }
 
 /// The place of a function's name in the line that declares it.
-fn place_of_name(line: &str, name: &str) -> Option<usize> {
+pub fn place_of_name(line: &str, name: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(at) = line[from..].find(name).map(|at| from + at) {
         let behind = model::trim_start(&line[at + name.len()..]);

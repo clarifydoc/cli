@@ -1,27 +1,10 @@
 //! Names that a file gives to types: other names of a type, and collections with a name.
 
-use file_core::Record;
+use file_program::Named;
 use js_regex::js_regex;
-use model::{trim, trim_end, Writer};
+use model::{trim, trim_end};
 
 use crate::text::Text;
-
-/// A name and the type that it stands for, as it is written.
-#[derive(Debug, PartialEq)]
-pub struct Named<'t> {
-    pub name: &'t str,
-    pub of: &'t str,
-    /// From 1.
-    pub line: u32,
-}
-
-impl Record for Named<'_> {
-    fn write(&self, out: &mut Writer) {
-        out.key("name").text(self.name);
-        out.key("type").text(self.of);
-        out.key("line").whole(self.line.into());
-    }
-}
 
 /// `type Repo = store.ClubRepo`, alone or in a group. Without the `=` it is a type of its own.
 ///

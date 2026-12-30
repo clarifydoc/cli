@@ -37,8 +37,18 @@ pub struct Function<'t> {
     /// The names that it binds itself.
     pub bound_names: Vec<Cow<'t, str>>,
     pub locals: Vec<Local<'t>>,
+    /// They were there before the type around it was read: the TypeScript writes them there.
+    pub locals_first: bool,
+    /// The interface that it is a member of, as the type that implements it writes it.
+    pub implements: Option<Cow<'t, str>>,
+    /// The part of the project that can call it.
+    pub restricted_to: Option<Cow<'t, str>>,
     pub field_writes: Vec<FieldUse<'t>>,
     pub field_reads: Vec<FieldUse<'t>>,
+    /// The condition under which it is built.
+    pub built_if: Option<Cow<'t, str>>,
+    /// An interface says what it does where a type does not.
+    pub has_default_body: bool,
     pub test: Option<Test<'t>>,
     pub declared_return: Option<Cow<'t, str>>,
     /// The declared type was there before the rest was read, as a method that an interface asks for has it: the TypeScript
@@ -74,6 +84,8 @@ pub struct Local<'t> {
     pub type_arguments: Vec<Cow<'t, str>>,
     pub argument_types: Option<Vec<Option<Cow<'t, str>>>>,
     pub received: bool,
+    /// The call gives it in a result that is taken apart.
+    pub awaited: bool,
 }
 
 /// A field that a function reads or writes.
@@ -155,6 +167,7 @@ impl Record for Local<'_> {
             maybe_texts(out.key("argTypes"), types);
         }
         flag(out, "received", self.received);
+        flag(out, "awaited", self.awaited);
     }
 }
 
@@ -211,12 +224,21 @@ impl Record for Function<'_> {
                 maybe_texts(out.key("params"), &generic.params);
             });
         }
+        if self.locals_first {
+            out.some_list("localTypes", &self.locals, write_record);
+        }
+        text(out, "traitImpl", self.implements.as_deref());
+        text(out, "restrictedTo", self.restricted_to.as_deref());
         names(out, "typeParameterNames", &self.type_parameters);
         flag(out, "pointerReceiver", self.pointer_receiver);
         names(out, "boundNames", &self.bound_names);
-        out.some_list("localTypes", &self.locals, write_record);
+        if !self.locals_first {
+            out.some_list("localTypes", &self.locals, write_record);
+        }
         out.some_list("fieldWrites", &self.field_writes, write_record);
         out.some_list("fieldReads", &self.field_reads, write_record);
+        text(out, "cfg", self.built_if.as_deref());
+        flag(out, "defaultBody", self.has_default_body);
         if let Some(test) = &self.test {
             out.key("testCase").object(|out| {
                 out.key("title").text(&test.title);

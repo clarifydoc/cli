@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::Record;
+use file_program::Variable;
 use js_regex::{built, js_regex, JsRegex};
 use model::Ordered;
 use model::{trim, trim_start, Writer};
@@ -26,21 +27,6 @@ pub fn clause<'t>(text: &Text<'t>) -> Option<&'t str> {
         }
     }
     None
-}
-
-/// A name that `var` declares.
-#[derive(Debug, PartialEq)]
-pub struct Variable<'t> {
-    pub name: &'t str,
-    /// Its place in the lines that were read, from 1.
-    pub line: u32,
-}
-
-impl Record for Variable<'_> {
-    fn write(&self, out: &mut Writer) {
-        out.key("name").text(self.name);
-        out.key("line").whole(self.line.into());
-    }
 }
 
 /// The names that `var` declares in lines, alone and in a group: at their start, or behind blanks too.
