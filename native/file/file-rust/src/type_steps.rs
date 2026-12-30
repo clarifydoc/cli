@@ -206,7 +206,7 @@ impl<'t> Stated<'t> {
             of_name(name)
         };
         while at < text.len() {
-            let Some(held) = of.take_if(|of| !of.is_empty()) else { return None };
+            let held = of.take_if(|of| !of.is_empty())?;
             let rest = &text[at..];
             if let Some(field) = js_regex!(r"^\s*\.\s*([A-Za-z_]\w*)\b(?!\s*\()").exec(rest, 0) {
                 let owner = deref(&held);

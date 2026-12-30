@@ -316,8 +316,11 @@ mod tests {
     use super::*;
     use crate::testkit::with_forms;
 
+    /// The name of a function, its line and its calls with theirs.
+    type Told<'a> = (&'static str, u32, &'a [(&'static str, u32)]);
+
     /// The names of the functions, and the calls of them: `name`, or `name -> target`.
-    fn read(text: &str, imports: &[Import<'static>], functions: &[(&'static str, u32, &[(&'static str, u32)])]) -> (Vec<String>, Vec<String>) {
+    fn read(text: &str, imports: &[Import<'static>], functions: &[Told]) -> (Vec<String>, Vec<String>) {
         with_forms(text, |forms| {
             let mut draft = Draft::default();
             for (name, line, calls) in functions {

@@ -295,7 +295,7 @@ impl Impl {
         let interface = interface.filter(|name| !name.is_empty() && !name.starts_with('!'));
         let of = own_type(own)?;
         let is_param = |text: &&str| trim(text).split(|c| model::is_space(c) || c == ':' || c == '=').next() == Some(of);
-        if split_list(parameters).iter().any(|text| is_param(text)) {
+        if split_list(parameters).iter().any(is_param) {
             return None;
         }
         Some(Impl {

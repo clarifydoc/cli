@@ -33,7 +33,7 @@ fn of_list(list: &str) -> Vec<Param<'_>> {
 
 /// `name: Type`, or a pattern in place of the name: `Json(club): Json<Club>`. The name of a pattern is the first one in it
 /// that can be a variable. `self` is no parameter.
-fn param(text: &str) -> Option<Param<'_>> {
+pub fn param(text: &str) -> Option<Param<'_>> {
     let text = trim(text);
     if js_regex!(r"^&?(?:mut\s+)?self\s*:").test(text) {
         return None;

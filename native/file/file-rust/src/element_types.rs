@@ -55,13 +55,16 @@ fn names_of(pattern: &str) -> Vec<&str> {
     names.filter(|name| !matches!(*name, "mut" | "ref" | "_")).collect()
 }
 
+/// The types of a name, one of them unknown perhaps.
+type Types<'t> = Vec<Option<Cow<'t, str>>>;
+
 /// What is known of the names of a body.
 struct Names<'t, 's> {
     stated: &'s Stated<'t>,
     /// The type of `self`.
     own: Option<&'t str>,
-    /// The types that each is bound to, one of them unknown perhaps, and how many times it is bound.
-    bound: Ordered<&'t str, (Vec<Option<Cow<'t, str>>>, usize)>,
+    /// The types that each is bound to, and how many times it is bound.
+    bound: Ordered<&'t str, (Types<'t>, usize)>,
     /// What loops take a name from where no type is known, and how many of them there are.
     elements: Ordered<&'t str, (Vec<String>, usize)>,
 }
