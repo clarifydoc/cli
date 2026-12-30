@@ -442,6 +442,8 @@ pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>
     }
     for (at, owner) in &moves {
         if let Some(told) = &asked[*owner] {
+            // Its own `impl` can name no types where the trait does: `impl dyn Ranked<u8>`.
+            functions[*at].type_parameters_late = functions[*at].type_parameters.is_empty();
             as_provided(&mut functions[*at], told);
         }
     }

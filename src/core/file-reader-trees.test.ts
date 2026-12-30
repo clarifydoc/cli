@@ -158,6 +158,7 @@ const RUST_TABLES: Record<string, string> = {
   "garage/src/counts.rs": [
     "use league::{stats, cup as round, TOTAL};", "", "static mut GOALS: u32 = 0;", "", "impl Club {", "    fn score(&mut self, kit: &mut Kit, soft: &Soft) {", "        self.name = n; *self.goals += 1;", "        self.list[i] = x; if a { self.stats.goals <<= 1 }", "        self.stats.borrow_mut().goals += 1;",
     "        kit.size = 1; kit.write().expect(\"no\").size = 1;", "        unsafe { GOALS += 1; stats::TOTAL = 0; round::a::TOTAL = 1; crate::cup::TOTAL = 1; TOTAL = 1; }", "        let a = self.stats.goals + kit.name.len(); self.kick(kit.city);", "    }", "}", "",
+    "trait Ranked<T> { fn rank(&self) -> T; }", "impl dyn Ranked<u8> {", "    #[cfg(any())]", "    fn first(&self, kit: &Kit) -> u8 { self.rank() + kit.size }", "}", "",
   ].join("\n"),
 };
 /** The files of a project, those that are read by a grammar and those that they name. */
