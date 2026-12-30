@@ -42,6 +42,8 @@ pub struct Function<'t> {
     /// Its type parameters and names were told before the part of the project that can call it: the TypeScript writes them
     /// there.
     pub restricted_late: bool,
+    /// The names of its types were found behind what it stores and reads.
+    pub type_parameters_late: bool,
     /// It was read of the lines of a type first, and its flow of a tree at last.
     pub flow_last: bool,
     /// The lines of the type gave it none: they stand behind its flow.
@@ -242,7 +244,9 @@ impl Record for Function<'_> {
         if !self.restricted_late {
             text(out, "restrictedTo", self.restricted_to.as_deref());
         }
-        names(out, "typeParameterNames", &self.type_parameters);
+        if !self.type_parameters_late {
+            names(out, "typeParameterNames", &self.type_parameters);
+        }
         flag(out, "pointerReceiver", self.pointer_receiver);
         names(out, "boundNames", &self.bound_names);
         if !self.locals_first && !self.locals_last {
@@ -254,6 +258,9 @@ impl Record for Function<'_> {
         out.some_list("fieldWrites", &self.field_writes, write_record);
         out.some_list("fieldReads", &self.field_reads, write_record);
         text(out, "cfg", self.built_if.as_deref());
+        if self.type_parameters_late {
+            names(out, "typeParameterNames", &self.type_parameters);
+        }
         flag(out, "defaultBody", self.has_default_body);
         if self.flow_last {
             out.some_list("valueFlow", &self.flow, write_record);
