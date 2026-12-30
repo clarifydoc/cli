@@ -47,8 +47,8 @@ fn handler(argument: &str, code: &str) -> Option<String> {
         return None;
     }
     // port: src/extractors/plugins/shared/thrift-handlers.ts#typeOfVariable@8b6cef1885a8
-    let pattern = [r"\b", &js_regex::escape(argument), r"\s*(?::=|=(?!=))\s*&?(?:[\w]+\.)?(?:New(?=[A-Z]\w*\s*\()|(?!New[A-Z]\w*\s*\())(\w+)\s*[({]"];
-    let held = js_regex::dynamic(&pattern.concat(), "g").expect("a name is a pattern");
+    let pattern = [r"\b", &js_regex::escape(argument), r"\s*(?::=|=(?!=))\s*&?(?:[\w]+\.)?(?:New(?=[A-Z]\w*\s*\()|(?!New[A-Z]\w*\s*\())(\w+)\s*[({]"].concat();
+    let held = js_regex::dynamic(&pattern, "g").expect("a name is a pattern");
     let mut types = held.match_all(code).filter_map(|found| found.get(1));
     let first = types.next()?;
     types.all(|of| of == first).then(|| first.to_owned())

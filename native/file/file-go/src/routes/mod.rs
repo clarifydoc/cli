@@ -45,8 +45,9 @@ pub fn function_values<'t>(text: &Text<'t>) -> Option<RouteFact<'t>> {
         if js_regex::units(line) > 400 {
             continue;
         }
+        // A comment is blanked with white space as wide as what it held (`blanked_text`), where the TypeScript writes spaces.
         // port: src/extractors/plugins/go/routes.ts#VALUE_POSITION@6e947ac435e4
-        let value = js_regex!(r"(?:[=,({:]|\breturn|^)[ \t]*&?((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)[ \t]*(?=[,)}\]]|$)", "g");
+        let value = js_regex!(r"(?:[=,({:]|\breturn|^)[ \t\u00a0\u2000]*&?((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)[ \t\u00a0\u2000]*(?=[,)}\]]|$)", "g");
         for name in value.match_all(line).filter_map(|found| found.get(1)) {
             let name = name.rsplit('.').next().unwrap_or(name);
             if !OTHERS.contains(&name) && seen.insert(name) {
@@ -111,5 +112,8 @@ mod tests {
             assert_eq!((fact.kind, fact.line, &*fact.data), ("func-ref", 0, r#"{"names":["Clubs","show","Get","C"]}"#));
         });
         with_text("a()", |text| assert_eq!(function_values(text), None));
+        with_text("a = /* é */ show // 漢\nadd(b /* 🏆 */, c.D /* x */)", |text| {
+            assert_eq!(function_values(text).unwrap().data, r#"{"names":["show","b","D"]}"#);
+        });
     }
 }

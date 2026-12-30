@@ -183,8 +183,8 @@ fn what_stands_before_the_last_brace_is_found_by_hand() {
     let holders = |of: &str| {
         let mut of = trim(of).to_string();
         loop {
-            let next =
-                [r"^\*", r"^\[\s*\d*\s*\]", r"^\.\.\."].iter().fold(of.clone(), |of, holder| js_regex::JsRegex::new(holder, "").unwrap().replace(&*of, ""));
+            let holders = [js_regex!(r"^\*"), js_regex!(r"^\[\s*\d*\s*\]"), js_regex!(r"^\.\.\.")];
+            let next = holders.iter().fold(of.clone(), |of, holder| holder.replace(&*of, ""));
             let next = trim(&next).to_string();
             if next == of {
                 return of;

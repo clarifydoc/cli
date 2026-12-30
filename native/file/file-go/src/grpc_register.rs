@@ -17,8 +17,9 @@ pub fn facts<'t>(text: &Text<'t>) -> Vec<RouteFact<'t>> {
     if !js_regex!(r"Register\w+Server\(").test(source) {
         return Vec::new();
     }
+    // A comment is blanked with white space as wide as what it held (`blanked_text`), where the TypeScript writes spaces.
     let code = without_comments_and_strings(source, b"\"'`");
-    let facts = js_regex!(r"\bRegister([A-Za-z_]\w*)Server[ \t]*\(", "g").match_all(&*code).filter_map(|call| {
+    let facts = js_regex!(r"\bRegister([A-Za-z_]\w*)Server[ \t\u00a0\u2000]*\(", "g").match_all(&*code).filter_map(|call| {
         if is_declared(&code[..call.start()]) {
             return None;
         }
@@ -38,7 +39,7 @@ pub fn facts<'t>(text: &Text<'t>) -> Vec<RouteFact<'t>> {
 ///
 // port: src/extractors/plugins/shared/grpc-register.ts#isDefinition@f7114187c649
 fn is_declared(before: &str) -> bool {
-    let before = before.trim_end_matches([' ', '\t']).strip_suffix("func");
+    let before = before.trim_end_matches([' ', '\t', '\u{a0}', '\u{2000}']).strip_suffix("func");
     before.is_some_and(|before| !before.bytes().next_back().is_some_and(is_word_byte))
 }
 
@@ -47,7 +48,7 @@ fn is_declared(before: &str) -> bool {
 // port: src/extractors/plugins/shared/grpc-register.ts#classOf@90b7ddca9477
 fn class<'c>(argument: &'c str, code: &'c str) -> Option<&'c str> {
     let argument = trim(argument);
-    let literal = js_regex!(r"^&?(?:[\w]+\.)?(\w+)[ \t]*\{").first_group(argument);
+    let literal = js_regex!(r"^&?(?:[\w]+\.)?(\w+)[ \t\u00a0\u2000]*\{").first_group(argument);
     if let Some(of) = literal.or_else(|| js_regex!(r"^new\(\s*(?:\*(?:[\w]+\.)?)?(\w+)\s*\)").first_group(argument)) {
         return Some(of);
     }
@@ -55,8 +56,8 @@ fn class<'c>(argument: &'c str, code: &'c str) -> Option<&'c str> {
         return None;
     }
     // port: src/extractors/plugins/shared/grpc-register.ts#typeOfVariable@e2c63da65933
-    let pattern = [r"\b", argument, r"\s*(?::=|=(?!=))\s*(?:&?(?:[\w]+\.)?(\w+)\s*\{|new\(\s*(?:\*(?:[\w]+\.)?)?(\w+)\s*\))"];
-    let held = js_regex::dynamic(&pattern.concat(), "g").expect("a name is a pattern");
+    let pattern = [r"\b", argument, r"\s*(?::=|=(?!=))\s*(?:&?(?:[\w]+\.)?(\w+)\s*\{|new\(\s*(?:\*(?:[\w]+\.)?)?(\w+)\s*\))"].concat();
+    let held = js_regex::dynamic(&pattern, "g").expect("a name is a pattern");
     let mut types = held.match_all(code).filter_map(|found| found.first_of(1..=2));
     let first = types.next()?;
     types.all(|of| of == first).then_some(first)
@@ -78,6 +79,8 @@ mod tests {
             read("pb.RegisterMatchServer(s, &referee{})\npb.RegisterClubServer(s,\n\tnew(hall))\nh := &a.Coach{\"x\"}\nRegisterCarServer(s, h)"),
             [row(1, "Match", "referee"), row(2, "Club", "hall"), row(5, "Car", "Coach")]
         );
+        let wide = "pb.RegisterClubServer /* é */ (s, &Hall /* 漢 */ {})\nfunc /* é */ RegisterCarServer(s Server, x{})";
+        assert_eq!(read(wide), [row(1, "Club", "Hall")]);
         assert_eq!(read("h := &Coach{}\nh = new(Car)\nRegisterCarServer(s, h)"), []);
         assert_eq!(read("func RegisterCarServer(s Server, x{})\n// RegisterCarServer(s, x{})\nRegisterCarServer(s)\nRegisterCarServer(s, a.b)"), []);
     }
