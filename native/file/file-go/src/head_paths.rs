@@ -43,7 +43,9 @@ pub fn name_paths<'t>(function: &mut Function<'t>, text: &Text<'t>, receiver: Op
         // A name whose type is not written keeps the two names as what the call may be.
         let short = std::mem::replace(&mut call.name, path.into());
         if !is_typed(path.split('.').next().unwrap_or_default()) {
-            call.facts_mut().fallback_name = Some(short);
+            let facts = call.facts_mut();
+            facts.falls_back_late = facts.receiver_type.is_some() || facts.bound_locally || facts.receiver_untyped;
+            facts.fallback_name = Some(short);
         }
         call.receiver_cut = false;
         true
@@ -101,6 +103,21 @@ mod tests {
             ];
             assert_eq!(told, all);
             assert_eq!(function.calls.held().next().map(|call| &*call.name), Some("club.Kit.Size"));
+        });
+    }
+
+    #[test]
+    fn what_a_call_may_be_stands_behind_the_type_that_it_has_already() {
+        with_text("func f() {\n c.Kit.Size()\n c.Kit.Wash()\n}", |text| {
+            let mut function = Function::new("f", 1, 4);
+            let mut typed = cut("Kit.Size", 2);
+            typed.facts_mut().receiver_type = Some("*Kit".into());
+            function.calls.push(typed);
+            function.calls.push(cut("Kit.Wash", 3));
+            let mut declared = Ordered::default();
+            declared.set("c", ());
+            name_paths(&mut function, text, None, &declared);
+            assert_eq!(function.calls.iter().map(|call| call.facts().falls_back_late).collect::<Vec<_>>(), [true, false]);
         });
     }
 }

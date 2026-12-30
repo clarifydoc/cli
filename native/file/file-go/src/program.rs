@@ -85,7 +85,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         let of_line = is_func_line(self.text.raw(row)).then(|| signature(forms, row, Some(name))).flatten();
         let params = of_line.map_or_else(Vec::new, |signature| grouped_params(&signature.params));
         let results = signature_named_at(forms, row, at).map_or_else(Vec::new, |signature| signature.results);
-        let return_type = stated_result(&results).map(|of| Cow::Owned(undecorated(of).to_string()));
+        let return_type = stated_result(&results).filter(|of| !of.is_empty()).map(|of| Cow::Owned(undecorated(of).to_string()));
         Head { params, return_type }
     }
 

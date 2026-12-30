@@ -27,6 +27,8 @@ pub struct CallFacts<'t> {
     /// The name is handed on, and not called here.
     pub is_passed: bool,
     pub fallback_name: Option<Cow<'t, str>>,
+    /// What it may be was told after the type of its receiver, and stands behind it.
+    pub falls_back_late: bool,
     /// The function calls a value of its own.
     pub bound_locally: bool,
     pub receiver_type: Option<Cow<'t, str>>,
@@ -82,6 +84,7 @@ impl<'t> Call<'t> {
             constructs: false,
             is_passed: false,
             fallback_name: None,
+            falls_back_late: false,
             bound_locally: false,
             receiver_type: None,
             arguments: Vec::new(),
@@ -158,11 +161,13 @@ impl Record for Call<'_> {
         if more.is_passed {
             out.key("passed").text("argument");
         }
-        text(out, "fallbackName", more.fallback_name.as_deref());
+        let (early, late) = if more.falls_back_late { (None, more.fallback_name.as_deref()) } else { (more.fallback_name.as_deref(), None) };
+        text(out, "fallbackName", early);
         flag(out, "receiverCut", self.receiver_cut);
         flag(out, "receiverUntyped", more.receiver_untyped);
         flag(out, "boundLocally", more.bound_locally);
         text(out, "receiverType", more.receiver_type.as_deref());
+        text(out, "fallbackName", late);
         names(out, "args", &more.arguments);
         flag(out, "receiverIsElement", more.receiver_is_element);
         flag(out, "noiseNamed", more.noise_named);
@@ -301,5 +306,15 @@ mod tests {
         (facts.receiver_untyped, facts.receiver_type, facts.arguments) = (true, Some("*Club".into()), vec!["ball".into()]);
         let start = r#"{"name":"club.kick","kind":"internal","target":null,"line":2,"column":4"#;
         assert_eq!(json(&call), format!(r#"{start},"receiverUntyped":true,"receiverType":"*Club","args":["ball"]}}"#));
+    }
+
+    #[test]
+    fn a_name_that_a_call_falls_back_on_stands_where_it_was_told() {
+        let mut call = Call::new("club.kit.wash", 2, 4);
+        let facts = call.facts_mut();
+        (facts.fallback_name, facts.receiver_type) = (Some("kit.wash".into()), Some("Kit".into()));
+        assert!(json(&call).ends_with(r#","fallbackName":"kit.wash","receiverType":"Kit"}"#));
+        call.facts_mut().falls_back_late = true;
+        assert!(json(&call).ends_with(r#","receiverType":"Kit","fallbackName":"kit.wash"}"#));
     }
 }

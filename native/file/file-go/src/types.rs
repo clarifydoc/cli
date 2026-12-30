@@ -189,7 +189,7 @@ fn method<'t>(name_end: usize, segment: &Segment<'t>, list: &str) -> Function<'t
     let declared = declared_return(&results, list);
     Function {
         params: grouped_params(&params),
-        return_type: stated_result(&results).map(|of| crate::signature::part_of(of, undecorated)),
+        return_type: stated_result(&results).filter(|of| !of.is_empty()).map(|of| crate::signature::part_of(of, undecorated)),
         is_exported: starts_exported(&name),
         declared_first: declared.is_some(),
         declared_return: declared,
