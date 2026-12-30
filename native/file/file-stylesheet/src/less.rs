@@ -20,6 +20,7 @@ pub const LESS: Spec = Spec {
     end_line: brace_end,
     param: |raw| param(raw.strip_suffix(';').unwrap_or(raw)),
     after_functions: Some(split_at_semicolons),
+    ..Spec::NONE
 };
 
 /// A call of a mixin is a selector that ends in a `;`: `.kit(red);`, `.clearfix;`, `#league > .kit();` (`league.kit`).

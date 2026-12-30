@@ -22,7 +22,7 @@ pub const SCSS: Spec = Spec {
     ],
     end_line: brace_end,
     param,
-    after_functions: None,
+    ..Spec::NONE
 };
 
 /// `=button($c)` is a mixin and `+button` its call.
@@ -41,7 +41,7 @@ pub const SASS: Spec = Spec {
     ],
     end_line: indent_end,
     param,
-    after_functions: None,
+    ..Spec::NONE
 };
 
 // port: src/extractors/plugins/stylesheet/index.ts#SASS_IMPORTS@c69ba6ae6ff5

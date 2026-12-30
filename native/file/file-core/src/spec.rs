@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use js_regex::{JsRegex, Match};
 
+use crate::analysis::File;
 use crate::calls::Calls;
 use crate::facts::{Function, Import};
 use crate::lines::Line;
@@ -19,6 +20,14 @@ pub struct Spec {
     pub param: ParamParser,
     /// What is read of the functions once they are all there.
     pub after_functions: Option<AfterFunctions>,
+    /// The paths of the files that are needed next to this one, as far as those that are there (`File::other_files`) say.
+    pub other_files: Option<fn(&File) -> Vec<String>>,
+}
+
+impl Spec {
+    /// A language that nothing is read of: one names what it has and takes the rest from here.
+    pub const NONE: Spec =
+        Spec { functions: &[], imports: &[], calls: &[], end_line: |_, row| row + 1, param: |_| None, after_functions: None, other_files: None };
 }
 
 pub type AfterFunctions = for<'t> fn(&[Line<'t>], &mut [Function<'t>]);

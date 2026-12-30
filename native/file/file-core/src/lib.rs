@@ -20,7 +20,7 @@ mod security;
 mod source;
 mod spec;
 
-pub use analysis::{read, File};
+pub use analysis::{read, Answer, File, OtherFile};
 pub use blocks::{brace_end, indent_end};
 pub use calls::Calls;
 pub use facts::{Function, Param};

@@ -1,4 +1,17 @@
-//! Texts put together at random, for the tests that compare code with the pattern it stands for.
+//! What the tests of a language use: its JSON of a text, and texts put together at random, to compare code with the pattern
+//! it stands for.
+
+use crate::{read, Answer, File, FrameworkHints, Spec};
+
+/// The JSON of a file `kit` with this text, in one of the languages of a crate. It is an error for it to need another file.
+pub fn json_of(languages: &[(&str, &Spec)], language: &str, text: &str) -> String {
+    let (language, spec) = languages.iter().find(|(name, _)| *name == language).expect("the crate reads the language");
+    let file = File { text, path: "kit", language, project: "root", test_directories: &[], other_files: &[] };
+    match read(&file, spec, &FrameworkHints::default()) {
+        Answer::Json(json) => json,
+        Answer::Asks(paths) => panic!("{paths:?} are asked for"),
+    }
+}
 
 /// Hands over 200,000 texts of `len` pieces each, the same ones every time.
 pub fn each_text(pieces: &[&str], len: usize, mut look: impl FnMut(&str)) {

@@ -1,10 +1,9 @@
 //! Each language with the forms that it writes, and what is read of them.
 
-use file_core::{read, File, FrameworkHints, Spec};
+use file_core::pieces::json_of;
 
 fn json(language: &str, text: &str) -> String {
-    let (language, spec): (&str, &Spec) = super::LANGUAGES.into_iter().find(|(name, _)| *name == language).unwrap();
-    read(&File { text, path: "kit", language, project: "root", test_directories: &[] }, spec, &FrameworkHints::default())
+    json_of(&super::LANGUAGES, language, text)
 }
 
 /// The values of a key in the order of the text.

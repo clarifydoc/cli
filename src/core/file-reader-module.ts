@@ -6,7 +6,7 @@ import { encodeFileAnalysis } from "./output-writer.js";
 import type { RegexFile, RegexReading } from "./regex-file.js";
 
 /** The crate's `VERSION` (`native/file-reader/src/lib.rs`): what the two sides hand each other. */
-const READER_VERSION = 3;
+const READER_VERSION = 4;
 const READER = "file-reader";
 
 interface ReaderExports extends AnsweringExports {
@@ -45,8 +45,12 @@ function openReader(): Reader {
   return { languages: text().split("\n"), ask, result, text };
 }
 
-/** Texts that the module takes apart again: how many there are, then each behind its length in bytes. Any sign may stand in one. */
-const packed = (texts: readonly string[]): string => `${texts.length}\n${texts.map((text) => `${Buffer.byteLength(text)}\n${text}`).join("")}`;
+/** A field of the input, as the crate's comment says it: its name, how many bytes its value has, and the value. */
+const field = (name: string, value: string): string => `${name} ${Buffer.byteLength(value)}\n${value}`;
+
+/** What the module is handed for a file: the fields, an empty line and the text. */
+const inputOf = (file: RegexFile): string =>
+  `${field("path", file.relativePath)}${field("project", file.projectId)}${file.testDirectories.map((folder) => field("tests", folder)).join("")}\n${file.source}`;
 
 /** The languages the module reads. */
 export const moduleLanguages = (): readonly string[] => openReader().languages;
@@ -62,7 +66,7 @@ export function readWithModule(file: RegexFile): RegexReading {
   kept = undefined;
   const language = reader.languages.indexOf(file.language);
   if (language < 0) throw new Error(`the module reads no ${file.language}`);
-  reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), packed([file.relativePath, file.projectId, ...file.testDirectories]) + file.source);
+  reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), inputOf(file));
   const read = reader.result();
   const analysis = JSON.parse(reader.text()) as FileAnalysis;
   rewriteModuleSources(analysis.imports, analysis.language, file);

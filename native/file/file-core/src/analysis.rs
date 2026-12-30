@@ -24,12 +24,40 @@ pub struct File<'a> {
     pub project: &'a str,
     /// The folders that the project has declared test code.
     pub test_directories: &'a [&'a str],
+    /// The files that the reading has asked for.
+    pub other_files: &'a [OtherFile<'a>],
 }
 
-/// Reads a file of a language: its analysis as JSON.
-///
+/// Another file of the project, by the path it was asked for with.
+#[derive(Debug, PartialEq)]
+pub struct OtherFile<'a> {
+    pub path: &'a str,
+    /// Nothing where there is no such file.
+    pub text: Option<&'a str>,
+}
+
+/// What a reading comes to.
+#[derive(Debug, PartialEq)]
+pub enum Answer {
+    /// The analysis.
+    Json(String),
+    /// These files are needed first: the same file is to be read again with them.
+    Asks(Vec<String>),
+}
+
+/// Reads a file of a language: its analysis as JSON, once the other files it needs are there.
+pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
+    let mut asks: Vec<String> = spec.other_files.map(|of| of(file)).unwrap_or_default();
+    asks.retain(|path| file.other_files.iter().all(|other| other.path != path));
+    if asks.is_empty() {
+        Answer::Json(analysis(file, spec, hints))
+    } else {
+        Answer::Asks(asks)
+    }
+}
+
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
-pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
+fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
     let source = Source::new(file.text);
     let marks = Marks::of(file.text);
     let flags = flags::of(&source, &marks);
@@ -155,4 +183,34 @@ fn write_function(out: &mut Writer, function: &Function, exported: bool) {
     out.key("line").whole(function.line.into());
     out.key("endLine").whole(function.end_line.into());
     out.close(Kind::Object);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A language whose files name others, `needs <path>` on a line of its own, and those others again.
+    const LEAGUE: Spec = Spec { other_files: Some(needed), ..Spec::NONE };
+
+    fn needed(file: &File) -> Vec<String> {
+        let others = file.other_files.iter().filter_map(|other| other.text);
+        let lines = std::iter::once(file.text).chain(others).flat_map(str::lines);
+        lines.filter_map(|line| line.strip_prefix("needs ")).map(str::to_string).collect()
+    }
+
+    #[test]
+    fn a_file_is_read_once_the_files_it_needs_are_there() {
+        let ask = |text, other_files: &[OtherFile]| {
+            read(&File { text, path: "cup", language: "league", project: "root", test_directories: &[], other_files }, &LEAGUE, &FrameworkHints::default())
+        };
+        let text = "needs club\nneeds gone\n";
+        let asks = |paths: &[&str]| Answer::Asks(paths.iter().map(|path| path.to_string()).collect());
+        assert_eq!(ask(text, &[]), asks(&["club", "gone"]));
+        let club = || OtherFile { path: "club", text: Some("needs player\nneeds club") };
+        let gone = || OtherFile { path: "gone", text: None };
+        assert_eq!(ask(text, &[club(), gone()]), asks(&["player"]));
+        let player = OtherFile { path: "player", text: Some("") };
+        assert!(matches!(ask(text, &[club(), gone(), player]), Answer::Json(json) if json.starts_with(r#"{"filePath":"cup""#)));
+        assert!(matches!(ask("", &[]), Answer::Json(_)));
+    }
 }
