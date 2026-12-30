@@ -81,6 +81,8 @@ impl Language for Rust {
     const WRAPPERS: &'static [&'static str] =
         &["Arc", "Box", "Rc", "Cow", "RefCell", "Mutex", "RwLock", "MutexGuard", "OwnedMutexGuard", "RwLockReadGuard", "RwLockWriteGuard", "Ref", "RefMut"];
     const FOLLOWS_IMPORTS: bool = true;
+    /// So `Case(1)`, a value of an enum, is no call.
+    const KEYWORDS_AS_WRITTEN: bool = false;
     const CONDITIONALS: bool = false;
     const SETUP: bool = false;
     const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = Some(attribute);

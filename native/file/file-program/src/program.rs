@@ -35,6 +35,8 @@ pub trait Language {
     const WRAPPERS: &'static [&'static str] = &[];
     /// The project says which file an import loads, so a call of an imported name is one of that file (`resolveImport`).
     const FOLLOWS_IMPORTS: bool = false;
+    /// A word of the language is one only as it is written, so another way to write it is a name (`keywordsCaseSensitive`).
+    const KEYWORDS_AS_WRITTEN: bool = true;
     /// It has `a ? b : c`.
     const CONDITIONALS: bool;
     /// What runs outside of the functions of a file is a function of its own (`topLevelCalls`).

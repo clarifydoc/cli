@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::{has, is_keyword_as_written, is_noise, Blanked, Line};
+use file_core::{has, is_keyword, is_keyword_as_written, is_noise, Blanked, Line};
 use js_regex::js_regex;
 use lookup::LookupMap;
 use model::{is_word, trim_end};
@@ -50,8 +50,9 @@ pub struct Nearest<'t> {
 /// Takes calls, each name once: where it stands first.
 ///
 // port: src/extractors/plugins/shared/regex-base.ts#callRecorder@44ad97d17b2f
-#[derive(Default)]
 pub struct Recorder<'t> {
+    /// Whether a word is none of the names of calls ([`Language::KEYWORDS_AS_WRITTEN`]).
+    is_keyword: fn(&str) -> bool,
     calls: CallList<'t>,
     /// The place in the list. None: it is held.
     seen: LookupMap<Key<'t>, Option<usize>>,
@@ -62,9 +63,14 @@ pub struct Recorder<'t> {
 type Key<'t> = (Cow<'t, str>, bool, Option<Box<(Option<Cow<'t, str>>, Option<Nearest<'t>>)>>);
 
 impl<'t> Recorder<'t> {
+    pub fn new<L: Language>() -> Recorder<'t> {
+        let is_keyword = if L::KEYWORDS_AS_WRITTEN { is_keyword_as_written } else { is_keyword };
+        Recorder { is_keyword, calls: CallList::default(), seen: LookupMap::new() }
+    }
+
     pub fn add(&mut self, found: FoundCall<'t>) {
         let FoundCall { name, leaf, line, column, fallback_name, receiver_cut, keeps_noise, receiver } = found;
-        if name.is_empty() || (!name.contains(['.', ':', '>']) && is_keyword_as_written(&leaf)) {
+        if name.is_empty() || (!name.contains(['.', ':', '>']) && (self.is_keyword)(&leaf)) {
             return;
         }
         let of = receiver.as_ref().and_then(|receiver| receiver.of.as_ref());
@@ -118,12 +124,12 @@ fn is_spelled(name: &str, of: &str) -> bool {
 ///
 // port: src/extractors/plugins/shared/antlr-calls.ts#recordPatternCalls@54bf357878f5
 // port: src/extractors/plugins/shared/antlr-calls.ts#chainDepthOf@1837724da7a8
-pub fn record(mut found: Vec<FoundCall<'_>>) -> CallList<'_> {
+pub fn record<L: Language>(mut found: Vec<FoundCall<'_>>) -> CallList<'_> {
     found.sort_by_cached_key(|call| {
         let depth = if call.name.contains("()") { call.name.matches("()").count() } else { usize::MAX };
         (call.line, depth, call.column)
     });
-    let mut recorder = Recorder::default();
+    let mut recorder = Recorder::new::<L>();
     found.into_iter().for_each(|call| recorder.add(call));
     recorder.finish()
 }
@@ -141,7 +147,7 @@ pub struct CallLine<'t, 'c> {
 ///
 // port: src/extractors/plugins/shared/regex-base.ts#extractCallsFromBody@58732f2e1100
 pub fn calls_in<'t, L: Language>(forms: &Forms<'t>, inline: Option<(usize, usize)>, rows: std::ops::Range<usize>) -> CallList<'t> {
-    let mut scan = Scan::default();
+    let mut scan = Scan::new::<L>();
     if let Some((row, from)) = inline {
         scan.read::<L>(&forms.calls[row], row, from);
     }
@@ -153,12 +159,11 @@ pub fn calls_in<'t, L: Language>(forms: &Forms<'t>, inline: Option<(usize, usize
 
 /// The calls of lines that stand in no form of a file: those of what lies outside of its functions.
 pub fn calls_of_lines<'t, L: Language>(lines: &[Line<'t>]) -> CallList<'t> {
-    let mut scan = Scan::default();
+    let mut scan = Scan::new::<L>();
     lines.iter().enumerate().for_each(|(row, line)| scan.read::<L>(line, row, 0));
     scan.recorder.finish()
 }
 
-#[derive(Default)]
 struct Scan<'t> {
     recorder: Recorder<'t>,
     blanked: Blanked,
@@ -167,6 +172,10 @@ struct Scan<'t> {
 }
 
 impl<'t> Scan<'t> {
+    fn new<L: Language>() -> Scan<'t> {
+        Scan { recorder: Recorder::new::<L>(), blanked: Blanked::default(), taken: Vec::new() }
+    }
+
     fn read<L: Language>(&mut self, whole: &Line<'t>, row: usize, from: usize) {
         if !whole.has(has::PAREN) || whole.is_comment() {
             return;
@@ -278,7 +287,7 @@ mod tests {
             column,
             ..FoundCall::default()
         };
-        let list = record(vec![
+        let list = record::<Pitch>(vec![
             found("goal", 2, 4),
             found("a().b().c", 1, 0),
             found("kick", 1, 9),
@@ -289,7 +298,7 @@ mod tests {
         ]);
         assert_eq!(told(&list), ["a().b 1:7", "a().b().c 1:0", "a 1:0", "kick 1:9", "goal 2:4"]);
         let cut = |name: &'static str, column| FoundCall { receiver_cut: true, fallback_name: Some("pass".into()), ..found(name, 1, column) };
-        let list = record(vec![found("kick", 1, 0), cut("kick", 3), cut("kick", 5), found("club.goal", 1, 6), cut("club.goal", 8), cut("a.close", 9)]);
+        let list = record::<Pitch>(vec![found("kick", 1, 0), cut("kick", 3), cut("kick", 5), found("club.goal", 1, 6), cut("club.goal", 8), cut("a.close", 9)]);
         assert_eq!(told(&list), ["kick 1:0", "kick* 1:3", "club.goal* 1:6", "?a.close* 1:9"]);
         assert_eq!(list[1].facts().fallback_name.as_deref(), Some("pass"));
     }
@@ -324,8 +333,13 @@ mod tests {
                 ..FoundCall::default()
             }
         };
-        let list =
-            record(vec![on(0, Some("Club"), None), on(1, Some("Club"), None), on(2, None, Some("squad()")), on(3, Some("l.Club"), None), on(4, None, None)]);
+        let list = record::<Pitch>(vec![
+            on(0, Some("Club"), None),
+            on(1, Some("Club"), None),
+            on(2, None, Some("squad()")),
+            on(3, Some("l.Club"), None),
+            on(4, None, None),
+        ]);
         let said: Vec<_> =
             list.iter().map(|call| (call.column, call.receiver_type(), call.facts().receiver_from.is_some(), call.facts().receiver_untyped)).collect();
         assert_eq!(said, [(0, Some("Club"), false, true), (2, None, true, true), (3, None, true, true), (4, None, false, true)]);

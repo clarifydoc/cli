@@ -147,6 +147,8 @@ mod tests {
     #[test]
     fn what_only_reads_like_a_call_is_none() {
         assert_eq!(read("let (a, b) = kick::<Vec<u8>>(match (a) {});\n#[get(a)]\n#![allow(a)]\nplay(move (a), b)"), ["kick", "play"]);
+        // Nor is a value whose name is a keyword of another language.
+        assert_eq!(read("Case(1); Return(kick(2))"), ["kick"]);
     }
 
     #[test]

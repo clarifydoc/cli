@@ -190,8 +190,22 @@ fn analysis<'t, L: Language>(
     of_text.write_issues(&mut out, file.path);
     references::write(&mut out, &draft, &relations, file.builtin_types, file.path);
     write_complexities::<L>(&mut out, forms, &draft);
+    write_warnings(&mut out, &imports);
     out.close(Kind::Object);
     out.finish()
+}
+
+/// What an analysis says that cannot be so. A damaged text can import nothing; all else is as it has to be.
+///
+// port: src/core/fileanalysis-validator.ts#validateFileAnalysis@16b1b45a4df8
+fn write_warnings(out: &mut Writer, imports: &[Import]) {
+    let nameless: Vec<_> = imports.iter().enumerate().filter(|(_, import)| import.source.is_empty()).map(|(at, _)| at).collect();
+    out.some_list("extractorWarnings", &nameless, |out, at| {
+        out.object(|out| {
+            out.key("field").text(&format!("imports[{at}].source"));
+            out.key("message").text("empty import source");
+        });
+    });
 }
 
 /// A bare call of a name that the file imports is one of what it loads there. A name that it declares itself is its own.

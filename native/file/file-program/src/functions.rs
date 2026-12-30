@@ -28,7 +28,7 @@ fn of_span<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, span: S
     let line = forms.raw.get(row).map_or("", |line| line.text);
     let at = place_of_name(line, &span.name);
     let mut function = of_head::<L>(forms, program, row, at, span.name, span.end_line);
-    function.calls = with_passed(record(span.calls), span.passed);
+    function.calls = with_passed(record::<L>(span.calls), span.passed);
     function.flow = span.flow;
     mark_references::<L>(forms, &mut function);
     program.handler(&mut function);
@@ -221,7 +221,7 @@ pub fn setup<'t, L: Language>(forms: &Forms<'t>, draft: &Draft<'t>, outside: Opt
         let end = (end as usize).min(lines.len());
         lines[(line as usize - 1).min(end)..end].fill(Line::new(""));
     }
-    let calls = outside.map_or_else(|| calls_of_lines::<L>(&lines), record);
+    let calls = outside.map_or_else(|| calls_of_lines::<L>(&lines), record::<L>);
     let runs = !calls.is_empty() || data.iter().any(|line| lines.get(*line as usize - 1).is_some_and(|line| !line.is_blank()));
     runs.then(|| Function::setup(calls))
 }
