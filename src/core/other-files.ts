@@ -11,9 +11,11 @@ const MAX_DIR_ENTRIES = 5000;
 /**
  * What a file or a folder said when last read, valid only while its mtime and size are the same: the files of a
  * project ask for the same helper and folders, and each more than once (its stamp, its reading). An entry is checked against the
- * file system on every use, so none survives a change or leaks from one run into the next; the cache is bounded.
+ * file system on every use, so none survives a change or leaks from one run into the next; the cache is bounded, in its
+ * entries and in the characters of its texts.
  */
 const MEMO_LIMIT = 400;
+const MEMO_CHARS = 8 * 1024 * 1024;
 const textMemo = new Map<string, { key: string; text: string | null }>();
 const folderMemo = new Map<string, { key: string; names: string[] }>();
 function remember<T>(memo: Map<string, T>, abs: string, entry: T): void {
@@ -29,6 +31,8 @@ export function readText(abs: string): string | null {
     const hit = textMemo.get(abs);
     if (hit?.key === key) return hit.text;
     const text = st.size > MAX_BYTES ? null : readFileSync(abs, "utf8");
+    const held = [...textMemo.values(), { text }].reduce((sum, known) => sum + (known.text?.length ?? 0), 0);
+    if (held > MEMO_CHARS) textMemo.clear();
     remember(textMemo, abs, { key, text });
     return text;
   } catch {

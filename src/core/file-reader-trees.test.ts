@@ -1,5 +1,5 @@
 /** A file of a language with a grammar comes out of its module in Rust as it comes out of TypeScript, to the byte. */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,8 +10,12 @@ import { takeEngineDifferences } from "./engine-switch.js";
 import { analyzeFileOutcome, type FileTask } from "./file-analyzer.js";
 import { hasNativeModule } from "./native-module.js";
 
-/** The modules that were opened. */
-const { opened } = vi.hoisted(() => ({ opened: new Set<string>() }));
+/** The modules that were opened, and whether the unit `files` was loaded. */
+const { opened, unit } = vi.hoisted(() => ({ opened: new Set<string>(), unit: { isLoaded: false } }));
+vi.mock("./regex-file.js", (original) => {
+  unit.isLoaded = true;
+  return original();
+});
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
   const nativeInstance = (...given: Parameters<typeof real.nativeInstance>) => {
@@ -71,6 +75,17 @@ async function json(engine: string, path: string, further: Partial<FileTask> = {
   expect(JSON.parse(text)).toEqual(JSON.parse(JSON.stringify(outcome.analysis)));
   return text;
 }
+
+// The first of the tests: what is loaded stays.
+it("a run in TypeScript alone loads nothing of the unit, unless it writes the calls down", async () => {
+  const plain = await json("", "garage/kickoff.sh");
+  expect(unit.isLoaded).toBe(false);
+  const folder = mkdtempSync(join(tmpdir(), "clarifydoc-calls-"));
+  vi.stubEnv("CLARIFYDOC_RECORD_SEAM", folder);
+  expect(await json("ts", "garage/kickoff.sh")).toBe(plain);
+  vi.unstubAllEnvs();
+  expect(readdirSync(join(folder, "files")).length).toBe(1);
+});
 
 describe("the languages whose grammar is in a module in Rust", () => {
   beforeEach((context) => context.skip(!hasNativeModule("file-bash"), "native/file-bash.wasm is not built: node scripts/build-engine.mjs"));

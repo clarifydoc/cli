@@ -1,6 +1,7 @@
 //! What is worked out of the functions: how many ways lead through each, and the types it names.
 
 use js_regex::js_regex;
+use lookup::LookupSet;
 use model::{begins_name, is_space, is_word_byte};
 
 use crate::code::Blanked;
@@ -104,10 +105,10 @@ where
 {
     let mut found: Vec<TypeReference> = Vec::new();
     for (function, calls) in functions {
-        let first = found.len();
+        let mut seen = LookupSet::default();
         for (call, line) in calls {
             let Some(name) = named_type(call).filter(|name| !builtin_types.contains(name)) else { continue };
-            if !found[first..].iter().any(|known| known.name == name && known.line == line) {
+            if seen.insert((name, line)) {
                 let symbol = function.into();
                 found.push(TypeReference { raw: name, name, usage: "instantiation", line, symbol, confidence: "INFERRED", class: None });
             }

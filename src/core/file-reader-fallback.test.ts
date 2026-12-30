@@ -10,12 +10,12 @@ import type { PreprocessOutcome } from "../types/language-plugin.js";
 import { readByPatterns, readerFile } from "./file-reader-testkit.js";
 
 /** A module that finds nothing in any file. `read` says its error, or its answer with a status of its own. */
-const pit = vi.hoisted(() => ({ there: true, version: 6, said: "", opened: 0, read: (_text: string, _language: number): string | [number, string] => "" }));
+const pit = vi.hoisted(() => ({ there: true, version: 6, pages: 2, said: "", opened: 0, read: (_text: string, _language: number): string | [number, string] => "" }));
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
   const nativeInstance = (name: string) => {
     pit.opened++;
-    const memory = new WebAssembly.Memory({ initial: 2 });
+    const memory = new WebAssembly.Memory({ initial: pit.pages });
     let length = 0;
     const answer = (text: string): number => ((length = new TextEncoder().encodeInto(text, new Uint8Array(memory.buffer, 65536)).written), 0);
     const exports = {
@@ -33,7 +33,7 @@ vi.mock("./native-module.js", async (original) => {
   return { ...real, hasNativeModule: () => pit.there, nativeModule: () => null, nativeInstance };
 });
 
-beforeEach(() => Object.assign(pit, { there: true, version: 6, said: "", read: () => "" }));
+beforeEach(() => Object.assign(pit, { there: true, version: 6, pages: 2, said: "", read: () => "" }));
 afterEach(() => {
   vi.unstubAllEnvs();
   takeEngineDifferences();
@@ -89,6 +89,23 @@ it("a trap costs the file its reader and no other: TypeScript reads it, and the 
   expect(await read("bay.scss")).toEqual(BY_RUST);
   expect(await read("lane.scss")).toEqual(BY_RUST);
   expect(pit.opened).toBe(3);
+});
+
+it("the instances of all modules have one budget: the one that reads stays, and the others go where there is no room for all", async () => {
+  // Two megabytes each, and then twenty: two of those are more than a thread keeps.
+  for (const [pages, opens] of [[32, 0], [320, 1]] as const) {
+    pit.pages = pages;
+    pit.read = trap;
+    for (const path of ["flat.scss", "flat.sh"]) await read(path);
+    pit.read = () => "";
+    await read("bay.scss");
+    await read("bay.sh");
+    const { opened } = pit;
+    await read("lane.sh");
+    expect(pit.opened).toBe(opened);
+    await read("lane.scss");
+    expect(pit.opened).toBe(opened + opens);
+  }
 });
 
 it("an error that the module says is one of that file", async () => {

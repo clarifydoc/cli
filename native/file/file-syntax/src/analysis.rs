@@ -110,10 +110,10 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     });
     of_text.write_issues(&mut out, file.path);
     // port: src/core/file-analyzer.ts#mergeTypeRefs@5c2a59d395a9
-    let mut references =
+    let references =
         type_references(found.functions.iter().map(|function| (function.called(), function.calls.iter().map(|call| (&*call.name, call.line)))), builtin_types);
     let mut seen = LookupSet::default();
-    references.retain(|reference| seen.insert((reference.name, reference.line, reference.symbol.clone())));
+    let references: Vec<_> = references.iter().filter(|reference| seen.insert((reference.name, reference.line, &*reference.symbol))).collect();
     if !references.is_empty() {
         out.key("typeReferences").open(Kind::List);
         references.iter().for_each(|reference| reference.write(&mut out, file.path));

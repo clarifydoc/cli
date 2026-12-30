@@ -31,6 +31,7 @@ import { flagsOf, stampFlags, type FileFlags } from "./file-flags.js";
 import { extractTypeReferences } from "./type-reference-extractor.js";
 import { engineOf } from "./engine-switch.js";
 import type { RefusedFile, RegexAnalysis, RegexFile } from "./regex-file.js";
+import { recordingFolder } from "./seam-recorder.js";
 import { enrichFileDataSources } from "./import-index.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
 import type { BuildMacros, ParsedStructure, VariableAliasBinding } from "../types/language-plugin.js";
@@ -375,8 +376,10 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // A worker thread has one file in hand, so it reads without a round trip
     // through the I/O threads; the main thread keeps several files in flight.
     const encoding = filePlugin?.sourceEncoding ?? "utf-8";
-    // The bytes stay only where a module in Rust can take them: with every file in flight they would be as much again as its text.
-    const takesBytes = task.sourceText === undefined && encoding === "utf-8" && filePlugin?.readInRust && engineOf("files") !== "ts";
+    // Without a module to ask or a call to write down, the file does not go through the unit, and nothing of it is loaded.
+    const isUnit = filePlugin?.readInRust !== undefined && (engineOf("files") !== "ts" || recordingFolder() !== undefined);
+    // The bytes stay only where a module can take them: with every file in flight they would be as much again as its text.
+    const takesBytes = isUnit && task.sourceText === undefined && encoding === "utf-8";
     const bytes = !takesBytes ? undefined : isMainThread ? await readFile(file.absolutePath) : readFileSync(file.absolutePath);
     let decoded = task.sourceText ?? (bytes ? undefined : await textOf(file.absolutePath, encoding));
     if (decoded !== undefined && task.sourceHead !== undefined && decoded.length > task.sourceHead) decoded = decoded.slice(0, Math.max(decoded.lastIndexOf("\n", task.sourceHead), 0));
@@ -427,7 +430,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       });
     };
     // What another language has made of the file is read by TypeScript alone.
-    const reading = filePlugin?.readInRust && !adopted
+    const reading = isUnit && !adopted
       ? await (await regexFile()).readEither(given, bytes, readTs)
       : await readTs();
     if ("refused" in reading) {

@@ -28,8 +28,9 @@ interface Reader extends Pick<NativeCalls, "result" | "text"> {
 }
 
 /**
- * The most memory an instance is kept with, in bytes. It never gives any back, and the largest file it has read sets how
- * much it holds, so the one that read a giant is let go.
+ * The most memory that the instances of a thread are kept with, in bytes: of all modules together, as each language with a
+ * grammar has one of its own. An instance never gives any back, and the largest file it has read sets how much it holds,
+ * so the one that read a giant is let go.
  */
 const KEPT_MEMORY = 32 << 20;
 
@@ -43,6 +44,17 @@ interface ReaderModule {
 }
 
 const modules = new Map<string, ReaderModule>();
+
+/** The memory of an instance, in bytes. */
+const memoryOf = (reader: Reader): number => reader.result().buffer.byteLength;
+
+/** Keeps the instance for the next file of its module. The others are let go where there is no room for all: to open one again compiles nothing. */
+function keep(module: ReaderModule, reader: Reader): void {
+  if (memoryOf(reader) > KEPT_MEMORY) return;
+  module.kept = reader;
+  const others = [...modules.values()].filter((other) => other !== module && other.kept);
+  if (others.reduce((sum, { kept }) => sum + memoryOf(kept!), memoryOf(reader)) > KEPT_MEMORY) for (const other of others) other.kept = undefined;
+}
 
 /** The module of a name, which is opened with the first file that it reads. */
 function moduleOf(name: string): ReaderModule {
@@ -126,7 +138,7 @@ export function readWithModule(name: string, file: RegexFile, bytes?: Uint8Array
   // Set again once the file is through: whatever is thrown before leaves the thread without an instance.
   module.kept = undefined;
   const reading = readFileWith(reader, file, bytes);
-  if (reader.result().buffer.byteLength <= KEPT_MEMORY) module.kept = reader;
+  keep(module, reader);
   return reading;
 }
 
