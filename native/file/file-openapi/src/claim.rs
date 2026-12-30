@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use file_core::{Claim, File};
 use js_regex::{js_regex, offset_of, Needles, Text};
-use model::trim_start;
+use model::{is_word, trim_end, trim_start, LINE_ENDS};
 
 /// What a file describes, by what it says of itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -142,10 +142,32 @@ fn describes_channels(text: &str) -> bool {
 
 /// A resource of Kubernetes that has Dapr send what a topic holds. It is read with the other descriptions of what runs where.
 fn subscribes(file: &File) -> bool {
-    is_yaml(file.path)
-        && js_regex!(r"\bdapr\.io\/").test(file.text)
-        // port: src/extractors/plugins/serverless/dapr.ts#DAPR_SUBSCRIPTION_RE@a30a9e1549e7
-        && js_regex!(r#"^\s*apiVersion\s*:\s*["']?dapr\.io\/[\s\S]*?^\s*kind\s*:\s*["']?Subscription\b|^\s*kind\s*:\s*["']?Subscription\b[\s\S]*?^\s*apiVersion\s*:\s*["']?dapr\.io\/"#, "m").test(file.text)
+    is_yaml(file.path) && states_subscription(file.text)
+}
+
+/// Whether one line has the version of Dapr and another says that it is a subscription, whichever comes first. The first of
+/// the one is enough to look for the other behind it, so the text is gone through once or twice, however often it has either.
+// port: src/extractors/plugins/serverless/dapr.ts#DAPR_SUBSCRIPTION_RE@a30a9e1549e7
+fn states_subscription(text: &str) -> bool {
+    let version = |from| behind_line(text, from, "apiVersion", "dapr.io/");
+    let kind = |from| behind_line(text, from, "kind", "Subscription");
+    let Some(behind) = version(0) else { return false };
+    kind(behind).is_some() || kind(0).and_then(version).is_some()
+}
+
+/// Where the value ends in the first line from `from` on that gives `key` a value beginning with the word `value`.
+fn behind_line(text: &str, from: usize, key: &str, value: &str) -> Option<usize> {
+    text[from..].match_indices(key).find_map(|(at, _)| {
+        let at = from + at;
+        let start = from + trim_end(&text[from..at]).len();
+        if start > 0 && !text[start..at].contains(LINE_ENDS) {
+            return None;
+        }
+        let given = trim_start(trim_start(&text[at + key.len()..]).strip_prefix(':')?);
+        let behind = given.strip_prefix(['"', '\'']).unwrap_or(given).strip_prefix(value)?;
+        let is_whole = !value.ends_with(is_word) || !behind.starts_with(is_word);
+        is_whole.then(|| text.len() - behind.len())
+    })
 }
 
 fn is_yaml(path: &str) -> bool {
@@ -247,6 +269,45 @@ mod tests {
         assert_eq!(ask(&format!("{subscription}openapi: 3.0.0"), "goals.yml"), Claim::Read);
         assert_eq!(ask(subscription, "goals.json"), refused_as_none());
         assert_eq!(ask("apiVersion: dapr.io/v1\nkind: Component", "goals.yml"), refused_as_none());
+    }
+
+    #[test]
+    fn a_subscription_is_found_as_the_pattern_finds_it() {
+        const PIECES: [&str; 20] = [
+            "apiVersion: dapr.io/",
+            "apiVersion: dapr.io/",
+            "kind: Subscription",
+            "kind: Subscription",
+            "apiVersion",
+            "kind",
+            ":",
+            "\"",
+            "'",
+            "dapr.io/",
+            "Subscription",
+            "\n",
+            "\n",
+            "\r",
+            "\u{2028}",
+            " ",
+            "\u{feff}",
+            "s",
+            "_",
+            "é",
+        ];
+        let pattern = js_regex!(
+            r#"^\s*apiVersion\s*:\s*["']?dapr\.io\/[\s\S]*?^\s*kind\s*:\s*["']?Subscription\b|^\s*kind\s*:\s*["']?Subscription\b[\s\S]*?^\s*apiVersion\s*:\s*["']?dapr\.io\/"#,
+            "m"
+        );
+        for len in [4, 8, 14] {
+            let mut some = 0;
+            each_text(&PIECES, len, |text| {
+                let states = states_subscription(text);
+                some += usize::from(states);
+                assert_eq!(states, pattern.test(text), "{text:?}");
+            });
+            assert!(some > 500, "{some}");
+        }
     }
 
     #[test]
