@@ -1,0 +1,9 @@
+[package]
+name = "file-tree"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tree-sitter = { workspace = true }
+tree-sitter-language = "=0.1.9"

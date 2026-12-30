@@ -1,0 +1,14 @@
+[package]
+name = "file-bash"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+c-sources = ["../../../node_modules/tree-sitter-bash/src"]
+
+[dependencies]
+file-tree = { workspace = true }
+
+[build-dependencies]
+grammar-build = { workspace = true }
