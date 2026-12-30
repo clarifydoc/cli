@@ -142,7 +142,7 @@ impl<'t> Text<'t> {
         self.plain.get(row).copied().unwrap_or_default()
     }
 
-    // port: src/extractors/plugins/go/syntax.ts#codeOfLine@eb1ac89ba33f
+    // port: src/extractors/plugins/go/syntax.ts#codeOfLine@5b32003c127d
     pub fn code(&self, row: usize) -> &'t str {
         self.code.row(row)
     }

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use js_regex::js_regex;
 
 use crate::signature::{grouped_params, signature};
-use crate::syntax::cut_at_slashes;
+use crate::syntax::{cut_at_slashes, without_literals};
 use crate::text::Text;
 
 pub struct GoFunction<'t> {
@@ -30,21 +30,12 @@ impl GoFunction<'_> {
 
 /// The braces that a line opens and does not close.
 ///
-// port: src/extractors/plugins/go/path-arg-calls.ts#braceDelta@b66b84f39e6a
-// port: src/extractors/plugins/go/module-values.ts#braceDelta@d43dc6c78906
+// port: src/extractors/plugins/go/module-values.ts#braceDelta@4855abe75d17
 pub fn opened(line: &str) -> i32 {
     if !line.contains(['{', '}']) {
         return 0;
     }
-    braces(cut_at_slashes(&without_strings(line)))
-}
-
-/// A line without its strings and characters.
-pub fn without_strings(line: &str) -> Cow<'_, str> {
-    if !line.contains(['"', '\'', '`']) {
-        return line.into();
-    }
-    js_regex!(r#"(["'`])(?:\\.|(?!\1).)*\1"#, "g").replace(line, "").into()
+    braces(cut_at_slashes(&without_literals(line)))
 }
 
 /// How many more braces a text opens than it closes.

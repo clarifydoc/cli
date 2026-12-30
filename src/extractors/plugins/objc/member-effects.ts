@@ -25,7 +25,7 @@ const THROW_LOCAL_RE = /@throw\s+([a-z_]\w*)\s*;/g;
 /** `[NSException raise:…]`, `[ClubClosed raise:format:…]`. */
 const RAISE_RE = /\[\s*([A-Z]\w*)\s+raise\s*:/g;
 /** A local the body declares (`NSInteger old = …`, `Club *c;`, `for (Club *p in list)`), which a bare write then names, not an instance variable. */
-const LOCAL_RE = new RegExp(String.raw`(?:^|[;{(,])\s*(?:(?:const|static|__block|__weak|__strong|__unsafe_unretained|volatile|unsigned|signed|long|short|struct|enum|register)\s+)*(${ID})(?:\s*<[^;()]*>)?[\s*]*?(?:\s*(?:_Nullable|_Nonnull|const|__weak|__strong)\s*)*[\s*]+(${ID})\s*(?:=|;|\[|,|\bin\b|:)`, "g");
+const LOCAL_RE = new RegExp(String.raw`(?:^|[;{(,])\s*(?:(?:const|static|__block|__weak|__strong|__unsafe_unretained|volatile|unsigned|signed|long|short|struct|enum|register)\s+)*(${ID})(?:\s*<[^;()]*>)?[\s*]*?(?:(?:_Nullable|_Nonnull|const|__weak|__strong)\s*)*[\s*]+(${ID})\s*(?:=|;|\[|,|\bin\b|:)`, "g");
 const NOT_TYPES = new Set(["return", "throw", "case", "goto", "else", "do", "if", "while", "for", "switch", "new", "sizeof", "default", "break", "continue", "self", "super"]);
 const KEYWORDS = new Set(["self", "super", "return", "throw", "case", "default", "if", "while", "for", "switch", "else", "do", "goto", "break", "continue", "sizeof", "nil", "NULL", "YES", "NO"]);
 const PROPERTY_RE = /^\s*@property\b[^;]*?([A-Za-z_]\w*)\s*(?:;|$)/;

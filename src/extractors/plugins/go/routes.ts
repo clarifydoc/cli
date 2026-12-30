@@ -2,6 +2,7 @@ import type { CallInfo, RouteFact, RouteInfo } from "../../../types/analysis.js"
 import { buildAuth, type GuardAttr } from "../../shared/route-metadata.js";
 import { ROUTER_CALL, type RouterCall } from "../shared/router-functions.js";
 import { extractGoImports } from "./imports.js";
+import { blankGoLiterals } from "./syntax.js";
 import { isAuthGuard } from "../../shared/route-metadata.js";
 import { HTTP_VERBS } from "../../shared/http-verbs.js";
 import { ownValue } from "../../shared/own-value.js";
@@ -253,9 +254,8 @@ const CHAIN_VERB_RE = /\.\s*(Get|Post|Put|Patch|Delete|Options|Head|Any)\s*\(/g;
 /** Net brace change on a line, ignoring braces inside string literals. */
 function braceDelta(line: string): number {
   if (!line.includes("{") && !line.includes("}")) return 0;
-  const stripped = line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "");
   let d = 0;
-  for (const ch of stripped) {
+  for (const ch of blankGoLiterals(line)) {
     if (ch === "{") d++;
     else if (ch === "}") d--;
   }

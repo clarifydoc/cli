@@ -223,13 +223,15 @@ function refineFunction(lines: readonly string[], fn: FunctionInfo, owner: Class
   const open = header.indexOf("(");
   const close = open >= 0 ? matchingParen(header, open) : -1;
   const tail = close >= 0 ? header.slice(close + 1) : "";
-  const ret = /\breturns\s*\(([^)]*(?:\([^)]*\)[^)]*)*)\)/.exec(tail);
+  const ret = /\breturns\s*\(/.exec(tail);
+  const returnsOpen = ret ? ret.index + ret[0].length - 1 : -1;
+  const returnsClose = ret ? matchingParen(tail, returnsOpen) : -1;
   const attrs = ret ? tail.slice(0, ret.index) : tail;
   const vis = VISIBILITY.exec(attrs)?.[1];
   fn.visibility = vis === "internal" ? "protected" : vis === "private" ? "private" : "public";
   fn.isExported = vis === undefined ? owner?.kind === "interface" || fn.name === "constructor" || fn.name === "receive" || fn.name === "fallback" : vis === "public" || vis === "external";
-  if (ret) {
-    const types = splitTopLevelCommas(ret[1]!).map((p) => parseParam(p)?.type).filter((t): t is string => !!t);
+  if (returnsClose > 0) {
+    const types = splitTopLevelCommas(tail.slice(returnsOpen + 1, returnsClose)).map((p) => parseParam(p)?.type).filter((t): t is string => !!t);
     fn.returnType = types.length === 1 ? types[0]! : types.length > 1 ? `(${types.join(", ")})` : null;
   }
   const decorators: string[] = [];

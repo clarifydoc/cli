@@ -38,7 +38,8 @@ pub fn cut_at_slashes(line: &str) -> &str {
 
 /// A line that has no comment, with `""` for each string and character.
 ///
-// port: src/extractors/plugins/go/syntax.ts#codeOfLine@eb1ac89ba33f
+// port: src/extractors/plugins/go/syntax.ts#codeOfLine@5b32003c127d
+// port: src/extractors/plugins/go/syntax.ts#blankGoLiterals@f08e8d877327
 // port: src/extractors/plugins/go/syntax.ts#GO_LITERAL@52183728c65a
 pub fn without_literals(line: &str) -> Cow<'_, str> {
     if !line.contains(['"', '`', '\'']) {
@@ -300,6 +301,9 @@ mod tests {
             assert_eq!(without_comment(line), code);
         }
         assert_eq!(without_literals(r#"a("x\"(", 'b', `c"`) + "open"#), r#"a("", "", "") + "open"#);
+        assert_eq!(without_literals(r#"kick(`{\`, `}`)"#), r#"kick("", "")"#, "a raw string knows no escape");
+        let open = format!("// The kit's card: {{{}", r#"\"a\": "#.repeat(100));
+        assert_eq!(without_literals(&open), open, "nothing closes the apostrophe");
     }
 
     #[test]

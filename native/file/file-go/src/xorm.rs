@@ -442,9 +442,9 @@ fn entity<'t>(text: &Text<'t>, argument: &str, row: usize) -> Option<Cow<'t, str
 /// The type of what a name holds, one of it where it holds several, by a line that declares it.
 ///
 // port: src/extractors/plugins/go/xorm.ts#declaredType@7b02a3bc58d3
-// port: src/extractors/plugins/go/xorm.ts#TYPE@6d7a02247431
+// port: src/extractors/plugins/go/xorm.ts#TYPE@039186362cda
 fn declared_type<'t>(line: &'t str, name: &str) -> Option<&'t str> {
-    const TYPE: &str = r"(?:\[\]|\*|\[\]\*)*(?:[a-z_]\w*\.)?([A-Z]\w*)";
+    const TYPE: &str = r"(?:\[\]|\*)*(?:[a-z_]\w*\.)?([A-Z]\w*)";
     if !line.contains(name) {
         return None;
     }

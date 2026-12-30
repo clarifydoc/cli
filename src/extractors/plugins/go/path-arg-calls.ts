@@ -2,7 +2,7 @@ import type { DataSourceInfo, PathArgCall } from "../../../types/analysis.js";
 import { callArgs } from "./mq-destinations.js";
 import { extractGoImports } from "./imports.js";
 import { goSignature, groupedParams, parseGoParam } from "./signature.js";
-import { terms as plusTerms } from "./module-values.js";
+import { braceDelta, terms as plusTerms } from "./module-values.js";
 
 /**
  * Go request factories and the calls that name their endpoint.
@@ -47,14 +47,6 @@ const MIME = /^[a-z]+\/[a-z0-9.+-]+$/i;
 /** Packages whose calls never take a project factory's endpoint. */
 const STDLIB = new Set(["fmt", "strings", "strconv", "errors", "log", "slog", "url", "json", "time", "os", "filepath", "path", "context", "bytes", "io", "sort", "sync", "http", "regexp", "utf8", "unicode", "math", "reflect", "base64", "hex", "atomic", "runtime", "httptest", "assert", "require", "util"]);
 const KEYWORDS = new Set(["if", "for", "switch", "func", "return", "go", "defer", "select", "case", "make", "new", "len", "cap", "append", "panic", "recover", "copy", "delete", "string", "int", "int64", "byte", "rune", "float64", "error", "bool", "any"]);
-
-/** Net brace change on a line, ignoring braces in strings and comments. */
-function braceDelta(line: string): number {
-  const stripped = line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "").replace(/\/\/.*$/, "");
-  let d = 0;
-  for (const ch of stripped) d += ch === "{" ? 1 : ch === "}" ? -1 : 0;
-  return d;
-}
 
 /** Top-level functions with their parameter names and line span (0-based, inclusive). */
 export function goFunctions(lines: readonly string[]): GoFunction[] {

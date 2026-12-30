@@ -325,7 +325,7 @@ function entityOfArg(arg: string, lines: string[], i: number): string | null {
   return null;
 }
 
-const TYPE = String.raw`(?:\[\]|\*|\[\]\*)*(?:[a-z_]\w*\.)?([A-Z]\w*)`;
+const TYPE = String.raw`(?:\[\]|\*)*(?:[a-z_]\w*\.)?([A-Z]\w*)`;
 
 /** `name`'s element type, when `line` declares it: a short or var declaration, or a parameter. */
 function declaredType(line: string, name: string): string | null {

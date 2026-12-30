@@ -16,6 +16,8 @@
  * format verbs, at most 200 characters.
  */
 
+import { blankGoLiterals } from "./syntax.js";
+
 const SINGLE = /^(?:const|var)\s+([A-Za-z_]\w*)(?:\s+string)?\s*=\s*(.+?)\s*(?:\s\/\/.*)?$/;
 const IN_BLOCK = /^\s*([A-Za-z_]\w*)(?:\s+string)?\s*=\s*(.+?)\s*(?:\s\/\/.*)?$/;
 const BLOCK_OPEN = /^(?:const|var)\s*\(\s*(?:\/\/.*)?$/;
@@ -25,8 +27,8 @@ const NAME_TERM = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?$/;
 const KEEP = /^[^\s%]{1,200}$/;
 
 /** Net brace change on a line, ignoring braces inside string literals and comments. */
-function braceDelta(line: string): number {
-  const stripped = line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "").replace(/\/\/.*$/, "");
+export function braceDelta(line: string): number {
+  const stripped = blankGoLiterals(line).replace(/\/\/.*$/, "");
   let d = 0;
   for (const ch of stripped) {
     if (ch === "{") d++;

@@ -25,9 +25,14 @@ export function stripGoComment(line: string): string {
 /** Go string and rune literals, blanked so a call written inside one is not read. */
 const GO_LITERAL = /"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g;
 
+/** `line` with each of its literals blanked to `""`. One that is not closed (an apostrophe in a comment) stays. */
+export function blankGoLiterals(line: string): string {
+  return line.replace(GO_LITERAL, '""');
+}
+
 /** Line `ln` (1-based) as code: its comment cut and its literals blanked. */
 export function codeOfLine(lines: readonly string[], ln: number): string {
-  return stripGoComment(lines[ln - 1] ?? "").replace(GO_LITERAL, '""');
+  return blankGoLiterals(stripGoComment(lines[ln - 1] ?? ""));
 }
 
 const isWordChar = (c: string | undefined): boolean => c !== undefined && /\w/.test(c);

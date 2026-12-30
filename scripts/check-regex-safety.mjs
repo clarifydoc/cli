@@ -24,18 +24,24 @@
 //  6. comment — an HTML comment matched (`<!--…-->`) or its end checked (`\*\/|-->`, `-->|\]\]>`) as `-->` only: an HTML comment
 //               also ends at `--!>`, so write `--!?>`.
 //
+//  7. arms    — a repeated group that can read one text in two ways, mostly because two of its arms begin alike
+//               (`(?:\\.|.)*`, `(["'])(?:\\.|(?!\1).)*\1`: an escaped character is one round of the first arm or two of the
+//               second), before something that can fail: every such place doubles the ways to try. Leave the backslash
+//               out of the other arm (`"(?:\\.|[^"\\])*"`), or put `(?!\\)` in front of it.
+//
 // In the Rust sources of native/ the same rules read every `js_regex!`, `dynamic` and `JsRegex::new`, whose text is put
 // together from literals, consts, `concat!` and `format!` (an argument reads as one letter), and there are two more:
 //
-//  7. unread — a pattern whose text is not where it is compiled (a parameter, what a function returns, a constant that
+//  8. unread — a pattern whose text is not where it is compiled (a parameter, what a function returns, a constant that
 //               each implementation of a trait gives), or where several constants could be meant.
-//  8. engine — `regress` named outside native/js-regex/, which would run a pattern past this check.
+//  9. engine — `regress` named outside native/js-regex/, which would run a pattern past this check.
 //
-// Every regex literal and every `RegExp(…)` / `new RegExp(…)` built from string literals, templates (a `${…}` reads
-// as one letter) and `+` of them is read with tree-sitter's TypeScript grammar, in src/ (tests included) and scripts/; the Rust
-// sources with its Rust grammar. The nested rule is a heuristic:
+// Every regex literal and every `RegExp(…)` / `new RegExp(…)` built from string literals, templates, `+` of them and the
+// file's own constants that hold one (any other `${…}` reads as one letter) is read with tree-sitter's TypeScript
+// grammar, in src/ (tests included) and scripts/; the Rust sources with its Rust grammar. The nested rule is a heuristic:
 // it reasons about what each part can match over a sample of characters, and it does not see polynomial
-// (quadratic) shapes — code scanning still runs on every push, and its alerts are read after it.
+// (quadratic) shapes — code scanning still runs on every push, and its alerts are read after it. The arms rule is exact
+// but for what a lookbehind, a `\b` or a longer lookahead forbids, which it does not know.
 // A shape kept on purpose goes in scripts/regex-safety-allow.json as { "<path from the cli root>:<rule>:<pattern>": "reason" }.
 // An entry nothing needs any more fails too: it would excuse the next pattern written the same way in that file.
 import { readdirSync, readFileSync } from "node:fs";
@@ -91,17 +97,23 @@ function parseRegex(source, flags = "") {
   let i = 0;
   const dotAll = flags.includes("s");
   const ignoreCase = flags.includes("i");
+  const multiline = flags.includes("m");
+  /** The capturing groups by number and by name: what a reference to one can match. */
+  const captured = new Map();
+  let captures = 0;
+  /** A reference to a group is that group once more; one inside its own group matches nothing. */
+  const reference = (group) => ({ ref: group?.alts ? { kind: "group", alts: group.alts, min: 1, max: 1 } : null });
   const lit = (ch) => (ignoreCase ? setOf((c) => c.toLowerCase() === ch.toLowerCase()) : new Set(ALL.has(ch) ? [ch] : []));
 
   function escapeAt() {
-    // at a backslash outside a class: returns { set } or null for a zero-width escape
+    // at a backslash: returns { set }, { assert } for a zero-width escape or { ref } for a reference
     const ch = source[i + 1];
     i += 2;
     if (ch === undefined) return { set: new Set() };
     if (CLASS[ch]) return { set: CLASS[ch] };
     if (ch === "b" || ch === "B") return { assert: true };
-    if (/[1-9]/.test(ch)) { while (/\d/.test(source[i] ?? "")) i++; return null; }
-    if (ch === "k" && source[i] === "<") { i = source.indexOf(">", i) + 1 || source.length; return null; }
+    if (/[1-9]/.test(ch)) { const from = i - 1; while (/\d/.test(source[i] ?? "")) i++; return reference(captured.get(source.slice(from, i))); }
+    if (ch === "k" && source[i] === "<") { const from = i + 1; i = source.indexOf(">", i) + 1 || source.length; return reference(captured.get(source.slice(from, i - 1))); }
     if (ch === "p" || ch === "P") { if (source[i] === "{") i = source.indexOf("}", i) + 1 || source.length; return { set: CLASS.w }; }
     if (ch === "u") { const m = /^\{[0-9a-fA-F]+\}|^[0-9a-fA-F]{4}/.exec(source.slice(i)); const hex = m ? m[0].replace(/[{}]/g, "") : ""; if (m) i += m[0].length; return { set: lit(String.fromCodePoint(parseInt(hex || "0", 16))) }; }
     if (ch === "x") { const hex = source.slice(i, i + 2); i += 2; return { set: lit(String.fromCharCode(parseInt(hex, 16) || 0)) }; }
@@ -123,14 +135,13 @@ function parseRegex(source, flags = "") {
       if (source[i] === "\\") {
         const ch = source[i + 1];
         if (CLASS[ch]) { for (const c of CLASS[ch]) members.add(c); i += 2; continue; }
-        const e = escapeAt();
-        from = e ? [...e.set][0] : undefined;
-        if (!e || from === undefined) continue;
+        from = [...(escapeAt().set ?? [])][0];
+        if (from === undefined) continue;
       } else from = source[i++];
       if (source[i] === "-" && source[i + 1] !== "]" && i + 1 < source.length) {
         i++;
         let to;
-        if (source[i] === "\\") { const e = escapeAt(); to = e ? [...e.set][0] : from; } else to = source[i++];
+        if (source[i] === "\\") { to = [...(escapeAt().set ?? [])][0]; } else to = source[i++];
         for (const c of SAMPLE) if (c >= from && c <= (to ?? from)) members.add(c);
         if (ignoreCase) for (const c of SAMPLE) if (c.toLowerCase() >= from.toLowerCase() && c.toLowerCase() <= (to ?? from).toLowerCase()) members.add(c);
       } else for (const c of lit(from)) members.add(c);
@@ -159,15 +170,25 @@ function parseRegex(source, flags = "") {
       let node = null;
       if (ch === "(") {
         const look = /^\(\?(?:[=!]|<[=!])/.exec(source.slice(i));
-        if (look) { i += look[0].length; alternatives(); i++; alts[alts.length - 1].push(quantifierAt({ kind: "assert", min: 1, max: 1 })); continue; }
+        if (look) {
+          i += look[0].length;
+          const ahead = alternatives();
+          i++;
+          alts[alts.length - 1].push(quantifierAt({ kind: "assert", ...(look[0].length === 3 ? { ahead, not: look[0] === "(?!" } : {}), min: 1, max: 1 }));
+          continue;
+        }
         const head = /^\(\?(?::|<[A-Za-z_$][\w$]*>)?|^\(/.exec(source.slice(i));
         i += head[0].length;
+        const capture = head[0] === "(?:" ? null : { alts: null };
+        if (capture) captured.set(String(++captures), capture);
         const inner = alternatives();
         i++; // the `)`
+        if (capture) capture.alts = inner;
+        if (capture && head[0].length > 1) captured.set(head[0].slice(3, -1), capture);
         node = { kind: "group", alts: inner, min: 1, max: 1 };
       } else if (ch === "[") node = { kind: "set", set: classAt(), min: 1, max: 1 };
-      else if (ch === "\\") { const e = escapeAt(); if (!e) { quantifierAt({}); continue; } node = e.assert ? { kind: "assert", min: 1, max: 1 } : { kind: "set", set: e.set, min: 1, max: 1 }; }
-      else if (ch === "^" || ch === "$") { i++; node = { kind: "assert", at: ch, min: 1, max: 1 }; }
+      else if (ch === "\\") { const e = escapeAt(); if (e.ref === null) { quantifierAt({}); continue; } node = e.ref ? e.ref : e.assert ? { kind: "assert", min: 1, max: 1 } : { kind: "set", set: e.set, min: 1, max: 1 }; }
+      else if (ch === "^" || ch === "$") { i++; node = { kind: "assert", at: ch, ...(ch === "$" ? { ahead: multiline ? [[{ kind: "set", set: setOf((c) => c === "\n" || c === "\r"), min: 1, max: 1 }]] : [], not: false } : {}), min: 1, max: 1 }; }
       else if (ch === ".") { i++; node = { kind: "set", set: dotAll ? ALL : setOf((c) => c !== "\n" && c !== "\r"), min: 1, max: 1 }; }
       else { i++; node = { kind: "set", set: lit(ch), min: 1, max: 1 }; }
       alts[alts.length - 1].push(quantifierAt(node));
@@ -231,6 +252,110 @@ function nestedRepetition(tree) {
       }
     return false;
   };
+  return visit(tree.alts, []);
+}
+
+// The arms rule: the positions of a group's characters and what can follow what, as a graph (Glushkov's automaton).
+const BIT = new Map(SAMPLE.map((c, i) => [c, 1n << BigInt(i)]));
+const bits = (set) => [...set].reduce((all, c) => all | BIT.get(c), 0n);
+const ANY = bits(ALL);
+/** Copies written out for a count at most: `x{4}` is four, `x{2,5}` two and three that may be missing. */
+const MOST_COPIES = 8;
+/** A group with more positions than this is not judged: the graph of their pairs is their square. */
+const MOST_POSITIONS = 400;
+
+/** The characters that may come next where the lookahead `n` stands, as far as one character tells. */
+function allowedNext(n) {
+  if (!n.ahead) return ANY;
+  const first = (alt) => alt.find((x) => x.kind !== "assert");
+  if (n.not) {
+    // Only an alternative of exactly one character forbids that character.
+    const single = n.ahead.filter((alt) => alt.length === 1 && alt[0].kind === "set" && alt[0].min === 1);
+    return single.reduce((left, alt) => left & ~bits(alt[0].set), ANY);
+  }
+  if (n.ahead.some((alt) => { const x = first(alt); return !x || x.kind !== "set" || x.min === 0; })) return ANY;
+  return n.ahead.reduce((all, alt) => all | bits(first(alt).set), 0n);
+}
+
+/**
+ * The graph of a repeated group: `edges[p]` maps each position that can come after `p` to the characters it reads
+ * there. A part is { empty, first, last }: `empty` says which characters may follow when the part matches nothing
+ * (0n when it cannot), `first` which position reads which character first, `last` where the part can end and what
+ * may follow there.
+ */
+function positionsOf(alts) {
+  const edges = [];
+  const join = (map, other, mask = ANY) => { for (const [p, m] of other) if (m & mask) map.set(p, (map.get(p) ?? 0n) | (m & mask)); return map; };
+  const connect = (last, first) => { for (const [p, m] of last) join(edges[p], first, m); };
+  const EMPTY = { empty: ANY, first: new Map(), last: new Map() };
+  const then = (a, b) => {
+    connect(a.last, b.first);
+    return { empty: a.empty & b.empty, first: join(new Map(a.first), b.first, a.empty), last: join(new Map(b.last), a.last, b.empty) };
+  };
+  const once = (n) => {
+    if (n.kind === "assert") return { empty: allowedNext(n), first: new Map(), last: new Map() };
+    if (n.kind === "group") return either(n.alts);
+    if (edges.push(new Map()) > MOST_POSITIONS) throw new RangeError("too many positions");
+    const p = edges.length - 1;
+    return { empty: 0n, first: new Map([[p, bits(n.set)]]), last: new Map([[p, ANY]]) };
+  };
+  const looped = (part) => { connect(part.last, part.first); return { ...part, empty: ANY }; };
+  const part = (n) => {
+    if (n.kind === "assert") return n.min === 0 ? EMPTY : once(n);
+    let whole = EMPTY;
+    for (let k = Math.min(n.min, MOST_COPIES); k > 0; k--) whole = then(whole, once(n));
+    if (n.max === Infinity) return then(whole, looped(once(n)));
+    // `x{0,2}` is `(?:xx?)?`: a second copy only behind the first, or one `x` would read two ways.
+    let more = EMPTY;
+    for (let k = Math.min(n.max - n.min, MOST_COPIES); k > 0; k--) more = { ...then(once(n), more), empty: ANY };
+    return then(whole, more);
+  };
+  const either = (choices) =>
+    choices.map((alt) => alt.reduce((whole, n) => then(whole, part(n)), EMPTY))
+      .reduce((a, b) => ({ empty: a.empty | b.empty, first: join(new Map(a.first), b.first), last: join(new Map(a.last), b.last) }), { empty: 0n, first: new Map(), last: new Map() });
+  looped(either(alts));
+  return edges;
+}
+
+/** Whether two walks over the graph can leave one position, read the same text on different ways and meet there again. */
+function readsTwice(edges) {
+  const n = edges.length;
+  /** The pairs reached from `from` by one text read twice, in the graph `next`. */
+  const reach = (next, from) => {
+    const seen = new Set(from);
+    const stack = [...from];
+    while (stack.length) {
+      const pair = stack.pop();
+      for (const [p, m] of next[Math.floor(pair / n)]) for (const [q, k] of next[pair % n]) {
+        if (!(m & k)) continue;
+        const to = Math.min(p, q) * n + Math.max(p, q);
+        if (!seen.has(to)) { seen.add(to); stack.push(to); }
+      }
+    }
+    return seen;
+  };
+  for (let p = 0; p < n; p++) {
+    const parted = [];
+    const after = [...edges[p]];
+    for (let a = 0; a < after.length; a++) for (let b = a + 1; b < after.length; b++)
+      if (after[a][1] & after[b][1]) parted.push(Math.min(after[a][0], after[b][0]) * n + Math.max(after[a][0], after[b][0]));
+    if (parted.length && reach(edges, parted).has(p * n + p)) return true;
+  }
+  return false;
+}
+
+/** A repeated group whose rounds can read the same text in two ways (two arms, an arm and the round after it), before a part that can fail. */
+function ambiguousArms(tree) {
+  const canFail = (tail) => tail.some((n) => n.min > 0 && (n.kind !== "group" || n.alts.every((a) => canFail(a))));
+  const visit = (alts, outerTail) =>
+    alts.some((alt) => alt.some((n, k) => {
+      if (n.kind !== "group") return false;
+      const after = [...alt.slice(k + 1), ...outerTail];
+      if (n.max === Infinity && canFail(after)) {
+        try { if (readsTwice(positionsOf(n.alts))) return true; } catch (e) { if (!(e instanceof RangeError)) throw e; }
+      }
+      return visit(n.alts, after);
+    }));
   return visit(tree.alts, []);
 }
 
@@ -337,36 +462,70 @@ function cook(body) {
   });
 }
 
-/** A template's text, a `${…}` read as `X`; raw for `String.raw`. */
-function templateText(node, raw) {
+/**
+ * The constants of a file that hold a pattern's text, by name: `const ID = String.raw`…``, `const ID = /…/` (read as
+ * `ID.source`). A name declared twice says nothing.
+ */
+function textConstants(root) {
+  const values = new Map();
+  for (const d of root.descendantsOfType("variable_declarator")) {
+    const name = d.childForFieldName("name");
+    const value = d.childForFieldName("value");
+    if (name?.type !== "identifier" || !value) continue;
+    values.set(name.text, values.has(name.text) || d.parent?.childForFieldName("kind")?.text !== "const" ? null : value);
+  }
+  return values;
+}
+
+/** The text a constant of the file gives a pattern, or null. `open` are the names being read. */
+function constantText(node, constants, open) {
+  const source = node.type === "member_expression" && node.childForFieldName("property")?.text === "source";
+  const name = source ? node.childForFieldName("object") : node;
+  const value = name?.type === "identifier" && !open.includes(name.text) ? constants.get(name.text) : null;
+  if (!value) return null;
+  if (source) return value.type === "regex" ? value.childForFieldName("pattern")?.text ?? null : null;
+  return literalText(value, constants, [...open, name.text]);
+}
+
+/** A template's text, a `${…}` that is no constant of the file read as `X`; raw for `String.raw`. */
+function templateText(node, raw, constants, open) {
   let text = "";
   let at = node.startIndex + 1;
   for (const c of node.namedChildren) {
     if (c.type !== "template_substitution") continue;
     const part = node.tree.rootNode.text.slice(at, c.startIndex);
-    text += (raw ? part : cook(part)) + "X";
+    text += (raw ? part : cook(part)) + (literalText(c.namedChildren[0], constants, open) ?? "X");
     at = c.endIndex;
   }
   const tail = node.tree.rootNode.text.slice(at, node.endIndex - 1);
   return text + (raw ? tail : cook(tail));
 }
 
-/** The text of a pattern built from literals: strings, templates and `+` of them; null for anything else. */
-function literalText(node) {
+/** Whether a text is a pattern by itself, so that it can stand as one arm. */
+function isPattern(text) {
+  try { new RegExp(text); return true; } catch { return false; }
+}
+
+/** The text of a pattern built from literals: strings, templates, constants of them, `+` and a choice of two; null for anything else. */
+function literalText(node, constants, open = []) {
   if (!node) return null;
   if (node.type === "string") return cook(node.text.slice(1, -1));
-  if (node.type === "template_string") return templateText(node, false);
+  if (node.type === "template_string") return templateText(node, false, constants, open);
   if (node.type === "call_expression" && node.childForFieldName("function")?.text === "String.raw") {
     const t = node.childForFieldName("arguments");
-    return t?.type === "template_string" ? templateText(t, true) : null;
+    return t?.type === "template_string" ? templateText(t, true, constants, open) : null;
   }
-  if (node.type === "parenthesized_expression") return literalText(node.namedChildren[0]);
+  if (node.type === "parenthesized_expression") return literalText(node.namedChildren[0], constants, open);
   if (node.type === "binary_expression" && node.childForFieldName("operator")?.text === "+") {
-    const l = literalText(node.childForFieldName("left"));
-    const r = literalText(node.childForFieldName("right"));
+    const l = literalText(node.childForFieldName("left"), constants, open);
+    const r = literalText(node.childForFieldName("right"), constants, open);
     return l !== null && r !== null ? l + r : null;
   }
-  return null;
+  if (node.type === "ternary_expression") {
+    const either = [node.childForFieldName("consequence"), node.childForFieldName("alternative")].map((n) => literalText(n, constants, open));
+    return either.every((text) => text !== null && isPattern(text)) ? `(?:${either.join("|")})` : null;
+  }
+  return constantText(node, constants, open);
 }
 
 /**
@@ -393,6 +552,7 @@ function shapes(line, source, flags, files) {
   try { parsed = parseRegex(source, flags); } catch { return found; }
   if (nestedRepetition(parsed)) found.push({ line, rule: "nested", pattern: source });
   if (ambiguousSeparator(parsed)) found.push({ line, rule: "separator", pattern: source });
+  if (!found.some((f) => f.rule === "nested" || f.rule === "separator") && ambiguousArms(parsed)) found.push({ line, rule: "arms", pattern: source });
   if (trailingRun(parsed)) found.push({ line, rule: "trailing", pattern: source });
   if ((ADJACENT_ALL || files.some((file) => ADJACENT_FILES.test(file))) && adjacentRuns(parsed)) found.push({ line, rule: "adjacent", pattern: source });
   return found;
@@ -402,6 +562,7 @@ function check(file, text) {
   const tree = parser.parse(text);
   const found = [];
   const judge = (node, source, flags) => found.push(...shapes(node.startPosition.row + 1, source, flags, [file.split(sep).join("/")]));
+  const constants = /RegExp/.test(text) ? textConstants(tree.rootNode) : new Map();
   const stack = [tree.rootNode];
   while (stack.length) {
     const node = stack.pop();
@@ -410,7 +571,7 @@ function check(file, text) {
     } else if ((node.type === "new_expression" && node.childForFieldName("constructor")?.text === "RegExp") ||
                (node.type === "call_expression" && node.childForFieldName("function")?.text === "RegExp")) {
       const args = node.childForFieldName("arguments")?.namedChildren ?? [];
-      const source = literalText(args[0]);
+      const source = literalText(args[0], constants);
       const flags = args[1]?.type === "string" ? cook(args[1].text.slice(1, -1)) : "";
       if (source !== null) judge(node, source, flags);
     }
@@ -463,6 +624,7 @@ const ADVICE = {
   escape: "a hand-rolled escape leaves other metacharacters (a backslash first): use escapeRegex (plugins/shared/path-utils.ts), in Rust js_regex::escape",
   nested: "a repeated group holds a run that can swallow a whole iteration: exponential backtracking on a failing match",
   separator: "two runs of the same characters with only optional parts between them (across iterations too): the run between two items splits at every position, polynomial on a failing match",
+  arms: "a repeated group reads one text in two ways, two of its arms or two runs of one arm begin alike (`(?:\\\\.|.)*`): exponential on a failing match; leave the backslash out of the other arm (`[^\"\\\\]`)",
   trailing: "a run at the start of the pattern right before `$` is retried from every position of a long run: quadratic; scan back from the end instead",
   adjacent: "two runs of the same characters with only optional parts between them (`\\s*(?:…)?\\s*x`): when the optional part is empty they are adjacent, and a failing match splits the stretch at every position; read the whitespace once (`\\s{2,}` → one space first) or make the part between them not optional",
   comment: "an HTML comment also ends at `--!>`: write `--!?>`",

@@ -4,17 +4,18 @@ use js_regex::js_regex;
 use lookup::LookupMap;
 use model::{outside, Hidden};
 
-use crate::functions::{braces, without_strings};
+use crate::functions::braces;
+use crate::syntax::without_literals;
 use crate::text::Text;
 
 /// How many more braces a line opens than it closes, without those in its strings.
 ///
-// port: src/extractors/plugins/go/routes.ts#braceDelta@0b340c2dd951
+// port: src/extractors/plugins/go/routes.ts#braceDelta@30078b47cab9
 pub fn brace_delta(line: &str) -> i64 {
     if !line.contains(['{', '}']) {
         return 0;
     }
-    braces(&without_strings(line)).into()
+    braces(&without_literals(line)).into()
 }
 
 /// Where a line closes the block that it stands in, with so many braces open in that one.

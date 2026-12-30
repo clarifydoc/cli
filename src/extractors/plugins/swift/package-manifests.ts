@@ -1,15 +1,17 @@
 import type { DeclaredPackage, PackageManagerSpec } from "../../../types/language-plugin.js";
 import { declared } from "../shared/declared-package.js";
+import { matchingBracket } from "../shared/text-scan.js";
 
 /** SwiftPM: `.package(url: …, from: …)` entries of `Package.swift`. */
 function parseSwiftPackage(text: string, declaredIn: string): DeclaredPackage[] {
   const out: DeclaredPackage[] = [];
   // .package(url: "https://github.com/Alamofire/Alamofire.git", from: "5.0.0")
   // .package(name: "Foo", url: "...", .upToNextMajor(from: "1.0.0"))
-  const re = /\.package\(([^)]*(?:\([^)]*\)[^)]*)*)\)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const args = m[1]!;
+  for (const m of text.matchAll(/\.package\(/g)) {
+    const open = m.index + m[0].length - 1;
+    const close = matchingBracket(text, open, { quotes: '"', pair: "()" });
+    if (close < 0) continue;
+    const args = text.slice(open + 1, close);
     const url = args.match(/url:\s*"([^"]+)"/)?.[1];
     let name = args.match(/name:\s*"([^"]+)"/)?.[1];
     if (!name && url) name = url.replace(/\.git$/, "").replace(/(?<!\/)\/+$/, "").split("/").pop();

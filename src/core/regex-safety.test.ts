@@ -41,11 +41,63 @@ describe("check-regex-safety", () => {
   it("passes runs a delimiter stops, groups at the end of a pattern and separators the run cannot cross", () => {
     for (const shape of [
       `/<(?:"[^"]*"|'[^']*'|[^>'"])*>/`,
-      "/^[\\w.]+(?:\\s*,\\s*[^,;]+)*;/",
+      "/^[\\w.]+(?:,\\s*[^\\s,;][^,;]*)*;/",
       "/^(?:\\s+|\\/\\/[^\\n]*)*/",
       "/\\(\\s*this\\.car(?:\\s+(?:as|satisfies)\\s[^()]*|\\s*)\\)/g",
     ])
       expect(check(`const SHAPE = ${shape};`).status, shape).toBe(0);
+  });
+
+  /** What the check says of each source, `ok` or its rules. */
+  const rulesOf = (sources: string[]): string[] => {
+    const dir = tempTree("regex-safety-", Object.fromEntries(sources.map((source, i) => [`club${i}.ts`, source])));
+    const { stderr } = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
+    return sources.map((_, i) => [...stderr.matchAll(new RegExp(`^club${i}\\.ts:\\d+  (\\w+)`, "gm"))].map((m) => m[1]).join(" ") || "ok");
+  };
+
+  it("fails on a repeated group two of whose arms read the same text", () => {
+    const shapes = [
+      String.raw`(["'])(?:\\.|(?!\1).)*\1`,
+      String.raw`(?<quote>["'])(?:\\.|(?!\k<quote>).)*?\k<quote>`,
+      String.raw`"(?:\\.|[^"])*"`,
+      String.raw`"(?:[^"]|\\"|\\\\)*"`,
+      String.raw`^\((?:[^()]|\(\s*[*&][^()]*\)(?:\s*\([^()]*\))?)*\)`,
+      // One arm does it too: the space behind a comma is read by either run.
+      String.raw`^[\w.]+(?:\s*,\s*[^,;]+)*;`,
+      String.raw`\bvar\s(?:\[\]|\*|\[\]\*)*[A-Z]`,
+      String.raw`^(?:\\u[0-9a-f]{4}|\\.|[^\\])*$`,
+      String.raw`^(?:[a-z][\w-]*\w|[a-z]\w*)(?:::(?:[a-z][\w-]*\w|[a-z]\w*))*\(`,
+    ];
+    expect(rulesOf(shapes.map((shape) => `const SHAPE = /${shape}/;`))).toEqual(shapes.map(() => "arms"));
+  });
+
+  it("passes arms that no text can enter twice, and a group nothing behind it can reject", () => {
+    const shapes = [
+      String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`,
+      String.raw`(["'])((?:\\.|(?!\1)[^\\])*)\1`,
+      String.raw`"(?:\\.|(?!\\)[^"])*"`,
+      String.raw`"(?:\\.|(?![\\"]).)*"`,
+      String.raw`"(?:\\.|(?=[^\\"]).)*"`,
+      String.raw`^(?:ab|ac|a\d)*$`,
+      String.raw`^(?:\*{0,2}\w+,)*$`,
+      String.raw`^(?:\\.|.)*`,
+      String.raw`^(?:\\u[0-9a-f]{4}|\\[^u]|[^\\])*$`,
+    ];
+    expect(rulesOf(shapes.map((shape) => `const SHAPE = /${shape}/;`))).toEqual(shapes.map(() => "ok"));
+  });
+
+  it("reads the constants of the file and a choice of two that a pattern is built from", () => {
+    const raw = "String.raw";
+    const open = `const ITEM = ${raw}\`(?:\\\\.|[^"])\`;`;
+    const text = `const TEXT = new RegExp(${raw}\`"\${ITEM}*"\`);`;
+    expect(rulesOf([
+      `${open} ${text}`,
+      'const QUOTED = /(?:\\\\.|[^"])*/; const TEXT = new RegExp(`"${QUOTED.source}"`);',
+      `const ID = ${raw}\`[a-z]\\w*\`; const PATH = new RegExp(${raw}\`^(?:\\.\${ID}(?:\\(\${ID}\\))?)*;\`);`,
+      `const f = (dot: boolean) => new RegExp(${raw}\`^(?:[a-z]\\w*\${dot ? "\\\\." : "::"})*;\`);`,
+      // A name that is declared twice is one letter.
+      `${open} ${text} function f() { const ITEM = "a"; }`,
+    ])).toEqual(["arms", "arms", "ok", "ok", "ok"]);
   });
 
   it("fails on two runs around an optional group in a router-mount reader, and passes the run moved into the group", () => {
@@ -122,6 +174,11 @@ describe("check-regex-safety", () => {
       const { stderr } = spawnSync("node", [script, dir, join(dir, "allow.json")], { encoding: "utf8" });
       return sources.map((_, i) => [...stderr.matchAll(new RegExp(`^club${i}\\.rs:\\d+  (?!separator)(\\w+)  (.*)$`, "gm"))].map((m) => `${m[1]} ${m[2]}`));
     };
+
+    it("sees two arms that begin alike", () => {
+      const quoted = (arm: string): string => String.raw`fn f(t: &str) -> bool { js_regex!(r#"(["'])(?:\\.|(?!\1)${arm})*\1"#).test(t) }`;
+      expect(rules([quoted("."), quoted(String.raw`[^\\]`)]).map((found) => found.map((f) => f.split(" ")[0]))).toEqual([["arms"], []]);
+    });
 
     it("reads a pattern however it is named, written and wrapped", () => {
       for (const source of [

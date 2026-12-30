@@ -206,7 +206,7 @@ function refine(lines: string[], fns: FunctionInfo[], classes: ClassInfo[]): voi
 
 /** Fields at a class body's own depth: `string name;`, `private Repo m_repo;`, `int a, b = 2;`. */
 const FIELD = new RegExp(
-  String.raw`^\s*((?:${STORAGE}\s+)*)(${TYPE})\s+([A-Za-z_]\w*(?:\s*=[^,;]+)?(?:\s*,\s*[A-Za-z_]\w*(?:\s*=[^,;]+)?)*)\s*;\s*(?://.*)?$`,
+  String.raw`^\s*((?:${STORAGE}\s+)*)(${TYPE})\s+((?:[A-Za-z_]\w*(?:\s*=[^,;]+|\s*),\s*)*[A-Za-z_]\w*(?:\s*=[^,;]+)?)\s*;\s*(?://.*)?$`,
 );
 
 /**

@@ -158,7 +158,7 @@ function extractUrlMappings(lines: string[]): RouteInfo[] {
       }
       // `view:` / `uri:` / `redirect:` mappings route to no controller action.
     }
-    for (const ch of line.replace(/(["'])(?:\\.|(?!\1).)*\1/g, "")) {
+    for (const ch of line.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "")) {
       if (ch === "{") depth++;
       else if (ch === "}") {
         depth--;

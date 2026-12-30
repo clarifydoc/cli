@@ -78,6 +78,19 @@ const SOURCE = [
   "}",
 ].join("\n");
 
+describe("the returned types of a function", () => {
+  it("are read to the parenthesis that closes their list", () => {
+    const a = analyze([
+      "pragma solidity ^0.8.20;", "contract Table {",
+      "  function rule() external view returns (function (uint256) external returns (bool) check, uint256 round) {}",
+      "  function away(uint256 n) public pure returns (uint256) {}", "}",
+    ].join("\n"));
+    const methods = a.classes[0]!.methods;
+    expect(methods.map((m) => m.returnType)).toEqual(["(function (uint256) external returns (bool), uint256)", "uint256"]);
+    expect(methods.map((m) => m.decorators)).toEqual([["view"], ["pure"]]);
+  });
+});
+
 describe("Solidity contracts, functions and imports", () => {
   const a = analyze(SOURCE);
 

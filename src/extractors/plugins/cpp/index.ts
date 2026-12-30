@@ -169,7 +169,7 @@ const RETURN_CHAR = String.raw`(?:(?!(?<!\w)operator\b)[\w:<>,*&\s])`;
  * parenthesis opening on `*` or `&`, one level deep, without the list's outer pair. Any other nested parenthesis
  * (`m_part(MOVE(part)) {` in a member-initializer list) is no parameter.
  */
-const PARAMS = String.raw`(?:[^()]|\(\s*[*&][^()]*\)(?:\s*\([^()]*\))?)*`;
+const PARAMS = String.raw`(?:[^()]|\(\s*[*&][^()]*\)(?:\s*\(\s*(?:[^\s()*&][^()]*)?\))?)*`;
 /** The defined name: an identifier, a destructor, an operator (`operator==`, or a conversion `operator std::string`). */
 const NAME = String.raw`(?!(?:constexpr|consteval|requires|decltype|noexcept|alignas|static_assert)\b)(~?[A-Za-z_]\w*|operator\s+(?:(?:const|unsigned|signed|long|short|typename)\s+)*(?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:<[^<>;()]*(?:<[^<>;()]*>[^<>;()]*)*>)?(?:\s*[*&]+)?(?:\s*\[\])?|operator\s*(?:\(\)|\[\]|[^\s\w(]+))`;
 

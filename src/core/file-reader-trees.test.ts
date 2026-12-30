@@ -47,6 +47,12 @@ const GO_LINES: Record<string, string> = {
     "package garage", "", "func open() {} // \u2028{", 'const Base = "/api"', "", "func visit(clubURL string, club *Club) {", '\tuse("/clubs") // a\u2028 use("/cars")', "\tx := 1 // a\u2028 }", '\treq, _ := http.NewRequest("GET", clubURL, nil)',
     "\tsess.Get(club) // a\u2028 club = x", '\tsess.Where("a = ?", club.Name). // a\u2028', "\t\tFind(&all)", "}", "",
   ].join("\n"),
+  // A string that an apostrophe opens and nothing closes, in every reader that counts braces, and raw strings that end with a backslash.
+  "garage/lines-open.go": [
+    "package garage", "", 'import (\n\t"net/http"\n\n\t"github.com/gin-gonic/gin"\n)', "", "func topic() string {", `\t// The kit's card: {${'\\"a\\": '.repeat(100)}}`, '\treturn "goals"', "}", "", "var Topic = topic()", "",
+    "func Serve(r *gin.Engine) {", '\tcup := r.Group("/cup")', "\t{", `\t\t// The kit's card: {${'\\"a\\": '.repeat(100)}}`, '\t\tcup.GET("/clubs", List)', "\t\tkick(`{\\`, '}', `\\`)", '\t\tcup.GET("/cars", List)', "\t}", "}", "",
+    "func ask(path string) {", "\tkick(`{\\`)", '\thttp.Get("http://league.example" + path)', "}", "", 'func rest() { ask("/bays") }', "",
+  ].join("\n"),
   "garage/lines-handlers.go": [
     "package garage", "", "func Show(c *gin.Context) {", "\tvar club Club", "\tif err := c.ShouldBindJSON(&club); err != nil {", '\t\tc.JSON(http.StatusBadRequest, gin.H{"message": "é", "code": 1})', "\t}", '\tid, page := c.Param("id"), c.Query("page")',
     "\tc.JSON(200, gin.H{})", "\tc.Status(201).JSON(club)", "\tc.Status(204)", "}", "", "func List(w http.ResponseWriter, r *http.Request) {", "\tvars := mux.Vars(r)", "\tq := r.URL.Query()", '\tuse(vars["club"], q.Get("size"))', "\tw.WriteHeader(http.StatusAccepted)", "\tjson.NewEncoder(w).Encode([]Club{a})", "}", "",

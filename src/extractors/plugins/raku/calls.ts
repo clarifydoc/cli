@@ -1,9 +1,7 @@
 import type { CallPattern } from "../shared/regex-base.js";
 
-/** A Raku name: hyphens and apostrophes inside (`get-user`, `isn't`). */
-const NAME = String.raw`[A-Za-z_][\w'-]*[\w]`;
-const SHORT_NAME = String.raw`[A-Za-z_]\w*`;
-export const ANY_NAME = String.raw`(?:${NAME}|${SHORT_NAME})`;
+/** A Raku name: hyphens and apostrophes inside (`get-user`, `isn't`), never at its end. */
+export const ANY_NAME = String.raw`[A-Za-z_](?:[\w'-]*\w)?`;
 export const QUALIFIED = String.raw`${ANY_NAME}(?:::${ANY_NAME})*`;
 export const SCOPE = String.raw`(?:(?:my|our|only|proto|multi)\s+)*`;
 
