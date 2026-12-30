@@ -32,7 +32,8 @@ impl GoFunction<'_> {
 /// The braces that a line opens and does not close.
 ///
 // port: src/extractors/plugins/go/path-arg-calls.ts#braceDelta@b66b84f39e6a
-fn opened(line: &str) -> i32 {
+// port: src/extractors/plugins/go/module-values.ts#braceDelta@d43dc6c78906
+pub fn opened(line: &str) -> i32 {
     if !line.contains(['{', '}']) {
         return 0;
     }
