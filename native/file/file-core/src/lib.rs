@@ -3,6 +3,7 @@
 //! A language gives what only it knows in its own crate (`file-<folder>`) as a [`Spec`]; this one names none.
 
 mod analysis;
+mod blanked_text;
 mod blocks;
 mod calls;
 mod code;
@@ -29,6 +30,7 @@ mod spec;
 mod type_names;
 
 pub use analysis::{read, Answer, File, OtherFile};
+pub use blanked_text::without_comments_and_strings;
 pub use blocks::{brace_end, indent_end, inline_body};
 pub use calls::{is_keyword, is_keyword_as_written, is_noise, Calls, LineCalls};
 pub use code::Blanked;
