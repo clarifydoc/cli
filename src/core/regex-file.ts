@@ -1,15 +1,17 @@
 /**
  * A file of a language without a grammar in use, from its text to its analysis: what the patterns of its `RegexLangSpec`
- * read, and what core adds to every file. No step of it waits for anything: what does (a preprocess, a parser's reading,
- * the taint walk) is over before it and handed in (`RegexParts`).
+ * read, and what core adds to every file.
  *
- * {@link readRegexFile} is the one way through here. A file that needs none of those parts, of a language that says so
- * (`readInRust`), is an input of the unit `files` (engine-switch.ts), which native/file-reader can answer too.
+ * {@link readPreparedFile} is the one way through here. A file of a language that says so (`readInRust`) is an input of
+ * the unit `files` (engine-switch.ts), which native/file-reader can answer too: {@link readRegexFile}, where no step
+ * waits for anything. What the language makes of the file before it is read (`preprocess`) belongs to the unit. It can
+ * refuse the file, or hand it on to another language: then the unit has ended, that language is loaded, and it is asked
+ * again where the module reads that language too.
  */
 import { splitLines, countLines } from "../extractors/shared/source-lines.js";
-import { manifestFor, inferFileFrameworks, pluginFor, regexSpecFor } from "../extractors/registry.js";
+import { ensureLanguagesLoaded, manifestFor, inferFileFrameworks, pluginFor, regexSpecFor } from "../extractors/registry.js";
 import type { CallInfo, ComplexityInfo, FileAnalysis, Language, SecurityIssue, TaintFacts } from "../types/analysis.js";
-import type { ParsedStructure } from "../types/language-plugin.js";
+import type { ParsedStructure, PreprocessOutcome } from "../types/language-plugin.js";
 import { computeRegexComplexity } from "./complexity-regex.js";
 import { attachDocComments } from "./doc-comments.js";
 import { runUnit } from "./engine-switch.js";
@@ -30,7 +32,10 @@ import { visibleName } from "./visible-text.js";
 export interface RegexFile extends ImportingFile {
   /** The text as it was read. */
   source: string;
+  /** The language whose file it is. */
   language: Language;
+  /** The language that reads it, where that one has handed it on. */
+  readAs?: Language;
   /** The part of the project it lies in. */
   projectId: string;
   /** The folders the project has declared test code (test-file-detector.ts). */
@@ -39,20 +44,27 @@ export interface RegexFile extends ImportingFile {
   json?: "compact" | "indented";
 }
 
-/** What the unit gives. */
-export interface RegexReading {
+/** A file that was read. */
+export interface RegexAnalysis {
   analysis: FileAnalysis;
   /** The analysis as its output file holds it, for a file that asks for it. */
   json?: Uint8Array;
 }
 
-/** What was found out about a file before its patterns are read, each only where its language has it. */
+/** A file that is none of its language, and why. */
+export interface RefusedFile {
+  refused: string;
+}
+
+/** What the unit gives. `readAs`: the file is to be read by that language. */
+export type RegexReading = RegexAnalysis | RefusedFile | { readAs: Language };
+
+type Prepared = PreprocessOutcome | { skip: string } | null;
+
+/** What is known of a file besides its text, each only where its language has it. */
 export interface RegexParts {
-  /** What a preprocess made of it: the text and the language that are read, and what is to be done with the analysis. */
-  sourceText?: string;
-  language?: Language;
-  postExtract?: (analysis: FileAnalysis, rawSource: string) => void;
-  restoreTypedCalls?: boolean;
+  /** What a preprocess makes of it; absent: the `preprocess` of its language is asked. */
+  prepared?: () => Prepared;
   /** A parser's reading (`readWithParser`). */
   read?: { parsed?: ParsedStructure; frontEnd: NonNullable<FileAnalysis["frontEnd"]> } | null;
   /** What the taint walk found. */
@@ -62,36 +74,85 @@ export interface RegexParts {
 }
 
 /**
- * Whether the module in Rust can be asked for the file: its language says so, and no part of its reading is one that only
- * TypeScript has. Those are what a preprocess made of the file, a parser of the language, its taint walk, and a fragment
+ * Whether the module in Rust can be asked for the file: its language says so, and the one that has handed it on, and no
+ * part of its reading is one that only TypeScript has. Those are a parser of the language, its taint walk, and a fragment
  * that other files include.
  */
-export function readsInRust(file: Pick<RegexFile, "language" | "relativePath">, parts: RegexParts = {}): boolean {
-  const plugin = pluginFor(file.language);
-  if (plugin?.readInRust !== true) return false;
-  const preprocessed = parts.sourceText !== undefined || parts.postExtract !== undefined;
-  return !(preprocessed || plugin.treeSitter || plugin.antlr || plugin.regexTaint || fragmentClaim(file.relativePath));
+export function readsInRust(file: Pick<RegexFile, "language" | "relativePath" | "readAs">): boolean {
+  const plugin = pluginFor(file.readAs ?? file.language);
+  if (plugin?.readInRust !== true || pluginFor(file.language)?.readInRust !== true) return false;
+  return !(plugin.treeSitter || plugin.antlr || plugin.regexTaint || fragmentClaim(file.relativePath));
 }
 
-/** Reads a file, with the implementation `CLARIFYDOC_ENGINE` picks where there are two (`readsInRust`). */
-export function readRegexFile(file: RegexFile, parts: RegexParts = {}, warn: (message: string) => void = console.warn): RegexReading {
+/** What the `preprocess` of the file's language makes of it. It is run once, however often the outcome is asked for. */
+function ownPreprocess(file: RegexFile): () => Prepared {
+  let known: { outcome: Prepared } | undefined;
+  return () => (known ??= { outcome: pluginFor(file.language)?.preprocess?.(file.source, file.relativePath, { absolutePath: file.absolutePath, projectRoot: file.projectRoot }) ?? null }).outcome;
+}
+
+/**
+ * Reads a file, or says why it is none of its language. `adopted` is what another language that takes files of this
+ * ending has made of it (`adoptedFile`). `parse` gives what is waited for where TypeScript reads: a parser's reading of the
+ * text and the taint walk, each by the language that reads it.
+ */
+export async function readPreparedFile(
+  file: RegexFile,
+  adopted: PreprocessOutcome | null,
+  flags: () => FileFlags,
+  parse: (language: Language, sourceText: string, prepared: boolean) => Promise<Pick<RegexParts, "read" | "taint">>,
+  warn: (message: string) => void = console.warn,
+): Promise<RegexAnalysis | RefusedFile> {
+  const prepared = adopted ? () => adopted : ownPreprocess(file);
+  if (!adopted && readsInRust(file)) {
+    let failed = false;
+    const failing = (message: string): void => {
+      failed = true;
+      warn(message);
+    };
+    let reading = readRegexFile(file, { prepared, flags }, failing);
+    // Where the module has failed on the file, all of it is TypeScript's.
+    if ("readAs" in reading && !failed) {
+      const { readAs } = reading;
+      await ensureLanguagesLoaded([readAs]);
+      if (readsInRust({ ...file, readAs })) reading = readRegexFile({ ...file, readAs }, { prepared, flags }, failing);
+    }
+    if (!("readAs" in reading)) return reading;
+  }
+  const outcome = prepared();
+  if (outcome && "skip" in outcome) return { refused: outcome.skip };
+  const { language, sourceText } = outcome ?? { language: file.language, sourceText: file.source };
+  // A file handed to another language's reader (a WSDL saved as `.xml`): that plugin may not be loaded yet.
+  if (language !== file.language) await ensureLanguagesLoaded([language]);
+  return readText(file, outcome, { flags, ...(await parse(language, sourceText, outcome !== null)) });
+}
+
+/** The unit `files`: reads a file with the implementation `CLARIFYDOC_ENGINE` picks where there are two (`readsInRust`). */
+export function readRegexFile(file: RegexFile, parts: Pick<RegexParts, "prepared" | "flags"> = {}, warn: (message: string) => void = console.warn): RegexReading {
   const ts = (given: RegexFile): RegexReading => readInTypeScript(given, parts);
-  if (!readsInRust(file, parts)) return ts(file);
+  if (!readsInRust(file)) return ts(file);
   const path = visibleName(file.relativePath);
   return runUnit("files", file, { ts, rust: readWithModule }, (why) => warn(`  The file reader in Rust failed on ${path}, so TypeScript reads it: ${why}`), path);
 }
 
-function readInTypeScript(file: RegexFile, parts: RegexParts): RegexReading {
-  const analysis = withProjectTestDirectories(file.testDirectories, () => analyzeRegexFile(file, parts));
+function readInTypeScript(file: RegexFile, { prepared = ownPreprocess(file), flags }: RegexParts): RegexReading {
+  const outcome = prepared();
+  if (outcome && "skip" in outcome) return { refused: outcome.skip };
+  if (outcome && outcome.language !== (file.readAs ?? file.language)) return { readAs: outcome.language };
+  return readText(file, outcome, { flags });
+}
+
+function readText(file: RegexFile, prepared: PreprocessOutcome | null, parts: RegexParts): RegexAnalysis {
+  const analysis = withProjectTestDirectories(file.testDirectories, () => analyzeRegexFile(file, prepared, parts));
   if (!file.json) return { analysis };
   dropSecretConstants(analysis);
   return { analysis, json: encodeFileAnalysis(analysis, { pretty: file.json === "indented" }) };
 }
 
 /** The analysis of a file, from its text and what was found out about it before. */
-function analyzeRegexFile(file: RegexFile, parts: RegexParts): FileAnalysis {
+function analyzeRegexFile(file: RegexFile, prepared: PreprocessOutcome | null, parts: RegexParts): FileAnalysis {
   const { source: rawSource, relativePath } = file;
-  const { sourceText = rawSource, language = file.language, read, taint } = parts;
+  const { sourceText, language } = prepared ?? { sourceText: rawSource, language: file.language };
+  const { read, taint } = parts;
   const lines = splitLines(sourceText);
   const analysis = extractWithRegex(sourceText, relativePath, language, lines, read?.parsed);
   if (read) analysis.frontEnd = read.frontEnd;
@@ -103,8 +164,8 @@ function analyzeRegexFile(file: RegexFile, parts: RegexParts): FileAnalysis {
   const caseInsensitive = pluginFor(analysis.language)?.caseInsensitiveNames === true;
   restoreTypedReceiverCalls(analysis, caseInsensitive);
   importedNameCalls(analysis);
-  parts.postExtract?.(analysis, rawSource);
-  if (parts.restoreTypedCalls) restoreTypedReceiverCalls(analysis, caseInsensitive);
+  prepared?.postExtract?.(analysis, rawSource);
+  if (prepared?.restoreTypedCalls) restoreTypedReceiverCalls(analysis, caseInsensitive);
   analysis.frameworks = inferFileFrameworks(analysis.imports, relativePath);
   analysis.projectId = file.projectId;
   analysis.lineCount = countLines(rawSource);

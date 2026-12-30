@@ -7,7 +7,10 @@ use crate::Done;
 
 /// The languages by the number a file is asked for with.
 pub fn languages() -> impl Iterator<Item = (&'static str, &'static Spec)> {
-    file_stylesheet::LANGUAGES.into_iter().chain(file_graphql::LANGUAGES)
+    let languages = file_stylesheet::LANGUAGES.into_iter().chain(file_graphql::LANGUAGES);
+    #[cfg(feature = "trial")]
+    let languages = languages.chain(crate::trial::LANGUAGES);
+    languages
 }
 
 /// Reads files one after the other.
@@ -26,10 +29,19 @@ impl Reader {
     /// Reads a file of the language with this number from its [`Input`].
     pub fn read(&self, language: usize, input: &str) -> Done<Answer> {
         let (language, spec) = languages().nth(language).ok_or_else(|| format!("there is no language {language}"))?;
-        let Input { path, project, test_directories, other_files, text } = Input::of(input)?;
+        let Input { path, project, owner, test_directories, other_files, text } = Input::of(input)?;
+        let owner = owner.map(|owner| languages().find(|(name, _)| *name == owner).ok_or_else(|| format!("the module reads no {owner}")));
         #[cfg(feature = "faults")]
         fault(path);
-        let file = File { text, path, language, project, test_directories: &test_directories, other_files: &other_files };
+        let file = File {
+            text,
+            path,
+            language,
+            project,
+            test_directories: &test_directories,
+            other_files: &other_files,
+            owner: owner.transpose()?.map(|(_, spec)| spec),
+        };
         Ok(read(&file, spec, &self.hints))
     }
 }
@@ -50,9 +62,9 @@ mod tests {
     #[test]
     fn a_file_is_read() {
         let mut reader = Reader::default();
-        assert_eq!(reader.begin("league/kit\tleague\n").unwrap(), "scss\nsass\nless\ngraphql");
+        assert!(reader.begin("league/kit\tleague\n").unwrap().starts_with("scss\nsass\nless\ngraphql"));
         let answer = reader.read(0, "path 6\na.scssproject 4\nroot\n@use 'league/kit';\n@import 'club';\n@mixin lap($a) { @include kit.goal; }").unwrap();
-        let Answer::Json(json) = answer else { panic!("a stylesheet asks for no other file") };
+        let Answer::Json(json) = answer else { panic!("a stylesheet is read") };
         assert!(json.contains(r#""source":"./league/kit","specifiers":["kit"],"isDefault":false"#), "{json}");
     }
 
@@ -62,5 +74,6 @@ mod tests {
         assert!(reader.begin("league").is_err());
         assert!(reader.read(99, "\n").is_err());
         assert!(reader.read(0, "a.scss").is_err());
+        assert!(reader.read(0, "owner 4\nclub\n").is_err());
     }
 }

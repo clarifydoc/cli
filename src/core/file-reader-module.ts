@@ -1,13 +1,15 @@
 import { FRAMEWORK_IMPORT_HINTS } from "../extractors/registry.js";
-import type { FileAnalysis } from "../types/analysis.js";
+import type { FileAnalysis, Language } from "../types/analysis.js";
 import { rewriteModuleSources } from "./module-sources.js";
 import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls } from "./native-module.js";
 import { encodeFileAnalysis } from "./output-writer.js";
 import type { RegexFile, RegexReading } from "./regex-file.js";
 
 /** The crate's `VERSION` (`native/file-reader/src/lib.rs`): what the two sides hand each other. */
-const READER_VERSION = 4;
+const READER_VERSION = 5;
 const READER = "file-reader";
+/** What it answers instead of an analysis: why the file is none of its language, or the language that reads it. */
+const [REFUSED, READ_AS] = [3, 4];
 
 interface ReaderExports extends AnsweringExports {
   reader_version(): number;
@@ -20,8 +22,8 @@ interface ReaderExports extends AnsweringExports {
 interface Reader extends Pick<NativeCalls, "result" | "text"> {
   /** The languages it reads, each at the number a file of it is asked for with. */
   languages: string[];
-  /** A call of the module with a text; throws with what the module says where it fails. */
-  ask(call: (x: ReaderExports, open: number, ptr: number, length: number) => number, text: string): void;
+  /** A call of the module with a text: its status. Throws with what the module says where it fails. */
+  ask(call: (x: ReaderExports, open: number, ptr: number, length: number) => number, text: string): number;
 }
 
 /**
@@ -40,7 +42,7 @@ function openReader(): Reader {
   checkNativeVersion(READER, x.reader_version(), READER_VERSION);
   const open = x.reader_open();
   const { askWith, result, text } = nativeCalls(instance, open);
-  const ask: Reader["ask"] = (call, given) => void askWith(given, (ptr, length) => call(x, open, ptr, length));
+  const ask: Reader["ask"] = (call, given) => askWith(given, (ptr, length) => call(x, open, ptr, length), [REFUSED, READ_AS]);
   ask((_, o, ptr, length) => x.begin(o, ptr, length), [...FRAMEWORK_IMPORT_HINTS].map(([source, framework]) => `${source}\t${framework}\n`).join(""));
   return { languages: text().split("\n"), ask, result, text };
 }
@@ -50,7 +52,7 @@ const field = (name: string, value: string): string => `${name} ${Buffer.byteLen
 
 /** What the module is handed for a file: the fields, an empty line and the text. */
 const inputOf = (file: RegexFile): string =>
-  `${field("path", file.relativePath)}${field("project", file.projectId)}${file.testDirectories.map((folder) => field("tests", folder)).join("")}\n${file.source}`;
+  `${field("path", file.relativePath)}${field("project", file.projectId)}${file.readAs ? field("owner", file.language) : ""}${file.testDirectories.map((folder) => field("tests", folder)).join("")}\n${file.source}`;
 
 /** The languages the module reads. */
 export const moduleLanguages = (): readonly string[] => openReader().languages;
@@ -58,21 +60,27 @@ export const moduleLanguages = (): readonly string[] => openReader().languages;
 /**
  * Reads a file with native/file-reader: the text goes in, and the JSON of its analysis comes out, from which the analysis
  * in memory is parsed. What the project calls the modules it imports only this side knows: where it gives an import
- * another source, and where the JSON is to have a value on each line, the JSON is written here from the analysis.
+ * another source, and where the JSON is to have a value on each line, the JSON is written here from the analysis. A file
+ * that is none of its language comes back as the reason for it, or as the language that reads it.
  */
 export function readWithModule(file: RegexFile): RegexReading {
   const reader = (kept ??= openReader());
   // Set again once the file is through: whatever is thrown before leaves the thread without an instance.
   kept = undefined;
-  const language = reader.languages.indexOf(file.language);
-  if (language < 0) throw new Error(`the module reads no ${file.language}`);
-  reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), inputOf(file));
+  const name = file.readAs ?? file.language;
+  const language = reader.languages.indexOf(name);
+  if (language < 0) throw new Error(`the module reads no ${name}`);
+  const status = reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), inputOf(file));
   const read = reader.result();
+  const keep = <R>(reading: R): R => {
+    if (read.buffer.byteLength <= KEPT_MEMORY) kept = reader;
+    return reading;
+  };
+  if (status === REFUSED) return keep({ refused: reader.text() });
+  if (status === READ_AS) return keep({ readAs: reader.text() as Language });
   const analysis = JSON.parse(reader.text()) as FileAnalysis;
   rewriteModuleSources(analysis.imports, analysis.language, file);
   const asRead = file.json === "compact" && !analysis.imports.some((imported) => imported.rewritten);
   const json = asRead ? read.slice() : file.json && encodeFileAnalysis(analysis, { pretty: file.json === "indented" });
-
-  if (read.buffer.byteLength <= KEPT_MEMORY) kept = reader;
-  return json ? { analysis, json } : { analysis };
+  return keep(json ? { analysis, json } : { analysis });
 }

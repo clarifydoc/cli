@@ -22,7 +22,7 @@ import { dirname, relative } from "path";
 import { applyAliases, type AliasMap, applySourceRoot, loadTsconfigAliasesForDir, packageImportsStamp, sourceRootStamp } from "../extractors/shared/tsconfig-aliases.js";
 import { loadWorkspacePackages, type WorkspacePackage } from "../extractors/shared/workspace-packages.js";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
-import { pluginFor, preprocessFile, astHooksFor, inferFileFrameworks, ensureLanguagesLoaded, manifestFor } from "../extractors/registry.js";
+import { adoptedFile, pluginFor, astHooksFor, inferFileFrameworks, ensureLanguagesLoaded, manifestFor } from "../extractors/registry.js";
 import { computeComplexity } from "./complexity-analyzer.js";
 import { attachDocComments } from "./doc-comments.js";
 import { scanSecurity, isMinifiedSource, dropSecretConstants } from "./security-scanner.js";
@@ -391,25 +391,24 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
 
     // Languages without tree-sitter grammars: use regex extraction
     if (filePlugin?.parsing === "regex") {
-      // Content-sniffing preprocess, mirroring the tree-sitter path below: a
-      // plugin that claims a broad extension (springxml claims `.xml`) skips
-      // the files that aren't its format instead of emitting empty analyses.
-      const pre = await preprocessFile(file.language, rawSource, file.relativePath, { absolutePath: file.absolutePath, projectRoot: task.projectRoot });
-      if (pre && "skip" in pre) {
-        if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${pre.skip}`);
-        return task.reportSkips ? { skipped: pre.skip } : null;
-      }
-      const regexSource = pre?.sourceText ?? rawSource;
-      // A file handed to another language's reader (a WSDL saved as `.xml`): that plugin may not be loaded yet.
-      if (pre?.language && pre.language !== file.language) await ensureLanguagesLoaded([pre.language]);
-      const regexLanguage = pre?.language ?? file.language;
-      const read = await readWithParser(regexLanguage, regexSource, file.relativePath, () => flags().generated, task.buildMacros, pre?.language ? undefined : task.reading, file.absolutePath, task.includeDirs);
-      const taint = await regexTaintOf(regexLanguage, regexSource, file.relativePath, () => flags().generated || flags().minified || isTestFile(file.relativePath, regexLanguage));
-      const { readRegexFile } = await regexFile();
-      const { analysis, json } = readRegexFile(
+      const { readPreparedFile } = await regexFile();
+      let reads: string[] | undefined;
+      const reading = await readPreparedFile(
         { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: outputOpts.pretty ? "indented" as const : "compact" as const }) },
-        { ...pre, flags, read, taint },
+        await adoptedFile(file.language, rawSource, file.relativePath),
+        flags,
+        async (language, source, prepared) => {
+          const read = await readWithParser(language, source, file.relativePath, () => flags().generated, task.buildMacros, prepared ? undefined : task.reading, file.absolutePath, task.includeDirs);
+          const taint = await regexTaintOf(language, source, file.relativePath, () => flags().generated || flags().minified || isTestFile(file.relativePath, language));
+          reads = read?.reads;
+          return { read, taint };
+        },
       );
+      if ("refused" in reading) {
+        if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${reading.refused}`);
+        return task.reportSkips ? { skipped: reading.refused } : null;
+      }
+      const { analysis, json } = reading;
       const stored = json ? { json } : await store(analysis);
       // Keep raw source for regex-path UI files that back a screen (HTML pages,
       // Blazor .razor) so buildScreen can recover the page caption + navigation.
@@ -417,7 +416,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
         analysis.routes.some((r) => r.kind === "frontend") ||
         analysis.subComponents.length > 0 ||
         analysis.interactiveElements.length > 0;
-      return { analysis, rawSource: isUiSource ? rawSource : null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...stored, ...(read?.reads ? { reads: read.reads } : {}) };
+      return { analysis, rawSource: isUiSource ? rawSource : null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...stored, ...(reads ? { reads } : {}) };
     }
 
     // Container-format preprocessing (e.g. Vue SFC → its <script> block)

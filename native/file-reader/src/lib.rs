@@ -10,12 +10,19 @@
 //! | `path` | the path of the file in the project |
 //! | `project` | the part of the project it lies in |
 //! | `tests` | a folder declared test code; one field for each |
+//! | `owner` | the language whose file it is, where that one has handed it on |
 //! | `other` | the path of another file that the reading has asked for; one field for each |
 //! | `holds` | the text of the `other` before it; without one there is no such file |
 //!
-//! What a language needs more is a field more, and a new `VERSION`: a feature that is switched on (one field for each), or
-//! what a language makes of the text before it is read, while the text at the end stays the one on disk. A field that a
-//! file does not need is left out, so it costs that file nothing.
+//! What a language needs more is a field more, and a new `VERSION`: a feature that is switched on (one field for each). A
+//! field that a file does not need is left out, so it costs that file nothing.
+//!
+//! **Files that are none of a language.** Many formats share an ending. A language says in `Spec::claim` what it makes of
+//! a file before anything is read. Where it refuses it, `read_file` gives the reason (status 3): the same text as the
+//! TypeScript has, for a user reads it. Where another language reads it, `read_file` gives the name of that one (status
+//! 4). The other side loads it and calls again for that language, with the first as the `owner`, or reads the file itself
+//! where the module does not know it. The text stays the one on disk: what a language changes in it before it is read is
+//! the matter of its own crate. A language that is asked with an `owner` claims nothing.
 //!
 //! **Other files.** A module opens none. A language says in `Spec::other_files` which files it needs next to the one it
 //! reads. As long as one of them was not handed over, `read_file` gives their paths (status 2) in place of the JSON, each
@@ -27,12 +34,14 @@
 mod exports;
 mod input;
 mod reader;
+#[cfg(feature = "trial")]
+mod trial;
 
 pub use reader::{languages, Reader};
 
 /// What the two sides agree on: the exports and what goes through them. `READER_VERSION` of
 /// `src/core/file-reader-module.ts` is the same number.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// Why there is no output.
 pub type Done<T> = Result<T, String>;

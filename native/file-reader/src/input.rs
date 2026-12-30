@@ -12,6 +12,7 @@ use crate::Done;
 pub struct Input<'a> {
     pub path: &'a str,
     pub project: &'a str,
+    pub owner: Option<&'a str>,
     pub test_directories: Vec<&'a str>,
     pub other_files: Vec<OtherFile<'a>>,
     pub text: &'a str,
@@ -33,6 +34,7 @@ impl<'a> Input<'a> {
             match name {
                 "path" => given.path = value,
                 "project" => given.project = value,
+                "owner" => given.owner = Some(value),
                 "tests" => given.test_directories.push(value),
                 "other" => given.other_files.push(OtherFile { path: value, text: None }),
                 "holds" => given.other_files.last_mut().ok_or_else(wrong)?.text = Some(value),
@@ -58,10 +60,19 @@ mod tests {
 
     #[test]
     fn a_value_takes_any_sign() {
-        let head = [("path", "\u{e9}\nb.scss"), ("tests", ""), ("project", "a\0b"), ("tests", "path 1\n"), ("other", "c"), ("other", "d"), ("holds", "\n\n")];
+        let head = [
+            ("path", "\u{e9}\nb.scss"),
+            ("tests", ""),
+            ("project", "a\0b"),
+            ("owner", "kit"),
+            ("tests", "path 1\n"),
+            ("other", "c"),
+            ("other", "d"),
+            ("holds", "\n\n"),
+        ];
         let input = head.map(|(name, value)| field(name, value)).concat() + "\npath 3\n@use";
         let given = Input::of(&input).unwrap();
-        assert_eq!((given.path, given.project, given.text), ("\u{e9}\nb.scss", "a\0b", "path 3\n@use"));
+        assert_eq!((given.path, given.project, given.owner, given.text), ("\u{e9}\nb.scss", "a\0b", Some("kit"), "path 3\n@use"));
         assert_eq!(given.test_directories, ["", "path 1\n"]);
         assert_eq!(given.other_files, [OtherFile { path: "c", text: None }, OtherFile { path: "d", text: Some("\n\n") }]);
         assert_eq!(Input::of("\n").unwrap().text, "");

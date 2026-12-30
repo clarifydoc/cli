@@ -36,3 +36,4 @@ dist-base/
 native/target/
 native/linker.wasm
 native/file-reader.wasm
+native/file-reader-trial.wasm

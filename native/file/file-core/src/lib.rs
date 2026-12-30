@@ -35,4 +35,4 @@ pub use records::{Class, Facts, Field, Record, Relation};
 pub use routes::{Guard, RouteMeta, RouteParam};
 pub use security::{Reads, Rule, Search};
 pub use source::Source;
-pub use spec::{CallPattern, ImportPattern, Pattern, Reading, Spec};
+pub use spec::{CallPattern, Claim, ImportPattern, Pattern, Reading, Spec};

@@ -2353,7 +2353,7 @@ export interface LanguagePluginManifest {
   /**
    * native/file-reader reads whole files of this language, from the text to the JSON of the analysis, where
    * `CLARIFYDOC_ENGINE` asks for Rust. Only for a regex language without a parser reading or a taint walk
-   * (`readsInRust` in core/regex-file.ts), and the module's own list has to name it.
+   * (`readsInRust` in core/regex-file.ts), and the module's own list has to name it. Its `preprocess` is a `claim` there.
    */
   readInRust?: true;
   /** How files of this language are parsed. */

@@ -1,15 +1,17 @@
-/** What a file comes to whose reader in Rust traps, says an error, is another version's or is not there. */
+/** What a file comes to whose reader in Rust traps, says an error, refuses it or hands it on, is another version's or is not there. */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { analyzeWorkingFiles } from "./changed-symbols.js";
 import { engineCheck, takeEngineDifferences } from "./engine-switch.js";
+import { pluginFor } from "../extractors/registry.js";
+import type { PreprocessOutcome } from "../types/language-plugin.js";
 import { readerFile } from "./file-reader-testkit.js";
-import { readRegexFile } from "./regex-file.js";
+import { readPreparedFile, readRegexFile } from "./regex-file.js";
 
-/** A module that finds one import in every file. */
-const pit = vi.hoisted(() => ({ there: true, version: 4, said: "", opened: 0, read: (_text: string): string => "" }));
+/** A module that finds nothing in any file. `read` says its error, or its answer with a status of its own. */
+const pit = vi.hoisted(() => ({ there: true, version: 5, said: "", opened: 0, read: (_text: string, _language: number): string | [number, string] => "" }));
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
   const nativeInstance = () => {
@@ -21,7 +23,8 @@ vi.mock("./native-module.js", async (original) => {
       memory, alloc: () => 1024, dealloc: () => {}, reader_version: () => pit.version, reader_open: () => 1, result_ptr: () => 65536, result_len: () => length,
       begin: () => answer("less\nscss"),
       read_file: (_open: number, language: number, ptr: number, size: number) => {
-        const said = pit.read(new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, size)));
+        const said = pit.read(new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, size)), language);
+        if (typeof said !== "string") return answer(said[1]) + said[0];
         if (said) return answer(said) - 1;
         return answer(JSON.stringify({ filePath: `read ${language}`, language: "scss", imports: [] }));
       },
@@ -31,7 +34,7 @@ vi.mock("./native-module.js", async (original) => {
   return { ...real, hasNativeModule: () => pit.there, nativeModule: () => null, nativeInstance };
 });
 
-beforeEach(() => Object.assign(pit, { there: true, version: 4, said: "", read: () => "" }));
+beforeEach(() => Object.assign(pit, { there: true, version: 5, said: "", read: () => "" }));
 afterEach(() => {
   vi.unstubAllEnvs();
   takeEngineDifferences();
@@ -40,7 +43,9 @@ afterEach(() => {
 const read = (path: string, engine = "rust") => {
   const warnings: string[] = [];
   vi.stubEnv("CLARIFYDOC_ENGINE", engine);
-  const { analysis } = readRegexFile(readerFile(path, "@mixin park($car) { }\n"), {}, (message) => warnings.push(message));
+  const reading = readRegexFile(readerFile(path, "@mixin park($car) { }\n"), {}, (message) => warnings.push(message));
+  if (!("analysis" in reading)) throw new Error(`${path} is not read`);
+  const { analysis } = reading;
   return { from: analysis.filePath, functions: analysis.functions?.map((fn) => fn.name), warnings };
 };
 const league = mkdtempSync(join(tmpdir(), "clarifydoc-pit-"));
@@ -95,8 +100,8 @@ it("an error that the module says is one of that file", () => {
 
 it("a language that the module does not list, and a module of another version, are no reading", () => {
   expect(read("bay.sass")).toEqual(byTypeScript("bay.sass", "the module reads no sass"));
-  pit.version = 5;
-  expect(read("bay.scss").warnings).toEqual(["  The file reader in Rust failed on bay.scss, so TypeScript reads it: file-reader module is version 5, expected 4"]);
+  pit.version = 6;
+  expect(read("bay.scss").warnings).toEqual(["  The file reader in Rust failed on bay.scss, so TypeScript reads it: file-reader module is version 6, expected 5"]);
 });
 
 it("where both run, a trap or another answer is a difference that names the file's path", () => {
@@ -117,4 +122,109 @@ it("a changed file is read as in an analysis: TypeScript takes over from a trap,
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   await expect(changed()).rejects.toThrow('the two engines differ in unit "files", flat.scss: only Rust fails (unreachable)');
   errors.mockRestore();
+});
+
+describe("what a language makes of a file before it is read", () => {
+  const [REFUSED, READ_AS] = [3, 4];
+  const scss = pluginFor("scss")!;
+  const preprocess = vi.fn<NonNullable<typeof scss.preprocess>>();
+  beforeEach(() => {
+    preprocess.mockReset();
+    Object.assign(scss, { preprocess });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(scss, "preprocess");
+  });
+
+  const SOURCE = ".park(@car) { }\n";
+  const handedTo = (language: PreprocessOutcome["language"]): PreprocessOutcome => ({ sourceText: SOURCE, language });
+  /** What became of the file, and how often TypeScript's `preprocess` was asked. */
+  const outcome = async (engine: string, path = "bay.scss") => {
+    vi.stubEnv("CLARIFYDOC_ENGINE", engine);
+    const warnings: string[] = [];
+    const flags = () => ({ minified: false, vendored: false, generated: false });
+    const reading = await readPreparedFile(readerFile(path, SOURCE), null, flags, async () => ({}), (message) => void warnings.push(message));
+    const read = "refused" in reading ? reading : { from: reading.analysis.filePath, by: reading.analysis.language, functions: reading.analysis.functions?.map((fn) => fn.name) };
+    return { ...read, warnings, asked: preprocess.mock.calls.length };
+  };
+  const failed = [byTypeScript("bay.scss", "unreachable").warnings[0]];
+
+  it("the module's refusal is the outcome, and TypeScript is not asked", async () => {
+    await outcome("rust", "lane.scss");
+    const opened = pit.opened;
+    pit.read = () => [REFUSED, "no kit \u{1f3c6}"];
+    expect(await outcome("rust")).toEqual({ refused: "no kit \u{1f3c6}", warnings: [], asked: 0 });
+    pit.read = () => "";
+    expect(await outcome("rust")).toMatchObject({ from: "read 1", asked: 0 });
+    expect(pit.opened).toBe(opened);
+  });
+
+  it("the module is asked again for a language that it reads, and is told whose file it is", async () => {
+    const asked: string[] = [];
+    pit.read = (text, language) => {
+      asked.push(`${language} ${/owner \d+\n.{4}/.exec(text)?.[0]}`);
+      return language === 1 ? [READ_AS, "less"] : "";
+    };
+    expect(await outcome("rust")).toMatchObject({ from: "read 0", warnings: [], asked: 0 });
+    expect(asked).toEqual(["1 undefined", "0 owner 4\nscss"]);
+  });
+
+  it("TypeScript reads what goes to a language that the module does not read", async () => {
+    preprocess.mockReturnValue(handedTo("batch"));
+    pit.read = () => [READ_AS, "batch"];
+    const batch = { from: "bay.scss", by: "batch", functions: ["<setup>"], warnings: [], asked: 1 };
+    expect(await outcome("rust")).toEqual(batch);
+    preprocess.mockClear();
+    expect(await outcome("both")).toEqual(batch);
+    preprocess.mockClear();
+    expect(await outcome("ts")).toEqual(batch);
+  });
+
+  it("where the module fails, the whole way is TypeScript's, and it asks once", async () => {
+    let calls = 0;
+    pit.read = () => {
+      calls++;
+      return trap();
+    };
+    for (const [made, becomes] of [
+      [{ skip: "no kit" }, { refused: "no kit" }],
+      [handedTo("less"), { from: "bay.scss", by: "less", functions: ["park"] }],
+      [handedTo("batch"), { from: "bay.scss", by: "batch", functions: ["<setup>"] }],
+      [null, { from: "bay.scss", by: "scss", functions: [] }],
+    ] as const) {
+      calls = 0;
+      preprocess.mockReset().mockReturnValue(made);
+      expect(await outcome("rust")).toEqual({ ...becomes, warnings: failed, asked: 1 });
+      expect(calls).toBe(1);
+    }
+    // It can also fail on the second question.
+    preprocess.mockReset().mockReturnValue(handedTo("less"));
+    pit.read = (_, language) => (language === 1 ? [READ_AS, "less"] : trap());
+    expect(await outcome("rust")).toEqual({ from: "bay.scss", by: "less", functions: ["park"], warnings: failed, asked: 1 });
+  });
+
+  it("where both run, the reason and the language are compared as an analysis is", async () => {
+    preprocess.mockReturnValue({ skip: "no kit" });
+    pit.read = () => [REFUSED, "no kit"];
+    expect(await outcome("both")).toEqual({ refused: "no kit", warnings: [], asked: 1 });
+    const differs = (what: string) => expect(outcome("both")).rejects.toThrow(`the two engines differ in unit "files", bay.scss: ${what}`);
+    pit.read = () => [REFUSED, "No kit"];
+    await differs('its output at $.refused, "no kit" in TypeScript and "No kit" in Rust');
+    pit.read = () => [READ_AS, "less"];
+    await differs("its output at ");
+    pit.read = () => "";
+    await differs("its output at ");
+    preprocess.mockReturnValue(handedTo("sass"));
+    pit.read = () => [READ_AS, "less"];
+    await differs('its output at $.readAs, "sass" in TypeScript and "less" in Rust');
+  });
+
+  it("a file of the working tree that is refused is none, whichever engine says so", async () => {
+    preprocess.mockReturnValue({ skip: "no kit" });
+    pit.read = () => [REFUSED, "no kit"];
+    for (const engine of ["ts", "rust", "both"]) {
+      vi.stubEnv("CLARIFYDOC_ENGINE", engine);
+      expect(await changed()).toBeUndefined();
+    }
+  });
 });

@@ -13,7 +13,7 @@ use crate::measures::{complexities, type_references};
 use crate::records::{write_export, Facts, FURTHER_LISTS, LISTS};
 use crate::security::scan;
 use crate::source::Source;
-use crate::spec::{imports, Reading, Spec};
+use crate::spec::{imports, Claim, Reading, Spec};
 
 /// A file and what the project says of it.
 #[derive(Clone, Copy)]
@@ -27,6 +27,8 @@ pub struct File<'a> {
     pub test_directories: &'a [&'a str],
     /// The files that the reading has asked for.
     pub other_files: &'a [OtherFile<'a>],
+    /// The language whose file it is, where that one has handed it on to the one that reads it (`Claim::ReadAs`).
+    pub owner: Option<&'a Spec>,
 }
 
 /// Another file of the project, by the path it was asked for with.
@@ -44,10 +46,22 @@ pub enum Answer {
     Json(String),
     /// These files are needed first: the same file is to be read again with them.
     Asks(Vec<String>),
+    /// The file is none of its language, and why.
+    Refused(String),
+    /// It is to be read by this language, with its own as the `owner`.
+    ReadAs(String),
 }
 
-/// Reads a file of a language: its analysis as JSON, once the other files it needs are there.
+/// Reads a file of a language: its analysis as JSON, once the other files it needs are there. A language to which another
+/// has handed the file is not asked whether it is one of its own.
 pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
+    if let (Some(claim), None) = (spec.claim, file.owner) {
+        match claim(file) {
+            Claim::Read => {}
+            Claim::Refused(why) => return Answer::Refused(why),
+            Claim::ReadAs(language) => return Answer::ReadAs(language),
+        }
+    }
     let mut asks: Vec<String> = spec.other_files.map(|of| of(file)).unwrap_or_default();
     asks.retain(|path| file.other_files.iter().all(|other| other.path != path));
     if asks.is_empty() {
@@ -59,19 +73,21 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
 
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
 fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
+    // What the text is searched for and which names are types is what the language whose file it is says.
+    let owner = file.owner.unwrap_or(spec);
     let source = Source::new(file.text);
-    let search = (spec.search)();
+    let search = (owner.search)();
     let marks = Marks::of(file.text, &search.words);
     let flags = flags::of(&source, &marks);
     // No language that is read here has names of tests of its own or folders that are packages.
     let is_test = is_test_path(file.path, file.test_directories.iter().copied(), |_| false, |_| true);
-    let issues = if spec.searched { scan(&source, &marks, &flags, search, file.path, is_test) } else { Vec::new() };
+    let issues = if owner.searched { scan(&source, &marks, &flags, search, file.path, is_test) } else { Vec::new() };
     let texts = Texts::of(&source);
     let lines = texts.lines();
     let mut blanked = Blanked::default();
     let mut functions = functions(&lines, spec, &mut blanked);
     let imports = imports(&lines, spec);
-    let mut facts = Facts::new(file.path, is_test, spec.builtin_types);
+    let mut facts = Facts::new(file.path, is_test, owner.builtin_types);
     if let Some(read) = spec.facts {
         read(&Reading { path: file.path, lines: &lines, functions: &functions }, &mut facts);
     }
@@ -134,7 +150,7 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
         }
         out.close(Kind::Object);
     });
-    let references = type_references(&functions, spec.builtin_types);
+    let references = type_references(&functions, owner.builtin_types);
     if !(references.is_empty() && facts.type_references.is_empty()) {
         out.key("typeReferences").open(Kind::List);
         write_items(&mut out, &facts.type_references.finish());
@@ -220,7 +236,11 @@ mod tests {
     #[test]
     fn a_file_is_read_once_the_files_it_needs_are_there() {
         let ask = |text, other_files: &[OtherFile]| {
-            read(&File { text, path: "cup", language: "league", project: "root", test_directories: &[], other_files }, &LEAGUE, &FrameworkHints::default())
+            read(
+                &File { text, path: "cup", language: "league", project: "root", test_directories: &[], other_files, owner: None },
+                &LEAGUE,
+                &FrameworkHints::default(),
+            )
         };
         let text = "needs club\nneeds gone\n";
         let asks = |paths: &[&str]| Answer::Asks(paths.iter().map(|path| path.to_string()).collect());
@@ -231,6 +251,34 @@ mod tests {
         let player = OtherFile { path: "player", text: Some("") };
         assert!(matches!(ask(text, &[club(), gone(), player]), Answer::Json(json) if json.starts_with(r#"{"filePath":"cup""#)));
         assert!(matches!(ask("", &[]), Answer::Json(_)));
+    }
+
+    #[test]
+    fn a_language_says_first_whether_a_file_is_its_own() {
+        const CUP: Spec = Spec { claim: Some(claim), searched: false, ..LEAGUE };
+        fn claim(file: &File) -> Claim {
+            match file.text.split_once(' ') {
+                Some(("needs", _)) => Claim::Read,
+                Some(("give", to)) => Claim::ReadAs(to.to_string()),
+                _ => Claim::Refused(format!("{} is no cup", file.path)),
+            }
+        }
+        let read = |text, spec, owner| {
+            read(&File { text, path: "a", language: "cup", project: "root", test_directories: &[], other_files: &[], owner }, spec, &FrameworkHints::default())
+        };
+        // It is asked before other files are.
+        assert_eq!(read("goal", &CUP, None), Answer::Refused("a is no cup".to_string()));
+        assert_eq!(read("give club", &CUP, None), Answer::ReadAs("club".to_string()));
+        assert_eq!(read("needs b", &CUP, None), Answer::Asks(vec!["b".to_string()]));
+        assert!(matches!(read("goal", &LEAGUE, None), Answer::Json(_)));
+
+        // Who was handed a file is not asked, and the search and the names of types are those of the owner.
+        assert!(matches!(read("goal", &CUP, Some(&CLUB)), Answer::Json(_)));
+        let of = |owner| {
+            let Answer::Json(json) = read("squad First of of Text\n// TODO: tidy the pitch", &CLUB, owner) else { panic!("it is read") };
+            (json.contains("securityIssues"), json.contains(r#""typeName":"Text""#))
+        };
+        assert_eq!((of(None), of(Some(&CUP))), ((true, false), (false, true)));
     }
 
     /// A language with words, rules, types and records of its own: a line is `squad <name>`, or `entity <name>`,
@@ -281,7 +329,7 @@ mod tests {
 
     /// The analysis of a file of that language.
     fn club(path: &str, text: &str) -> String {
-        let file = File { text, path, language: "club", project: "root", test_directories: &[], other_files: &[] };
+        let file = File { text, path, language: "club", project: "root", test_directories: &[], other_files: &[], owner: None };
         let Answer::Json(json) = read(&file, &CLUB, &FrameworkHints::default()) else { panic!("it asks for no file") };
         json
     }

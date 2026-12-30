@@ -8,7 +8,7 @@ import { ENGINE_UNITS, takeEngineDifferences } from "./engine-switch.js";
 import { moduleLanguages } from "./file-reader-module.js";
 import { READER_CASES, readerFile } from "./file-reader-testkit.js";
 import { hasNativeModule, nativeModule } from "./native-module.js";
-import { readRegexFile, readsInRust, type RegexFile, type RegexReading } from "./regex-file.js";
+import { readRegexFile, readsInRust, type RegexAnalysis, type RegexFile } from "./regex-file.js";
 
 const { memories } = vi.hoisted(() => ({ memories: [] as WebAssembly.Memory[] }));
 vi.mock("./native-module.js", async (original) => {
@@ -39,11 +39,11 @@ it("a language says that Rust reads it only where nothing but its patterns does"
   expect(readsInRust({ language: "ruby", relativePath: "kit.rb" })).toBe(false);
 });
 
-it("what a preprocess made of a file is TypeScript's to read", () => {
+it("a file that is handed on is read in Rust where both languages are", () => {
   const file = readerFile("kit.scss", "a");
-  expect(readsInRust(file, { flags: () => ({ minified: false, vendored: false, generated: false }), read: null, taint: null })).toBe(true);
-  expect(readsInRust(file, { sourceText: "a", language: "scss" })).toBe(false);
-  expect(readsInRust(file, { postExtract: () => {} })).toBe(false);
+  expect(readsInRust({ ...file, readAs: "graphql" })).toBe(true);
+  expect(readsInRust({ ...file, readAs: "batch" })).toBe(false);
+  expect(readsInRust({ ...file, language: "openapi", readAs: "graphql" })).toBe(false);
 });
 
 /** Of one file, honoured in Rust. A key that is honoured only for some values has a check of its value. */
@@ -108,11 +108,13 @@ describe("the file reader in Rust", () => {
     takeEngineDifferences();
   });
 
-  const read = (engine: string, file: RegexFile): RegexReading => {
+  const read = (engine: string, file: RegexFile): RegexAnalysis => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
-    return readRegexFile(file, {}, (message) => { throw new Error(message); });
+    const reading = readRegexFile(file, {}, (message) => { throw new Error(message); });
+    if (!("analysis" in reading)) throw new Error(`${file.relativePath} is not read`);
+    return reading;
   };
-  const text = ({ json }: RegexReading): string => new TextDecoder().decode(json);
+  const text = ({ json }: RegexAnalysis): string => new TextDecoder().decode(json);
 
   it("is built from the sources that stand here: node scripts/build-engine.mjs", () => {
     expect(native.stampOf(nativeModule("file-reader"))).toBe(native.sourcesHash(resolve(import.meta.dirname, "../.."), "file-reader"));

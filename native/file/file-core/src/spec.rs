@@ -12,8 +12,22 @@ use crate::params::ParamParser;
 use crate::records::Facts;
 use crate::security::Search;
 
+/// What a language makes of a file with one of its endings.
+#[derive(Debug, PartialEq)]
+pub enum Claim {
+    /// It is one of its own.
+    Read,
+    /// It is none, and why, in the words of the TypeScript.
+    Refused(String),
+    /// The language of this name reads it, with the text as it is.
+    ReadAs(String),
+}
+
 /// How a language declares, imports and calls. `//` begins a comment in all of them.
 pub struct Spec {
+    /// Asked before anything of a file is read, and before other files are asked for. Nothing: every file with its ending is
+    /// one of its own.
+    pub claim: Option<fn(&File) -> Claim>,
     pub functions: &'static [Pattern],
     pub imports: &'static [ImportPattern],
     pub calls: &'static [CallPattern],
@@ -46,6 +60,7 @@ pub struct Reading<'a> {
 impl Spec {
     /// A language that nothing is read of: one names what it has and takes the rest from here.
     pub const NONE: Spec = Spec {
+        claim: None,
         functions: &[],
         imports: &[],
         calls: &[],

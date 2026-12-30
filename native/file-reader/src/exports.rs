@@ -1,8 +1,9 @@
 //! The exports of the module. Every one of them but `alloc` and `dealloc` works on the reader that `reader_open` made, so
 //! nothing lies at module level.
 //!
-//! `begin` and `read_file` answer with a status: 0 done, -1 an error, and `read_file` with 2 where it asks for other files. What
-//! they give, or the text of the error, lies at `result_ptr` until the next call.
+//! `begin` and `read_file` answer with a status: 0 done, -1 an error. `read_file` has three more: 2 where it asks for other
+//! files, 3 where the file is none of its language, 4 where another language is to read it. What they give, the text of the
+//! error, the reason or the name of that language lies at `result_ptr` until the next call.
 
 use file_core::Answer;
 
@@ -12,6 +13,8 @@ use crate::{Done, Reader, VERSION};
 const DONE: i32 = 0;
 /// Other files are to come with the input. 1 is a piece of a longer output in the modules of this repository.
 const ASKS: i32 = 2;
+const REFUSED: i32 = 3;
+const READ_AS: i32 = 4;
 const ERROR: i32 = -1;
 
 /// A reader and what its last call gave.
@@ -70,7 +73,7 @@ pub unsafe extern "C" fn begin(open: *mut Open, ptr: *const u8, len: usize) -> i
     open.say(done)
 }
 
-/// Reads a file (`Reader::read`) and gives its JSON, or the fields it asks for.
+/// Reads a file (`Reader::read`) and gives its JSON, or what the status says.
 ///
 /// # Safety
 /// `open` is of `reader_open`, and `len` bytes were written at `ptr`.
@@ -81,6 +84,8 @@ pub unsafe extern "C" fn read_file(open: *mut Open, language: usize, ptr: *const
     open.say(done.map(|answer| match answer {
         Answer::Json(json) => (DONE, json),
         Answer::Asks(paths) => (ASKS, asked(&paths)),
+        Answer::Refused(why) => (REFUSED, why),
+        Answer::ReadAs(language) => (READ_AS, language),
     }))
 }
 

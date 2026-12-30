@@ -66,6 +66,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "file_reader_trial"
+version = "0.1.0"
+dependencies = [
+ "file_reader",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"

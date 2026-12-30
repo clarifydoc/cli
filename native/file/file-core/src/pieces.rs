@@ -3,13 +3,13 @@
 
 use crate::{read, Answer, File, FrameworkHints, Spec};
 
-/// The JSON of a file `kit` with this text, in one of the languages of a crate. It is an error for it to need another file.
+/// The JSON of a file `kit` with this text, in one of the languages of a crate. Any other answer is an error.
 pub fn json_of(languages: &[(&str, &Spec)], language: &str, text: &str) -> String {
     let (language, spec) = languages.iter().find(|(name, _)| *name == language).expect("the crate reads the language");
-    let file = File { text, path: "kit", language, project: "root", test_directories: &[], other_files: &[] };
+    let file = File { text, path: "kit", language, project: "root", test_directories: &[], other_files: &[], owner: None };
     match read(&file, spec, &FrameworkHints::default()) {
         Answer::Json(json) => json,
-        Answer::Asks(paths) => panic!("{paths:?} are asked for"),
+        other => panic!("{other:?}"),
     }
 }
 

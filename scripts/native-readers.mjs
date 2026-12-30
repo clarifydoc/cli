@@ -15,6 +15,9 @@ export const NATIVE_READERS = [
 /** The modules of the engine in Rust, which scripts/build-engine.mjs builds: not committed, so they may be missing. */
 export const ENGINE_MODULES = ["linker", "file-reader"];
 
+/** A module of the engine with a language that only tests know. It is built where it is asked for by name. */
+export const TRIAL_MODULES = ["file-reader-trial"];
+
 /** The target the modules are compiled for. */
 export const TARGET = "wasm32-wasip1";
 
@@ -158,7 +161,7 @@ export function sourcesHash(root, name) {
   const { linked, folders } = cratesOf(root, name);
   // What cargo and rustup read too where it is there, by its old name as well.
   const settings = [join(native, "rust-toolchain"), ...[root, native].flatMap((folder) => ["config", "config.toml"].map((file) => join(folder, ".cargo", file)))];
-  const scripts = [ENGINE_MODULES.includes(name) ? "build-engine.mjs" : "build-native.mjs", "lib/build-module.mjs"].map((file) => join(root, "scripts", file));
+  const scripts = [[...ENGINE_MODULES, ...TRIAL_MODULES].includes(name) ? "build-engine.mjs" : "build-native.mjs", "lib/build-module.mjs"].map((file) => join(root, "scripts", file));
   const files = [...folders.flatMap(crateFiles), ...scripts, ...settings.filter((file) => existsSync(file))];
   const inputs = files.map((file) => [posixFrom(root, file), textOf(file)]);
   for (const p of linked) inputs.push([`package ${p.name} ${p.version}`, `${p.source} ${p.checksum} ${p.dependsOn.map((d) => `${d.name} ${d.version}`).sort().join(", ")}`]);

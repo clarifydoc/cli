@@ -141,8 +141,8 @@ export type TextCall = (ptr: number, length: number) => number;
 export interface NativeCalls {
   /** Makes a call. Throws what the module says where it fails: its error, or the message of its panic. */
   ask(call: () => number): number;
-  /** Makes a call with a text. */
-  askWith(text: string, call: TextCall): number;
+  /** Makes a call with a text. `further`: the statuses that are an answer of this call besides those of every call. */
+  askWith(text: string, call: TextCall, further?: readonly number[]): number;
   /** Hands over a list, each value a line of JSON, in as many calls as its length takes. An empty list takes none. */
   hand(values: Iterable<unknown>, take: TextCall): void;
   /**
@@ -165,7 +165,7 @@ export function nativeCalls({ exports: x, said }: NativeInstance<AnsweringExport
   const put = textWriter(x, roomFor);
   const result = (): Uint8Array => new Uint8Array(x.memory.buffer, x.result_ptr(state) >>> 0, x.result_len(state));
   const text = (): string => decoder.decode(result());
-  const ask = (call: () => number): number => {
+  const ask = (call: () => number, further: readonly number[] = []): number => {
     let status: number;
     try {
       status = call();
@@ -173,15 +173,15 @@ export function nativeCalls({ exports: x, said }: NativeInstance<AnsweringExport
       // A panic writes its message before it traps, in two lines.
       throw new Error(said().trim().replace(/\s*\n\s*/g, " ") || (error as Error).message);
     }
-    if (status !== DONE && status !== PIECE) throw new Error(text());
+    if (status !== DONE && status !== PIECE && !further.includes(status)) throw new Error(text());
     return status;
   };
-  const askWith: NativeCalls["askWith"] = (given, call) => {
+  const askWith: NativeCalls["askWith"] = (given, call, further) => {
     const { ptr, length } = put(given);
-    return ask(() => call(ptr, length));
+    return ask(() => call(ptr, length), further);
   };
   return {
-    ask,
+    ask: (call) => ask(call),
     askWith,
     hand(values, take) {
       let lines = "";
