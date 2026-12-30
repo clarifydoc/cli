@@ -1,7 +1,26 @@
-//! Bash scripts (`src/extractors/plugins/bash/`): their grammar.
+//! Bash scripts and the tests of bats (`src/extractors/plugins/bash/`): what is Bash's own of reading one through its tree.
+//!
+//! A command is all there is: a call of a function, a file that is loaded or run, a request, a query. So each is looked at
+//! once, on one walk. A function has no declared parameters, and a script no classes, exports or types.
 
+mod bats;
+mod commands;
+mod imports;
+mod kinds;
+mod path;
+mod sources;
+
+use file_core::docs::HASH_DOCS;
+use file_core::Spec;
 use file_module::{Language, Open};
-use file_tree::LanguageFn;
+use file_syntax::{Calls, Found, Function, Places, Syntax};
+use file_tree::{LanguageFn, Tree};
+use js_regex::js_regex;
+
+use crate::commands::{is_call, program};
+use crate::imports::Imports;
+use crate::kinds::kinds;
+use crate::sources::Sources;
 
 unsafe extern "C" {
     fn tree_sitter_bash() -> *const ();
@@ -11,7 +30,86 @@ unsafe extern "C" {
 // SAFETY: the function is the one a grammar of tree-sitter has for this.
 pub const GRAMMAR: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_bash) };
 
-pub const LANGUAGES: [Language; 0] = [];
+pub const LANGUAGES: [Language; 1] = [("bash", &BASH)];
+
+const BASH: Spec = Spec {
+    read: Some(|file, spec, hints| file_syntax::analysis(file, spec, hints, &SYNTAX)),
+    other_files: Some(path::needs),
+    // port: src/extractors/plugins/bash/manifest.ts#bashManifest@a30a90803722
+    names_test: |path| js_regex!(r"(?:^|\/)tests?\/.*\.(?:sh|bash)$").test(path) || js_regex!(r"_test\.(?:sh|bash)$").test(path) || path.ends_with(".bats"),
+    ..Spec::NONE
+};
+
+static SYNTAX: Syntax = Syntax {
+    grammar: GRAMMAR,
+    prepare: Some(bats::prepare),
+    read,
+    complexity: kinds::complexity,
+    // port: src/extractors/plugins/bash/meta.ts#bashMeta@489bfe186993
+    request_roots: &["curl", "wget", "http", "https"],
+    docs: Some(&HASH_DOCS),
+};
+
+/// A function around the commands that are read.
+struct Around {
+    /// Where the function ends, and its body, by the places of nodes.
+    end: usize,
+    body: std::ops::Range<usize>,
+    /// Which one it is of those found. None: it is part of what the grammar could not read, and is no function of the file.
+    function: Option<usize>,
+}
+
+// port: src/extractors/plugins/bash/functions.ts#BashFunctionExtractor.collectFunctions@2461b298138a
+fn read<'t>(tree: &'t Tree<'t>) -> Found<'t> {
+    let kinds = kinds();
+    let mut functions: Vec<Function> = Vec::new();
+    let mut outside = Calls::default();
+    let mut imports = Imports::default();
+    let mut sources = Sources::default();
+    let mut places = Places::default();
+    let mut around: Vec<Around> = Vec::new();
+    // Functions and imports are looked for along named nodes only: what is below another one lies before this place.
+    let mut unnamed_until = 0;
+    for node in tree.nodes() {
+        let (at, kind) = (node.index(), node.kind());
+        while around.last().is_some_and(|function| function.end <= at) {
+            around.pop();
+        }
+        let is_seen = at >= unnamed_until && node.is_named();
+        if at >= unnamed_until && !is_seen {
+            unnamed_until = node.end_index();
+        }
+        if kind == kinds.command {
+            let program = program(node, kinds);
+            if is_seen {
+                imports.command(node, program, kinds);
+            }
+            let place = places.of(tree.text(), node);
+            sources.command(node, program, place, kinds);
+            let calls = match around.last() {
+                None => Some(&mut outside),
+                Some(function) => function.function.filter(|_| function.body.contains(&at)).map(|n| &mut functions[n].calls),
+            };
+            if let (Some(calls), Some(name)) = (calls, program.filter(|program| is_call(program))) {
+                calls.add(name, place);
+            }
+        } else if kind == kinds.variable_assignment && is_seen {
+            imports.assignment(node, kinds);
+        } else if kind == kinds.heredoc_body {
+            sources.text(node);
+        } else if kind == kinds.redirected_statement {
+            sources.redirected(node);
+        } else if kind == kinds.function_definition {
+            let body = node.child(kinds.body).map_or(0..0, |body| body.index()..body.end_index());
+            around.push(Around { end: node.end_index(), body, function: is_seen.then_some(functions.len()) });
+            if is_seen {
+                let name = node.child(kinds.name).map_or("anonymous", |name| name.text());
+                functions.push(Function::new(name, node.row() as u32 + 1, node.end_row() as u32 + 1));
+            }
+        }
+    }
+    Found { imports: imports.found, functions, outside, sources: sources.finish() }
+}
 
 /// The reader of the module.
 #[no_mangle]

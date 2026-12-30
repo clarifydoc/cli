@@ -1,0 +1,138 @@
+//! What is found in a script.
+
+use file_core::pieces::json_of;
+use file_syntax::Found;
+use file_tree::Reader;
+
+use crate::{read, GRAMMAR, LANGUAGES};
+
+fn found<T>(text: &str, look: impl FnOnce(&Found) -> T) -> T {
+    let tree = Reader::new(GRAMMAR).unwrap().read(text).unwrap();
+    look(&read(&tree))
+}
+
+/// Each function with the calls in it, the first those outside of every one.
+fn calls(text: &str) -> Vec<(String, String)> {
+    let joined = |calls: &file_syntax::Calls| calls.iter().map(|call| format!("{}@{}:{}", call.name, call.line, call.column)).collect::<Vec<_>>().join(" ");
+    found(text, |found| {
+        let functions = found.functions.iter().map(|function| (function.name.to_string(), joined(&function.calls)));
+        [(String::new(), joined(&found.outside))].into_iter().chain(functions).collect()
+    })
+}
+
+/// Each import with its line; `!` stands before one that is run.
+fn imports(text: &str) -> Vec<String> {
+    found(text, |found| {
+        found.imports.iter().map(|import| format!("{}{}@{}", if import.runs.is_some() { "!" } else { "" }, import.source, import.line)).collect()
+    })
+}
+
+/// Each source with its line, and the variable that a request has for its base.
+fn sources(text: &str) -> Vec<String> {
+    found(text, |found| {
+        let of = |source: &file_core::DataSource| {
+            let table = source.entity.as_deref().map(|table| format!(" {table}")).unwrap_or_default();
+            format!("{}{table}@{}{}", source.name, source.line, source.base_env.map(|base| format!(" {base}")).unwrap_or_default())
+        };
+        found.sources.iter().map(of).collect()
+    })
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected.iter().map(|(name, calls)| (name.to_string(), calls.to_string())).collect()
+}
+
+#[test]
+fn a_command_is_a_call_of_the_program_that_it_runs() {
+    let of = |text: &str| calls(text).remove(0).1;
+    assert_eq!(of("sudo -u coach docker ps\nenv CUP=1 make -s\ntimeout 5s pass far && pass near || shoot"), "coach@1:0 make@2:0 pass@3:0 shoot@3:36");
+    assert_eq!(of("echo x; \"$cmd\" now; ./bin/warm-up.sh; bin/away; cd ..; [ -z \"$x\" ]; é; go-far.now"), "go-far.now@1:71");
+    assert_eq!(of("A=\"🏆\" B=1 kickoff \"$(whistle)\" | tee log"), "kickoff@1:0 whistle@1:22 tee@1:34");
+    assert_eq!(of("sudo; sudo -v; xargs \"$cmd\""), "");
+}
+
+#[test]
+fn a_function_has_the_calls_of_its_body_without_those_of_another_in_it() {
+    let text = "warm_up\nkickoff() {\n  pass\n  inner() { throw_in; }\n  shoot\n}\nfunction rest ( halftime )\nswap() { :; } > \"$(target)\"\nif club; then away() { travel; }; fi\n";
+    let expected = [
+        ("", "warm_up@1:0 club@9:3"),
+        ("kickoff", "pass@3:2 shoot@5:2"),
+        ("inner", "throw_in@4:12"),
+        ("rest", "halftime@7:16"),
+        ("swap", ""),
+        ("away", "travel@9:23"),
+    ];
+    assert_eq!(calls(text), pairs(&expected));
+    let lines = found(text, |found| found.functions.iter().map(|function| (function.line, function.end_line)).collect::<Vec<_>>());
+    assert_eq!(lines, [(2, 6), (4, 4), (7, 7), (8, 8), (9, 9)]);
+}
+
+#[test]
+fn a_file_is_loaded_or_run() {
+    let own = "DIR=$(cd \"$(dirname \"$0\")\" && pwd)\nHERE=\"${BASH_SOURCE[0]%/*}\"\nOTHER=x\nsource \"$DIR/lib/kit.sh\"\n. \"${HERE}/../pitch.bash\"\n. $OTHER/kit.sh\n. \"$(dirname \"$0\")/../goal.sh\"\n. $BATS_TEST_DIRNAME/a";
+    assert_eq!(imports(own), ["./lib/kit.sh@4", "../pitch.bash@5", "../goal.sh@7", "./a@8"]);
+    // The folder that the script is run in is not said, nor is what lies outside of the project.
+    assert_eq!(
+        imports("source $DIR/kit.sh\nDIR=$(dirname $0)\n. ./lines.sh\n. ./../x\nsource ./\nsource /etc/profile\n. ~/x\n. \"a*\"\nsource \"'kit'\"\nsource"),
+        ["lines.sh@3", "../x@4", "kit@9"]
+    );
+    assert_eq!(
+        imports("bash tidy.sh\nsh go.txt\nzsh -x b.sh\n./run/away.sh a\n./run/away\nsudo run/home.bash\nbash \"$x.sh\"\n/bin/x.sh"),
+        ["!tidy.sh@1", "!run/away.sh@4", "!run/home.bash@6"]
+    );
+}
+
+#[test]
+fn a_request_has_a_method_and_an_address() {
+    assert_eq!(sources("curl \"$API_URL/clubs/$ID\"\ncurl \"${api:-http://x}/v1/${B}\"\nhttp $URL\nls /clubs"), ["GET /clubs/{ID}@1 API_URL", "GET /v1/{B}@2"]);
+    let of = |text: &str| sources(text).join(", ");
+    assert_eq!(of("curl -sS -X post -H 'x: https://a.b' -o /dev/null https://league.example/clubs"), "POST https://league.example/clubs@1");
+    assert_eq!(
+        of("curl -Xpatch /a; curl --request=put /b; curl /c -X; curl -X '' -d x /d; curl -I /e"),
+        "PATCH /a@1, PUT /b@1, GET /c@1, POST /d@1, HEAD /e@1"
+    );
+    assert_eq!(
+        of("curl -d /x /a; curl --data=x /b; curl -F x=1 /c; wget --post-data=a /d; wget --method=delete /e; wget --method= /f"),
+        "POST /a@1, POST /b@1, POST /c@1, POST /d@1, DELETE /e@1,  /f@1"
+    );
+    assert_eq!(
+        of("http PUT /a; https POST /b; curl PUT /c; wget -O /x /d; curl -O /e; curl /f /g"),
+        "PUT /a@1, POST /b@1, GET /c@1, GET /d@1, GET /e@1, GET /f@1"
+    );
+}
+
+#[test]
+fn a_client_of_a_database_is_given_statements() {
+    assert_eq!(
+        sources("psql -c \"SELECT * FROM clubs JOIN players ON 1 = 1; DELETE FROM kits\"\necho \"SELECT * FROM echoes\"\nmysql -e update"),
+        ["SELECT clubs@1", "SELECT players@1", "DELETE FROM kits@1"]
+    );
+    assert_eq!(sources("kubectl exec db -- mysql -e '\nSELECT 1\nFROM clubs;\n\nSELECT 2 FROM kits'"), ["SELECT clubs@2", "SELECT kits@5"]);
+    // What is handed to a command comes before what it is given.
+    let handed = "cat <<SQL | docker exec -i db mysql \"INSERT INTO shirts VALUES (1)\"\n\nUPDATE clubs\n  SET a = '\\n';\nSELECT 1 FROM kits;\nSQL\ncat <<EOF\nSELECT * FROM nothing\nEOF\n";
+    assert_eq!(sources(handed), ["UPDATE clubs@3", "SELECT kits@5", "INSERT INTO shirts@1"]);
+}
+
+/// The values of a key in the order of the text.
+fn values(json: &str, key: &str) -> Vec<String> {
+    let key = format!("\"{key}\":");
+    json.match_indices(&key).map(|(at, _)| json[at + key.len()..].split([',', '}', ']']).next().unwrap().trim_matches('"').to_string()).collect()
+}
+
+#[test]
+fn a_script_is_an_analysis() {
+    let json = json_of(
+        &LANGUAGES,
+        "bash",
+        "# Kicks the match off. Then more.\nkickoff() {\n  if a && b; then\n    (while c; do d; done)\n  fi\n}\ncurl x\nClub.find\n",
+    );
+    assert_eq!(values(&json, "name"), ["<setup>", "curl", "Club.find", "kickoff", "a", "b", "c", "d"]);
+    assert_eq!(values(&json, "kind"), ["api-call", "internal", "internal", "internal", "internal", "internal"]);
+    assert_eq!(values(&json, "doc"), ["Kicks the match off."]);
+    assert_eq!(
+        json.split_once("\"complexities\":").unwrap().1,
+        r#"[{"functionName":"kickoff","complexity":4,"line":2,"endLine":6,"cognitive":5,"nestingDepth":3,"paramCount":0}],"typeReferences":[{"rawType":"Club","typeName":"Club","usageKind":"instantiation","sourceFile":"kit","sourceLine":8,"sourceSymbol":"<setup>","confidence":"INFERRED"}]}"#
+    );
+    let broken = json_of(&LANGUAGES, "bash", "pass\nfor (( ;;\n");
+    assert!(broken.contains("\"parseErrors\":{\"nodes\":1,\"missing\":0,\"ratio\":"), "{broken}");
+}

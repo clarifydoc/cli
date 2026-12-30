@@ -1,6 +1,6 @@
 use file_tree::{Node, Reader, Tree};
 
-use super::GRAMMAR;
+use crate::GRAMMAR;
 
 fn reader() -> Reader {
     Reader::new(GRAMMAR).expect("the runtime knows the grammar's version")
