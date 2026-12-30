@@ -14,7 +14,7 @@ use crate::functions::{function_at, GoFunction};
 use crate::http_clients::registered;
 use crate::module_values::terms;
 use crate::mq_destinations::{arguments_at, Constants, Destinations};
-use crate::path_arg_calls::{formatted, is_served, requests};
+use crate::path_arg_calls::{formatted, is_served, is_too_long, requests};
 use crate::scope::{is_name, string_literal};
 use crate::text::Text;
 use crate::xorm::statements;
@@ -572,11 +572,6 @@ fn joined(value: &str) -> Option<String> {
     string_literal(value).map(str::to_owned).or_else(|| Some(built(value)).filter(|address| has_text(address)))
 }
 
-/// The longest address that is put together from what one name is given again and again.
-///
-// port: src/extractors/plugins/go/data-sources.ts#LONGEST_ADDRESS@e1a96adfc545
-const LONGEST_ADDRESS: usize = 2000;
-
 /// How a line gives a name something.
 enum Given {
     /// `club := …`, `var club = …`.
@@ -601,7 +596,8 @@ impl Holder {
         const IS_ONE: &str = "a name is a pattern";
         Holder {
             given: dynamic(&[r"^\s*((?:var|const)\s+)?", name, r"(?:\s+string)?\s*(:=|\+=|=)(?!=)"].concat(), "").expect(IS_ONE),
-            bound: dynamic(&[r"^\s*(?:(if|for|switch|case|\}\s*else\s+if)\s+)?(?:[\w.]+\s*,\s*)*", name, r"\s*(?:,[\w.,\s]*)?(:?=)(?!=)"].concat(), "").expect(IS_ONE),
+            bound: dynamic(&[r"^\s*(?:(if|for|switch|case|\}\s*else\s+if)\s+)?(?:[\w.]+\s*,\s*)*", name, r"\s*(?:,[\w.,\s]*)?(:?=)(?!=)"].concat(), "")
+                .expect(IS_ONE),
             declared: dynamic(&[r"^\s*var\s+", name, r"\b"].concat(), "").expect(IS_ONE),
             parameter: dynamic(&[r"\bfunc\s*\((?:[^()]*,)?\s*", name, r"\b"].concat(), "").expect(IS_ONE),
         }
@@ -695,7 +691,7 @@ fn held_address(text: &Text, row: usize, name: &str) -> Option<String> {
                     value.insert_str(0, &own);
                 }
                 address = address.replace(&own, &value);
-                if address.encode_utf16().count() > LONGEST_ADDRESS {
+                if is_too_long(&address) {
                     return None;
                 }
                 is_settled = !address.contains(&own);

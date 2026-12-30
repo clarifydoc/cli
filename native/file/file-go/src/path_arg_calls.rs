@@ -133,9 +133,17 @@ fn is_address(text: &str) -> bool {
         && js_regex!(r"\$\{[^}]*\}", "g").replace(text, "").contains('/')
 }
 
+/// Whether an address is longer than one that is put together from what one name is given again and again may be.
+///
+// port: src/extractors/plugins/go/path-arg-calls.ts#LONGEST_ADDRESS@e1a96adfc545
+pub fn is_too_long(address: &str) -> bool {
+    const LONGEST_ADDRESS: usize = 2000;
+    address.len() > LONGEST_ADDRESS && address.encode_utf16().count() > LONGEST_ADDRESS
+}
+
 /// The calls that are given an address.
 ///
-// port: src/extractors/plugins/go/path-arg-calls.ts#extractGoPathArgCalls@876d2054e8d5
+// port: src/extractors/plugins/go/path-arg-calls.ts#extractGoPathArgCalls@b68f617dac29
 pub fn calls<'t>(text: &Text<'t>, functions: &[GoFunction<'t>]) -> Vec<PathCall<'t>> {
     let packages = LazyCell::new(|| imports(text).into_iter().flat_map(|import| import.specifiers).collect::<LookupSet<_>>());
     let is_library = |name: &str| LIBRARY.contains(&name) || !packages.contains(name);
@@ -149,7 +157,7 @@ pub fn calls<'t>(text: &Text<'t>, functions: &[GoFunction<'t>]) -> Vec<PathCall<
             if let Some(given) = line.contains('=').then(|| js_regex!(r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=\s*(.+?)\s*$").exec(line, 0)).flatten() {
                 let name = given.get(1).unwrap_or_default();
                 if !is_param(name) {
-                    match address(given.get(2).unwrap_or_default(), &locals).filter(|value| value.contains('/')) {
+                    match address(given.get(2).unwrap_or_default(), &locals).filter(|value| value.contains('/') && !is_too_long(value)) {
                         Some(value) => locals.insert(name, value),
                         None => locals.remove(name),
                     };

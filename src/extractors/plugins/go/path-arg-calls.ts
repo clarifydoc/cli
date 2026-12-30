@@ -111,6 +111,9 @@ export function sprintfText(expr: string, text: (arg: string) => string): string
   }) ?? text(part)).join("");
 }
 
+/** The longest address that is put together from what one local is given again and again. */
+export const LONGEST_ADDRESS = 2000;
+
 /**
  * A URL expression as a string with `${…}` holes: literals as written, names
  * as holes, a `fmt.Sprintf` with each verb its argument (a name as a hole,
@@ -148,7 +151,7 @@ export function extractGoPathArgCalls(lines: string[]): PathArgCall[] {
       const assign = /^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=\s*(.+?)\s*$/.exec(line);
       if (assign && !params.has(assign[1]!)) {
         const v = renderUrl(assign[2]!, locals);
-        if (v !== null && v.includes("/")) locals.set(assign[1]!, v);
+        if (v !== null && v.includes("/") && v.length <= LONGEST_ADDRESS) locals.set(assign[1]!, v);
         else locals.delete(assign[1]!);
       }
       for (const m of line.matchAll(/(?<![\w.])(?:([A-Za-z_]\w*)\.)?([A-Za-z_]\w*)\s*\(/g)) {

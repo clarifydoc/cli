@@ -7,6 +7,7 @@ import { analyze } from "../../../core/analyzer.js";
 import { loadReportSummary } from "../../../core/report-payload.js";
 import type { ProjectAnalysis } from "../../../types/analysis.js";
 import { extractGoDataSources } from "./data-sources.js";
+import { extractGoPathArgCalls } from "./path-arg-calls.js";
 
 const requests = (...body: string[]) =>
   extractGoDataSources(["import (", '\t"net/http"', '\t"github.com/go-resty/resty/v2"', ")", "func (g *Garage) load(id string) {", ...body, "}"])
@@ -118,6 +119,14 @@ describe("the address that a local of Go holds", () => {
     expect(held("address := g.base", 'address = address + "/cars"', 'address = fmt.Sprintf("%s/%s", address, id)')).toBe("${Garage.base}/cars/${id}");
     expect(held('address := "/cars"', 'if id != "" {', '\taddress += "?id=" + id', "}")).toBe("/cars");
     expect(held('address := "/cars"', ...Array.from({ length: 40 }, (_, part) => `address = address + address + "${part}"`))).toBeNull();
+  });
+
+  it("is not handed on once a local that is added to itself is longer than an address", () => {
+    const calls = (times: number) => extractGoPathArgCalls([
+      'import "league/kit"', "func load() {", '\taddress := "/cars"', ...Array.from({ length: times }, () => "\taddress = address + address"), "\tkit.Ask(address)", "}",
+    ]);
+    expect(calls(2)).toMatchObject([{ callee: "Ask", args: ["/cars/cars/cars/cars"] }]);
+    expect(calls(40)).toEqual([]);
   });
 
   it("goes before what is put behind it", () => {

@@ -2,7 +2,7 @@ import type { DataSourceInfo } from "../../../types/analysis.js";
 import { argValue, awsMessagingCall, callArgs, consumeDestination, publishDestination } from "./mq-destinations.js";
 import { stringConstants } from "./routes.js";
 import { terms as plusTerms } from "./module-values.js";
-import { goFunctions, goRequestFactoryRows, servedInProcess, sprintfText, stringLiteral } from "./path-arg-calls.js";
+import { goFunctions, goRequestFactoryRows, LONGEST_ADDRESS, servedInProcess, sprintfText, stringLiteral } from "./path-arg-calls.js";
 import { codeOfLine } from "./syntax.js";
 import { dbAccessFor, dbVerbTable } from "../shared/db-access.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
@@ -177,9 +177,6 @@ function urlText(expr: string): string | null {
   const url = stringLiteral(expr) ?? builtText(expr);
   return hasText(url) || stringLiteral(expr) !== null ? url : null;
 }
-
-/** The longest address that is put together from what one local is given again and again. */
-const LONGEST_ADDRESS = 2000;
 
 /**
  * The URL a local holds where a request on line `i` reads it, built by concatenation with a literal
