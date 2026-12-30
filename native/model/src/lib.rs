@@ -37,6 +37,7 @@ mod ordered;
 pub mod posix;
 mod rare;
 mod read;
+pub mod receiver_type;
 pub mod recording;
 mod resolver_ids;
 mod split_top_level;
