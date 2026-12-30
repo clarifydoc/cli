@@ -8,7 +8,7 @@ use crate::conditions::{compared, condition, pairs_of, Pair};
 use crate::functions::GoFunction;
 use crate::scope::{close_at, is_name, split_args, string_literal, Scope};
 use crate::text::Text;
-use crate::xorm::{opened, without_comment};
+use crate::xorm::opened;
 
 /// Gives the statements among the sources of a file what they filter on, where the value has a known origin.
 ///
@@ -50,7 +50,7 @@ fn statement_at<'t>(text: &Text<'t>, row: usize, function: &GoFunction) -> &'t s
     let lines = |from: usize, to: usize| text.cut(from, to + 1).0;
     let goes_on = |text: &str| trim_end(text).ends_with('.');
     let mut from = row;
-    while from > function.start + 1 && row - from < 40 && (goes_on(without_comment(text, from - 1)) || opened(lines(from, row)) < 0) {
+    while from > function.start + 1 && row - from < 40 && (goes_on(lines(from - 1, from - 1)) || opened(lines(from, row)) < 0) {
         from -= 1;
     }
     let mut to = row;

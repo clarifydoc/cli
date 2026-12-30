@@ -6,6 +6,7 @@ use file_program::Import;
 use js_regex::{js_regex, JsRegex, Match};
 use model::{is_space, trim_end};
 
+use crate::syntax::cut_at_slashes;
 use crate::text::Text;
 
 /// One import: maybe a name for it (or `_`, `.`), and the path in quotes.
@@ -54,7 +55,7 @@ pub fn imports_in<'t>(lines: impl Iterator<Item = &'t str>) -> Vec<Import<'t>> {
     let mut in_block = false;
     for (row, line) in lines.enumerate() {
         // A comment ends an import: what stands in quotes there is a path.
-        let line = line.find("//").map_or(line, |comment| &line[..comment]);
+        let line = cut_at_slashes(line);
         if in_block {
             if js_regex!(r"^\s*\)").test(line) {
                 in_block = false;

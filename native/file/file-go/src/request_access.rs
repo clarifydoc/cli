@@ -6,6 +6,7 @@ use file_program::RequestAccess;
 use js_regex::{dynamic, js_regex, JsRegex};
 use lookup::LookupMap;
 
+use crate::syntax::cut_at_slashes;
 use crate::text::Text;
 
 /// What the calls fill that take a part of the request as a whole.
@@ -75,8 +76,7 @@ pub fn access<'t>(text: &Text<'t>, rows: Range<usize>) -> Vec<RequestAccess<'t>>
     // The names that hold the values of the route, or those of the query.
     let (mut routes, mut queries): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
     for row in rows {
-        let line = text.raw(row);
-        let line = if line.contains("//") { js_regex!(r"\/\/.*$").exec(line, 0).map_or(line, |comment| &line[..comment.start()]) } else { line };
+        let line = cut_at_slashes(text.raw(row));
         if let Some((name, of)) = declared(line) {
             locals.insert(name, of);
         }

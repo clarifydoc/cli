@@ -6,7 +6,7 @@ use std::fmt::Write;
 use file_core::{Blanked, Line};
 use file_program::{Code, Forms};
 
-use crate::syntax::{without_code_in_strings, without_comment, without_literals};
+use crate::syntax::{cut_at_slashes, without_code_in_strings, without_comment, without_literals};
 
 /// The lines of a file, by their places from 0. One behind the last is empty.
 pub struct Text<'t> {
@@ -20,8 +20,8 @@ pub struct Text<'t> {
     blanked_text: &'t str,
     /// Where each line begins in it.
     starts: Vec<usize>,
-    /// Without what stands behind the first `//` of a line, in a string as well: the TypeScript reads the origins of values
-    /// from lines that are cut so.
+    /// Without what stands behind the first `//` of a line, in a string as well (`cut_at_slashes`): the TypeScript reads the
+    /// origins of values from lines that are cut so.
     cut_text: &'t str,
     cut_starts: Vec<usize>,
     /// Without comments, strings of several lines and the code that a string holds: what routes are read from.
@@ -70,7 +70,7 @@ impl<'t> Text<'t> {
                 blanked.push('\n');
             }
             for line in &forms.raw {
-                cut.push_str(line.text.split_once("//").map_or(line.text, |(before, _)| before));
+                cut.push_str(cut_at_slashes(line.text));
                 cut.push('\n');
             }
             let served: Vec<_> = forms.kept.iter().map(|line| without_code_in_strings(line.text)).collect();

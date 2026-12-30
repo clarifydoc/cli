@@ -8,6 +8,7 @@ use js_regex::js_regex;
 use lookup::LookupMap;
 use model::{is_word, is_word_byte, split_top_level, trim, trim_start, Split};
 
+use crate::syntax::cut_at_slashes;
 use crate::text::Text;
 
 /// The structs of a file by their names, each with the types of its fields.
@@ -105,7 +106,7 @@ impl<'a, 't> CallArgs<'a, 't> {
                 let mut fields = LookupMap::new();
                 for line in (row + 1..self.text.count()).map(|row| self.text.raw(row)).take_while(|line| !trim_start(line).starts_with('}')) {
                     let line = js_regex!(r"`[^`]*`", "g").replace(line, "");
-                    let line = trim(line.split("//").next().unwrap_or_default());
+                    let line = trim(cut_at_slashes(&line));
                     if let Some(field) = js_regex!(r"^([A-Za-z_]\w*)\s+(\*?[\w.]+)$").exec(line, 0) {
                         fields.insert(field.get(1).unwrap_or_default().to_string(), field.get(2).unwrap_or_default().to_string());
                     } else if let Some(embedded) = js_regex!(r"^\*?((?:[a-z_]\w*\.)?([A-Z]\w*))$").exec(line, 0) {

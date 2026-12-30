@@ -6,6 +6,7 @@ use file_program::Forms;
 use js_regex::js_regex;
 
 use crate::signature::{grouped_params, signature};
+use crate::syntax::cut_at_slashes;
 
 pub struct GoFunction<'t> {
     pub name: Cow<'t, str>,
@@ -37,8 +38,7 @@ pub fn opened(line: &str) -> i32 {
     }
     let has_strings = line.contains(['"', '\'', '`']);
     let code = if has_strings { js_regex!(r#"(["'`])(?:\\.|(?!\1).)*\1"#, "g").replace(line, "").into() } else { Cow::Borrowed(line) };
-    let code = code.split_once("//").map_or(&*code, |(before, _)| before);
-    code.bytes().map(|byte| i32::from(byte == b'{') - i32::from(byte == b'}')).sum()
+    cut_at_slashes(&code).bytes().map(|byte| i32::from(byte == b'{') - i32::from(byte == b'}')).sum()
 }
 
 /// The functions that begin at the start of a line.

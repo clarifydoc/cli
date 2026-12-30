@@ -55,6 +55,15 @@ pub fn without_comment(line: &str) -> &str {
     comment.map_or(line, |(at, _)| &line[..at])
 }
 
+/// A line without what stands behind its first `//`, in a string as well: `line.replace(/\/\/.*$/, "")`. A `.` of JavaScript
+/// matches no character that ends a line, so a `//` before a U+2028 cuts nothing.
+pub fn cut_at_slashes(line: &str) -> &str {
+    let Some(first) = line.find("//") else { return line };
+    let ends = line[first..].char_indices().rfind(|(_, char)| matches!(char, '\n' | '\r' | '\u{2028}' | '\u{2029}'));
+    let from = ends.map_or(first, |(at, _)| first + at);
+    line[from..].find("//").map_or(line, |at| &line[..from + at])
+}
+
 /// A line that has no comment, with `""` for each string and character.
 ///
 // port: src/extractors/plugins/go/syntax.ts#codeOfLine@eb1ac89ba33f
@@ -336,6 +345,20 @@ mod tests {
             assert_eq!(without_comment(line), code);
         }
         assert_eq!(without_literals(r#"a("x\"(", 'b', `c"`) + "open"#), r#"a("", "", "") + "open"#);
+    }
+
+    #[test]
+    fn two_slashes_cut_what_goes_on_to_the_end_of_the_line() {
+        for (line, code) in [
+            ("kick() // goal // b", "kick() "),
+            ("\"http://a\"", "\"http:"),
+            ("kick() / 2", "kick() / 2"),
+            ("a // b\u{2028} } c", "a // b\u{2028} } c"),
+            ("a // b\u{2029}c // d", "a // b\u{2029}c "),
+            ("a\u{2028}b // c", "a\u{2028}b "),
+        ] {
+            assert_eq!(cut_at_slashes(line), code);
+        }
     }
 
     #[test]

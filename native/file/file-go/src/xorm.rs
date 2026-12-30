@@ -329,9 +329,12 @@ fn lines_up<'a, 't>(text: &'a Text<'t>, row: usize, most: usize) -> impl Iterato
     (0..=row).rev().take(most).map(|row| without_comment(text, row))
 }
 
+/// A line up to its first `//`, also where a U+2028 stands behind it and `Text::cut` leaves both.
+///
 // port: src/extractors/plugins/go/xorm.ts#stripComment@5d18093701b1
-pub fn without_comment<'t>(text: &Text<'t>, row: usize) -> &'t str {
-    text.cut(row, row + 1).0
+fn without_comment<'t>(text: &Text<'t>, row: usize) -> &'t str {
+    let line = text.cut(row, row + 1).0;
+    line.split_once("//").map_or(line, |(before, _)| before)
 }
 
 /// How many more brackets a text opens than it closes, outside of strings.
