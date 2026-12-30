@@ -49,7 +49,7 @@ pub use http_status::status_code;
 pub use import::Import;
 pub use made::{LiteralRules, Made};
 pub use messages::dapr;
-pub use metrics::{Blocks, Kind, Statement, Tail};
+pub use metrics::{BlockStatement, Blocks, Kind, Tail};
 pub use parsed::{decode, Span, Tree};
 pub use program::{Declared, Draft, Head, Language, Program};
 pub use receivers::receiver_type_name;

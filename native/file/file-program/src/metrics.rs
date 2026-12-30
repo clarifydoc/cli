@@ -19,14 +19,14 @@ use crate::program::Language;
 use lines::{BodyLine, Views};
 use statements::{guarded, handler, is_label, other, statement, Handler, Other};
 
-pub use statements::{Kind, Statement, Tail};
+pub use statements::{BlockStatement, Kind, Tail};
 
 /// How the statements of a language stand in its lines (`LanguageRegexControlFlowSpec`), where braces hold a block. Its
 /// comments are those of its `Lexicon`.
 #[derive(Debug, Clone, Copy)]
 pub struct Blocks {
     /// Statements that it has beside those of all such languages, asked first.
-    pub statements: &'static [Statement],
+    pub statements: &'static [BlockStatement],
     /// What a string begins and ends with. A backslash passes over the character behind it in each.
     pub quotes: &'static [u8],
     /// A string may have several lines.
@@ -82,7 +82,7 @@ fn measured(text: &str, lexicon: &Lexicon, blocks: &Blocks, conditionals: bool) 
 /// The body of a function while it is read.
 struct Body<'a, 'v> {
     lines: &'a [BodyLine<'v>],
-    own: &'static [Statement],
+    own: &'static [BlockStatement],
     conditionals: bool,
     cognitive: u32,
     deepest: u32,
@@ -356,9 +356,9 @@ mod tests {
     const LEXICON: Lexicon = Lexicon { line_comment: "//", block_comment: ("/*", "*/"), strings: &[Quoted { quote: b'"', escapes: true, multiline: false }] };
     const PLAIN: Blocks = Blocks { statements: &[], quotes: b"\"'`", multiline_strings: false };
     const LONG_STRINGS: Blocks =
-        Blocks { statements: &[Statement { word: "select", tail: Tail::Open, kind: Kind::Switch }], quotes: b"\"`", multiline_strings: true };
+        Blocks { statements: &[BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch }], quotes: b"\"`", multiline_strings: true };
     const REPEATS: Blocks =
-        Blocks { statements: &[Statement { word: "repeat", tail: Tail::Open, kind: Kind::LoopBefore }], quotes: b"\"", multiline_strings: false };
+        Blocks { statements: &[BlockStatement { word: "repeat", tail: Tail::Open, kind: Kind::LoopBefore }], quotes: b"\"", multiline_strings: false };
 
     fn measures(text: &str, blocks: &Blocks) -> (u32, u32) {
         let found = measured(text, &LEXICON, blocks, true);

@@ -41,7 +41,7 @@ pub enum Tail {
 
 /// A statement of a language: the word that a line begins with.
 #[derive(Debug, Clone, Copy)]
-pub struct Statement {
+pub struct BlockStatement {
     pub word: &'static str,
     pub tail: Tail,
     pub kind: Kind,
@@ -53,7 +53,7 @@ pub type Span = (usize, usize);
 /// The statement that a line without white space around it begins, and its head. Those of the language come first.
 ///
 // port: src/core/control-flow-regex.ts#classify@0858a47f9e1f
-pub fn statement(line: &str, own: &[Statement]) -> Option<(Kind, Option<Span>)> {
+pub fn statement(line: &str, own: &[BlockStatement]) -> Option<(Kind, Option<Span>)> {
     let begins = |word: &str| line.starts_with(word) && !line.as_bytes().get(word.len()).is_some_and(|byte| is_word_byte(*byte));
     let ours = own.iter().filter(|statement| begins(statement.word)).map(|statement| (statement.kind, statement.tail, statement.word.len()));
     ours.chain(shared(line)).find_map(|(kind, tail, from)| fits(line, from, tail).map(|head| (kind, head)))
@@ -223,7 +223,7 @@ mod tests {
         })
     }
 
-    const OWN: [Statement; 1] = [Statement { word: "select", tail: Tail::Open, kind: Kind::Switch }];
+    const OWN: [BlockStatement; 1] = [BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch }];
 
     #[test]
     fn a_line_begins_the_statement_that_the_patterns_find() {
@@ -240,7 +240,8 @@ mod tests {
         for line in ["select {", "select", "select x {", "if (a) && (b) {", "if (a", "for {"] {
             assert_eq!(statement(line, &OWN), plain(line), "{line:?}");
         }
-        let own = [Statement { word: "@pass", tail: Tail::Any, kind: Kind::Jump }, Statement { word: "if", tail: Tail::Open, kind: Kind::LoopBefore }];
+        let own =
+            [BlockStatement { word: "@pass", tail: Tail::Any, kind: Kind::Jump }, BlockStatement { word: "if", tail: Tail::Open, kind: Kind::LoopBefore }];
         assert_eq!(statement("@pass on", &own), Some((Kind::Jump, None)));
         assert_eq!((statement("@passed", &own), statement("if {", &own)), (None, Some((Kind::LoopBefore, None))));
         assert_eq!(statement("if x {", &own), Some((Kind::If, Some((3, 4)))));
