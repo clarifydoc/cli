@@ -1,6 +1,6 @@
 //! The names that the parts of a function say, and whether a text has one.
 
-use js_regex::js_regex;
+use js_regex::{dynamic, js_regex};
 use model::is_word_byte;
 
 use crate::part::Part;
@@ -12,7 +12,7 @@ use crate::part::Part;
 // port: src/extractors/plugins/shared/handler-taint.ts#isIdentCode@7ca7acf9910a
 pub(crate) fn mentions(text: &str, name: &str) -> bool {
     if name.is_empty() {
-        return js_regex!(r"(?<![\w$.])(?![\w$])").test(text);
+        return dynamic(r"(?<![\w$.])(?![\w$])", "").expect("the pattern is one").test(text);
     }
     let in_name = |byte: &u8| is_word_byte(*byte) || *byte == b'$';
     let is_whole = |at: usize| {
@@ -72,7 +72,7 @@ mod tests {
     fn a_name_is_said_where_the_pattern_finds_it() {
         let names = ["kit", "$kit", "ki", "kiki", "é", "club.kit"].map(|name| {
             let before = if name.starts_with('$') { r"[\w$]" } else { r"[\w$.]" };
-            (name, js_regex::dynamic(&format!(r"(?<!{before}){}(?![\w$])", js_regex::escape(name)), "").unwrap())
+            (name, dynamic(&format!(r"(?<!{before}){}(?![\w$])", js_regex::escape(name)), "").unwrap())
         });
         each_text(&["ki", "t", "$", ".", " ", "é", "_", "1", "club"], 6, |text| {
             for (name, pattern) in &names {
