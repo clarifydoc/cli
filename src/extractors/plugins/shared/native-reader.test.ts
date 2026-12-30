@@ -41,6 +41,8 @@ describe("the committed modules", () => {
 const WORKSPACE: Record<string, string> = {
   "scripts/build-native.mjs": "// builds\n",
   "scripts/lib/build-module.mjs": "// builds one\n",
+  "scripts/lib/largest-function.mjs": "// measures one\n",
+  "scripts/lib/wasi-sdk.mjs": "// finds the C headers\n",
   "native/rust-toolchain.toml": '# The pin.\n[toolchain]\nchannel = "1.90.0"\nprofile = "minimal"\n',
   "native/Cargo.toml": `[workspace]
 resolver = "2"
@@ -201,6 +203,7 @@ name = "tree-sitter"`);
     ["the compiler", "native/rust-toolchain.toml", "1.90.0", "1.91.0"],
     ["the build script", "scripts/build-native.mjs", "// builds", "// builds with -Os"],
     ["what both build scripts share", "scripts/lib/build-module.mjs", "builds one", "builds one with -Os"],
+    ["what says which function is too large", "scripts/lib/largest-function.mjs", "measures one", "measures each"],
   ])("changes with %s", (_what, file, from, to) => {
     expect(hashOf((edit) => edit(file, from, to))).not.toBe(hashOf());
   });
@@ -230,7 +233,7 @@ name = "tree-sitter"`);
   it("counts the C sources a linked crate names, and the build sees them", async () => {
     const { unhashedSources, sourcesHash } = await scripts();
     const at = join(base, "with-c");
-    cpSync(join(base, "as-is"), at, { recursive: true });
+    cpSync(join(base, "as-is"), at, { recursive: true, dereference: true });
     const parser = join(at, "node_modules/kick-grammar/src/parser.c");
     mkdirSync(dirname(parser), { recursive: true });
     writeFileSync(parser, "int kick;\n");
@@ -257,7 +260,7 @@ name = "tree-sitter"`);
     expect(unhashedSources(at, "match-reader", read("native/match-reader/src/lib.rs", "native/shared data/kinds.txt"))).toEqual(["native/shared data/kinds.txt"]);
     // A build script that watches a folder: cargo names the folder alone.
     expect(unhashedSources(at, "match-reader", read("native/match-core/src"))).toEqual([]);
-    expect(unhashedSources(at, "match-reader", read("scripts"))).toEqual(["scripts/build-native.mjs", "scripts/lib/build-module.mjs"]);
+    expect(unhashedSources(at, "match-reader", read("scripts"))).toEqual(["scripts/build-native.mjs", "scripts/lib/build-module.mjs", "scripts/lib/largest-function.mjs", "scripts/lib/wasi-sdk.mjs"]);
     // Built in another folder, which stands beside the sources or among them.
     for (const folder of ["../built", "native/built"]) {
       expect(unhashedSources(at, "match-reader", read(`${folder}/release/build/out/table.rs`), join(at, folder))).toEqual([]);
