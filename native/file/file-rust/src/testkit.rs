@@ -1,10 +1,11 @@
 //! What the tests of this crate read a text with.
 
-use file_core::{write_record, Record};
-use file_program::{Blankings, Forms, Language};
+use file_core::{write_record, File, Record};
+use file_program::{of_line, Blankings, Class, Forms, Function, Language, Program as _, Texts};
 use model::Writer;
 
-use crate::Rust;
+use crate::program::Program;
+use crate::{classes, text, Rust};
 
 pub fn with_forms<R>(text: &str, read: impl FnOnce(&Forms) -> R) -> R {
     let all = Blankings::new(text.split('\n'), &Rust::LEXICON, Rust::call_code);
@@ -15,4 +16,15 @@ pub fn with_forms<R>(text: &str, read: impl FnOnce(&Forms) -> R) -> R {
 /// A record as it stands in the analysis.
 pub fn record<R: Record>(of: &R) -> String {
     Writer::text_of(|out| write_record(out, of))
+}
+
+/// Reads the types of a text, and the functions that are in none of them.
+pub fn with_classes<R>(text: &str, read: impl FnOnce(&[Class], &[Function]) -> R) -> R {
+    with_forms(text, |forms| {
+        let program = Program::new(Texts { forms, written: forms, text }, &File { text, path: "src/club.rs", ..File::default() });
+        let declared = (0..forms.count()).filter_map(|row| Some((row, program.declared(row)?)));
+        let mut functions: Vec<Function> = declared.map(|(row, declared)| of_line::<Rust>(forms, &program, row, declared)).collect();
+        let classes = classes::classes(forms, &text::plain(forms), &program, &mut functions, false);
+        read(&classes, &functions)
+    })
 }

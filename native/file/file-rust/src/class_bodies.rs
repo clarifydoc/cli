@@ -165,3 +165,49 @@ pub fn fields_in<'t>(forms: &'t Forms<'t>, row: usize) -> Vec<Field<'t>> {
     }
     split_list(&line[open + 1..close]).into_iter().filter_map(|text| field(forms.hold(row, [" ", trim(text)].concat()))).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{with_classes, with_forms};
+
+    #[test]
+    fn a_line_declares_a_type() {
+        let told = |line| declared_type(line).map(|(found, kind)| (found.get(1).unwrap().to_owned(), kind == Some(ClassKind::Interface)));
+        assert_eq!(told("pub(crate) struct Club<'a> {"), Some(("Club".into(), false)));
+        assert_eq!((told("enum Card { Red }"), told("pub trait Scorer {")), (Some(("Card".into(), false)), Some(("Scorer".into(), true))));
+        assert_eq!((told("struct club;"), told("fn play() {")), (None, None));
+    }
+
+    #[test]
+    fn the_fields_of_a_body_are_read() {
+        let text = "struct Club {\n    #[serde(default)]\n    pub name: String,\n    pub(crate) kits: Vec<(u8, u8)>,\n    home: Ground,\n}\n";
+        with_classes(text, |classes, _| {
+            let fields: Vec<_> = classes[0].fields.iter().map(|field| (&*field.name, field.of.as_deref(), field.decorators.len())).collect();
+            // A type with a bracket is none of the shape.
+            assert_eq!(fields, [("name", Some("String"), 1), ("home", Some("Ground"), 0)]);
+        });
+    }
+
+    #[test]
+    fn a_body_on_one_line_has_fields_and_functions() {
+        with_forms("struct Kit { size: u8, of: Club }", |forms| {
+            let fields = fields_in(forms, 0);
+            assert_eq!(fields.iter().map(|field| (&*field.name, field.of.as_deref())).collect::<Vec<_>>(), [("size", Some("u8")), ("of", Some("Club"))]);
+        });
+        let methods = methods_in("impl Kit { fn wash(&self) { self.go(); } pub async fn wear(&self, by: Player) -> u8 { by.on() } }", 4);
+        assert_eq!(
+            methods.iter().map(|of| (&*of.name, of.line, of.is_async, of.is_exported, of.calls.len())).collect::<Vec<_>>(),
+            [("wash", 5, false, false, 1), ("wear", 5, true, true, 1)]
+        );
+        assert_eq!(methods[1].params[0].of.as_deref(), Some("Player"));
+    }
+
+    #[test]
+    fn the_function_of_a_trait_is_its_method() {
+        let text = "pub trait Scorer {\n    fn score(&self) -> u8;\n    fn rest(&self) {\n        self.score();\n    }\n}\n";
+        with_classes(text, |classes, _| {
+            assert_eq!(classes[0].methods.iter().map(|method| (&*method.name, method.line)).collect::<Vec<_>>(), [("score", 2), ("rest", 3)]);
+        });
+    }
+}

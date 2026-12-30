@@ -470,3 +470,88 @@ fn move_methods<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t>>
     }
     classes.iter_mut().for_each(|class| class.methods.sort_by_key(|method| method.line));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{with_classes, with_forms};
+
+    fn methods<'a>(class: &'a Class) -> Vec<&'a str> {
+        class.methods.iter().map(|method| &*method.name).collect()
+    }
+
+    #[test]
+    fn a_method_belongs_to_the_type_of_its_block() {
+        let text = "pub struct Club {\n    name: String,\n}\n\nimpl Club {\n    pub fn play(&self) {}\n}\n\nimpl fmt::Display for Club {\n    fn fmt(&self) {\n        fn inner() {}\n    }\n}\n\nfn alone() {}\n";
+        with_classes(text, |classes, functions| {
+            let [club] = classes else { panic!("{} types", classes.len()) };
+            assert_eq!((methods(club), club.implements.as_slice()), (vec!["play", "fmt"], &["fmt::Display".into()][..]));
+            assert_eq!((club.methods[0].implements.as_deref(), club.methods[1].implements.as_deref()), (None, Some("fmt::Display")));
+            assert_eq!(functions.iter().map(|function| &*function.name).collect::<Vec<_>>(), ["inner", "alone"]);
+        });
+    }
+
+    #[test]
+    fn a_block_for_a_type_of_another_file_makes_a_class() {
+        let text = "impl Garage {\n    fn open(&self) {}\n}\n\nimpl Garage {\n    fn close(&self) {}\n}\n";
+        with_classes(text, |classes, functions| {
+            let [garage] = classes else { panic!("{} types", classes.len()) };
+            assert!(garage.is_extension && functions.is_empty());
+            assert_eq!((methods(garage), garage.line, garage.end_line), (vec!["open", "close"], 1, 7));
+        });
+    }
+
+    #[test]
+    fn a_block_belongs_to_the_type_that_it_sees() {
+        let text = "struct Club {\n    name: String,\n}\n\nfn first() {\n    struct Club {\n        id: u8,\n    }\n    impl Club {\n        fn inner(&self) {}\n    }\n}\n\nimpl Club {\n    fn outer(&self) {}\n}\n";
+        with_classes(text, |classes, _| {
+            assert_eq!(classes.iter().map(|class| (class.line, methods(class))).collect::<Vec<_>>(), [(1, vec!["outer"]), (6, vec!["inner"])]);
+        });
+    }
+
+    #[test]
+    fn bounds_stand_for_the_names_of_types() {
+        let text =
+            "impl<T: Scorer> Match<T> {\n    fn play<K>(&self, by: T, kit: K) -> Self where K: Washable {\n        by.go();\n        by.on()\n    }\n}\n";
+        with_classes(text, |classes, _| {
+            let play = &classes[0].methods[0];
+            assert_eq!(
+                play.params.iter().map(|param| (&*param.name, param.of.as_deref())).collect::<Vec<_>>(),
+                [("by", Some("Scorer")), ("kit", Some("Washable"))]
+            );
+            assert_eq!(play.type_parameters, ["T", "K"]);
+        });
+    }
+
+    #[test]
+    fn a_derived_trait_is_implemented() {
+        let text = "#[derive(Debug, serde::Serialize)]\n#[cfg(feature = \"cup\")]\npub struct Cup<T> {\n    pub winner: T,\n}\n\n#[derive(Deref)]\nstruct Held(Cup);\n";
+        with_classes(text, |classes, _| {
+            assert_eq!(classes[0].implements, ["Debug", "Serialize"]);
+            assert_eq!((classes[0].type_parameters.as_slice(), classes[0].open_members), (&["T".into()][..], false));
+            assert!(classes[1].open_members);
+        });
+    }
+
+    #[test]
+    fn a_macro_may_write_methods_for_what_it_is_given() {
+        let text = "bitflags! {\n    struct Card: u8 { }\n    const RED = 1;\n}\n\nhand_out!(Referee);\n\nfn play() {\n    told!(Inner);\n}\n";
+        with_forms(text, |forms| {
+            let functions = [Function::new("play", 8, 10)];
+            let given = given_to_macros(forms, &functions, &[0]);
+            assert_eq!(["Card", "RED", "Referee", "Inner"].map(|name| given.contains(name)), [true, false, true, false]);
+        });
+    }
+
+    #[test]
+    fn an_attribute_can_go_over_lines() {
+        let text = "#[wasm_bindgen]\n// Of the league.\n#[uniffi::export(\n    name = \"Club\",\n)]\nimpl Club {}\n";
+        with_forms(text, |forms| assert_eq!(attributes(forms, 5), ["uniffi::export( name = \"Club\")", "wasm_bindgen"]));
+    }
+
+    #[test]
+    fn a_function_of_a_trait_has_a_body_or_not() {
+        let text = "fn a(&self) -> [u8; 2];\nfn b(\n    &self,\n) {}\nfn c() // { no\n;\n";
+        with_forms(text, |forms| assert_eq!([0, 1, 4].map(|row| has_body(forms, row)), [false, true, false]));
+    }
+}
