@@ -54,13 +54,13 @@ pub fn of_variable<'t>(forms: &Forms<'t>, row: usize, name: &str, in_function: b
 /// The address in a value that begins on a line and ends at a `;`, twenty lines on at most.
 fn of_value<'t>(forms: &Forms<'t>, row: usize, value: &'t str) -> Option<Cow<'t, str>> {
     let mut whole = Cow::Borrowed(value);
-    for below in row + 1..forms.count().min(row + 20) {
+    for below in forms.raw.iter().take(row + 20).skip(row + 1) {
         if trim_end(&whole).ends_with(';') {
             break;
         }
         let whole = whole.to_mut();
         whole.push(' ');
-        whole.push_str(trim(forms.raw[below].text));
+        whole.push_str(trim(below.text));
     }
     let literal = js_regex!(r#"^"([^"]+)"(?:\.to_(?:string|owned)\(\))?$"#);
     match whole {

@@ -3,6 +3,7 @@
 //! The tree gives the functions, their calls and how values go through them. All else is read of the lines, as the
 //! TypeScript does. A file whose tree has an error is left to the TypeScript, which has a second grammar for it.
 
+mod bindings;
 mod calls;
 mod class_bodies;
 mod classes;
@@ -24,6 +25,7 @@ mod module_calls;
 mod module_privacy;
 mod module_refs;
 mod nest_spans;
+mod own_handlers;
 mod own_servers;
 mod params;
 mod path_heads;

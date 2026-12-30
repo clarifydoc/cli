@@ -42,6 +42,21 @@ pub fn one_spaced(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// The beginning of a text, of so many UTF-16 units at most. A character of two units that would be cut in the middle is not in
+/// it.
+pub fn first_units(text: &str, count: usize) -> &str {
+    if text.len() <= count {
+        return text;
+    }
+    let mut room = count;
+    let end = text.char_indices().find(|(_, c)| {
+        let left = room.checked_sub(c.len_utf16());
+        room = left.unwrap_or(0);
+        left.is_none()
+    });
+    end.map_or(text, |(end, _)| &text[..end])
+}
+
 /// The end of a text, of so many UTF-16 units at most. A character of two units that would be cut in the middle is not in it.
 pub fn last_units(text: &str, count: usize) -> &str {
     let mut room = count;
@@ -71,7 +86,8 @@ mod tests {
     }
 
     #[test]
-    fn the_end_of_a_text_is_counted_as_javascript_counts() {
+    fn a_part_of_a_text_is_counted_as_javascript_counts() {
+        assert_eq!([0, 1, 2, 3, 4, 5, 9].map(|count| first_units("aé\u{1f3c6}b", count)), ["", "a", "aé", "aé", "aé\u{1f3c6}", "aé\u{1f3c6}b", "aé\u{1f3c6}b"]);
         assert_eq!([0, 1, 2, 3, 4, 9].map(|count| last_units("aé\u{1f3c6}b", count)), ["", "b", "b", "\u{1f3c6}b", "é\u{1f3c6}b", "aé\u{1f3c6}b"]);
     }
 }

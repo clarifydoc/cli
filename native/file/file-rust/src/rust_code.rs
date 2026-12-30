@@ -82,8 +82,13 @@ impl<'t> RustCode<'t> {
     ///
     // port: src/extractors/plugins/rust/request-wrappers.ts#fnAt@f32066e0ceaf
     pub fn function_at(&self, at: usize) -> Option<&Written<'t>> {
-        let around = self.functions.iter().filter(|function| function.from < at && at < function.to);
-        around.reduce(|best, function| if function.from > best.from { function } else { best })
+        Some(&self.functions[self.index_at(at)?])
+    }
+
+    /// The place of that function in the list.
+    pub fn index_at(&self, at: usize) -> Option<usize> {
+        let around = (0..self.functions.len()).filter(|index| self.functions[*index].from < at && at < self.functions[*index].to);
+        around.reduce(|best, index| if self.functions[index].from > self.functions[best].from { index } else { best })
     }
 
     /// The type that the innermost `impl` block around a place is for.
