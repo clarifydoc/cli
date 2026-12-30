@@ -13,10 +13,11 @@ use model::{trim, trim_start};
 
 use crate::class_bodies::{declared, fields_in, methods_in};
 use crate::generics::{begins_impl, function_head, head_of, names_of, substituted, Bounds, Impl};
+use crate::member_effects::Effects;
 use crate::module_privacy::{Item, Privacy};
 use crate::program::Program;
 use crate::type_steps::Stated;
-use crate::{element_types, member_effects, text};
+use crate::{element_types, text};
 
 /// How many lines the attributes above an `impl` can have, and the longest one of them.
 const ATTRIBUTES: usize = 12;
@@ -417,10 +418,10 @@ pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>
             function.restricted_late = true;
         }
     }
-    let statics = member_effects::statics(forms);
+    let effects = Effects::of(forms);
     let own = classes.iter_mut().filter(|class| class.kind != Some(ClassKind::Interface)).flat_map(|class| &mut class.methods);
     for function in functions.iter_mut().chain(own) {
-        member_effects::add(function, forms, &statics);
+        effects.add(function);
         function.built_if = condition(&function.decorators).map(Into::into);
     }
     let asked: Vec<Option<(Bounds, Vec<String>)>> = {
