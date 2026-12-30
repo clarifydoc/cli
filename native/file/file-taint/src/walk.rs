@@ -380,54 +380,83 @@ impl<'a> Follower<'_, 'a> {
         Some(name)
     }
 
+    /// Reads a statement or an expression and all that is in it. It calls itself as deep as a text nests: what needs more than
+    /// a few values is a function of its own, so that the stack holds little for each level.
     fn walk(&mut self, node: Part<'a>) {
-        let spec = self.spec;
         let kind = node.kind();
-        if self.is_result_asked && spec.returns().contains(&kind) {
-            if let Some(value) = node.first_named() {
-                let text = self.code(value, false);
-                let way = self.way_of(&text, None);
-                self.summary.returned = self.summary.returned.take().or(way);
-            }
+        if self.is_result_asked && self.spec.returns().contains(&kind) {
+            self.give_back(node);
         }
         // A handler in a function is read by itself.
-        if node != self.function && spec.functions().contains(&kind) && spec.handler(node).is_some() {
+        if node != self.function && self.spec.functions().contains(&kind) && self.spec.handler(node).is_some() {
             return;
         }
-        for name in spec.binds(node, self.function) {
+        self.bind(node);
+        let scoped = if self.spec.conditionals().contains(&kind) { self.check(node) } else { Vec::new() };
+        if self.assign(node) {
+            return;
+        }
+        self.call(node);
+        for child in node.named() {
+            if scoped.iter().any(|scoped| scoped.branch == child) {
+                self.branch(child, &scoped);
+            } else {
+                self.walk(child);
+            }
+        }
+    }
+
+    /// Keeps the way of the value that a function gives back, the first one.
+    #[inline(never)]
+    fn give_back(&mut self, node: Part<'a>) {
+        if let Some(value) = node.first_named() {
+            let text = self.code(value, false);
+            let way = self.way_of(&text, None);
+            self.summary.returned = self.summary.returned.take().or(way);
+        }
+    }
+
+    /// The names that a call fills with the body of the request.
+    #[inline(never)]
+    fn bind(&mut self, node: Part<'a>) {
+        for name in self.spec.binds(node, self.function) {
             let way = Way::from(node.line(), format!("request body bound into {name}"));
             self.ways.set(name, way);
         }
-        let scoped = if spec.conditionals().contains(&kind) { self.check(node) } else { Vec::new() };
-        if let Some(assignment) = spec.assignment(node) {
-            // The calls in the value come before the names have it.
-            self.walk(assignment.value);
-            self.row = node.line();
-            let way = if spec.sanitizer().test(assignment.value.text()) { None } else { self.way_to(assignment.value) };
-            let way = way.map(|way| Way { has_host: way.has_host || self.has_host(assignment.value), ..way });
-            for name in assignment.names {
-                match &way {
-                    Some(way) => self.ways.set(name.to_string(), Way { path: with_step(&way.path, self.row, &format!("{name} carries it")), ..way.clone() }),
-                    None if assignment.keeps => {}
-                    None => drop(self.ways.take(name)),
-                }
-            }
-            return;
-        }
-        if let Some(call) = spec.call(node) {
-            self.row = node.line();
-            self.dangers(node, &call);
-            if !spec.dangers().iter().any(|danger| danger.callee.test(&*call.callee)) {
-                self.handed_on(node, &call);
+    }
+
+    /// Gives the names of an assignment the way of its value. False: the node is none.
+    #[inline(never)]
+    fn assign(&mut self, node: Part<'a>) -> bool {
+        let Some(assignment) = self.spec.assignment(node) else { return false };
+        // The calls in the value come before the names have it.
+        self.walk(assignment.value);
+        self.row = node.line();
+        let way = if self.spec.sanitizer().test(assignment.value.text()) { None } else { self.way_to(assignment.value) };
+        let way = way.map(|way| Way { has_host: way.has_host || self.has_host(assignment.value), ..way });
+        for name in assignment.names {
+            match &way {
+                Some(way) => self.ways.set(name.to_string(), Way { path: with_step(&way.path, self.row, &format!("{name} carries it")), ..way.clone() }),
+                None if assignment.keeps => {}
+                None => drop(self.ways.take(name)),
             }
         }
-        for child in node.named() {
-            self.branch(child, &scoped);
+        true
+    }
+
+    #[inline(never)]
+    fn call(&mut self, node: Part<'a>) {
+        let Some(call) = self.spec.call(node) else { return };
+        self.row = node.line();
+        self.dangers(node, &call);
+        if !self.spec.dangers().iter().any(|danger| danger.callee.test(&*call.callee)) {
+            self.handed_on(node, &call);
         }
     }
 
     /// Reads a child of a statement. What a check clears in this branch only is as it was behind it, unless the branch gave
     /// a name another value.
+    #[inline(never)]
     fn branch(&mut self, child: Part<'a>, scoped: &[Scoped<'a>]) {
         let own = || scoped.iter().filter(|scoped| scoped.branch == child);
         let mut before = Vec::new();
@@ -451,6 +480,7 @@ impl<'a> Follower<'_, 'a> {
 
     /// What the condition of a statement checks. It is clean for the rest of the function where the branch of a check that
     /// fails leaves it, else in the branch where the check holds.
+    #[inline(never)]
     fn check(&mut self, statement: Part<'a>) -> Vec<Scoped<'a>> {
         let spec = self.spec;
         let condition = Condition::new(spec.condition(statement));
