@@ -1,0 +1,100 @@
+//! The parameters of a function and what it gives.
+
+use std::borrow::Cow;
+
+use file_core::{param_list, split_list, undecorated};
+use file_program::{Forms, Param};
+use js_regex::js_regex;
+use model::trim;
+
+/// The parameters of the function `name` that a line declares.
+///
+// port: src/extractors/plugins/rust/params.ts#parseRustParam@6e5124f19512
+pub fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<Param<'t>> {
+    let list = match param_list(&forms.raw[row..], name) {
+        Some(Cow::Borrowed(list)) => list,
+        // It goes on below.
+        Some(Cow::Owned(list)) => forms.hold(row, list),
+        None => return Vec::new(),
+    };
+    split_list(list).into_iter().filter_map(param).collect()
+}
+
+/// `name: Type`, or a pattern in place of the name: `Json(club): Json<Club>`. The name of a pattern is the first one in it
+/// that can be a variable. `self` is no parameter.
+fn param(text: &str) -> Option<Param<'_>> {
+    let text = trim(text);
+    if js_regex!(r"^&?(?:mut\s+)?self\s*:").test(text) {
+        return None;
+    }
+    let colon = single_colon(text)?;
+    let pattern = trim(&text[..colon]);
+    let pattern = js_regex!(r"^mut\s+").exec(pattern, 0).map_or(pattern, |found| &pattern[found.end()..]);
+    let of = trim(&text[colon + 1..]);
+    let name = if js_regex!(r"^[a-zA-Z_]\w*$").test(pattern) {
+        pattern
+    } else {
+        js_regex!(r"[a-zA-Z_]\w*", "g").match_all(pattern).map(|found| found.as_str()).find(|name| is_binding(name))?
+    };
+    (!of.is_empty()).then(|| Param { name: name.into(), of: Some(undecorated(of).into()) })
+}
+
+fn is_binding(name: &str) -> bool {
+    !name.starts_with(|c: char| c.is_ascii_uppercase()) && !matches!(name, "mut" | "ref")
+}
+
+/// The first `:` that is none of a `::`.
+pub fn single_colon(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    (0..bytes.len()).find(|&at| bytes[at] == b':' && bytes.get(at + 1) != Some(&b':') && (at == 0 || bytes[at - 1] != b':'))
+}
+
+/// What the function gives whose name stands at `at` in a line: a line can have several.
+///
+// port: src/extractors/plugins/rust/index.ts#parseRustReturnType@356e81a61b57
+pub fn return_type(line: &str, at: usize) -> Option<&str> {
+    let head = &line[at..];
+    if !head.contains("->") {
+        return None;
+    }
+    let of = js_regex!(r"^[^(]*\((?:[^()]|\([^()]*\))*\)\s*->\s*([^{]+?)(?:\s+where\s|\s*\{|\s*;|\s*$)").first_group(head).or_else(|| {
+        let has_list = js_regex!(r"^[^(]*\((?:[^()]|\([^()]*\))*\)").test(head);
+        (!has_list).then(|| js_regex!(r"->\s*([^{]+?)(?:\s+where\s|\s*\{|\s*;|\s*$)").first_group(head)).flatten()
+    })?;
+    Some(undecorated(trim(of)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::with_forms;
+
+    fn read(text: &str) -> Vec<String> {
+        with_forms(text, |forms| params(forms, 0, "play").iter().map(|param| format!("{} {}", param.name, param.of.as_deref().unwrap_or_default())).collect())
+    }
+
+    #[test]
+    fn a_parameter_is_a_name_or_a_pattern() {
+        assert_eq!(read("fn play(&self, mut club: &mut Club, kits: Vec<(u8, Kit)>) {"), ["club Club", "kits Vec<(u8, Kit)>"]);
+        assert_eq!(
+            read("fn play(Json(club): Json<Club>, Path((ref id, sub)): Path<(u64, u64)>, Query(Page { size, .. }): Query<Page>)"),
+            ["club Json<Club>", "id Path<(u64, u64)>", "size Query<Page>"]
+        );
+        assert_eq!(read("fn play(self: Arc<Self>, league::Id(a): league::Id, Kit: u8, _: u8, (): (), x:)"), ["league league::Id", "Kit u8", "_ u8"]);
+        assert_eq!(read("fn play(\n    club: &Club,\n    kit: Kit,\n) {"), ["club Club", "kit Kit"]);
+        // The `'` of a lifetime opens a string for the one who cuts the list.
+        assert_eq!(read("fn play(club: &'a mut Club, kit: Kit)"), ["club Club, kit: Kit"]);
+        assert_eq!(read("fn play(club: &Club"), [""; 0]);
+    }
+
+    #[test]
+    fn the_type_stands_behind_the_arrow_of_the_function() {
+        let read = |line: &'static str| return_type(line, line.find("play").unwrap());
+        assert_eq!(read("fn play(a: fn(u8) -> u8) -> Result<Club, ()> where T: X {"), Some("Result<Club, ()>"));
+        assert_eq!(read("fn stop() -> u8 { } fn play() -> &'a Club;"), Some("Club"));
+        assert_eq!(read("fn play(a: impl Fn() -> u8) { b(|| -> i8 {}) }"), None);
+        assert_eq!(read("fn play(a: impl Fn((u8, (u8,))) -> u8"), Some("u8"));
+        assert_eq!(read("fn play() -> Club"), Some("Club"));
+        assert_eq!(read("fn play() {}"), None);
+    }
+}

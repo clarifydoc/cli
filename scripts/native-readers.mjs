@@ -13,7 +13,7 @@ export const NATIVE_READERS = [
 ];
 
 /** The modules of the engine in Rust, which scripts/build-engine.mjs builds: not committed, so they may be missing. */
-export const ENGINE_MODULES = ["linker", "file-reader", "file-bash", "file-go"];
+export const ENGINE_MODULES = ["linker", "file-reader", "file-bash", "file-go", "file-rust"];
 
 /** A module of the engine with a language that only tests know. It is built where it is asked for by name. */
 export const TRIAL_MODULES = ["file-reader-trial"];

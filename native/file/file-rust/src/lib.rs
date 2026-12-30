@@ -1,0 +1,115 @@
+//! Rust files (`src/extractors/plugins/rust/`): what is Rust's own of reading one through its tree and its lines.
+//!
+//! The tree gives the functions, their calls and how values go through them. All else is read of the lines, as the
+//! TypeScript does. A file whose tree has an error is left to the TypeScript, which has a second grammar for it.
+
+mod calls;
+mod classes;
+mod imports;
+mod inline_tests;
+mod params;
+mod program;
+mod qualified_self;
+mod source;
+mod struct_receivers;
+#[cfg(test)]
+mod testkit;
+mod type_aliases;
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+use file_core::docs::{DocComments, C_STYLE_DOCS};
+use file_core::Spec;
+use file_module::{Language as Reads, Open};
+use file_program::{Blocks, CallLine, FoundCall, Language, Lexicon, Quoted};
+use js_regex::{js_regex, JsRegex};
+
+pub const LANGUAGES: [Reads; 1] = [("rust", &RUST)];
+
+// port: src/extractors/plugins/rust/manifest.ts#rustManifest@b960ec597a71
+const RUST: Spec = Spec { read: Some(file_program::read::<Rust>), ..Spec::NONE };
+
+struct Rust;
+
+impl Language for Rust {
+    const GRAMMAR: &'static str = "rust";
+    // port: src/extractors/plugins/rust/lexicon.ts#RUST_LEXICON@f2db47ae8af2
+    const LEXICON: Lexicon = Lexicon {
+        line_comment: "//",
+        block_comment: ("/*", "*/"),
+        nests: true,
+        strings: &[Quoted { quote: b'"', escapes: true, multiline: true }],
+        raw_string: Some(source::raw_string_end),
+    };
+    const DOCS: &'static DocComments = &C_STYLE_DOCS;
+    const PREDECLARED: &'static [&'static str] = &["Ok", "Err", "Some", "None", "Box", "Arc", "Rc", "vec", "print", "println"];
+    const VALUE_PATHS: bool = false;
+    const IMPORTS_BIND_NAMES: bool = false;
+    /// What passes a call on to the value that it holds, and what a lock hands out.
+    const WRAPPERS: &'static [&'static str] =
+        &["Arc", "Box", "Rc", "Cow", "RefCell", "Mutex", "RwLock", "MutexGuard", "OwnedMutexGuard", "RwLockReadGuard", "RwLockWriteGuard", "Ref", "RefMut"];
+    const FOLLOWS_IMPORTS: bool = true;
+    const CONDITIONALS: bool = false;
+    const SETUP: bool = false;
+    const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = Some(attribute);
+    // port: src/extractors/plugins/rust/meta.ts#rustMeta@8ec1e62055e3
+    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", multiline_strings: false };
+    type Reading<'t> = program::Program<'t>;
+
+    fn source(text: &str) -> Cow<'_, str> {
+        source::without_strings_of_code(text)
+    }
+
+    fn parse(text: &str) -> Option<String> {
+        walk_rust::read_text(text)
+    }
+
+    fn call_code(line: &mut [u8]) {
+        calls::call_code(line);
+    }
+
+    fn chains() -> [&'static JsRegex; 3] {
+        calls::chains()
+    }
+
+    fn chain_head(written: &str) -> Cow<'_, str> {
+        calls::chain_head(written)
+    }
+
+    fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut dyn FnMut(Range<usize>, FoundCall<'t>)) {
+        calls::own_calls(line, add);
+    }
+
+    fn claims_leaf(code: &str, at: usize) -> bool {
+        qualified_self::is_leaf(code, at)
+    }
+
+    fn reference(name: &str) -> std::rc::Rc<JsRegex> {
+        js_regex::dynamic(&[r"\b", name, r"\s*:\s*&(?:'\w+\s+)?mut\b"].concat(), "").expect("the pattern is one")
+    }
+}
+
+/// What an attribute says that is alone on a line. `#![…]` is one of the file.
+fn attribute(line: &str) -> Option<&str> {
+    js_regex!(r"^\s*#\[(.*)\]\s*(?:\/\/[^\]]*)?$").first_group(line)
+}
+
+/// Opens the module for a run.
+#[no_mangle]
+pub extern "C" fn reader_open() -> *mut Open {
+    Open::of(LANGUAGES)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use file_core::pieces::json_of;
+
+    #[test]
+    fn a_file_is_read() {
+        let json = json_of(&LANGUAGES, "rust", "pub struct Club;\n\npub async fn play(club: &Club) -> Kit { club.kick(); }\n");
+        assert!(json.contains(r#""name":"play","params":[{"name":"club","type":"Club""#), "{json}");
+        assert!(json.contains(r#""isAsync":true"#), "{json}");
+    }
+}

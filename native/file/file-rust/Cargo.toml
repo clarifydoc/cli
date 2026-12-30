@@ -1,0 +1,23 @@
+[package]
+name = "file_rust"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+faults = ["file-module/faults"]
+
+[dependencies]
+file-core = { workspace = true }
+file-module = { workspace = true }
+file-program = { workspace = true }
+js_regex = { workspace = true }
+lookup = { workspace = true }
+model = { workspace = true }
+walk-rust = { path = "../walk-rust" }
+
+[dev-dependencies]
+file-core = { workspace = true, features = ["testing"] }

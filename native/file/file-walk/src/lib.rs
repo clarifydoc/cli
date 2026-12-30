@@ -2,7 +2,7 @@
 //! itself: its source is the one of the reader's own module, so there is one walk of a tree and not two. The only thing
 //! that is different is `export_reader!`: it makes a function of the walk where a module has exports.
 
-pub use reader_core::{abi, json, lookup, names, records, tree, Grammar};
+pub use reader_core::{abi, json, lookup, names, parse, records, tree, Grammar};
 
 /// A function that gives the JSON of a text, or none where there is no tree. The names are those of `reader_core`'s macro.
 #[macro_export]

@@ -50,6 +50,7 @@ export const rustManifest: LanguagePluginManifest = {
   packageManagers: [cargoPackageManager],
   packageEcosystems: ["cargo"],
   parsing: "regex",
+  readInRust: "file-rust",
   // Read by the taint reader only (meta.regexTaint): the wasm tree-sitter-rust ships.
   grammar: { variants: { rust: { pkg: "tree-sitter-rust", wasm: "tree-sitter-rust.wasm" } } },
   extensions: [".rs"],

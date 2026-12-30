@@ -1,0 +1,77 @@
+//! One Rust file and what is read of it, in the order in which the TypeScript asks (`index.ts`, `rustSpec`).
+
+use file_core::{Facts, File};
+use file_program::{inline_body_column, Class, Declared, Draft, Function, Head, Import, LiteralRules, Made, Texts};
+use js_regex::js_regex;
+
+use crate::{classes, imports, inline_tests, params, struct_receivers, type_aliases, Rust};
+
+pub struct Program<'t> {
+    texts: Texts<'t>,
+}
+
+/// `Club { … }` and `league::Club { … }` make a value of a type.
+// port: src/extractors/plugins/rust/index.ts#RUST_LITERALS@9d24f0a0d544
+const LITERALS: LiteralRules = LiteralRules {
+    separator: "::",
+    is_capital: true,
+    lead_words: &["return", "=>", "break", "Some", "Ok", "Err"],
+    not_types: &["Self", "Some", "None", "Ok", "Err", "Box", "Vec", "Arc", "Rc", "Option", "Result"],
+};
+
+/// The name of the function that a line declares.
+fn declared_name(line: &str) -> Option<(&str, usize)> {
+    let found = js_regex!(r"(?:pub\s+)?(?:async\s+)?fn\s+([a-zA-Z_]\w*)\s*[<(]").exec(line, 0)?;
+    let name = found.get(1)?;
+    let at = found.start() + line[found.start()..].find(name)?;
+    Some((name, at))
+}
+
+impl<'t> file_program::Program<'t> for Program<'t> {
+    fn new(texts: Texts<'t>, _file: &File<'t>) -> Self {
+        Program { texts }
+    }
+
+    // port: src/extractors/plugins/rust/index.ts#rustSpec@68c6a266a9a1
+    fn declared(&self, row: usize) -> Option<Declared<'t>> {
+        let line = &self.texts.forms.raw[row];
+        let (name, at) = declared_name(line.text)?;
+        self.texts.forms.starts_in_code(row).then_some(Declared { name, at })
+    }
+
+    fn body_column(&self, row: usize, from: usize) -> Option<usize> {
+        inline_body_column(self.texts.forms.raw[row].text, from)
+    }
+
+    fn head(&self, row: usize, name: &str, at: Option<usize>) -> Head<'t> {
+        let line = self.texts.forms.raw[row].text;
+        let return_type = params::return_type(line, at.unwrap_or_default()).map(Into::into);
+        let is_async = line.contains("async ") && declared_name(line).is_some();
+        Head { params: params::params(self.texts.forms, row, name), return_type, is_async }
+    }
+
+    fn is_exported(&self, row: usize, _name: &str) -> bool {
+        let line = self.texts.forms.raw[row].text;
+        model::trim_start(line).starts_with("pub") || declared_name(line).is_none()
+    }
+
+    fn classes(&self, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
+        classes::classes(self.texts.forms, functions, is_parsed)
+    }
+
+    fn imports(&self) -> Vec<Import<'t>> {
+        imports::imports(self.texts.forms)
+    }
+
+    fn finish(&self, draft: &mut Draft<'t>) {
+        let forms = self.texts.forms;
+        struct_receivers::name_receivers(forms, &mut draft.functions);
+        let made = Made::new::<Rust>(forms, LITERALS);
+        draft.members_mut().for_each(|function| made.add_calls(function));
+        inline_tests::mark(forms, &mut draft.functions);
+    }
+
+    fn lists(&self, _draft: &Draft<'t>, facts: &mut Facts) {
+        facts.list("typeAliases", &type_aliases::aliases(self.texts.forms));
+    }
+}

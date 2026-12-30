@@ -1,0 +1,20 @@
+# The walk of `native/rust-reader` as a part of `file-rust`: the same source, whose modules name each other from the root of
+# their crate. Written with `file-walk`, it gives a function where the reader's own module has exports.
+[package]
+name = "walk-rust"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "../../rust-reader/src/lib.rs"
+test = false
+doctest = false
+
+[package.metadata]
+sources = ["../../rust-reader/src"]
+
+[dependencies]
+reader_core = { package = "file-walk", path = "../file-walk" }
+tree-sitter = { workspace = true }
+tree-sitter-rust = "=0.24.0"
