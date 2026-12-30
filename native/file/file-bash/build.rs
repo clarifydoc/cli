@@ -1,3 +1,3 @@
 fn main() {
-    grammar_build::compile("../../../node_modules/tree-sitter-bash/src");
+    grammar_build::compile();
 }

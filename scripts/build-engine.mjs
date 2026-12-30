@@ -1,5 +1,5 @@
-// Builds the modules of the engine in Rust (`ENGINE_MODULES`: native/linker.wasm, native/file-reader.wasm,
-// native/file-bash.wasm), which `CLARIFYDOC_ENGINE=rust` and `both` run. They are not committed and not published:
+// Builds the modules of the engine in Rust (`ENGINE_MODULES` of native-readers.mjs, each as native/<name>.wasm), which
+// `CLARIFYDOC_ENGINE=rust` and `both` run. They are not committed and not published:
 // TypeScript does the work by default, and whoever wants the other engine builds it here. A CLI build copies them to
 // dist/native/ where they are there (copy-grammars.mjs).
 //

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{split, PART};
+use crate::{c_sources, split, PART};
 
 const HEADER: &str = r#"#include <stdbool.h>
 #include <stdint.h>
@@ -207,4 +207,11 @@ fn every_grammar_of_the_packages_has_the_shape() {
         let cut = split(&parser, &header, PART).unwrap_or_else(|reason| panic!("{}: {reason}", folder.display()));
         assert!(!cut.contains("optimize off"));
     }
+}
+
+#[test]
+fn a_manifest_names_one_folder() {
+    assert_eq!(c_sources("[package.metadata]\nc-sources = [\"../club/src\"]\n"), Some("../club/src"));
+    assert_eq!(c_sources("[package.metadata]\nc-sources = [\"../club/src\", \"../kit/src\"]\n"), None);
+    assert_eq!(c_sources("[package]\n"), None);
 }

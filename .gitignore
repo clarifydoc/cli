@@ -32,9 +32,7 @@ coverage/
 clarifydoc-*.tgz
 dist-base/
 
-# Rust build output (native/*-reader.wasm is committed, the linker's module is not)
+# Rust build output (native/go-reader.wasm and native/rust-reader.wasm are committed, the engine's modules are not)
 native/target/
 native/linker.wasm
-native/file-reader.wasm
-native/file-bash.wasm
-native/file-reader-trial.wasm
+native/file-*.wasm

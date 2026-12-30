@@ -15,18 +15,22 @@
 
 mod split;
 
-pub use split::{split, PART};
-
 use std::path::Path;
 
-/// Compiles the parser in `sources`, and the scanner where there is one. The sources stay as they are: the parser that is
-/// compiled is written to the build's own folder.
-pub fn compile(sources: &str) {
-    let folder = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo runs the build script")).join(sources);
+use split::{split, PART};
+
+/// Compiles the parser in the folder that the crate names, and the scanner where there is one. The sources stay as they are:
+/// the parser that is compiled is written to the build's own folder.
+pub fn compile() {
+    let own = std::env::var("CARGO_MANIFEST_DIR").expect("cargo runs the build script");
+    let own = Path::new(&own);
+    let read = |file: &Path| std::fs::read_to_string(file).unwrap_or_else(|error| panic!("{} cannot be read: {error}", file.display()));
+    let manifest = own.join("Cargo.toml");
+    let folder = own.join(c_sources(&read(&manifest)).unwrap_or_else(|| panic!("{} names no folder in `c-sources`, or not one alone", manifest.display())));
+    println!("cargo:rerun-if-changed={}", manifest.display());
     println!("cargo:rerun-if-changed={}", folder.display());
     let parser = folder.join("parser.c");
     assert!(parser.exists(), "there is no {}: `npm ci` in the folder above native/ brings the grammars", parser.display());
-    let read = |file: &Path| std::fs::read_to_string(file).unwrap_or_else(|error| panic!("{} cannot be read: {error}", file.display()));
     let cut = split(&read(&parser), &read(&folder.join("tree_sitter").join("parser.h")), PART)
         .unwrap_or_else(|reason| panic!("{} is not a parser this build can cut into parts: {reason}", parser.display()));
     let own = Path::new(&std::env::var("OUT_DIR").expect("cargo names the build's folder")).join("parser.c");
@@ -39,6 +43,13 @@ pub fn compile(sources: &str) {
         build.file(scanner);
     }
     build.compile("grammar");
+}
+
+/// The folder that a manifest names, on the line of its own that it has for that.
+fn c_sources(manifest: &str) -> Option<&str> {
+    let named = manifest.lines().find_map(|line| line.strip_prefix("c-sources = ["))?;
+    let folder = named.trim_end().strip_prefix('"')?.strip_suffix("\"]")?;
+    (!folder.contains('"')).then_some(folder)
 }
 
 #[cfg(test)]
