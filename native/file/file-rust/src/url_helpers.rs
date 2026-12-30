@@ -35,7 +35,7 @@ fn template(text: &str, function: &Function) -> Option<String> {
 }
 
 /// An argument without the `&` before it.
-fn without_reference(argument: &str) -> &str {
+pub fn without_reference(argument: &str) -> &str {
     let Some(of) = argument.strip_prefix('&').map(trim_start) else { return argument };
     js_regex!(r"^mut\s+").exec(of, 0).map_or(of, |found| &of[found.end()..])
 }

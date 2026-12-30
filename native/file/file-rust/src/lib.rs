@@ -6,12 +6,13 @@
 mod calls;
 mod class_bodies;
 mod classes;
+mod client_urls;
 mod data_sources;
+mod diesel_tables;
 mod element_types;
 mod embedded_files;
 mod entities;
 mod event_dispatch;
-#[cfg_attr(not(test), expect(dead_code, reason = "the extractors that ask for it are not here yet"))]
 mod format_text;
 mod generics;
 mod imports;
@@ -28,6 +29,7 @@ mod params;
 mod path_heads;
 mod program;
 mod qualified_self;
+mod raw_strings;
 mod request_schema;
 mod request_wrappers;
 mod rocket_mounts;
