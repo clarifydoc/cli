@@ -113,8 +113,13 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   "regexSpec.extractPathArgCalls": true,
   "regexSpec.extractRequestAccess": true,
   "regexSpec.extractResponses": true,
+  "regexSpec.extractPathReferences": true,
+  "regexSpec.extractLocalTypes": true,
+  "regexSpec.extractMessageHandlers": true,
   // How a program is read by its tree and its lines (native/file/file-program).
   "regexSpec.keywordsCaseSensitive": (isSensitive) => isSensitive === true,
+  "regexSpec.callPatterns.claimsLeafAt": true,
+  "regexSpec.attributeLine": true,
   "regexSpec.indentBased": (isIndented) => isIndented === false,
   "regexSpec.functionPatterns.keywordNames": (keywords) => keywords === true,
   "regexSpec.postProcessKeepsStructure": (keeps) => keeps === true,
@@ -130,14 +135,22 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   valuePathsNameNoType: true,
   skipSecurityScan: true,
   builtinTypes: true,
+  transparentTypeWrappers: true,
   // Held against what the crate of the language says by scan-patterns.test.ts.
   testFilePatterns: true,
   packageRoots: true,
   folderRoleRoots: true,
   // What it makes of a file before it is read, the crate of the language makes of it too: `Spec::claim`, and the reading itself.
   preprocess: true,
-  // It reads no class by a pattern, and takes only `//` for a comment that ends with its line, where it looks for functions.
-  "regexSpec.classPatterns": (patterns) => (patterns as unknown[]).length === 0,
+  // It reads no class by a pattern: a language that has some reads its classes with code of its own.
+  "regexSpec.classPatterns": (patterns, spec) => (patterns as unknown[]).length === 0 || spec.extractClasses !== undefined,
+  "regexSpec.classPatterns.pattern": true,
+  "regexSpec.classPatterns.getExtends": true,
+  "regexSpec.classPatterns.kind": true,
+  "regexSpec.propertyPatterns": (_patterns, spec) => spec.extractClasses !== undefined,
+  "regexSpec.propertyPatterns.pattern": true,
+  "regexSpec.propertyPatterns.build": true,
+  // It takes only `//` for a comment that ends with its line, where it looks for functions.
   "regexSpec.lineCommentPrefixes": (prefixes, spec) => String(prefixes) === "//" || spec.functionPatterns.length === 0,
 };
 /** What is said in parts, each of which the crate has to know: `calls.callNodeTypes`. */
@@ -151,6 +164,9 @@ const NOT_OF_ONE_FILE = new Set([
   "externalModulePrefixes", "frameworkImportHints", "frameworkRules", "activationFiles", "serviceConfig", "projectMarkers", "routeResolvers", "keepUncalledRoutes", "knownPackages",
   "grpcStubService", "grpcServiceOf",
   "packageEcosystems", "importsShareScope", "importLoadPaths", "partialPrefix", "importTarget", "apiContract", "requestSchema", "generatedClientRoleWords",
+  "libraryNamespaces", "testDirectories", "resolveImport", "childModules", "importConfinement", "importedTypesShadow", "importedItemName", "seesRestrictedMember", "blockingCalls",
+  "foreignBindings", "directoryIndexStems", "functionTypeParameters", "sourceDirs", "typesBeyondDirectory", "relativeTypeQualifiers", "memberBlocks", "pathCallTypesNeedScope",
+  "libraryPartsNeedInterfaceInScope", "asyncResultTypes", "builtinMembers", "dispatchResolvers", "dispatchLanguages", "peeledTypeWrappers",
 ]);
 
 it.each(stated)("knows all that %s says of itself", (language) => {
