@@ -115,9 +115,7 @@ mod tests {
     use super::*;
 
     fn json(taint: &Taint) -> String {
-        let mut out = Writer::default();
-        out.object(|out| taint.write(out));
-        out.finish()
+        Writer::text_of(|out| out.object(|out| taint.write(out)))
     }
 
     #[test]

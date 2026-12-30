@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
-use model::{is_space, trim, trim_start};
+use model::{is_name, is_space, trim, trim_start};
 
-use super::arguments::arguments_at;
+use super::arguments::open_arguments_at;
 use crate::text::Text;
 
 /// The names that some lines declare as variables with data, and those of the receivers there.
@@ -89,10 +89,6 @@ impl<'t, 'f> Values<'t, 'f> {
     }
 }
 
-fn is_name(text: &str) -> bool {
-    js_regex!(r"^[A-Za-z_]\w*$").test(text)
-}
-
 fn function_name(line: &str) -> Option<&str> {
     js_regex!(r"^func\s*(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*[[(]").first_group(line)
 }
@@ -124,7 +120,7 @@ fn declared<'t>(lines: impl Iterator<Item = &'t str>) -> Declared<'t> {
             }
             let from = if is_method { line.find(')').map_or(0, |at| at + 1) } else { 0 };
             let Some(open) = line[from..].find('(') else { continue };
-            let params = arguments_at(line, from + open).list;
+            let params = open_arguments_at(line, from + open).list;
             let typed = params.iter().any(|param| param.contains(is_space));
             for param in params {
                 match param.split_once(is_space) {

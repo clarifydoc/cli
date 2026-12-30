@@ -4,7 +4,7 @@
 use file_core::{arguments_at, without_comments_and_strings};
 use file_program::RouteFact;
 use js_regex::js_regex;
-use model::{is_word_byte, trim, Writer};
+use model::{is_word_byte, trim};
 
 use crate::text::{with_spaces, Text};
 
@@ -23,13 +23,11 @@ pub fn facts<'t>(text: &Text<'t>) -> Vec<RouteFact<'t>> {
             return None;
         }
         let of = class(arguments_at(&code, call.end() - 1).get(1)?.0, &code)?;
-        let mut out = Writer::default();
-        out.object(|out| {
+        // port: src/extractors/plugins/shared/grpc-register.ts#GRPC_REGISTER@3753b8e27cc0
+        Some(RouteFact::new("grpc-register", text.served.row_of(call.start()) as u32 + 1, |out| {
             out.key("service").text(call.get(1).unwrap_or_default());
             out.key("class").text(of);
-        });
-        // port: src/extractors/plugins/shared/grpc-register.ts#GRPC_REGISTER@3753b8e27cc0
-        Some(RouteFact { kind: "grpc-register", line: text.served.row_of(call.start()) as u32 + 1, owner: None, data: out.finish() })
+        }))
     });
     facts.collect()
 }

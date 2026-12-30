@@ -14,7 +14,6 @@ use std::ops::Range;
 use file_program::{calls_in, CallList, Language, Route, RouteFact};
 use js_regex::js_regex;
 use lookup::LookupSet;
-use model::Writer;
 
 use crate::text::{with_spaces, Text};
 use crate::Go;
@@ -57,10 +56,8 @@ pub fn function_values<'t>(text: &Text<'t>) -> Option<RouteFact<'t>> {
     if names.is_empty() {
         return None;
     }
-    let mut out = Writer::default();
-    out.object(|out| out.key("names").list(names, |out, name| out.text(name)));
     // port: src/extractors/plugins/go/routes.ts#FUNC_REF@0935fef1b36e
-    Some(RouteFact { kind: "func-ref", line: 0, owner: None, data: out.finish() })
+    Some(RouteFact::new("func-ref", 0, |out| out.key("names").list(names, |out, name| out.text(name))))
 }
 
 /// The calls of a function that is written where a route is registered. Its body begins at a place, in bytes, of a line and

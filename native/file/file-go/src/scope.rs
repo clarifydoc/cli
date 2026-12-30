@@ -87,9 +87,7 @@ pub fn string_literal(text: &str) -> Option<&str> {
 }
 
 // port: src/extractors/plugins/go/arg-origins.ts#IDENT@a28d3435364c
-pub fn is_name(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(is_word_byte) && !text.as_bytes()[0].is_ascii_digit()
-}
+pub use model::is_name;
 
 /// A value without the conversion around it, and that: `strconv.Atoi(id)`, `[]int64{id}`.
 ///

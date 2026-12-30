@@ -96,6 +96,13 @@ pub struct RouteFact<'t> {
     pub data: String,
 }
 
+impl RouteFact<'_> {
+    /// One that no function owns, with the object that `write` gives the keys of.
+    pub fn new(kind: &'static str, line: u32, write: impl FnOnce(&mut Writer)) -> Self {
+        RouteFact { kind, line, owner: None, data: Writer::text_of(|out| out.object(write)) }
+    }
+}
+
 impl Record for RouteFact<'_> {
     fn write(&self, out: &mut Writer) {
         out.key("kind").text(self.kind);

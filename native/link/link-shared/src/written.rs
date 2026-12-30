@@ -5,12 +5,7 @@ use model::{closing, is_space, trim, Hidden, BRACKETS, LINE_ENDS};
 use std::borrow::Cow;
 
 pub use model::type_text::closing_bracket;
-pub use model::{is_word, trim_end, trim_start};
-
-/// `/^[A-Za-z_]\w*$/`.
-pub fn is_name(text: &str) -> bool {
-    text.starts_with(|first: char| !first.is_ascii_digit()) && text.chars().all(is_word)
-}
+pub use model::{is_name, is_word, trim_end, trim_start};
 
 /// `/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/`.
 pub fn is_name_path(text: &str) -> bool {

@@ -184,15 +184,10 @@ impl Record for DataSource<'_> {
     }
 }
 
-/// Whether a field with this name holds another entity, by the relations of its own, and no key.
-fn stands_for_another(name: &str, own: &[&Relation]) -> bool {
-    let mapped = || {
-        own.iter().filter_map(|relation| match relation.said_by {
-            SaidBy::Mapper { foreign_key } => Some((relation.from_field, foreign_key)),
-            SaidBy::Schema => None,
-        })
-    };
-    mapped().any(|(field, _)| field == name) && !mapped().any(|(_, key)| key == Some(name))
+/// Whether a field with this name holds another entity and no key. `relations` are those of its own: the field of each and
+/// the key that it names.
+pub fn stands_for_another<'a>(name: &str, mut relations: impl Iterator<Item = (&'a str, Option<&'a str>)> + Clone) -> bool {
+    relations.clone().any(|(field, _)| field == name) && !relations.any(|(_, key)| key == Some(name))
 }
 
 /// A type that is named at a line of the file.
@@ -344,7 +339,11 @@ impl<'a> Facts<'a> {
         } else {
             for entity in classes.iter_mut().filter(|class| class.markers.contains(&"entity")) {
                 let own = of_class.get(entity.name).map_or(&[][..], |own| own);
-                entity.fields.retain(|field| is_column(field.name) && !stands_for_another(field.name, own));
+                let mapped = own.iter().filter_map(|relation| match relation.said_by {
+                    SaidBy::Mapper { foreign_key } => Some((relation.from_field, foreign_key)),
+                    SaidBy::Schema => None,
+                });
+                entity.fields.retain(|field| is_column(field.name) && !stands_for_another(field.name, mapped.clone()));
             }
             // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
             classes.iter().for_each(|class| write_export(&mut self.exports, class.name, "class", class.line));

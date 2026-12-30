@@ -1,6 +1,13 @@
-//! Where a text uses a name.
+//! Where a text uses a name, and lists that have each once.
 
 use model::{is_word_byte, trim_start};
+
+/// Adds what a list does not have yet.
+pub fn add_once<T: PartialEq>(all: &mut Vec<T>, one: T) {
+    if !all.contains(&one) {
+        all.push(one);
+    }
+}
 
 /// The places where a text has a name that begins there and is no member: `(?<![\w.])name(?!\w)`.
 pub fn uses<'x>(text: &'x str, name: &'x str) -> impl Iterator<Item = usize> + 'x {

@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::cell::LazyCell;
 
+use file_core::is_http_verb;
 use file_program::{DataSource, PathCall};
 use js_regex::{column, dynamic, js_regex};
 use lookup::{LookupMap, LookupSet};
@@ -13,6 +14,7 @@ use crate::imports::imports;
 use crate::module_values::terms;
 use crate::mq_destinations::{arguments, arguments_at};
 use crate::scope::{is_name, string_literal};
+use crate::syntax::http_method;
 use crate::text::Text;
 
 /// The packages whose calls take no address of the project.
@@ -42,11 +44,8 @@ fn names_an_address(name: &str) -> bool {
 ///
 // port: src/extractors/plugins/go/path-arg-calls.ts#VERB_LITERAL@857f6eb4496b
 fn method(argument: &str) -> Option<Cow<'_, str>> {
-    if !argument.starts_with(['"', 'h']) {
-        return None;
-    }
-    let found = js_regex!(r#"^"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)"$|^http\.Method(Get|Post|Put|Patch|Delete|Head|Options)$"#).exec(argument, 0)?;
-    found.get(1).map(Cow::Borrowed).or_else(|| found.get(2).map(|method| method.to_uppercase().into()))
+    let word = argument.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')).filter(|word| is_http_verb(word));
+    word.or_else(|| http_method(argument.strip_prefix("http.")?)).map(Cow::Borrowed)
 }
 
 /// Whether the request that a line builds is handed to a router later in its function (`router.ServeHTTP(recorder, request)`),

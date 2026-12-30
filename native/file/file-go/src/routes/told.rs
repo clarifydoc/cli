@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 
 use file_program::RouteFact;
-use model::Writer;
 
 use super::guards::Guard;
 
@@ -33,8 +32,13 @@ pub enum Of<'t> {
 
 impl<'t> Told<'t> {
     pub fn fact(self) -> RouteFact<'t> {
-        let mut out = Writer::default();
-        out.object(|out| {
+        let (kind, owner) = match self.of {
+            // port: src/extractors/plugins/shared/router-functions.ts#ROUTER_CALL@4f902ef1e7d7
+            Of::Call { owner, .. } => ("router-call", owner.map(Cow::Borrowed)),
+            // port: src/extractors/plugins/go/routes.ts#ROUTER_VAR@6efc77a52e2b
+            Of::Variable(_) => ("router-var", None),
+        };
+        let fact = RouteFact::new(kind, self.line, |out| {
             match self.of {
                 Of::Call { callee, .. } => out.key("callee").text(callee),
                 Of::Variable(name) => out.key("name").text(name),
@@ -48,12 +52,6 @@ impl<'t> Told<'t> {
                 out.key("via").text(via);
             }
         });
-        let (kind, owner) = match self.of {
-            // port: src/extractors/plugins/shared/router-functions.ts#ROUTER_CALL@4f902ef1e7d7
-            Of::Call { owner, .. } => ("router-call", owner.map(Cow::Borrowed)),
-            // port: src/extractors/plugins/go/routes.ts#ROUTER_VAR@6efc77a52e2b
-            Of::Variable(_) => ("router-var", None),
-        };
-        RouteFact { kind, line: self.line, owner, data: out.finish() }
+        RouteFact { owner, ..fact }
     }
 }

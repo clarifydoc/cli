@@ -3,7 +3,7 @@
 
 use file_program::RouteFact;
 use js_regex::{js_regex, mask, masked};
-use model::{trim, Writer};
+use model::trim;
 
 use crate::text::Text;
 
@@ -23,13 +23,11 @@ pub fn facts<'t>(text: &Text<'t>) -> Vec<RouteFact<'t>> {
     let facts = processor.match_all(&*code).filter_map(|call| {
         let (service, argument) = (call.get(1)?, call.get(2)?);
         let handler = handler(argument, &code)?;
-        let mut out = Writer::default();
-        out.object(|out| {
+        // port: src/extractors/plugins/shared/thrift-handlers.ts#THRIFT_HANDLER@58b0ed5e0a27
+        Some(RouteFact::new("thrift-handler", text.served.row_of(call.start()) as u32 + 1, |out| {
             out.key("service").text(service);
             out.key("handler").text(&handler);
-        });
-        // port: src/extractors/plugins/shared/thrift-handlers.ts#THRIFT_HANDLER@58b0ed5e0a27
-        Some(RouteFact { kind: "thrift-handler", line: text.served.row_of(call.start()) as u32 + 1, owner: None, data: out.finish() })
+        }))
     });
     facts.collect()
 }

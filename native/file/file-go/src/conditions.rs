@@ -16,7 +16,7 @@ pub struct Pair<'t> {
     pub owner: Option<&'t str>,
 }
 
-fn unquoted<'t>(column: &'t str, is_quote: impl Fn(char) -> bool + Copy) -> Cow<'t, str> {
+fn without_quotes<'t>(column: &'t str, is_quote: impl Fn(char) -> bool + Copy) -> Cow<'t, str> {
     if column.contains(is_quote) {
         column.replace(is_quote, "").into()
     } else {
@@ -34,7 +34,7 @@ pub fn pairs_of<'t>(body: &'t str, has_quoted_keys: bool, owner: Option<&'t str>
         } else {
             js_regex!(r"^([A-Z]\w*)\s*:\s*([\s\S]+)$").exec(entry, 0)?
         };
-        Some(Pair { field: unquoted(found.get(1)?, |c| c == '`' || c == '"'), value: trim(found.get(2)?), owner })
+        Some(Pair { field: without_quotes(found.get(1)?, |c| c == '`' || c == '"'), value: trim(found.get(2)?), owner })
     };
     split_args(body).into_iter().filter_map(of_entry).collect()
 }
@@ -44,7 +44,7 @@ pub fn pairs_of<'t>(body: &'t str, has_quoted_keys: bool, owner: Option<&'t str>
 // port: src/extractors/plugins/go/arg-origins.ts#CONDITION@cc7a1510d7a1
 pub fn compared(condition: &str) -> Vec<Cow<'_, str>> {
     let all = js_regex!(r#"([`"]?[A-Za-z_][\w`".]*)\s*(?:=|==|<>|!=|>=|<=|>|<|\bLIKE\b|\bILIKE\b|\bIN\b)\s*\(?\s*\?"#, "gi").match_all(condition);
-    all.filter_map(|found| found.get(1)).map(|column| unquoted(column, |c| c == '`' || c == '"')).collect()
+    all.filter_map(|found| found.get(1)).map(|column| without_quotes(column, |c| c == '`' || c == '"')).collect()
 }
 
 /// The columns that a condition of xorm's builder compares, each with its value. A name stands for what it is given before a
@@ -81,7 +81,7 @@ fn condition_within<'t>(value: &'t str, scope: &Scope<'_, 't>, row: usize, depth
         return Some(all.flatten().collect());
     }
     if let Some(like) = js_regex!(r#"^builder\.Like\s*\{\s*"([\w.`]+)"\s*,\s*([\s\S]+?)\s*\}$"#).exec(value, 0) {
-        return Some(vec![Pair { field: unquoted(like.get(1)?, |c| c == '`'), value: like.get(2)?, owner: None }]);
+        return Some(vec![Pair { field: without_quotes(like.get(1)?, |c| c == '`'), value: like.get(2)?, owner: None }]);
     }
     let call = js_regex!(r"^(builder\.(?:In|NotIn|Expr|And|Or)|append)\s*\(").exec(value, 0)?;
     let arguments = split_args(within(call.end() - 1)?);
@@ -89,7 +89,7 @@ fn condition_within<'t>(value: &'t str, scope: &Scope<'_, 't>, row: usize, depth
         "builder.In" | "builder.NotIn" => {
             let column = string_literal(arguments.first()?)?;
             let value = arguments.get(1).filter(|value| !value.is_empty())?;
-            Some(vec![Pair { field: unquoted(column, |c| c == '`'), value, owner: None }])
+            Some(vec![Pair { field: without_quotes(column, |c| c == '`'), value, owner: None }])
         }
         "builder.Expr" => {
             let columns = compared(string_literal(arguments.first()?)?).into_iter().zip(&arguments[1..]);

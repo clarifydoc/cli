@@ -36,7 +36,7 @@ pub fn is_function(argument: &str) -> bool {
 /// The arguments of the call whose bracket stands at a place of a text.
 ///
 // port: src/extractors/plugins/go/routes.ts#parseArgs@27cd1acc6aeb
-pub fn arguments_at(text: &str, open: usize) -> Arguments<'_> {
+pub fn open_arguments_at(text: &str, open: usize) -> Arguments<'_> {
     read(text, open, 0)
 }
 
@@ -87,7 +87,7 @@ fn read(text: &str, from: usize, mut depth: i32) -> Arguments<'_> {
 /// but not into the body of a function.
 pub fn call_arguments<'t>(at: At<'t, '_>, open: usize) -> Vec<&'t str> {
     let line = at.line();
-    let first = arguments_at(line, open);
+    let first = open_arguments_at(line, open);
     if first.closed || first.open_function() {
         return first.list;
     }
@@ -101,9 +101,9 @@ pub fn call_arguments<'t>(at: At<'t, '_>, open: usize) -> Vec<&'t str> {
             call.push(' ');
         }
         call.push_str(next);
-        let read = arguments_at(&call, 0);
+        let read = open_arguments_at(&call, 0);
         if read.closed || read.open_function() {
-            return arguments_at(at.hold(call), 0).list;
+            return open_arguments_at(at.hold(call), 0).list;
         }
     }
     first.list
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn a_call_has_its_arguments() {
         let read = |text, open| {
-            let of = arguments_at(text, open);
+            let of = open_arguments_at(text, open);
             (of.list, of.end, of.closed)
         };
         assert_eq!(read("a(b, c(d, e), \"f,)\", ) g", 1), (vec!["b", "c(d, e)", "\"f,)\""], 22, true));
@@ -166,7 +166,7 @@ mod tests {
     /// A bracket that the call does not begin with is no part of an argument.
     #[test]
     fn a_bracket_can_come_later() {
-        let read = arguments_at("\"GET\" (, b)", 0);
+        let read = open_arguments_at("\"GET\" (, b)", 0);
         assert_eq!((read.list, read.bracket, read.closed), (vec!["\"GET\" (", "b"], Some(6), true));
     }
 

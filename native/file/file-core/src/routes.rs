@@ -367,9 +367,7 @@ mod tests {
     }
 
     fn written(meta: &RouteMeta) -> String {
-        let mut out = Writer::default();
-        out.object(|out| meta.write(out));
-        out.finish()
+        Writer::text_of(|out| out.object(|out| meta.write(out)))
     }
 
     #[test]

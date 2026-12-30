@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use file_core::is_type_shaped;
 use lookup::{LookupMap, LookupSet};
 use model::{is_space, is_word, receiver_type};
 
@@ -144,9 +145,7 @@ impl<'t, L: Language> InFile<'t, '_, L> {
     fn names_class(&self, head: &str) -> bool {
         let (owners, name) = head.rsplit_once("::").unwrap_or(("", head));
         let is_owner = |name: &str| name.starts_with(|c: char| c.is_ascii_uppercase()) && name.chars().all(is_word);
-        // port: src/core/typed-receivers.ts#TYPE_SHAPED@8688e6605a10
-        let is_shaped = is_owner(name) && name.bytes().any(|c| c.is_ascii_lowercase());
-        is_shaped
+        is_type_shaped(name)
             && (owners.is_empty() || owners.split("::").all(is_owner))
             && receiver_type_name(head, self.builtin_types).is_some()
             && (!L::IMPORTS_BIND_NAMES || self.classes.contains(head) || self.imported.contains(head))

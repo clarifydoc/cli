@@ -20,7 +20,5 @@ pub fn with_text<R>(text: &str, read: impl FnOnce(&Text) -> R) -> R {
 
 /// A record as it stands in the analysis.
 pub fn record<R: Record>(of: &R) -> String {
-    let mut out = Writer::default();
-    write_record(&mut out, of);
-    out.finish()
+    Writer::text_of(|out| write_record(out, of))
 }

@@ -9,7 +9,7 @@ use js_regex::{js_regex, JsRegex};
 use lookup::{LookupMap, LookupSet};
 use model::trim;
 
-use super::arguments::{arguments_at, arguments_behind, arguments_in, call_arguments, chained, is_function};
+use super::arguments::{arguments_behind, arguments_in, call_arguments, chained, is_function, open_arguments_at};
 use super::guards::{auth, called, group_guards, is_string, Guard};
 use super::handlers::{unwrapped, Handled};
 use super::paths::{join, method_words, verbs_named, Paths};
@@ -408,7 +408,7 @@ impl<'t, 'f> Reading<'t, 'f> {
         // port: src/extractors/plugins/go/routes.ts#GROUP_RE@6d30363d8770
         let Some(found) = js_regex!(r"(\w+)\s*:?=\s*(\w+)\.\s*Group\s*\(").exec(line, 0) else { return false };
         let (Some(name), Some(of)) = (found.get(1), found.get(2)) else { return false };
-        let arguments = arguments_at(line, found.end() - 1);
+        let arguments = open_arguments_at(line, found.end() - 1);
         let of_a_package = self.paths.of_a_package(arguments.first()).map(|prefix| at.hold(prefix));
         let Some(prefix) = of_a_package.or_else(|| self.literal(arguments.first(), at)) else { return true };
         let guards: Vec<_> = arguments.list[1..].iter().map(|guard| Guard::of(guard, at)).collect();
@@ -436,7 +436,7 @@ impl<'t, 'f> Reading<'t, 'f> {
         let line = at.line();
         // port: src/extractors/plugins/go/routes.ts#CHI_BLOCK_RE@94348911308a
         let found = js_regex!(r"(\w+)\.\s*(Route|Group)\s*\(").exec(line, 0)?;
-        let arguments = arguments_at(line, found.end() - 1);
+        let arguments = open_arguments_at(line, found.end() - 1);
         let (list, closed) = (&arguments.list, arguments.closed);
         let path = self.literal(arguments.first(), at);
         let has_path = found.get(2) == Some("Route") || (path.is_some() && list.get(1).is_some_and(|body| is_function(body)));
@@ -483,7 +483,7 @@ impl<'t, 'f> Reading<'t, 'f> {
         // port: src/extractors/plugins/go/routes.ts#USE_RE@ebbce70be145
         let Some(found) = js_regex!(r"(\w+)\.\s*Use\s*\(").exec(line, 0) else { return false };
         let Some(router) = found.get(1) else { return false };
-        let guards = arguments_at(line, found.end() - 1).list.into_iter().map(|guard| Guard::of(guard, at));
+        let guards = open_arguments_at(line, found.end() - 1).list.into_iter().map(|guard| Guard::of(guard, at));
         // Before a block on this line it belongs to what is around that one.
         let is_before = self.on_one_line && opened.is_some_and(|opened| found.start() < opened.at);
         let around = self.blocks.len().checked_sub(1 + usize::from(is_before));
@@ -501,7 +501,7 @@ impl<'t, 'f> Reading<'t, 'f> {
         let Some(found) = js_regex!(r"(\w+)\.\s*Combo\s*\(").exec(at.line(), 0) else { return false };
         let Some(router) = found.get(1) else { return false };
         let text = chained(at, 12);
-        let arguments = arguments_at(text, found.end() - 1);
+        let arguments = open_arguments_at(text, found.end() - 1);
         let Some(path) = self.literal(arguments.first(), at) else { return false };
         let steps = arguments.list[1..].iter().filter(|step| !is_string(step));
         let guards: Vec<_> = steps.map(|step| Guard::of(step, at)).collect();
@@ -509,7 +509,7 @@ impl<'t, 'f> Reading<'t, 'f> {
         // port: src/extractors/plugins/go/routes.ts#CHAIN_VERB_RE@77505c3a1ab5
         while let Some(verb) = js_regex!(r"\.\s*(Get|Post|Put|Patch|Delete|Options|Head|Any)\s*\(", "g").exec(text, from) {
             from = verb.end();
-            let handled = self.split(&arguments_at(text, verb.end() - 1).list, false, at);
+            let handled = self.split(&open_arguments_at(text, verb.end() - 1).list, false, at);
             let method = verb.get(1).filter(|verb| *verb != "Any").map(capitals);
             self.register(router, join(&self.prefix_of(router), path), method.as_slice(), &guards, handled, at);
         }
@@ -524,11 +524,11 @@ impl<'t, 'f> Reading<'t, 'f> {
             return false;
         }
         let text = chained(at, 8);
-        let path = js_regex!(r"\.\s*Path\s*\(").exec(text, 0).and_then(|call| arguments_at(text, call.end() - 1).first());
+        let path = js_regex!(r"\.\s*Path\s*\(").exec(text, 0).and_then(|call| open_arguments_at(text, call.end() - 1).first());
         let Some(path) = self.literal(path, at).filter(|path| path.starts_with('/')) else { return false };
         let Some(call) = js_regex!(r"\.\s*Handler(?:Func)?\s*\(").exec(text, 0) else { return false };
         let verbs = named(verbs_named(constraint(text)));
-        let handled = self.split(&arguments_at(text, call.end() - 1).list, false, at);
+        let handled = self.split(&open_arguments_at(text, call.end() - 1).list, false, at);
         self.register(router, join(&self.prefix_of(router), path), &verbs, &[], handled, at);
         true
     }
@@ -542,7 +542,7 @@ impl<'t, 'f> Reading<'t, 'f> {
         // The TypeScript begins one sign before the quotes, which is the bracket or white space behind it.
         let quote = found.end() - 1;
         let is_bracket = line[..quote].ends_with('(');
-        let arguments = arguments_at(line, quote - usize::from(is_bracket));
+        let arguments = open_arguments_at(line, quote - usize::from(is_bracket));
         let mut first = arguments.first();
         if let Some((bracket, text)) = arguments.bracket.filter(|_| !is_bracket).zip(first) {
             // A bracket that it finds later is left out of the argument that it stands in.
@@ -563,7 +563,7 @@ impl<'t, 'f> Reading<'t, 'f> {
         // port: src/extractors/plugins/go/routes.ts#CHI_WITH_RE@78fa216a6bf6
         let with = js_regex!(r"(\w+)\.\s*With\s*\(").exec(line, 0);
         let chain = with.map_or_else(Chain::default, |with| Chain {
-            guards: arguments_at(line, with.end() - 1).list.into_iter().map(|guard| Guard::of(guard, at)).collect(),
+            guards: open_arguments_at(line, with.end() - 1).list.into_iter().map(|guard| Guard::of(guard, at)).collect(),
             router: with.get(1),
         });
         // port: src/extractors/plugins/go/routes.ts#CAPS_VERB_RE@b8a040d675f5
@@ -723,7 +723,7 @@ impl<'t, 'f> Reading<'t, 'f> {
             if callee == "func" || is_router_method(callee) || is_no_registrar(callee) {
                 continue;
             }
-            for argument in arguments_at(line, found.end() - 1).list {
+            for argument in open_arguments_at(line, found.end() - 1).list {
                 let bare = js_regex!(r"^&?(\w+)$").first_group(argument);
                 let group = js_regex!(r#"^(\w+)\.\s*Group\s*\(\s*["'`]([^"'`]*)["'`]\s*(?:,([\s\S]*))?\)$"#);
                 let group = if bare.is_some() { None } else { group.exec(argument, 0) };

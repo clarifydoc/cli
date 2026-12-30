@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use file_program::{member_calls, pair, uses, Function};
 use js_regex::{js_regex, units};
 use lookup::LookupSet;
-use model::{cut_text, Ordered};
+use model::{cut_text, is_name, Ordered};
 
 use crate::names::is_declared_at;
 use crate::syntax::{closing, entries, without_space};
@@ -70,7 +70,7 @@ impl<'t> Literals<'t> {
                 let name = if let Some(named) = js_regex!(r"^([A-Za-z_]\w*)\s+(\S[\s\S]*)$").exec(param, 0) {
                     of = named.get(2).map(without_space);
                     named.get(1).unwrap_or_default()
-                } else if js_regex!(r"^[A-Za-z_]\w*$").test(param) {
+                } else if is_name(param) {
                     param
                 } else {
                     continue;

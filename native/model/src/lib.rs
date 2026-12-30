@@ -61,7 +61,7 @@ mod generated {
 pub use arena::{Arena, Dict, Entry, Id, List, Set, Stored};
 pub use files::{FileId, FileRef, Files};
 pub use generated::{arenas::*, enums::*, file::*, linker::*, plugins::*, project::*};
-pub use js::{array_index, begins_name, compare, cut_text, is_space, is_word, is_word_byte, number, spelled, trim, trim_end, trim_start, LINE_ENDS};
+pub use js::{array_index, begins_name, compare, cut_text, is_name, is_space, is_word, is_word_byte, number, spelled, trim, trim_end, trim_start, LINE_ENDS};
 pub use keys::{ForwardedKey, ModuleMembersKey, ScopedNameKey};
 pub use ordered::Ordered;
 pub use outside::{closing, depth_of, outside, Hidden, BRACKETS};
@@ -156,7 +156,5 @@ pub fn read<S, T: Value<S>>(store: &mut S, json: &str) -> Read<T> {
 
 /// Writes a value as JSON without spaces. The keys of a record come in the order of its type.
 pub fn write<S, T: Value<S>>(store: &S, value: &T) -> String {
-    let mut writer = Writer::default();
-    value.write(&mut writer, store);
-    writer.finish()
+    Writer::text_of(|out| value.write(out, store))
 }

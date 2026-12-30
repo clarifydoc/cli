@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_program::{Body, Local, Param};
+use file_program::{add_once, Body, Local, Param};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{trim, trim_start, Ordered};
@@ -44,12 +44,6 @@ impl<'t> Bindings<'t> {
     fn add(&mut self, to: Cow<'t, str>) {
         self.count += 1;
         add_once(&mut self.to, to);
-    }
-}
-
-fn add_once<'t>(all: &mut Vec<Cow<'t, str>>, one: Cow<'t, str>) {
-    if !all.contains(&one) {
-        all.push(one);
     }
 }
 

@@ -10,7 +10,7 @@ mod structs;
 
 use std::borrow::Cow;
 
-use file_program::{matching_bracket, statements, Class, Draft, Entities, Field, Relation};
+use file_program::{add_once, matching_bracket, statements, Class, Draft, Entities, Field, Relation};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
@@ -134,10 +134,8 @@ impl<'t> OfFile<'t> {
 fn entity<'t>(of: &Struct<'t>, mapper: &'static str, columns: Vec<Field<'t>>, relations: &[Relation<'t>]) -> Class<'t> {
     let mut related: Vec<Cow<str>> = Vec::new();
     // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.uniq@b850425294f9
-    for to in relations.iter().map(|relation| &relation.to_entity) {
-        if !to.is_empty() && !related.contains(to) {
-            related.push(to.clone());
-        }
+    for to in relations.iter().map(|relation| &relation.to_entity).filter(|to| !to.is_empty()) {
+        add_once(&mut related, to.clone());
     }
     Class { implements: related, fields: columns, line: of.line, end_line: of.end_line, ..Class::entity(of.name, mapper) }
 }

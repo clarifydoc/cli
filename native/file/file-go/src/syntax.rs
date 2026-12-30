@@ -271,6 +271,22 @@ pub fn without_space(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// The method that a constant of `net/http` stands for.
+///
+// port: src/extractors/plugins/go/huma.ts#METHOD_CONST@0e4fe2221cb7
+pub fn http_method(constant: &str) -> Option<&'static str> {
+    Some(match constant {
+        "MethodGet" => "GET",
+        "MethodPost" => "POST",
+        "MethodPut" => "PUT",
+        "MethodPatch" => "PATCH",
+        "MethodDelete" => "DELETE",
+        "MethodHead" => "HEAD",
+        "MethodOptions" => "OPTIONS",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

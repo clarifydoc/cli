@@ -8,11 +8,11 @@ use std::borrow::Cow;
 use file_program::{CallList, Hole, Route, RouteFact};
 use js_regex::{js_regex, JsRegex};
 use lookup::LookupMap;
-use model::{outside, split_top_level, trim, trim_start, Hidden, Split, Writer, BRACKETS};
+use model::{is_name, outside, split_top_level, trim, trim_start, Hidden, Split, Writer, BRACKETS};
 
 use crate::member_effects::BINARY_OP;
 use crate::routes::closure_calls;
-use crate::syntax::{STRINGS, TEXTS};
+use crate::syntax::{http_method, STRINGS, TEXTS};
 use crate::text::Text;
 
 /// What hides signs here: a comment too.
@@ -231,17 +231,13 @@ impl<'t> Reading<'t, '_> {
             let path = js_regex!(r"^[a-z]+:\/\/[^/]+", "i").replace(&*address, "");
             path.trim_end_matches('/').to_owned()
         });
-        let mut out = Writer::default();
-        out.object(|out| {
-            out.key("path").text_or_null(path.as_deref());
-            out.key("name").text_or_null(parts.last().copied().filter(|last| is_name(last)));
-        });
-        out.finish()
+        Writer::text_of(|out| {
+            out.object(|out| {
+                out.key("path").text_or_null(path.as_deref());
+                out.key("name").text_or_null(parts.last().copied().filter(|last| is_name(last)));
+            });
+        })
     }
-}
-
-fn is_name(written: &str) -> bool {
-    js_regex!(r"^[A-Za-z_]\w*$").test(written)
 }
 
 /// The place `count` UTF-16 units before another one. One inside of a character is behind that.
@@ -311,19 +307,8 @@ fn summands(written: &str) -> Vec<&str> {
 // port: src/extractors/plugins/go/huma.ts#fieldMethod@a763456ff4b4
 fn method(operation: &str) -> Option<Cow<'_, str>> {
     let written = field(operation, "Method")?;
-    if let Some(constant) = js_regex!(r"^http\.(Method\w+)$").first_group(written) {
-        // port: src/extractors/plugins/go/huma.ts#METHOD_CONST@0e4fe2221cb7
-        let method = match constant {
-            "MethodGet" => "GET",
-            "MethodPost" => "POST",
-            "MethodPut" => "PUT",
-            "MethodPatch" => "PATCH",
-            "MethodDelete" => "DELETE",
-            "MethodHead" => "HEAD",
-            "MethodOptions" => "OPTIONS",
-            _ => return None,
-        };
-        return Some(method.into());
+    if let Some(constant) = written.strip_prefix("http.") {
+        return http_method(constant).map(Cow::Borrowed);
     }
     js_regex!(r#"^"(\w+)"$"#).first_group(written).map(|word| word.to_ascii_uppercase().into())
 }

@@ -2,11 +2,12 @@
 
 use std::borrow::Cow;
 
-use file_core::{is_column, Record};
+use file_core::{is_column, stands_for_another, Record};
 use lookup::{LookupMap, LookupSet};
 use model::Writer;
 
 use crate::class::Class;
+use crate::names::add_once;
 
 /// What a file says of its tables.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -94,17 +95,10 @@ pub fn merge<'t>(classes: &mut Vec<Class<'t>>, found: Entities<'t>) -> Vec<Relat
 }
 
 fn add<'t>(class: &mut Class<'t>, entity: Class<'t>) {
-    let add_new = |all: &mut Vec<Cow<'t, str>>, more: Vec<Cow<'t, str>>| {
-        for name in more {
-            if !all.contains(&name) {
-                all.push(name);
-            }
-        }
-    };
-    add_new(&mut class.markers, entity.markers);
+    entity.markers.into_iter().for_each(|marker| add_once(&mut class.markers, marker));
     let known: LookupSet<Cow<str>> = class.fields.iter().map(|field| field.name.clone()).collect();
     class.fields.extend(entity.fields.into_iter().filter(|field| !known.contains(&field.name)));
-    add_new(&mut class.implements, entity.implements);
+    entity.implements.into_iter().for_each(|of| add_once(&mut class.implements, of));
     if class.table.as_deref().unwrap_or_default().is_empty() {
         class.table = entity.table.or(class.table.take());
     }
@@ -120,11 +114,11 @@ fn drop_relation_fields(classes: &mut [Class], relations: &[Relation]) {
     }
     for class in classes.iter_mut().filter(|class| class.markers.iter().any(|marker| marker == "entity")) {
         let own = of_entity.get(&*class.name).map_or(&[][..], |own| own);
-        let stands_for_another = |name: &str| {
-            let is_key = |relation: &&Relation| matches!(&relation.foreign_key, Said::Name(key) if key == name);
-            own.iter().any(|relation| relation.from_field == name) && !own.iter().any(is_key)
-        };
-        class.fields.retain(|field| is_column(&field.name) && !stands_for_another(&field.name));
+        let relations = own.iter().map(|relation| {
+            let key = if let Said::Name(key) = &relation.foreign_key { Some(&**key) } else { None };
+            (&*relation.from_field, key)
+        });
+        class.fields.retain(|field| is_column(&field.name) && !stands_for_another(&field.name, relations.clone()));
     }
 }
 

@@ -11,6 +11,7 @@ use model::Writer;
 use crate::addressed_types::{addressed, code_lines};
 use crate::call_args::CallArgs;
 use crate::classes::classes;
+use crate::fields::starts_exported;
 use crate::functions::{functions, GoFunction};
 use crate::generics::declared_return;
 use crate::returned_text::returned_text;
@@ -48,6 +49,16 @@ fn is_func_line(line: &str) -> bool {
     js_regex!(r"^\s*func\b").test(line)
 }
 
+/// The name of the function or method that a line declares.
+fn func_name(line: &str) -> Option<&str> {
+    js_regex!(r"^func\s+(?:\([^)]+\)\s*)?([a-zA-Z_]\w*)\s*[[(]").first_group(line)
+}
+
+/// The name that a line begins with, if it can be one of a variable.
+fn variable_name(line: &str) -> Option<&str> {
+    js_regex!(r"^(?:var\s+|\s+)([a-zA-Z_]\w*)\b").first_group(line)
+}
+
 impl<'t> file_program::Program<'t> for Program<'t> {
     fn new(forms: &'t Forms<'t>, file: &File<'t>) -> Self {
         let text = Text::new(forms);
@@ -57,10 +68,10 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     // port: src/extractors/plugins/go/index.ts#goSpec@f565d7a8b4b0
     fn declared(&self, row: usize) -> Option<Declared<'t>> {
         let line = self.text.raw(row);
-        let name = match js_regex!(r"^func\s+(?:\([^)]+\)\s*)?([a-zA-Z_]\w*)\s*[[(]").first_group(line) {
+        let name = match func_name(line) {
             Some(name) if self.text.forms.starts_in_code(row) => name,
             _ => {
-                let name = js_regex!(r"^(?:var\s+|\s+)([a-zA-Z_]\w*)\b").first_group(line)?;
+                let name = variable_name(line)?;
                 (!file_core::is_keyword(name) && self.func_vars.contains_key(&row)).then_some(name)?
             }
         };
@@ -84,9 +95,8 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     }
 
     fn is_exported(&self, row: usize, name: &str) -> bool {
-        name.starts_with(|c: char| c.is_ascii_uppercase())
-            || !js_regex!(r"^func\s+(?:\([^)]+\)\s*)?([a-zA-Z_]\w*)\s*[[(]").test(self.text.raw(row))
-                && !js_regex!(r"^(?:var\s+|\s+)([a-zA-Z_]\w*)\b").test(self.text.raw(row))
+        let line = self.text.raw(row);
+        starts_exported(name) || func_name(line).is_none() && variable_name(line).is_none()
     }
 
     fn handler(&self, function: &mut Function<'t>) {

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cell::LazyCell;
 use std::ops::Range;
 
-use file_program::{status_code, Param, Response};
+use file_program::{add_once, status_code, Param, Response};
 use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupMap;
 use model::{compare, split_top_level, trim, Split};
@@ -53,7 +53,7 @@ pub fn responses<'t>(text: &Text<'t>, rows: Range<usize>, params: &[Param<'t>]) 
                 _ if given.len() >= 2 => answer(status_code(given[0]), Some(given[1])),
                 _ => answer(None, first),
             };
-            add(&mut all, told);
+            add_once(&mut all, told);
         }
     }
     if let Some(name) = writer {
@@ -62,18 +62,12 @@ pub fn responses<'t>(text: &Text<'t>, rows: Range<usize>, params: &[Param<'t>]) 
         let status = header.and_then(status_code);
         let encodes = dynamic(&[r"json\.NewEncoder\(\s*", &name, r"\s*\)\.Encode\("].concat(), "").expect("a name is a pattern");
         if let Some(call) = encodes.exec(body, 0) {
-            add(&mut all, answer(status, Some(arguments(body, call.end() - 1))));
+            add_once(&mut all, answer(status, Some(arguments(body, call.end() - 1))));
         } else if header.is_some() {
-            add(&mut all, answer(status, None));
+            add_once(&mut all, answer(status, None));
         }
     }
     all
-}
-
-fn add<'t>(all: &mut Vec<Response<'t>>, response: Response<'t>) {
-    if !all.contains(&response) {
-        all.push(response);
-    }
 }
 
 /// The types of the local variables that an answer may be: `var club Club`, `club := &Club{…}`.

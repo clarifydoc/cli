@@ -41,6 +41,11 @@ pub fn begins_name(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
 
+/// `/^[A-Za-z_]\w*$/`.
+pub fn is_name(text: &str) -> bool {
+    text.starts_with(begins_name) && text.chars().all(is_word)
+}
+
 /// The same as `is_word` for a byte of a text: those of a character past ASCII are none.
 pub fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'

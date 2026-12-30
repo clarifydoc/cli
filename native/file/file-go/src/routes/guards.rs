@@ -153,11 +153,7 @@ mod tests {
     use crate::testkit::with_text;
 
     fn told(written: &str) -> String {
-        with_text(written, |text| {
-            let mut out = Writer::default();
-            Guard::of(text.served.row(0), At { text, row: 0 }).write(&mut out);
-            out.finish()
-        })
+        with_text(written, |text| Writer::text_of(|out| Guard::of(text.served.row(0), At { text, row: 0 }).write(out)))
     }
 
     #[test]

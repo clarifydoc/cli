@@ -146,7 +146,7 @@ fn type_receiver(name: &str) -> Option<&str> {
 /// Whether a name is spelled as a type is: it begins with a capital and has a small letter.
 ///
 // port: src/core/typed-receivers.ts#TYPE_SHAPED@8688e6605a10
-fn is_type_shaped(name: &str) -> bool {
+pub fn is_type_shaped(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_uppercase()) && name.bytes().all(is_word_byte) && name.bytes().any(|b| b.is_ascii_lowercase())
 }
 

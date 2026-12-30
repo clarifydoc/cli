@@ -16,6 +16,13 @@ pub struct Writer {
 }
 
 impl Writer {
+    /// What `write` writes.
+    pub fn text_of(write: impl FnOnce(&mut Writer)) -> String {
+        let mut out = Writer::default();
+        write(&mut out);
+        out.finish()
+    }
+
     pub fn finish(self) -> String {
         self.out
     }

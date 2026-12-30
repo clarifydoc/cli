@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use file_program::{is_called, uses, Body, Class, ClassKind, Function, Local};
 use js_regex::js_regex;
 use lookup::LookupMap;
-use model::Ordered;
+use model::{is_name, Ordered};
 
 use crate::element_types::{add_expression_calls, Env};
 use crate::fields::starts_exported;
@@ -95,7 +95,7 @@ fn written_types<'t>(params: &[Cow<'t, str>]) -> LookupMap<Cow<'t, str>, Cow<'t,
             let of = of.strip_prefix("...").map(|rest| ["[]", rest].concat().into()).unwrap_or(of);
             all.insert(name, of.clone());
             pending = Some(of);
-        } else if let Some(of) = pending.as_ref().filter(|_| js_regex!(r"^[A-Za-z_]\w*$").test(&**param)) {
+        } else if let Some(of) = pending.as_ref().filter(|_| is_name(param)) {
             all.insert(param.clone(), of.clone());
         } else {
             pending = None;
