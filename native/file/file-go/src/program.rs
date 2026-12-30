@@ -215,7 +215,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     }
 
     fn entities(&self, draft: &mut Draft<'t>) -> Entities<'t> {
-        entities::entities(self.source, draft)
+        entities::entities(&self.text, self.source, self.path, draft)
     }
 
     fn flags(&self, out: &mut Writer) {

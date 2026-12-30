@@ -49,7 +49,6 @@ mod scope;
 mod security_rules;
 mod shadows;
 mod signature;
-mod struct_columns;
 mod syntax;
 mod table_rows;
 mod taint;
