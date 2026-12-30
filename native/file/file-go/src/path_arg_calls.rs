@@ -59,8 +59,9 @@ pub fn is_served(text: &Text, row: usize, functions: &[GoFunction]) -> bool {
     let Some((name, function)) = name.zip(function) else { return false };
     let mut serves = None;
     (row + 1..=function.end).map(|row| text.raw(row)).filter(|line| line.contains(".ServeHTTP")).any(|line| {
-        let pattern = || [r"\.ServeHTTP\s*\(\s*(?:[^,()]|\([^()]*\))+,\s*", name, r"\s*\)"].concat();
-        serves.get_or_insert_with(|| dynamic(&pattern(), "").expect("a name is a pattern")).test(line)
+        serves
+            .get_or_insert_with(|| dynamic(&[r"\.ServeHTTP\s*\(\s*(?:[^,()]|\([^()]*\))+,\s*", name, r"\s*\)"].concat(), "").expect("a name is a pattern"))
+            .test(line)
     })
 }
 

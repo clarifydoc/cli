@@ -362,8 +362,8 @@ impl<'t> Reader<'_, 't> {
         let mut built = None;
         for line in (row.saturating_sub(80)..=row).rev().map(|row| self.text.raw(row)) {
             if line.contains(name) {
-                let pattern = || [r"\b", name, r"\s*:?=\s*&?(?:\w+\.)?([A-Z]\w*)\s*\{"].concat();
-                let built = built.get_or_insert_with(|| dynamic(&pattern(), "").expect("a name is a pattern"));
+                let built =
+                    built.get_or_insert_with(|| dynamic(&[r"\b", name, r"\s*:?=\s*&?(?:\w+\.)?([A-Z]\w*)\s*\{"].concat(), "").expect("a name is a pattern"));
                 if let Some(event) = built.first_group(line) {
                     return Some(event);
                 }

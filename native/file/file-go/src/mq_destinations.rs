@@ -88,8 +88,9 @@ impl<'t> Constants<'t> {
             if !line.contains("QueueDeclare") {
                 continue;
             }
-            let pattern = [r"\b", queue, r"\s*(?:,\s*\w+\s*)?:?=\s*\w+\.\s*QueueDeclare\s*\("];
-            let declares = declares.get_or_insert_with(|| js_regex::dynamic(&pattern.concat(), "").expect("a name is a pattern"));
+            let declares = declares.get_or_insert_with(|| {
+                js_regex::dynamic(&[r"\b", queue, r"\s*(?:,\s*\w+\s*)?:?=\s*\w+\.\s*QueueDeclare\s*\("].concat(), "").expect("a name is a pattern")
+            });
             let Some(found) = declares.exec(line, 0) else { continue };
             let name = arguments_at(self.forms, row, found.end() - 1).first().copied()?;
             return if queue_of(name).is_none() { self.text_of(name, row) } else { None };

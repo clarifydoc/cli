@@ -2,6 +2,7 @@
 //! it is what the last call of a chain is given.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use file_program::DataSource;
 use js_regex::{dynamic, escape, js_regex, JsRegex};
@@ -306,8 +307,13 @@ fn is_session(text: &Text, chain: &str, row: usize) -> bool {
     let mut declared = None;
     for line in lines_up(text, row, 200) {
         if line.contains(name) {
-            let pattern = || [r"(?:\(|,|\bvar)\s*", name, r"\s+(\*?[\w.]+)|\b", name, r"\s*:?=\s*(?:[\w.]+\.)?(?:NewSession|NewEngine)\("].concat();
-            if let Some(found) = declared.get_or_insert_with(|| dynamic(&pattern(), "").expect("a name is a pattern")).exec(line, 0) {
+            if let Some(found) = declared
+                .get_or_insert_with(|| {
+                    dynamic(&[r"(?:\(|,|\bvar)\s*", name, r"\s+(\*?[\w.]+)|\b", name, r"\s*:?=\s*(?:[\w.]+\.)?(?:NewSession|NewEngine)\("].concat(), "")
+                        .expect("a name is a pattern")
+                })
+                .exec(line, 0)
+            {
                 return found.get(1).is_none_or(|of| js_regex!(r"\*?xorm\.(?:Session|Engine|EngineGroup|Interface)\b|\bdb\.Engine\b").test(of));
             }
         }
@@ -451,13 +457,13 @@ fn declared_type<'t>(line: &'t str, name: &str) -> Option<&'t str> {
     if !line.contains(name) {
         return None;
     }
-    let of = |before: &str, behind: &[&str]| dynamic(&[&[before, name], behind].concat().concat(), "").expect("a name is a pattern").first_group(line);
-    of(r"\b", &[r"\s*:=\s*&?(?:\[\]\*?)?(?:[a-z_]\w*\.)?([A-Z]\w*)\s*\{"])
-        .or_else(|| of(r"\b", &[r"\s*:=\s*new\(\s*(?:[a-z_]\w*\.)?([A-Z]\w*)\s*\)"]))
-        .or_else(|| of(r"\b", &[r"\s*:=\s*make\(\s*", TYPE]))
-        .or_else(|| of(r"\bvar\s+", &[r"\s+", TYPE]))
-        .or_else(|| of(r"[(,]\s*", &[r"\s+", TYPE, r"\s*[,)]"]))
-        .or_else(|| of(r"^func\s*\(\s*", &[r"\s+\*?(?:[a-z_]\w*\.)?([A-Z]\w*)\s*\)"]))
+    let of = |made: Result<Rc<JsRegex>, js_regex::Error>| made.expect("a name is a pattern").first_group(line);
+    of(dynamic(&[r"\b", name, r"\s*:=\s*&?(?:\[\]\*?)?(?:[a-z_]\w*\.)?([A-Z]\w*)\s*\{"].concat(), ""))
+        .or_else(|| of(dynamic(&[r"\b", name, r"\s*:=\s*new\(\s*(?:[a-z_]\w*\.)?([A-Z]\w*)\s*\)"].concat(), "")))
+        .or_else(|| of(dynamic(&[r"\b", name, r"\s*:=\s*make\(\s*", TYPE].concat(), "")))
+        .or_else(|| of(dynamic(&[r"\bvar\s+", name, r"\s+", TYPE].concat(), "")))
+        .or_else(|| of(dynamic(&[r"[(,]\s*", name, r"\s+", TYPE, r"\s*[,)]"].concat(), "")))
+        .or_else(|| of(dynamic(&[r"^func\s*\(\s*", name, r"\s+\*?(?:[a-z_]\w*\.)?([A-Z]\w*)\s*\)"].concat(), "")))
 }
 
 #[cfg(test)]
