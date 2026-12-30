@@ -10,7 +10,7 @@ pub enum Tail {
 }
 
 /// How a caller writes its list. Every character named here is ASCII. Of the options of the TypeScript the ones that no
-/// ported function sets are not here: `anyOf`, `clamp`, `lineComment`, `stopAtCloser`, the tail `empty` and a separator of
+/// ported function sets are not here: `anyOf`, `clamp`, `stopAtCloser`, the tail `empty` and a separator of
 /// more than one character.
 #[derive(Clone, Copy, Debug)]
 pub struct Split<'o> {
@@ -26,12 +26,14 @@ pub struct Split<'o> {
     pub tail: Tail,
     /// Drops every blank piece, not only the last.
     pub drop_blank: bool,
+    /// What begins a comment (`//`): the rest of its line counts for nothing. Empty where the list has none.
+    pub line_comment: &'o str,
 }
 
 /// What the TypeScript takes where a caller says nothing.
 impl Default for Split<'_> {
     fn default() -> Self {
-        Split { separator: ',', brackets: "()[]{}", quotes: "\"'`", escapes: "", trim: false, tail: Tail::Blank, drop_blank: false }
+        Split { separator: ',', brackets: "()[]{}", quotes: "\"'`", escapes: "", trim: false, tail: Tail::Blank, drop_blank: false, line_comment: "" }
     }
 }
 
@@ -52,6 +54,10 @@ pub fn split_top_level<'t>(text: &'t str, by: Split) -> Vec<&'t str> {
             }
         } else if by.quotes.contains(c) {
             quote = Some(c);
+        } else if !by.line_comment.is_empty() && text[at..].starts_with(by.line_comment) {
+            while chars.clone().next().is_some_and(|(_, next)| next != '\n') {
+                chars.next();
+            }
         } else if let Some(bracket) = by.brackets.find(c) {
             depth += if bracket % 2 == 0 { 1 } else { -1 };
         } else if depth == 0 && c == by.separator {
@@ -95,5 +101,7 @@ mod tests {
         assert_eq!(split_top_level(" a , ", Split { trim: true, ..types }), ["a", ""]);
         assert_eq!(split_top_level(r"'it\'s, é' | b", Split { separator: '|', escapes: "'", trim: true, ..Split::default() }), [r"'it\'s, é'", "b"]);
         assert_eq!(split_top_level(r"'it\', b", Split::default()), [r"'it\'", " b"]);
+        let commented = Split { line_comment: "//", ..Split::default() };
+        assert_eq!(split_top_level("a, // b, (\nc, \"//\", d // e", commented), ["a", " // b, (\nc", " \"//\"", " d // e"]);
     }
 }

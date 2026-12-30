@@ -22,7 +22,8 @@ fn present_type(written: &str) -> Option<&str> {
     }
 }
 
-const LIST: Split = Split { separator: ',', brackets: "()[]{}", quotes: "\"'`", escapes: "", trim: true, tail: Tail::Blank, drop_blank: true };
+const LIST: Split =
+    Split { separator: ',', brackets: "()[]{}", quotes: "\"'`", escapes: "", trim: true, tail: Tail::Blank, drop_blank: true, line_comment: "" };
 
 /// `typing.Union[Club, None]`: `Union`, `Club, None`.
 fn arguments_of(text: &str) -> Option<(&str, &str)> {
