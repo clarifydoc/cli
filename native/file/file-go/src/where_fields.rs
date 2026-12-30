@@ -47,7 +47,7 @@ pub fn add<'t>(text: &Text<'t>, functions: &[GoFunction<'t>], sources: &mut [Dat
 ///
 // port: src/extractors/plugins/go/arg-origins.ts#statementAt@a3f1eb02875a
 fn statement_at<'t>(text: &Text<'t>, row: usize, function: &GoFunction) -> &'t str {
-    let lines = |from: usize, to: usize| text.cut(from, to + 1).0;
+    let lines = |from: usize, to: usize| text.cut.rows(from, to + 1).0;
     let goes_on = |text: &str| trim_end(text).ends_with('.');
     let mut from = row;
     while from > function.start + 1 && row - from < 40 && (goes_on(lines(from - 1, from - 1)) || opened(lines(from, row)) < 0) {

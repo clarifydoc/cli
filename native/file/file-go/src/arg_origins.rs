@@ -52,7 +52,7 @@ fn arguments<'t>(text: &Text<'t>, row: usize, name: &str, end: usize) -> Option<
     }
     let plain: Cow<str> = if name.contains("()") { name.replace("()", "").into() } else { name.into() };
     let leaf = plain.rsplit('.').next().unwrap_or_default();
-    let line = text.cut(row, row + 1).0;
+    let line = text.cut.row(row);
     let begins = leaf.bytes().next().is_some_and(is_word_byte);
     let is_apart = |at: usize| (at > 0 && is_word_byte(line.as_bytes()[at - 1])) != begins;
     let places: Vec<usize> = line.match_indices(leaf).map(|(at, _)| at).filter(|at| is_apart(*at)).collect();
@@ -62,7 +62,7 @@ fn arguments<'t>(text: &Text<'t>, row: usize, name: &str, end: usize) -> Option<
             return Some(split_args(&line[open + 1..close]));
         }
     }
-    let rows = text.cut(row, (end + 1).min(row + 30)).0;
+    let rows = text.cut.rows(row, (end + 1).min(row + 30)).0;
     let open = places.iter().find_map(|at| opened(rows, at + leaf.len()))?;
     Some(split_args(&rows[open + 1..close_at(rows, open)?]))
 }
@@ -75,7 +75,7 @@ fn later_sites(text: &Text, name: &str, line: u32, end: usize) -> Vec<usize> {
         let is_apart = |at: usize| at == 0 || !(is_word_byte(line.as_bytes()[at - 1]) || line.as_bytes()[at - 1] == b'.');
         line.match_indices(name).any(|(at, _)| is_apart(at) && opened(line, at + name.len()).is_some())
     };
-    (line as usize..(end + 1).min(text.count())).filter(|row| calls(text.cut(*row, row + 1).0)).collect()
+    (line as usize..(end + 1).min(text.count())).filter(|row| calls(text.cut.rows(*row, row + 1).0)).collect()
 }
 
 /// What an argument is that is handed on beside an API and is no string: a parameter, what a method of its result gives, or

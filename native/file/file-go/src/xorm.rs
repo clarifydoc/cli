@@ -321,7 +321,7 @@ fn lines_up<'a, 't>(text: &'a Text<'t>, row: usize, most: usize) -> impl Iterato
 ///
 // port: src/extractors/plugins/go/xorm.ts#stripComment@5d18093701b1
 fn without_comment<'t>(text: &Text<'t>, row: usize) -> &'t str {
-    let line = text.cut(row, row + 1).0;
+    let line = text.cut.row(row);
     line.split_once("//").map_or(line, |(before, _)| before)
 }
 

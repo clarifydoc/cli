@@ -1,6 +1,6 @@
 //! What a function stores in and reads of the fields of its receiver and its typed names, and of the package's variables.
 
-use file_program::{uses, Function, Uses};
+use file_program::{uses, Body, Function, Uses};
 use js_regex::{built, JsRegex};
 use lookup::{LookupMap, LookupSet};
 use model::Ordered;
@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 use crate::package;
 use crate::syntax::entries;
-use crate::text::{Body, Text};
+use crate::text::Text;
 
 /// An operator that an assignment may combine with (`+=`, `<<=`).
 // port: src/extractors/plugins/go/assign-op.ts#BINARY_OP@832b2018f615

@@ -119,7 +119,7 @@ pub fn calls<'t>(text: &Text<'t>, functions: &[GoFunction<'t>]) -> Vec<PathCall<
         // The addresses that the function has put together so far.
         let mut locals = LookupMap::new();
         for row in function.start + 1..=function.end {
-            let line = text.cut(row, row + 1).0;
+            let line = text.cut.row(row);
             if let Some(given) = line.contains('=').then(|| js_regex!(r"^\s*(?:var\s+)?([A-Za-z_]\w*)\s*:?=\s*(.+?)\s*$").exec(line, 0)).flatten() {
                 let name = given.get(1).unwrap_or_default();
                 if !is_param(name) {
@@ -185,7 +185,7 @@ fn named_calls<'t>(text: &Text<'t>, functions: &[GoFunction<'t>], calls: &[PathC
     }
     let told: LookupSet<(u32, &str)> = calls.iter().map(|call| (call.line, &*call.callee)).collect();
     for row in 0..text.count() {
-        let line = text.cut(row, row + 1).0;
+        let line = text.cut.row(row);
         for found in js_regex!(r"(?<![\w.])([A-Za-z_]\w*)\s*\(", "g").match_all(line) {
             let name = found.get(1).unwrap_or_default();
             let Some(places) = parts.get(name) else { continue };

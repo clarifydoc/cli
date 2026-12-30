@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 
-use file_program::{is_called, uses, Class, ClassKind, Function, Local};
+use file_program::{is_called, uses, Body, Class, ClassKind, Function, Local};
 use js_regex::js_regex;
 use lookup::LookupMap;
 use model::Ordered;
@@ -21,7 +21,7 @@ use crate::shadows::{type_block_names, type_shadowed, type_switches, LiteralLine
 use crate::signature::{grouped_params, signature};
 use crate::syntax::container;
 use crate::table_rows::{package_tables, type_row_calls, Tables};
-use crate::text::{Body, Text};
+use crate::text::Text;
 use crate::{package, types};
 
 /// What a file says that all of its functions see.

@@ -248,7 +248,7 @@ fn loops(code: &str) -> Vec<(usize, usize)> {
 
 impl<'a, 't> Scope<'a, 't> {
     pub fn new(text: &'a Text<'t>, function: &'a GoFunction<'t>) -> Self {
-        let (body, start) = text.cut(function.start + 1, function.end + 1);
+        let (body, start) = text.cut.rows(function.start + 1, function.end + 1);
         let code = blanked(body);
         let receiver = if function.is_method { js_regex!(r"^func\s*\(\s*([A-Za-z_]\w*)\s+").first_group(text.raw(function.start)) } else { None };
         let mut scope = Scope {
@@ -315,7 +315,7 @@ impl<'a, 't> Scope<'a, 't> {
     /// The line of a place of the body, from 0.
     // port: src/extractors/plugins/go/arg-origins.ts#lineOf@f5d8d6c8e1e6
     pub fn row_of(&self, at: usize) -> usize {
-        self.text.cut_row(self.start + at)
+        self.text.cut.row_of(self.start + at)
     }
 
     pub fn param(&self, name: &str) -> Option<usize> {

@@ -66,8 +66,6 @@ impl Blankings {
             code: lines(&self.code),
             calls: lines(&self.calls),
             places: Code::of(&self.text),
-            further: OnceCell::new(),
-            kept_lines: OnceCell::new(),
             held: OnceCell::new(),
         }
     }
@@ -88,8 +86,6 @@ pub struct Forms<'t> {
     pub calls: Vec<Line<'t>>,
     /// Where each line begins, in every form.
     places: Code<'t>,
-    further: OnceCell<Vec<String>>,
-    kept_lines: OnceCell<Vec<OnceCell<String>>>,
     held: OnceCell<Vec<OnceCell<Held>>>,
 }
 
@@ -112,18 +108,6 @@ impl<'t> Forms<'t> {
     /// The line that holds a place of the text, from 0.
     pub fn row_of(&self, at: usize) -> usize {
         self.places.row_of(at)
-    }
-
-    /// The texts that only one language makes of the file. They are made once and live as long as the forms do, so that what
-    /// is read of them can be borrowed as well.
-    pub fn further(&self, make: impl FnOnce() -> Vec<String>) -> &[String] {
-        self.further.get_or_init(make)
-    }
-
-    /// One text that belongs to a line and lives as long as the forms do: the first one that is made of it.
-    pub fn keep(&self, row: usize, make: impl FnOnce() -> String) -> &str {
-        let lines = self.kept_lines.get_or_init(|| self.raw.iter().map(|_| OnceCell::new()).collect());
-        lines[row].get_or_init(make)
     }
 
     /// A text that was made of a line and lives as long as the forms do. A line can have any number of them.

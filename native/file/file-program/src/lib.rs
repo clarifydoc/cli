@@ -5,6 +5,7 @@
 //! it knows of its types, routes and data. It names no language here.
 
 mod analysis;
+mod body;
 mod call;
 mod class;
 mod code;
@@ -38,6 +39,7 @@ mod uses;
 mod verbs;
 
 pub use analysis::read;
+pub use body::Body;
 pub use call::{ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, Origin};
 pub use class::{Class, ClassKind, Field, Layout};
 pub use code::Code;

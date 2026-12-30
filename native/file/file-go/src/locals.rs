@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_program::{Local, Param};
+use file_program::{Body, Local, Param};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{trim, trim_start, Ordered};
@@ -13,7 +13,6 @@ use crate::initializer::{
     Constructors,
 };
 use crate::syntax::{closing, is_type_keyword, without_space};
-use crate::text::Body;
 
 /// The receiver of a method.
 #[derive(Debug, Clone, Copy, PartialEq)]
