@@ -80,15 +80,11 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     out.key("frameworks").list(frameworks, |out, framework| out.text(framework));
     out.key("projectId").text(file.project);
     out.key("imports").list(&found.imports, write_import);
-    out.key("exports").list([(); 0], |_, ()| ());
+    out.key("exports").empty_list();
     out.key("functions").list(&found.functions, write_function);
     for key in LISTS {
         let sources: &[DataSource] = if key == "dataSources" { &found.sources } else { &[] };
-        out.key(key).list(sources, |out, source| {
-            out.open(Kind::Object);
-            source.write(out);
-            out.close(Kind::Object);
-        });
+        out.key(key).list(sources, |out, source| out.object(|out| source.write(out)));
     }
     of_text.write_lines(&mut out);
     if tree.has_error() {
@@ -99,15 +95,15 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     let complexity = (syntax.complexity)();
     out.some_list("complexities", &measured, |out, function| {
         let measured = complexity.of(&tree, function.line, function.end_line);
-        out.open(Kind::Object);
-        out.key("functionName").text(function.called());
-        out.key("complexity").whole(1 + measured.branches);
-        out.key("line").whole(function.line.into());
-        out.key("endLine").whole(function.end_line.into());
-        out.key("cognitive").whole(measured.cognitive);
-        out.key("nestingDepth").whole(measured.depth);
-        out.key("paramCount").whole(0);
-        out.close(Kind::Object);
+        out.object(|out| {
+            out.key("functionName").text(function.called());
+            out.key("complexity").whole(1 + measured.branches);
+            out.key("line").whole(function.line.into());
+            out.key("endLine").whole(function.end_line.into());
+            out.key("cognitive").whole(measured.cognitive);
+            out.key("nestingDepth").whole(measured.depth);
+            out.key("paramCount").whole(0);
+        });
     });
     of_text.write_issues(&mut out, file.path);
     // port: src/core/file-analyzer.ts#mergeTypeRefs@5c2a59d395a9
@@ -140,11 +136,11 @@ fn write_errors(out: &mut Writer, tree: &Tree, length: usize) {
             missing += 1;
         }
     }
-    out.key("parseErrors").open(Kind::Object);
-    out.key("nodes").whole(errors);
-    out.key("missing").whole(missing);
-    out.key("ratio").fraction((inside.min(length) as f64 / length.max(1) as f64 * 1000.0).round() / 1000.0);
-    out.close(Kind::Object);
+    out.key("parseErrors").object(|out| {
+        out.key("nodes").whole(errors);
+        out.key("missing").whole(missing);
+        out.key("ratio").fraction((inside.min(length) as f64 / length.max(1) as f64 * 1000.0).round() / 1000.0);
+    });
 }
 
 /// Whether the complexity of a function with this name is one of its own.

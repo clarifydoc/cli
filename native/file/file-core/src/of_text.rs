@@ -1,6 +1,6 @@
 //! What the text of a file says as a whole: its flags, and what it should not hold.
 
-use model::{is_test_path, Kind, Value, Writer};
+use model::{is_test_path, Value, Writer};
 
 use crate::analysis::File;
 use crate::flags::{self, Flags};
@@ -50,17 +50,17 @@ impl OfText {
 
     pub fn write_issues(&self, out: &mut Writer, path: &str) {
         out.some_list("securityIssues", &self.issues, |out, issue| {
-            out.open(Kind::Object);
-            issue.category.write(out.key("category"), &());
-            issue.severity.write(out.key("severity"), &());
-            out.key("message").text(&issue.message);
-            out.key("filePath").text(path);
-            out.key("line").whole(issue.line as i64);
-            out.key("snippet").text(&issue.snippet);
-            if let Some(cwe) = issue.cwe {
-                out.key("cwe").text(cwe);
-            }
-            out.close(Kind::Object);
+            out.object(|out| {
+                issue.category.write(out.key("category"), &());
+                issue.severity.write(out.key("severity"), &());
+                out.key("message").text(&issue.message);
+                out.key("filePath").text(path);
+                out.key("line").whole(issue.line as i64);
+                out.key("snippet").text(&issue.snippet);
+                if let Some(cwe) = issue.cwe {
+                    out.key("cwe").text(cwe);
+                }
+            });
         });
     }
 }

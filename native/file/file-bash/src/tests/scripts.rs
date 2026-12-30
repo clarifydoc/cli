@@ -1,6 +1,6 @@
 //! What is found in a script.
 
-use file_core::pieces::json_of;
+use file_core::pieces::{json_of, values};
 use file_syntax::Found;
 use file_tree::Reader;
 
@@ -120,12 +120,6 @@ fn a_client_of_a_database_is_given_statements() {
     // What is handed to a command comes before what it is given.
     let handed = "cat <<SQL | docker exec -i db mysql \"INSERT INTO shirts VALUES (1)\"\n\nUPDATE clubs\n  SET a = '\\n';\nSELECT 1 FROM kits;\nSQL\ncat <<EOF\nSELECT * FROM nothing\nEOF\n";
     assert_eq!(sources(handed), ["UPDATE clubs@3", "SELECT kits@5", "INSERT INTO shirts@1"]);
-}
-
-/// The values of a key in the order of the text.
-fn values(json: &str, key: &str) -> Vec<String> {
-    let key = format!("\"{key}\":");
-    json.match_indices(&key).map(|(at, _)| json[at + key.len()..].split([',', '}', ']']).next().unwrap().trim_matches('"').to_string()).collect()
 }
 
 #[test]

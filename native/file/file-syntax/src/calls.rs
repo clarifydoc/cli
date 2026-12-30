@@ -164,10 +164,7 @@ impl Call<'_> {
         out.open(Kind::Object);
         out.key("name").text(self.name);
         out.key("kind").text(kind);
-        match (out.key("target"), target) {
-            (out, Some(target)) => out.text(target),
-            (out, None) => out.null(),
-        }
+        out.key("target").text_or_null(target.map(|target| &**target));
         out.key("line").whole(self.line.into());
         out.key("column").whole(self.column.into());
         if let Some(confidence) = confidence {

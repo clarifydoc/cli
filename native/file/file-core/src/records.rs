@@ -168,7 +168,7 @@ impl Record for DataSource<'_> {
         if self.joined {
             out.key("joined").boolean(true);
         }
-        out.key("calls").list([(); 0], |_, ()| ());
+        out.key("calls").empty_list();
         out.key("line").whole(self.line.into());
         if let Some(column) = self.column {
             out.key("column").whole(column.into());

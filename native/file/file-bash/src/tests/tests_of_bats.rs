@@ -1,12 +1,12 @@
 //! What is found in a test of bats, and which files it needs for that.
 
-use file_core::{read, Answer, File, FrameworkHints, OtherFile};
+use file_core::{pieces, read, Answer, File, FrameworkHints, OtherFile};
 
 use crate::bats::prepare;
 use crate::BASH;
 
 fn file<'a>(path: &'a str, text: &'a str, other_files: &'a [OtherFile<'a>]) -> File<'a> {
-    File { text, path, language: "bash", project: "root", test_directories: &[], other_files, owner: None, renamed: &[] }
+    File { other_files, ..pieces::file("bash", path, text) }
 }
 
 /// The text that is parsed for a test that needs no other file.

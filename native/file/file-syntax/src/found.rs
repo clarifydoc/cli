@@ -78,7 +78,7 @@ pub enum TestCase {
 pub(crate) fn write_import(out: &mut Writer, import: &Import) {
     out.open(Kind::Object);
     out.key("source").text(&import.source);
-    out.key("specifiers").list([(); 0], |_, ()| ());
+    out.key("specifiers").empty_list();
     out.key("isDefault").boolean(false);
     out.key("isNamespace").boolean(false);
     out.key("isType").boolean(false);
@@ -101,20 +101,20 @@ pub(crate) fn write_import(out: &mut Writer, import: &Import) {
 pub(crate) fn write_function(out: &mut Writer, function: &Function) {
     out.open(Kind::Object);
     out.key("name").text(function.called());
-    out.key("params").list([(); 0], |_, ()| ());
+    out.key("params").empty_list();
     out.key("returnType").null();
     out.key("isAsync").boolean(false);
     out.key("isExported").boolean(function.name != SETUP);
-    out.key("decorators").list([(); 0], |_, ()| ());
+    out.key("decorators").empty_list();
     out.key("calls").list(function.calls.iter(), |out, call| call.write(out));
     out.key("line").whole(function.line.into());
     out.key("endLine").whole(function.end_line.into());
     if let Some(test) = function.test {
-        out.key("testCase").open(Kind::Object);
-        out.key("title").text(function.called());
-        out.key("path").list([(); 0], |_, ()| ());
-        out.key("kind").text(if test == TestCase::Case { "case" } else { "hook" });
-        out.close(Kind::Object);
+        out.key("testCase").object(|out| {
+            out.key("title").text(function.called());
+            out.key("path").empty_list();
+            out.key("kind").text(if test == TestCase::Case { "case" } else { "hook" });
+        });
     }
     if let Some(doc) = &function.doc {
         out.key("doc").text(doc);
