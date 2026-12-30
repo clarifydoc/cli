@@ -1,9 +1,10 @@
 //! What a value of a function's body is: a parameter, what a request says, a field of the receiver.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 use file_program::Origin;
-use js_regex::{js_regex, units, JsRegex};
+use js_regex::{js_regex, units, JsRegex, Text as Searched};
 use lookup::LookupMap;
 use model::{is_space, is_word_byte, split_top_level, trim, trim_end, trim_start, Split};
 
@@ -27,13 +28,24 @@ pub struct Scope<'a, 't> {
     start: usize,
     /// The body with its strings blanked: a place in it is one of the body.
     pub code: String,
-    /// The places of each name that stands behind no point.
-    places: LookupMap<&'t str, Vec<usize>>,
+    /// The names that stand behind no point.
+    names: LookupMap<&'t str, Name<'t>>,
     /// The lines that change a name in place (`page++`, `name += "a"`), by the name, and the lines of each `for`.
     changed: LookupMap<&'t str, Vec<usize>>,
     loops: Vec<(usize, usize)>,
     /// It makes conditions with xorm's builder.
     pub has_conditions: bool,
+}
+
+/// A name in a body: its places, and what is read of them once, however often a statement asks.
+#[derive(Default)]
+struct Name<'t> {
+    places: Vec<usize>,
+    given: OnceCell<Given<'t>>,
+    /// Where the first write of it begins.
+    written: OnceCell<Option<usize>>,
+    /// Where the first write of each of its fields begins.
+    written_fields: OnceCell<LookupMap<&'t str, usize>>,
 }
 
 /// The values that a body gives a name.
@@ -153,6 +165,7 @@ fn request_read<'x>(value: &'x str) -> Option<Origin<'x>> {
 // port: src/extractors/plugins/go/arg-origins.ts#scopesOf@80775e0dd57f
 fn blanked(text: &str) -> String {
     let mut out = text.as_bytes().to_vec();
+    let searched = Searched::new(text);
     let bytes = text.as_bytes();
     let mut at = 0;
     while at < bytes.len() {
@@ -167,7 +180,7 @@ fn blanked(text: &str) -> String {
             b'`' => bytes[at + 1..].iter().position(|byte| *byte == b'`').map(|end| at + 1 + end),
             // A character of two UTF-16 units is none to the TypeScript.
             b'\'' => built!(JsRegex::new(r"'(?:[^'\\\n]|\\[^\n][^'\n]{0,9})'", "y"))
-                .exec(text, at)
+                .exec(searched, at)
                 .map(|found| found.end() - 1)
                 .filter(|end| bytes[at + 1] == b'\\' || units(&text[at + 1..*end]) == 1),
             _ => None,
@@ -211,12 +224,12 @@ fn write_begins(code: &str, at: usize) -> Option<usize> {
 /// An operator that gives the names before it a value, with the names behind a comma: `, err :=`.
 ///
 // port: src/extractors/plugins/go/arg-origins.ts#writes@55206b63f68f
-fn gives(code: &str, at: usize) -> bool {
-    trim_start(&code[at..]).starts_with([',', ':', '=']) && built!(JsRegex::new(r"\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))", "y")).exec(code, at).is_some()
+fn gives(code: Searched, at: usize) -> bool {
+    trim_start(&code.as_str()[at..]).starts_with([',', ':', '=']) && built!(JsRegex::new(r"\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))", "y")).exec(code, at).is_some()
 }
 
 /// Where the operator ends that writes a field, which stands behind its name: `, b.Name = `, `++`, `+= `.
-fn field_written(code: &str, at: usize) -> Option<usize> {
+fn field_written(code: Searched, at: usize) -> Option<usize> {
     // port: src/extractors/plugins/go/assign-op.ts#ASSIGN_OP@8d800cba8539
     built!(JsRegex::new(&[r"\s*(?:,\s*[\w_.]+\s*)*(?:", crate::member_effects::BINARY_OP, r"?:?=(?!=)|\+\+|--)"].concat(), "y"))
         .exec(code, at)
@@ -271,7 +284,7 @@ impl<'a, 't> Scope<'a, 't> {
             body,
             start,
             code,
-            places: LookupMap::new(),
+            names: LookupMap::new(),
             changed: LookupMap::new(),
             loops: Vec::new(),
             has_conditions: body.contains("builder."),
@@ -285,6 +298,7 @@ impl<'a, 't> Scope<'a, 't> {
     // port: src/extractors/plugins/go/arg-origins.ts#changedNames@c029e398826b
     // port: src/extractors/plugins/go/arg-origins.ts#CHANGED_IN_PLACE@91d7fc63f711
     fn read_names(&mut self) {
+        let searched = Searched::new(&self.code);
         let bytes = self.code.as_bytes();
         let mut changes = Vec::new();
         let mut at = 0;
@@ -297,10 +311,12 @@ impl<'a, 't> Scope<'a, 't> {
             let is_member = at > 0 && bytes[at - 1] == b'.';
             if !bytes[at].is_ascii_digit() && !is_member {
                 let name = &self.body[at..end];
-                self.places.entry(name).or_default().push(at);
+                self.names.entry(name).or_default().places.push(at);
                 let next = trim_start(&self.code[end..]);
                 let is_changed = next.starts_with(['<', '>', '&', '+', '-', '*', '/', '%', '|', '^'])
-                    && built!(JsRegex::new(&[r"(?:", crate::member_effects::BINARY_OP, r"=|\+\+|--)"].concat(), "y")).exec(next, 0).is_some();
+                    && built!(JsRegex::new(&[r"(?:", crate::member_effects::BINARY_OP, r"=|\+\+|--)"].concat(), "y"))
+                        .exec(searched, self.code.len() - next.len())
+                        .is_some();
                 if is_changed {
                     changes.push((name, at));
                 }
@@ -332,21 +348,26 @@ impl<'a, 't> Scope<'a, 't> {
     }
 
     fn places_of(&self, name: &str) -> &[usize] {
-        self.places.get(name).map_or(&[], Vec::as_slice)
+        self.names.get(name).map_or(&[], |name| &name.places)
     }
 
     // port: src/extractors/plugins/go/arg-origins.ts#assignmentsOf@3f1fa6756a96
     // port: src/extractors/plugins/go/arg-origins.ts#scanAssignments@74456792cf5d
     fn given(&self, name: &str) -> Given<'t> {
+        self.names.get(name).map(|of| *of.given.get_or_init(|| self.read_given(name))).unwrap_or_default()
+    }
+
+    fn read_given(&self, name: &str) -> Given<'t> {
         let mut all = Given::default();
         let code: &str = &self.code;
+        let searched = Searched::new(code);
         let mut from = 0;
         for at in self.places_of(name) {
             let end = at + name.len();
-            if begins_at(code, *at).is_none_or(|begin| begin < from) || !gives(code, end) {
+            if begins_at(code, *at).is_none_or(|begin| begin < from) || !gives(searched, end) {
                 continue;
             }
-            let Some(value) = built!(JsRegex::new(r"\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))\s*([^\n;]+)", "y")).exec(code, end) else { continue };
+            let Some(value) = built!(JsRegex::new(r"\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))\s*([^\n;]+)", "y")).exec(searched, end) else { continue };
             from = value.end();
             all.count += 1;
             if all.row.is_none() {
@@ -365,7 +386,7 @@ impl<'a, 't> Scope<'a, 't> {
             if word == 0 || begin < from {
                 continue;
             }
-            if let Some(found) = built!(JsRegex::new(r"\s*(?::=|=(?!=))", "y")).exec(code, at + name.len()) {
+            if let Some(found) = built!(JsRegex::new(r"\s*(?::=|=(?!=))", "y")).exec(searched, at + name.len()) {
                 from = found.end();
                 all.count += 1;
                 all.row = all.row.or_else(|| Some(self.row_of(begin)));
@@ -402,15 +423,26 @@ impl<'a, 't> Scope<'a, 't> {
     // port: src/extractors/plugins/go/arg-origins.ts#writes@55206b63f68f
     // port: src/extractors/plugins/go/arg-origins.ts#firstWrite@204b7ea463a3
     pub fn writes(&self, name: &str, field: Option<&str>, row: Option<usize>) -> bool {
+        let Some(of) = self.names.get(name) else { return false };
         let is_before = |begin: usize| row.is_none_or(|row| self.row_of(begin) < row);
-        let code: &str = &self.code;
-        let whole = self.places_of(name).iter().find_map(|at| write_begins(code, *at).filter(|_| gives(code, at + name.len())));
+        let whole = of.written.get_or_init(|| {
+            let code = Searched::new(&self.code);
+            of.places.iter().find_map(|at| write_begins(&self.code, *at).filter(|_| gives(code, at + name.len())))
+        });
         if whole.is_some_and(is_before) || self.is_changed(name, row, None) {
             return true;
         }
         let Some(field) = field else { return false };
-        let written = self.members_of(name).find(|(_, member, end)| *member == field && field_written(code, *end).is_some());
-        written.is_some_and(|(begin, ..)| is_before(begin))
+        let written = of.written_fields.get_or_init(|| {
+            let (mut all, code) = (LookupMap::new(), Searched::new(&self.code));
+            for (begin, member, end) in self.members_of(name) {
+                if !all.contains_key(member) && field_written(code, end).is_some() {
+                    all.insert(member, begin);
+                }
+            }
+            all
+        });
+        written.get(field).is_some_and(|begin| is_before(*begin))
     }
 
     /// The members of a name in the body, each with the place before the name and the one behind the member.
@@ -429,11 +461,12 @@ impl<'a, 't> Scope<'a, 't> {
     // port: src/extractors/plugins/go/arg-origins.ts#fieldWrites@8e853e2ed0bf
     pub fn written_fields(&self, name: &str, row: usize) -> Vec<&'t str> {
         let (mut all, mut from) = (Vec::new(), 0);
+        let code = Searched::new(&self.code);
         for (begin, field, end) in self.members_of(name) {
             if begin < from || !field.starts_with(|c: char| c.is_ascii_uppercase()) {
                 continue;
             }
-            let Some(end) = field_written(&self.code, end) else { continue };
+            let Some(end) = field_written(code, end) else { continue };
             from = end;
             if self.row_of(begin) < row && !all.contains(&field) {
                 all.push(field);
@@ -448,15 +481,16 @@ impl<'a, 't> Scope<'a, 't> {
     pub fn values_before(&self, name: &str, row: usize) -> Vec<&'t str> {
         let (mut all, mut from) = (Vec::new(), 0);
         let code: &str = &self.code;
+        let searched = Searched::new(code);
         for at in self.places_of(name) {
             let end = at + name.len();
             // `var club Club = `, or the name alone.
             let before = trim_end(&code[..*at]);
             let of_var = before.strip_suffix("var").filter(|before| before.len() + 3 < *at && begins_at(code, before.len()).is_some_and(|begin| begin >= from));
-            let stated = of_var.and_then(|_| built!(JsRegex::new(r"\s+[^=\n;]*?(?::=|=(?!=))\s*", "y")).exec(code, end));
+            let stated = of_var.and_then(|_| built!(JsRegex::new(r"\s+[^=\n;]*?(?::=|=(?!=))\s*", "y")).exec(searched, end));
             let found = stated.or_else(|| {
                 begins_at(code, *at).filter(|begin| *begin >= from)?;
-                built!(JsRegex::new(r"\s*(?::=|=(?!=))\s*", "y")).exec(code, end)
+                built!(JsRegex::new(r"\s*(?::=|=(?!=))\s*", "y")).exec(searched, end)
             });
             if let Some(found) = found {
                 from = found.end();
