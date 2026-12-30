@@ -7,6 +7,7 @@
 mod analysis;
 mod call;
 mod class;
+mod code;
 mod data;
 mod entities;
 mod flow;
@@ -34,6 +35,7 @@ mod uses;
 pub use analysis::read;
 pub use call::{ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, Origin};
 pub use class::{Class, ClassKind, Field, Layout};
+pub use code::Code;
 pub use data::{DataSource, WhereField, WhereObject};
 pub use entities::{Entities, Relation, Said};
 pub use flow::{Cell, Flow};

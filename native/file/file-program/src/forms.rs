@@ -6,6 +6,8 @@ use file_core::{brace_end, Line};
 use js_regex::js_regex;
 use model::{is_word_byte, trim_start};
 
+use crate::code::Code;
+
 /// How a language writes what is no code (`BraceLexicon`).
 #[derive(Debug, Clone, Copy)]
 pub struct Lexicon {
@@ -55,7 +57,6 @@ impl Blankings {
     pub fn forms(&self) -> Forms<'_> {
         let lines = |text| str::split(text, '\n').map(Line::new).collect::<Vec<_>>();
         let raw = lines(&self.text);
-        let starts = raw.iter().map(|line| line.text.as_ptr() as usize - self.text.as_ptr() as usize).collect();
         Forms {
             text: &self.text,
             kept_text: &self.kept,
@@ -64,7 +65,7 @@ impl Blankings {
             kept: lines(&self.kept),
             code: lines(&self.code),
             calls: lines(&self.calls),
-            starts,
+            places: Code::of(&self.text),
             further: OnceCell::new(),
             kept_lines: OnceCell::new(),
         }
@@ -84,8 +85,8 @@ pub struct Forms<'t> {
     pub code: Vec<Line<'t>>,
     /// What calls are read from.
     pub calls: Vec<Line<'t>>,
-    /// Where each line begins in the text.
-    starts: Vec<usize>,
+    /// Where each line begins, in every form.
+    places: Code<'t>,
     further: OnceCell<Vec<String>>,
     kept_lines: OnceCell<Vec<OnceCell<String>>>,
 }
@@ -97,12 +98,12 @@ impl<'t> Forms<'t> {
 
     /// The place of a line in the text.
     pub fn start_of(&self, row: usize) -> usize {
-        self.starts.get(row).copied().unwrap_or(self.text.len())
+        self.places.start_of(row)
     }
 
     /// The line that holds a place of the text, from 0.
     pub fn row_of(&self, at: usize) -> usize {
-        self.starts.partition_point(|start| *start <= at) - 1
+        self.places.row_of(at)
     }
 
     /// The texts that only one language makes of the file. They are made once and live as long as the forms do, so that what
@@ -138,8 +139,8 @@ impl<'t> Forms<'t> {
         if from >= to {
             return "";
         }
-        let end = if to == self.count() { form.len() } else { self.starts[to] - 1 };
-        &form[self.starts[from]..end]
+        let end = if to == self.count() { form.len() } else { self.start_of(to) - 1 };
+        &form[self.start_of(from)..end]
     }
 }
 
