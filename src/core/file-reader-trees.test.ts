@@ -53,6 +53,15 @@ const GO_LINES: Record<string, string> = {
     "func Serve(r *gin.Engine) {", '\tcup := r.Group("/cup")', "\t{", `\t\t// The kit's card: {${'\\"a\\": '.repeat(100)}}`, '\t\tcup.GET("/clubs", List)', "\t\tkick(`{\\`, '}', `\\`)", '\t\tcup.GET("/cars", List)', "\t}", "}", "",
     "func ask(path string) {", "\tkick(`{\\`)", '\thttp.Get("http://league.example" + path)', "}", "", 'func rest() { ask("/bays") }', "",
   ].join("\n"),
+  // Addresses of requests that are put together, over lines, with marks inside of texts, and some that say nothing.
+  "garage/lines-addresses.go": [
+    "package garage", "", 'import (\n\t"fmt"\n\t"net/http"\n\n\t"github.com/go-resty/resty/v2"\n)', "", 'const carsPath = "/cars"', "", "func (g *Garage) load(ctx context.Context, id, address string) {",
+    '\thttp.Get("http://garage.example/cars/" + id + "/bays")', '\tg.http.Post(fmt.Sprintf("%s/cars/%05d/%[2]d%%20km/%[9]s", g.base+"/v1", id), "é🚗", nil)', '\tclient.Get("/cars/" + // a car, here\r', '\t\tname("a+b\\"", `)`, \')\') + "/bays")',
+    '\thttp.Get(\n\t\tfmt.Sprintf(\n\t\t\t"/cars/%s/%d",\n\t\t\tid, // which\n\t\t\tcount(\n\t\t\t\tid),\n\t\t),\n\t)', '\thttp.Get("/cars?sort=a+b,c)")', "\thttp.Get(`/cars/${all}`)", '\thttp.Get("")', '\thttp.Get("/cars/" + key{id}.text)',
+    '\thttp.Get(fmt.Sprintf("%s%s", g.base, id))', "\thttp.Get(fmt.Sprintf(layout, id))", '\thttp.Get(fmt.Sprintf("/cars/%s/%s", all...))', '\thttp.Get("/cars/" + "open)', "\taddress = g.base + `/cars/` +\n\t\tid // one", "\tclient.Delete(address)", "\tpath :=\n\t\t\"/bays/\" + id",
+    '\treq, err := http.NewRequest("GET", path, nil)', '\treq, err = http.NewRequestWithContext(ctx, http.MethodPut, fmt.Sprintf("%s/bays/%v", g.base, id), body)', '\treq, err = http.NewRequest("POST",\n\t\tg.base+"/bays", body)', '\treq, err = http.NewRequest("POST", id, body)',
+    '\tclient.R().SetBody(car).Put("/cars/" + id)', "\tclient.R().\n\t\tSetBody(car).\n\t\tPost(carsPath)", '\tclient.R().\n\t\tGet("/cars/" +\n\t\t\tid)', "\tclient.R().Get(GetAddress())", '\task(fmt.Sprintf("/api/bays/%[1]s/%s/%%", id, g.name()))', "}", "",
+  ].join("\n"),
   "garage/lines-handlers.go": [
     "package garage", "", "func Show(c *gin.Context) {", "\tvar club Club", "\tif err := c.ShouldBindJSON(&club); err != nil {", '\t\tc.JSON(http.StatusBadRequest, gin.H{"message": "é", "code": 1})', "\t}", '\tid, page := c.Param("id"), c.Query("page")',
     "\tc.JSON(200, gin.H{})", "\tc.Status(201).JSON(club)", "\tc.Status(204)", "}", "", "func List(w http.ResponseWriter, r *http.Request) {", "\tvars := mux.Vars(r)", "\tq := r.URL.Query()", '\tuse(vars["club"], q.Get("size"))', "\tw.WriteHeader(http.StatusAccepted)", "\tjson.NewEncoder(w).Encode([]Club{a})", "}", "",

@@ -11,14 +11,16 @@ use model::{trim, trim_end, trim_start};
 
 use crate::functions::{function_at, GoFunction};
 use crate::http_clients::registered;
+use crate::module_values::terms;
 use crate::mq_destinations::{arguments_at, Constants, Destinations};
-use crate::path_arg_calls::{is_served, requests};
+use crate::path_arg_calls::{formatted, is_served, requests};
+use crate::scope::{is_name, string_literal};
 use crate::text::Text;
 use crate::xorm::statements;
 
 /// All of them, in the order in which the TypeScript finds them.
 ///
-// port: src/extractors/plugins/go/data-sources.ts#extractGoDataSources@eb5a6ad4da33
+// port: src/extractors/plugins/go/data-sources.ts#extractGoDataSources@1e80953e6c9c
 pub fn sources<'t>(text: &Text<'t>, functions: &[GoFunction<'t>]) -> Vec<DataSource<'t>> {
     let whole = text.forms.text;
     let has_resty = js_regex!(r"go-resty|resty\.New").test(whole);
@@ -153,24 +155,15 @@ impl<'t> Reader<'_, 't> {
         self.constants.get(name).map(Cow::Borrowed)
     }
 
-    /// The address that the first argument of a call is, which stands before `rest`: a name that holds one, or texts that are
-    /// put together.
-    fn address(&self, rest: &str, row: usize) -> Option<Cow<'t, str>> {
-        match named(rest) {
-            Some(name) => held_address(self.text, row, name).map(Cow::Owned).or_else(|| self.constant(name)),
-            None => joined(rest).map(Cow::Owned),
-        }
-    }
-
     /// A request in the chain of a builder: `client.R().SetBody(club).Post("/clubs")`, which may go over lines.
     ///
-    // port: src/extractors/plugins/go/data-sources.ts#RESTY_RE@aac66bd126cf
+    // port: src/extractors/plugins/go/data-sources.ts#RESTY_RE@68bb46876a2f
     fn request_of_resty(&self, row: usize) -> Option<(DataSource<'t>, usize)> {
         let line = self.text.raw(row);
         if !self.has_resty || !line.contains(".R()") {
             return None;
         }
-        let request = js_regex!(r#"\.R\(\)(?:\s*\.\s*\w+\((?:[^()]|\([^()]*\))*\))*\s*\.\s*(Get|Post|Put|Patch|Delete|Head)\s*\(\s*(?:["'`]([^"'`]+)["'`])?"#);
+        let request = js_regex!(r"\.R\(\)(?:\s*\.\s*\w+\((?:[^()]|\([^()]*\))*\))*\s*\.\s*(Get|Post|Put|Patch|Delete|Head)\s*\(\s*");
         let (mut chain, mut end) = (Cow::Borrowed(line), row);
         if !request.test(line) {
             for next in row + 1..self.text.count().min(row + 13) {
@@ -188,14 +181,14 @@ impl<'t> Reader<'_, 't> {
         let found = request.exec(&*chain, 0)?;
         let verb = found.get(1)?;
         let (row, column) = if end == row {
-            let head = js_regex!(r#"\s*(?:["'`][^"'`]+["'`])?$"#).exec(found.as_str(), 0).map_or(found.end(), |argument| found.start() + argument.start());
-            (row, line.match_indices(verb).map(|(at, _)| at).take_while(|at| *at <= head).last())
+            (row, line[..found.end()].rfind(verb))
         } else {
             let call = dynamic(&[r"\b", verb, r"\s*\("].concat(), "").expect("a name is a pattern");
             let row = (row + 1..=end).rev().find(|row| call.test(self.text.raw(*row))).unwrap_or(row);
             (row, call.exec(self.text.raw(row), 0).map(|call| call.start()))
         };
-        let target = found.get(2).map(|address| address.to_owned().into()).or_else(|| self.address(&chain[found.end()..], row));
+        let argument = expression(&[&chain[found.end()..], self.text.forms.rows(self.text.forms.text, end + 1, end + 8)].join("\n"));
+        let target = address(self.text, row, &argument).map(Cow::Owned).or_else(|| self.constant(&argument));
         let client = js_regex!(r"(?:\w+\.)*(\w+)\s*\.R\(\)").first_group(&*chain).filter(|name| self.clients.contains(*name));
         let mut request = api_call(verb, target, self.text.raw(row), row, column);
         request.client = client.map(|name| name.to_owned().into());
@@ -207,34 +200,30 @@ impl<'t> Reader<'_, 't> {
     fn request(&self, row: usize) -> Option<Option<DataSource<'t>>> {
         let line = self.text.raw(row);
         if line.contains("http") {
-            // port: src/extractors/plugins/go/data-sources.ts#HTTP_HELPER_RE@1cf643df27b9
-            if let Some(found) = js_regex!(r#"\bhttp\.(Get|Post|PostForm|Head)\s*\(\s*(?:["'`]([^"'`]+)["'`])?"#).exec(line, 0) {
-                let rest = &line[found.end()..];
-                let target = found.get(2).map(Cow::Borrowed).or_else(|| match named(rest) {
-                    Some(name) => held_address(self.text, row, name).map(Cow::Owned),
-                    None => joined(rest).map(Cow::Owned),
-                });
+            // port: src/extractors/plugins/go/data-sources.ts#HTTP_HELPER_RE@78f55620a77f
+            if let Some(found) = js_regex!(r"\bhttp\.(Get|Post|PostForm|Head)\s*\(\s*").exec(line, 0) {
+                let target = address(self.text, row, &argument_at(self.text, row, found.end())).map(Cow::Owned);
                 let verb = found.get(1).map(|verb| verb.strip_suffix("Form").unwrap_or(verb));
                 return Some(Some(api_call(verb.unwrap_or_default(), target, line, row, Some(found.start()))));
             }
-            // port: src/extractors/plugins/go/data-sources.ts#NEW_REQUEST_RE@71e2d84aa61d
+            // port: src/extractors/plugins/go/data-sources.ts#NEW_REQUEST_RE@4d5a28e973be
             let new = js_regex!(
-                r#"\b(http|httptest)\.NewRequest(?:WithContext\s*\(\s*[\w.]+(?:\(\s*\))?\s*,|\s*\()\s*(?:["'`](GET|POST|PUT|PATCH|DELETE|HEAD)["'`]|http\.Method(Get|Post|Put|Patch|Delete|Head))\s*,\s*(?:["'`]([^"'`]+)["'`](?=\s*[,)]))?"#
+                r#"\b(http|httptest)\.NewRequest(?:WithContext\s*\(\s*[\w.]+(?:\(\s*\))?\s*,|\s*\()\s*(?:["'`](GET|POST|PUT|PATCH|DELETE|HEAD)["'`]|http\.Method(Get|Post|Put|Patch|Delete|Head))\s*,\s*"#
             );
             if let Some(found) = new.exec(line, 0) {
                 return Some(self.new_request(&found, line, row));
             }
         }
-        // port: src/extractors/plugins/go/data-sources.ts#CLIENT_VERB_RE@2a127d7545ee
-        let found = js_regex!(r#"\b(\w*[Cc]lient)\.\s*(Get|Post|Put|Patch|Delete|Head)\s*\(\s*(?:["'`]([^"'`]+)["'`])?"#).exec(line, 0)?;
-        let target = found.get(3).map(Cow::Borrowed);
-        if target.is_none() {
+        // port: src/extractors/plugins/go/data-sources.ts#CLIENT_VERB_RE@c7b278ae5fe8
+        let found = js_regex!(r"\b(\w*[Cc]lient)\.\s*(Get|Post|Put|Patch|Delete|Head)\s*\(\s*").exec(line, 0)?;
+        if !line[found.end()..].starts_with(['"', '`']) {
             // The client of a store has the same verbs: `client.Get(ctx, key)`.
             let first = js_regex!(r"^\s*([\w.]+)").first_group(&line[found.end()..]).unwrap_or_default();
             if js_regex!(r"^(?:ctx|c|context\.\w+)$").test(first) || self.has_store() {
                 return None;
             }
         }
+        let target = address(self.text, row, &argument_at(self.text, row, found.end())).map(Cow::Owned);
         Some(Some(api_call(found.get(2).unwrap_or_default(), target, line, row, Some(found.start()))))
     }
 
@@ -250,17 +239,11 @@ impl<'t> Reader<'_, 't> {
 
     fn new_request(&self, found: &Match<'t>, line: &'t str, row: usize) -> Option<DataSource<'t>> {
         let in_process = found.get(1) == Some("httptest");
-        let rest = &line[found.end()..];
-        let name = named(rest);
-        let given = |name: &str| {
-            let makes = |function: &&GoFunction| (in_process || !function.helps_a_test()) && function.params.iter().any(|param| param == name);
-            function_at(self.functions, row).filter(makes).map(|_| ["${", name, "}"].concat())
-        };
-        let target = found.get(4).map(Cow::Borrowed).or_else(|| joined(rest).map(Cow::Owned)).or_else(|| {
-            let name = name?;
-            let held = given(name).or_else(|| held_address(self.text, row, name)).map(Cow::Owned);
-            held.or_else(|| in_process.then(|| self.constant(name)).flatten())
-        });
+        let argument = argument_at(self.text, row, found.end());
+        let makes = |function: &&GoFunction| (in_process || !function.helps_a_test()) && function.params.iter().any(|param| *param == argument);
+        let is_given = is_name(&argument) && function_at(self.functions, row).filter(makes).is_some();
+        let target = if is_given { Some(hole(&argument)) } else { address(self.text, row, &argument) }.map(Cow::Owned);
+        let target = target.or_else(|| in_process.then(|| self.constant(&argument)).flatten());
         if in_process && (target.as_deref().is_none_or(|target| target == "/") || !is_served(self.text, row, self.functions)) {
             return None;
         }
@@ -489,45 +472,86 @@ fn variable(line: &str, row: usize) -> Option<DataSource<'_>> {
     Some(DataSource { kind: "env", name, target: found.get(2).map(Cow::Borrowed), line: row as u32 + 1, ..DataSource::default() })
 }
 
-/// The name that is all of the first argument.
-fn named(rest: &str) -> Option<&str> {
-    js_regex!(r"^\s*([A-Za-z_]\w*)\s*[,)]").first_group(rest)
+/// The argument that begins at a place of a line. It may go on for seven lines more.
+///
+// port: src/extractors/plugins/go/data-sources.ts#expressionAt@dc09aecbdbcf
+fn argument_at(text: &Text, row: usize, from: usize) -> String {
+    expression(&text.forms.rows(text.forms.text, row, row + 8)[from..])
 }
 
-/// The address that the first argument puts together with a text, and a hole for each other part of it.
+/// The expression that a text begins with, without its comments: an argument to its comma or to the bracket that closes the
+/// call, a value to the end of its statement.
 ///
-// port: src/extractors/plugins/go/data-sources.ts#concatUrl@9b3d5b383810
-fn joined(rest: &str) -> Option<String> {
-    let mut depth = 0;
-    let end = rest.bytes().position(|byte| {
-        depth += i32::from(byte == b'(') - i32::from(byte == b')');
-        depth < 0 || byte == b',' && depth == 0
-    });
-    let parts = || rest[..end.unwrap_or(rest.len())].split('+').map(trim).filter(|part| !part.is_empty());
-    let is_text = |part: &str| part.starts_with(['"', '`']);
-    if !parts().any(is_text) {
-        return None;
+// port: src/extractors/plugins/go/data-sources.ts#expressionOf@36637d470c20
+// port: src/extractors/plugins/go/data-sources.ts#PIECE@fdf6c65a3a38
+fn expression(text: &str) -> String {
+    let (mut all, mut depth) = (String::new(), 0);
+    let pieces = js_regex!(r#""(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])+'|\/\/[^\n]*|[\s\S]"#, "g");
+    for piece in pieces.match_all(text).map(|piece| piece.as_str()).filter(|piece| !piece.starts_with("//")) {
+        let ends = match piece {
+            "," | ";" | ")" | "}" | "]" => true,
+            "\n" => !matches!(trim_end(&all).as_bytes().last(), None | Some(b'+')),
+            _ => false,
+        };
+        if ends && depth == 0 {
+            break;
+        }
+        match piece {
+            "(" | "{" | "[" => depth += 1,
+            ")" | "}" | "]" => depth -= 1,
+            _ => {}
+        }
+        all.push_str(piece);
     }
+    trim(&all).to_owned()
+}
+
+/// A part of an address that is no text.
+///
+// port: src/extractors/plugins/go/data-sources.ts#urlHole@fedb6b15aefe
+fn hole(part: &str) -> String {
+    if part.contains(['{', '}']) || part.ends_with("...") {
+        return "{}".to_owned();
+    }
+    ["${", &js_regex!(r"\s+", "g").replace(part, " "), "}"].concat()
+}
+
+/// The address that an expression puts together, with a hole for each part that is no text. None where all of it is holes.
+///
+// port: src/extractors/plugins/go/data-sources.ts#urlText@8eab48ceba6d
+fn joined(value: &str) -> Option<String> {
+    if let Some(text) = string_literal(value) {
+        return Some(text.to_owned());
+    }
+    let filled = |argument: &str| joined(argument).unwrap_or_else(|| hole(argument));
     let mut all = String::new();
-    for part in parts() {
-        if is_text(part) {
-            let mut held = part[1..].chars();
-            held.next_back();
-            all.push_str(held.as_str());
-        } else {
-            all.extend(["${", part, "}"]);
+    for part in terms(value).into_iter().filter(|part| !part.is_empty()) {
+        match string_literal(part) {
+            Some(text) => all.push_str(text),
+            None => all.push_str(&formatted(part, &filled).unwrap_or_else(|| hole(part))),
         }
     }
-    Some(all)
+    let has_text = !js_regex!(r"\$\{[^{}]*\}|\{\}", "g").replace(&*all, "").is_empty();
+    has_text.then_some(all)
+}
+
+/// The address that an argument is: a name that holds one, or texts that are put together.
+fn address(text: &Text, row: usize, argument: &str) -> Option<String> {
+    if is_name(argument) {
+        held_address(text, row, argument)
+    } else {
+        joined(argument)
+    }
 }
 
 /// The address that a local variable was given last above a line. A field of the receiver has the name of its type.
 ///
-// port: src/extractors/plugins/go/data-sources.ts#localUrl@3f59d08414ef
+// port: src/extractors/plugins/go/data-sources.ts#localUrl@707dd9456026
 fn held_address(text: &Text, row: usize, name: &str) -> Option<String> {
-    let given = dynamic(&[r"^\s*", name, r"\s*:?=\s*(.+)$"].concat(), "").expect("a name is a pattern");
+    let given = dynamic(&[r"^\s*", name, r"\s*:?="].concat(), "").expect("a name is a pattern");
     let mut address = None;
-    for line in (row.saturating_sub(79)..row).rev().map(|row| text.raw(row)) {
+    for row in (row.saturating_sub(79)..row).rev() {
+        let line = text.raw(row);
         if let Some(function) = js_regex!(r"^func\s*(?:\(\s*([A-Za-z_]\w*)\s+\*?([A-Za-z_]\w*)\s*\))?").exec(line, 0) {
             if js_regex!(r"^func\b").test(line) {
                 let receiver = function.get(1).zip(function.get(2));
@@ -538,8 +562,8 @@ fn held_address(text: &Text, row: usize, name: &str) -> Option<String> {
             }
         }
         if address.is_none() {
-            if let Some(value) = given.first_group(line) {
-                address = Some(joined(value)?);
+            if let Some(value) = given.exec(line, 0) {
+                address = Some(joined(&argument_at(text, row, value.end()))?);
             }
         }
     }
@@ -620,6 +644,31 @@ mod tests {
     }
 
     #[test]
+    fn an_address_has_a_hole_for_what_is_no_text() {
+        let told = |lines: &[&str]| read(lines).iter().map(|row| row.splitn(4, ' ').last().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+        let source = [
+            "http.Get(\"/cars/\" + id + \"/bays\")",
+            "http.Get(fmt.Sprintf(\"%s/cars/%05d/%[2]d%%\", l.base+\"/v1\", id))",
+            "http.Get(\"/cars/\" + // one car",
+            "\tname(\"a+b\", `)`) + \"/bays\")",
+            "http.Get(fmt.Sprintf(\"/cars/%s/%s/%s\", key{id}.text, all...))",
+            "http.Get(fmt.Sprintf(\"%s%s\", base, id))",
+            "address := fmt.Sprintf(\"/cars/%s\",",
+            "\tid)",
+            "aClient.Get(address)",
+        ];
+        let expected = [
+            "/cars/${id}/bays at 0",
+            "${l.base}/v1/cars/${id}/${id}% at 0",
+            "/cars/${name(\"a+b\", `)`)}/bays at 0",
+            "/cars/{}/{}/{} at 0",
+            "- at 0",
+            "/cars/${id} at 0",
+        ];
+        assert_eq!(told(&source), expected);
+    }
+
+    #[test]
     fn a_chain_of_resty_goes_over_lines() {
         let source = [
             "import \"github.com/go-resty/resty/v2\"",
@@ -633,7 +682,7 @@ mod tests {
             "league.R()",
             "other.R().Delete( \"/cups\")",
         ];
-        let expected = ["4 api-call POST /clubs at 36 of league", "8 api-call GET /cars/ at 1 of league", "10 api-call DELETE /cups at 10"];
+        let expected = ["4 api-call POST /clubs at 36 of league", "8 api-call GET /cars/${id} at 1 of league", "10 api-call DELETE /cups at 10"];
         assert_eq!(read(&source), expected);
     }
 

@@ -81,29 +81,45 @@ export function servedInProcess(lines: readonly string[], at: number, fns: reado
   return false;
 }
 
+/** The text between the quotes of a string literal, as written. Null for any other expression. */
+export function stringLiteral(expr: string): string | null {
+  const lit = STRING_LIT.exec(expr);
+  return lit ? lit[1] ?? lit[2] ?? "" : null;
+}
+
+/** A verb of a format, with the number of its argument when it names one: `%s`, `%05d`, `%[2]s`; `%%` is a percent sign. */
+const FORMAT_VERB = /%(?:%|[-+# 0-9.]*(?:\[(\d+)\])?[A-Za-z])/g;
+
+/**
+ * The text of `fmt.Sprintf("a/%s/%d", x, f(y))`, each verb the `text` of its argument, or `{}` where the call has none for
+ * it. Null for anything else and for a format that is no literal.
+ */
+export function sprintfText(expr: string, text: (arg: string) => string): string | null {
+  const sprintf = /^fmt\.Sprintf\s*\(/.exec(expr);
+  if (!sprintf) return null;
+  const args = callArgs(expr.split("\n"), 0, sprintf[0].length - 1);
+  const format = stringLiteral(args[0] ?? "");
+  if (format === null) return null;
+  let k = 1;
+  return format.replace(FORMAT_VERB, (verb, at?: string) => {
+    if (verb === "%%") return "%";
+    if (at) k = Number(at);
+    const arg = args[k++];
+    return arg ? text(arg) : "{}";
+  });
+}
+
 /**
  * A URL expression as a string with `${…}` holes: literals as written, names
- * as holes, `fmt.Sprintf("a/%s/%d", x, f(y))` with each verb its argument (a
- * name as a hole, anything else `{}`). Null for anything else.
+ * as holes, a `fmt.Sprintf` with each verb its argument (a name as a hole,
+ * anything else `{}`). Null for anything else.
  */
 function renderUrl(expr: string, locals: ReadonlyMap<string, string>): string | null {
   let out = "";
   for (const t of plusTerms(expr.trim())) {
-    const lit = STRING_LIT.exec(t);
-    if (lit) {
-      out += lit[1] ?? lit[2] ?? "";
-      continue;
-    }
-    const sprintf = /^fmt\.Sprintf\s*\(/.exec(t);
-    if (sprintf) {
-      const args = callArgs([t], 0, sprintf[0].length - 1);
-      const format = STRING_LIT.exec(args[0] ?? "");
-      if (!format) return null;
-      let k = 1;
-      out += (format[1] ?? format[2] ?? "").replace(/%[-+# 0-9.]*[sdvqtx]/g, () => {
-        const a = args[k++]?.trim() ?? "";
-        return /^[A-Za-z_]\w*$/.test(a) ? `\${${a}}` : "{}";
-      });
+    const text = stringLiteral(t) ?? sprintfText(t, (arg) => (/^[A-Za-z_]\w*$/.test(arg) ? `\${${arg}}` : "{}"));
+    if (text !== null) {
+      out += text;
       continue;
     }
     if (NAME.test(t)) {
@@ -197,10 +213,7 @@ function literalFactorySites(lines: string[], fns: readonly GoFunction[], sites:
       const at = feeding.get(m[1]!);
       if (!at || seen.has(`${i + 1}:${m[1]}`) || /^\s*func\b/.test(line)) continue;
       const raw = callArgs(lines, i, m.index! + m[0].length - 1);
-      const args = raw.map((a) => {
-        const lit = STRING_LIT.exec(a.trim());
-        return lit ? lit[1] ?? lit[2] ?? "" : null;
-      });
+      const args = raw.map((a) => stringLiteral(a.trim()));
       if (![...at].some((k) => args[k] !== null && args[k] !== undefined)) continue;
       out.push({ callee: m[1]!, args, line: i + 1 });
     }

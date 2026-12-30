@@ -63,25 +63,38 @@ pub fn is_served(text: &Text, row: usize, functions: &[GoFunction]) -> bool {
     })
 }
 
+/// The text of `fmt.Sprintf("clubs/%d", id)`, with the text of its argument for each verb. None for any other value.
+///
+// port: src/extractors/plugins/go/path-arg-calls.ts#sprintfText@6346cea5baac
+// port: src/extractors/plugins/go/path-arg-calls.ts#FORMAT_VERB@0c8beb8a0a62
+pub fn formatted(value: &str, text: &dyn Fn(&str) -> String) -> Option<String> {
+    let call = value.starts_with("fmt.").then(|| js_regex!(r"^fmt\.Sprintf\s*\(").exec(value, 0)).flatten()?;
+    let given = arguments(&value[call.end()..]);
+    let format = string_literal(given.first()?)?;
+    let mut next = 1;
+    Some(js_regex!(r"%(?:%|[-+# 0-9.]*(?:\[(\d+)\])?[A-Za-z])", "g").replace_with(format, |verb| {
+        if verb.as_str() == "%%" {
+            return "%".to_owned();
+        }
+        // One of a number that no call has names nothing.
+        let at = verb.get(1).map_or(next, |at| at.parse().unwrap_or(usize::MAX - 1));
+        next = at + 1;
+        given.get(at).filter(|argument| !argument.is_empty()).map_or_else(|| "{}".to_owned(), |argument| text(argument))
+    }))
+}
+
 /// The text of an address with a hole for each name in it: `"/clubs/" + id`, `fmt.Sprintf("clubs/%d", id)`. A local variable
 /// stands for what it holds. None for any other value.
 ///
-// port: src/extractors/plugins/go/path-arg-calls.ts#renderUrl@6c262e271723
+// port: src/extractors/plugins/go/path-arg-calls.ts#renderUrl@a1f547c988f5
 fn address<'t>(value: &'t str, locals: &LookupMap<&'t str, Cow<'t, str>>) -> Option<Cow<'t, str>> {
     let hole = |name: &str| ["${", name, "}"].concat();
     let mut all = Cow::Borrowed("");
     for term in terms(value) {
         if let Some(text) = string_literal(term) {
             all += text;
-        } else if let Some(call) = term.starts_with("fmt.").then(|| js_regex!(r"^fmt\.Sprintf\s*\(").exec(term, 0)).flatten() {
-            let given = arguments(&term[call.end()..]);
-            let mut given = given.into_iter();
-            let format = string_literal(given.next()?)?;
-            let filled = js_regex!(r"%[-+# 0-9.]*[sdvqtx]", "g").replace_with(format, |_| match given.next() {
-                Some(name) if is_name(name) => hole(name),
-                _ => "{}".to_string(),
-            });
-            all.to_mut().push_str(&filled);
+        } else if let Some(text) = formatted(term, &|name| if is_name(name) { hole(name) } else { "{}".to_string() }) {
+            all.to_mut().push_str(&text);
         } else if js_regex!(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?$").test(term) {
             match locals.get(term) {
                 Some(text) => all.to_mut().push_str(text),
@@ -162,7 +175,7 @@ pub fn calls<'t>(text: &Text<'t>, functions: &[GoFunction<'t>]) -> Vec<PathCall<
 /// The calls that give a function a text for a part of the address that it makes: `kick(ctx, "pre-match")` of one that hands
 /// on `fmt.Sprintf("api/%s", name)`.
 ///
-// port: src/extractors/plugins/go/path-arg-calls.ts#literalFactorySites@03c244fe26ba
+// port: src/extractors/plugins/go/path-arg-calls.ts#literalFactorySites@e79147987a83
 fn named_calls<'t>(text: &Text<'t>, functions: &[GoFunction<'t>], calls: &[PathCall<'t>]) -> Vec<PathCall<'t>> {
     // The parameters of each function that stand in an address.
     let mut parts: LookupMap<&str, Vec<usize>> = LookupMap::new();

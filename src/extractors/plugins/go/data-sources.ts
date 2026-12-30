@@ -1,7 +1,8 @@
 import type { DataSourceInfo } from "../../../types/analysis.js";
 import { argValue, awsMessagingCall, callArgs, consumeDestination, publishDestination } from "./mq-destinations.js";
 import { stringConstants } from "./routes.js";
-import { goFunctions, goRequestFactoryRows, servedInProcess } from "./path-arg-calls.js";
+import { terms as plusTerms } from "./module-values.js";
+import { goFunctions, goRequestFactoryRows, servedInProcess, sprintfText, stringLiteral } from "./path-arg-calls.js";
 import { dbAccessFor, dbVerbTable } from "../shared/db-access.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractXormDataSources } from "./xorm.js";
@@ -81,23 +82,23 @@ const GORM_ACCESS = dbVerbTable(
 const STRUCT_ENTITY_RE = /&(?:[a-z_]\w*\.)?([A-Z]\w*)\s*\{/;
 
 /** `http.Get("url")` / `http.PostForm(...)` — stdlib client helpers. */
-const HTTP_HELPER_RE = /\bhttp\.(Get|Post|PostForm|Head)\s*\(\s*(?:["'`]([^"'`]+)["'`])?/;
+const HTTP_HELPER_RE = /\bhttp\.(Get|Post|PostForm|Head)\s*\(\s*/;
 /**
  * `http.NewRequest("GET", url, ...)` / `http.NewRequestWithContext(ctx, http.MethodGet, url, ...)`,
  * and a test's in-process request `httptest.NewRequest(http.MethodGet, "/api/v2/clubs/"+id, nil)`,
  * which the test hands to the router (`e.ServeHTTP(rec, req)`) — the route's handler runs.
  */
 // `NewRequestWithContext(ctx, …)` / `(r.Context(), …)`: the context comes first.
-const NEW_REQUEST_RE = /\b(http|httptest)\.NewRequest(?:WithContext\s*\(\s*[\w.]+(?:\(\s*\))?\s*,|\s*\()\s*(?:["'`](GET|POST|PUT|PATCH|DELETE|HEAD)["'`]|http\.Method(Get|Post|Put|Patch|Delete|Head))\s*,\s*(?:["'`]([^"'`]+)["'`](?=\s*[,)]))?/;
+const NEW_REQUEST_RE = /\b(http|httptest)\.NewRequest(?:WithContext\s*\(\s*[\w.]+(?:\(\s*\))?\s*,|\s*\()\s*(?:["'`](GET|POST|PUT|PATCH|DELETE|HEAD)["'`]|http\.Method(Get|Post|Put|Patch|Delete|Head))\s*,\s*/;
 /** `client.Get("url")` — any *client-named receiver with an HTTP verb. */
-const CLIENT_VERB_RE = /\b(\w*[Cc]lient)\.\s*(Get|Post|Put|Patch|Delete|Head)\s*\(\s*(?:["'`]([^"'`]+)["'`])?/;
+const CLIENT_VERB_RE = /\b(\w*[Cc]lient)\.\s*(Get|Post|Put|Patch|Delete|Head)\s*\(\s*/;
 
 /**
  * resty: `client.R().SetBody(x).Post("/clubs")`, `resty.New().R().Get(url)` — a request builder
  * chain off `.R()` ending in the verb. A constant or local named instead of a literal is read by
  * the same lookups the stdlib helpers use.
  */
-const RESTY_RE = /\.R\(\)(?:\s*\.\s*\w+\((?:[^()]|\([^()]*\))*\))*\s*\.\s*(Get|Post|Put|Patch|Delete|Head)\s*\(\s*(?:["'`]([^"'`]+)["'`])?/;
+const RESTY_RE = /\.R\(\)(?:\s*\.\s*\w+\((?:[^()]|\([^()]*\))*\))*\s*\.\s*(Get|Post|Put|Patch|Delete|Head)\s*\(\s*/;
 
 /** An import of a cache or key-value store client, whose Get/Delete are no HTTP requests. */
 const KV_CLIENT_IMPORT_RE = /"[^"]*(?:\/go-redis\/|redis\/go-redis|gomodule\/redigo|\/gomemcache\/|\/memcache"|\/bigcache|\/groupcache|\/etcd\/client|hashicorp\/consul\/api|\/ristretto|\/badger)[^"]*"/;
@@ -124,34 +125,60 @@ const EVENT_NAME_ARG_RE = /^\(?\s*&?(?:\w+\.)?([A-Z]\w*)\s*\{\s*\}\s*\)?\s*\.\s*
 /** `&SendNotification{}`, `&x.Listener{wsEvent: "…"}`. */
 const LISTENER_ARG_RE = /^&?(?:\w+\.)?([A-Z]\w*)\s*\{/;
 
+/** An argument that is one local name. */
+const NAME = /^[A-Za-z_]\w*$/;
+/** A string, a comment, or one character of Go: what an expression is read in. */
+const PIECE = /"(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])+'|\/\/[^\n]*|[\s\S]/g;
+
 /**
- * A URL argument built by concatenation (`cs.shippingAddr+"/get-quote"`), read
- * up to the argument's end: literals as written, anything else as a `${…}`
- * hole. Null when no part is a literal.
+ * The expression that starts at column `from` of line `i`, without its comments: an argument up to its comma or the
+ * bracket closing the call, a value up to the end of its statement. It may go on for seven lines more.
  */
-function concatUrl(rest: string): string | null {
+function expressionAt(lines: readonly string[], i: number, from: number): string {
+  return expressionOf([lines[i]!.slice(from), ...lines.slice(i + 1, i + 8)].join("\n"));
+}
+
+/** The expression a text starts with (`expressionAt`). */
+function expressionOf(text: string): string {
+  let out = "";
   let depth = 0;
-  let end = rest.length;
-  for (let i = 0; i < rest.length; i++) {
-    const c = rest[i]!;
-    if (c === "(") depth++;
-    else if (c === ")" && depth-- === 0) { end = i; break; }
-    else if (c === "," && depth === 0) { end = i; break; }
+  for (const [piece] of text.matchAll(PIECE)) {
+    if (piece.startsWith("//")) continue;
+    if (depth === 0) {
+      if (/^[,;)}\]]$/.test(piece)) break;
+      if (piece === "\n" && !/(?:^|\+)\s*$/.test(out)) break;
+    }
+    if (/^[({[]$/.test(piece)) depth++;
+    else if (/^[)}\]]$/.test(piece)) depth--;
+    out += piece;
   }
-  const parts = rest.slice(0, end).split("+").map((p) => p.trim()).filter(Boolean);
-  if (!parts.some((p) => /^["`]/.test(p))) return null;
-  return parts.map((p) => (/^["`]/.test(p) ? p.slice(1, -1) : `\${${p}}`)).join("");
+  return out.trim();
+}
+
+/** A part of an address that is no text, as its hole: `${id}`, or `{}` when the hole could not be read back. */
+const urlHole = (part: string): string => (/[{}]|\.\.\.$/.test(part) ? "{}" : `\${${part.replace(/\s+/g, " ")}}`);
+
+/**
+ * The address an expression builds: a literal as written, and of texts put together (`cs.shippingAddr+"/get-quote"`,
+ * `fmt.Sprintf("%s/cars/%d", base, id)`) every part, one that is no literal as a `${…}` hole. Null when no part is text.
+ */
+function urlText(expr: string): string | null {
+  const parts = plusTerms(expr).filter(Boolean);
+  const texts = parts.map((part) => stringLiteral(part) ?? sprintfText(part, (arg) => urlText(arg) ?? urlHole(arg)));
+  const url = parts.map((part, k) => texts[k] ?? urlHole(part)).join("");
+  if (parts.length === 1 && stringLiteral(parts[0]!) !== null) return url;
+  return url.replace(/\$\{[^{}]*\}|\{\}/g, "") ? url : null;
 }
 
 /**
  * The URL a local holds where a request reads it: its latest `name := …` / `name = …`
  * in the function above line `i`, built by concatenation with a literal
- * (`"http://" + fe.ordersAddr`). A field of the method's receiver is named by
+ * (`"http://" + fe.ordersAddr`) or `fmt.Sprintf`. A field of the method's receiver is named by
  * the receiver's type (`${frontendServer.ordersAddr}`), which the project's
  * module values resolve wherever the program sets the field.
  */
 function localUrl(lines: readonly string[], i: number, name: string): string | null {
-  const assign = new RegExp(String.raw`^\s*${name}\s*:?=\s*(.+)$`);
+  const assign = new RegExp(String.raw`^\s*${name}\s*:?=`);
   let receiver: { name: string; type: string } | null = null;
   let value: string | null = null;
   for (let k = i - 1; k >= 0 && i - k < 80; k--) {
@@ -163,7 +190,7 @@ function localUrl(lines: readonly string[], i: number, name: string): string | n
     }
     if (value === null) {
       const m = assign.exec(l);
-      if (m) value = concatUrl(m[1]!);
+      if (m) value = urlText(expressionAt(lines, k, m[0].length));
       if (m && value === null) return null;
     }
   }
@@ -189,8 +216,10 @@ export function extractGoDataSources(lines: string[]): DataSourceInfo[] {
     return name && baseClients.has(name) ? { client: name } : {};
   };
 
-  // Where a Resty verb call starts on its line: the last `Verb` at or before the end of the match without its URL literal.
-  const verbColumn = (text: string, m: RegExpMatchArray): number => text.lastIndexOf(m[1]!, m.index! + m[0].replace(/\s*(?:["'`][^"'`]+["'`])?$/, "").length);
+  // The address a request names: built where it is passed, or what the local holding it was built as.
+  const addressOf = (arg: string, at: number): string | null => (NAME.test(arg) ? localUrl(lines, at, arg) : urlText(arg));
+  const constantOf = (arg: string): string | null => (NAME.test(arg) ? (constants ??= stringConstants(lines)).get(arg) ?? null : null);
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (/^\s*\/\//.test(line)) continue;
@@ -230,19 +259,18 @@ export function extractGoDataSources(lines: string[]): DataSourceInfo[] {
     if (resty && restyEnd > i) {
       let verbIdx = restyEnd;
       while (verbIdx > i && !new RegExp(String.raw`\b${resty[1]}\s*\(`).test(lines[verbIdx]!)) verbIdx--;
-      const rest = restyText.slice(resty.index! + resty[0].length);
-      const urlArg = resty[2] ? undefined : /^\s*([A-Za-z_]\w*)\s*[,)]/.exec(rest)?.[1];
-      const target = resty[2] ?? (urlArg ? localUrl(lines, verbIdx, urlArg) ?? (constants ??= stringConstants(lines)).get(urlArg) ?? null : concatUrl(rest));
+      const arg = expressionOf([restyText.slice(resty.index! + resty[0].length), ...lines.slice(restyEnd + 1, restyEnd + 8)].join("\n"));
+      const target = addressOf(arg, verbIdx) ?? constantOf(arg);
       const col = new RegExp(String.raw`\b${resty[1]}\s*\(`).exec(lines[verbIdx]!)?.index;
       sources.push({ kind: "api-call", name: resty[1]!.toUpperCase(), target, calls: [], line: verbIdx + 1, ...(col !== undefined ? { column: col } : {}), ...restyClient(restyText) });
       i = restyEnd;
       continue;
     }
     if (resty) {
-      const rest = line.slice(resty.index! + resty[0].length);
-      const urlArg = resty[2] ? undefined : /^\s*([A-Za-z_]\w*)\s*[,)]/.exec(rest)?.[1];
-      const target = resty[2] ?? (urlArg ? localUrl(lines, i, urlArg) ?? (constants ??= stringConstants(lines)).get(urlArg) ?? null : concatUrl(rest));
-      sources.push({ kind: "api-call", name: resty[1]!.toUpperCase(), target, calls: [], line: lineNo, column: verbColumn(line, resty), ...restyClient(line) });
+      const end = resty.index! + resty[0].length;
+      const arg = expressionAt(lines, i, end);
+      const target = addressOf(arg, i) ?? constantOf(arg);
+      sources.push({ kind: "api-call", name: resty[1]!.toUpperCase(), target, calls: [], line: lineNo, column: line.lastIndexOf(resty[1]!, end - 1), ...restyClient(line) });
       continue;
     }
 
@@ -251,37 +279,33 @@ export function extractGoDataSources(lines: string[]): DataSourceInfo[] {
     let clientVerb = helper || newReq ? null : line.match(CLIENT_VERB_RE);
     // A cache or key-value client shares the verbs: `c.client.Get(key)` (memcache), `client.Get(ctx, key)`
     // (redis) — with no URL literal, a context first or a file using such a client says it is no request.
-    if (clientVerb && !clientVerb[3]) {
+    if (clientVerb && !/^["`]/.test(line.slice(clientVerb.index! + clientVerb[0].length))) {
       const first = /^\s*([\w.]+)/.exec(line.slice(clientVerb.index! + clientVerb[0].length))?.[1] ?? "";
       kvClient ??= lines.some((l) => KV_CLIENT_IMPORT_RE.test(l));
       if (/^(?:ctx|c|context\.\w+)$/.test(first) || kvClient) clientVerb = null;
     }
     if (helper) {
-      const urlArg = helper[2] ? undefined : /^\s*([A-Za-z_]\w*)\s*[,)]/.exec(line.slice(helper.index! + helper[0].length))?.[1];
-      const rest = line.slice(helper.index! + helper[0].length);
-      // `http.Post(base+"/v1/clubs", …)`: the URL built where it is passed.
-      const target = helper[2] ?? (urlArg ? localUrl(lines, i, urlArg) : concatUrl(rest));
+      const target = addressOf(expressionAt(lines, i, helper.index! + helper[0].length), i);
       sources.push({ kind: "api-call", name: helper[1]!.toUpperCase().replace("POSTFORM", "POST"), target, calls: [], line: lineNo, column: helper.index! });
       continue;
     }
     if (newReq) {
       const inProcess = newReq[1] === "httptest";
-      let target: string | null = newReq[4] ?? concatUrl(line.slice(newReq.index! + newReq[0].length));
+      const arg = expressionAt(lines, i, newReq.index! + newReq[0].length);
       // `http.NewRequest("GET", url, nil)` with the URL its function's parameter: a factory each call site fills.
       // A test helper's request is a test's, and only an in-process one requests the app.
-      const urlArg = /^\s*([A-Za-z_]\w*)\s*[,)]/.exec(line.slice(newReq.index! + newReq[0].length))?.[1];
-      if (target === null && urlArg && (functions ??= goFunctions(lines)).some((f) => (inProcess || !f.testHelper) && f.start <= i && i <= f.end && f.params.includes(urlArg))) target = `\${${urlArg}}`;
-      // `url := "http://" + fe.ordersAddr` above it: the URL the local was built as.
-      if (target === null && urlArg) target = localUrl(lines, i, urlArg);
+      const given = NAME.test(arg) && (functions ??= goFunctions(lines)).some((f) => (inProcess || !f.testHelper) && f.start <= i && i <= f.end && f.params.includes(arg));
+      let target = given ? urlHole(arg) : addressOf(arg, i);
       // `const clubsPath = "/api/v2/clubs"`: the file's constant.
-      if (target === null && urlArg && inProcess) target = (constants ??= stringConstants(lines)).get(urlArg) ?? null;
+      if (target === null && inProcess) target = constantOf(arg);
       // An in-process request runs a route only when handed to the router; `"/"` names no route.
       if (inProcess && (target === null || target === "/" || !servedInProcess(lines, i, (functions ??= goFunctions(lines))))) continue;
       sources.push({ kind: "api-call", name: (newReq[2] ?? newReq[3]!).toUpperCase(), target, calls: [], line: lineNo, column: newReq.index! });
       continue;
     }
     if (clientVerb) {
-      sources.push({ kind: "api-call", name: clientVerb[2]!.toUpperCase(), target: clientVerb[3] ?? null, calls: [], line: lineNo, column: clientVerb.index! });
+      const target = addressOf(expressionAt(lines, i, clientVerb.index! + clientVerb[0].length), i);
+      sources.push({ kind: "api-call", name: clientVerb[2]!.toUpperCase(), target, calls: [], line: lineNo, column: clientVerb.index! });
       continue;
     }
 
