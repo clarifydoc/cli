@@ -185,6 +185,8 @@ describe("the file reader in Rust", () => {
     vi.stubEnv("CLARIFYDOC_ENGINE", "rust");
     expect(() => readRegexFile(readerFile("garage/malformed.yaml", malformed), {}, (message) => said.push(message))).toThrow(URIError);
     expect(said.join()).toContain("malformed");
+    vi.stubEnv("CLARIFYDOC_ENGINE", "both");
+    expect(() => readRegexFile(readerFile("garage/malformed.yaml", malformed), {}, (message) => said.push(message))).toThrow(URIError);
   });
 
   it("finds something of each kind in these cases", () => {

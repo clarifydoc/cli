@@ -44,7 +44,8 @@ fn declared(root: Node<'_>) -> (Vec<Class<'_>>, Vec<Relation<'_>>) {
 
 // port: src/extractors/plugins/openapi/meta.ts#openapiMeta.preprocess@0a67e6f39350
 fn read_channels(root: Node, facts: &mut Facts) {
-    let Ok(channels) = Channels::read(root) else { return facts.fail("a reference in it is malformed") };
+    // In the words of TypeScript, which cannot read such a file either: the two are taken to fail alike.
+    let Ok(channels) = Channels::read(root) else { return facts.fail("URI malformed") };
     let (before, others) = declared(root);
     let relations = channels.relations();
     facts.classes_read_again(&before, &channels.entities(), if relations.is_empty() { &others } else { &relations });
