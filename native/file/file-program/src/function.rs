@@ -38,8 +38,9 @@ pub struct Function<'t> {
     pub field_reads: Vec<FieldUse<'t>>,
     pub test: Option<Test<'t>>,
     pub declared_return: Option<Cow<'t, str>>,
-    /// It is a method that an interface asks for. The TypeScript writes its declared type in another place.
-    pub is_required: bool,
+    /// The declared type was there before the rest was read, as a method that an interface asks for has it: the TypeScript
+    /// writes it there.
+    pub declared_first: bool,
     pub untyped_locals: Vec<Cow<'t, str>>,
     pub returns_text: Option<Cow<'t, str>>,
     /// The sentence that the comment above it says.
@@ -187,7 +188,7 @@ impl Record for Function<'_> {
         out.key("name").text(&self.name);
         out.key("params").list(&self.params, write_record);
         out.key("returnType").text_or_null(self.return_type.as_deref());
-        if self.is_required {
+        if self.declared_first {
             text(out, "declaredReturnType", self.declared_return.as_deref());
         }
         out.key("isAsync").boolean(false);
@@ -219,7 +220,7 @@ impl Record for Function<'_> {
                 text(out, "scope", test.scope);
             });
         }
-        if !self.is_required {
+        if !self.declared_first {
             text(out, "declaredReturnType", self.declared_return.as_deref());
         }
         names(out, "untypedLocals", &self.untyped_locals);
