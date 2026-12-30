@@ -1,6 +1,7 @@
 //! Whole files in a language made for these tests: `play name(params) {` is a function, `squad Name {` a type, and the last
 //! line can hold the tree of the file, as `// tree {…}`.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use file_core::docs::{DocComments, C_STYLE_DOCS};
@@ -8,11 +9,12 @@ use file_core::{Answer, Facts, File, FrameworkHints, Spec};
 use js_regex::JsRegex;
 use model::Writer;
 
-use crate::{read, Blocks, Class, Declared, Draft, Entities, Forms, Function, Head, Import, Language, Lexicon, Param, Program, Quoted};
+use crate::{read, Blocks, Class, Declared, Draft, Entities, Forms, Function, Head, Import, Language, Lexicon, Param, Program, Quoted, Texts};
 
 struct Pitch;
 
 struct Reading<'t> {
+    texts: Texts<'t>,
     forms: &'t Forms<'t>,
 }
 
@@ -29,6 +31,14 @@ impl Language for Pitch {
     const CONDITIONALS: bool = false;
     const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", multiline_strings: false };
     type Reading<'t> = Reading<'t>;
+
+    /// What stands between two `~` is not read.
+    fn source(text: &str) -> Cow<'_, str> {
+        match text.split_once('~').and_then(|(before, rest)| Some((before, rest.split_once('~')?))) {
+            Some((before, (hidden, behind))) => format!("{before} {} {behind}", crate::blanked_text(hidden)).into(),
+            None => text.into(),
+        }
+    }
 
     fn parse(text: &str) -> Option<String> {
         text.split_once("// tree ").map(|(_, tree)| tree.to_string())
@@ -54,8 +64,8 @@ impl<'t> Reading<'t> {
 }
 
 impl<'t> Program<'t> for Reading<'t> {
-    fn new(forms: &'t Forms<'t>, _: &File<'t>) -> Self {
-        Reading { forms }
+    fn new(texts: Texts<'t>, _: &File<'t>) -> Self {
+        Reading { texts, forms: texts.forms }
     }
 
     fn declared(&self, row: usize) -> Option<Declared<'t>> {
@@ -114,6 +124,10 @@ impl<'t> Program<'t> for Reading<'t> {
 
     fn flags(&self, out: &mut Writer) {
         out.key("flagged").boolean(true);
+        if !std::ptr::eq(self.texts.forms, self.texts.written) {
+            out.key("read").text(self.texts.text);
+            out.key("written").text(self.texts.written.text);
+        }
     }
 }
 
@@ -203,4 +217,16 @@ fn data_outside_of_functions_alone_makes_a_setup() {
     assert_eq!(functions("select\n"), ["<setup>"]);
     assert_eq!(functions("play Win() {\nselect\n}"), ["Win"]);
     assert!(functions("// nothing\n").is_empty());
+}
+
+#[test]
+fn a_text_that_is_changed_is_read_as_changed() {
+    let json = analysis("// @generated\n// Won.\nplay Win() {\n  kick(); ~shoot()~; pass()\n}\n");
+    assert_eq!(told(&json), ["Win kick:4 pass:4"]);
+    assert!(json.contains(r#""written":"// @generated\n// Won.\nplay Win() {\n  kick(); ~shoot()~; pass()\n}\n""#), "{json}");
+    assert!(json.contains(r#""read":"// @generated\n// Won.\nplay Win() {\n  kick();          ; pass()\n}\n""#), "{json}");
+    // The tree is one of the changed text, and what documents a function is as it is written.
+    let tree = r#"{"f":[{"n":"Win","l":2,"el":3,"c":[]}],"t":[],"e":0}"#;
+    let json = analysis(&format!("// It ~never~ loses.\nplay Win() {{\n}}\n// tree {tree}"));
+    assert!(json.contains("It ~never~ loses."), "{json}");
 }

@@ -1,5 +1,6 @@
 //! What a language with functions, types and calls gives of itself.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use file_core::docs::DocComments;
@@ -34,6 +35,11 @@ pub trait Language {
     /// What is read of one of its files.
     type Reading<'t>: Program<'t>;
 
+    /// The text that is read in place of the one that a file has: of as many lines, with each column where it was.
+    fn source(text: &str) -> Cow<'_, str> {
+        Cow::Borrowed(text)
+    }
+
     /// The functions, calls and flow of a text in the JSON of `native/reader-core`. None: there is no tree.
     fn parse(text: &str) -> Option<String>;
 
@@ -64,14 +70,25 @@ pub struct Declared<'t> {
 #[derive(Default)]
 pub struct Head<'t> {
     pub params: Vec<Param<'t>>,
-    pub return_type: Option<std::borrow::Cow<'t, str>>,
+    pub return_type: Option<Cow<'t, str>>,
+}
+
+/// The text of one file and its lines.
+#[derive(Clone, Copy)]
+pub struct Texts<'t> {
+    /// The lines that are read.
+    pub forms: &'t Forms<'t>,
+    /// The lines that the file has. They are the ones that are read, unless the language changed the text.
+    pub written: &'t Forms<'t>,
+    /// The text that is read, with its long lines whole.
+    pub text: &'t str,
 }
 
 /// The reading of one file. What a language reads once and asks for several times lies in its own type.
 ///
 /// The functions stand here in the order in which `extractWithRegex` (`src/core/regex-extractor.ts`) asks for them.
 pub trait Program<'t>: Sized {
-    fn new(forms: &'t Forms<'t>, file: &File<'t>) -> Self;
+    fn new(texts: Texts<'t>, file: &File<'t>) -> Self;
 
     /// The function that a line declares, where there is no tree of the file.
     fn declared(&self, row: usize) -> Option<Declared<'t>>;

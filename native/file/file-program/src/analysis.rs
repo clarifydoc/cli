@@ -13,7 +13,7 @@ use crate::functions::{of_lines, of_tree, setup, structure};
 use crate::import::Import;
 use crate::metrics;
 use crate::parsed::{decode, Tree};
-use crate::program::{Draft, Language, Program};
+use crate::program::{Draft, Language, Program, Texts};
 use crate::receivers;
 use crate::references;
 use crate::taint::Taint;
@@ -34,7 +34,8 @@ enum Parsed {
 pub fn read<L: Language>(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, Answer> {
     let source = Source::new(file.text);
     let mut of_text = OfText::new(&source, None, file, spec);
-    let text = normalized(file.text);
+    let changed = L::source(file.text);
+    let text = normalized(&changed);
     let parsed = if of_text.is_generated() {
         Parsed::No("generated")
     } else if units(file.text) > LONGEST_PARSED {
@@ -49,14 +50,17 @@ pub fn read<L: Language>(file: &File, spec: &Spec, hints: &FrameworkHints) -> Re
     };
     let taint = (tree.is_some() && !of_text.is_minified() && !is_test(file, spec)).then(|| L::taint(&text)).flatten();
     let taint = taint.map(|mut taint| {
-        let lines: Vec<&str> = file.text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).collect();
+        let lines: Vec<&str> = changed.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).collect();
         of_text.add_tainted(std::mem::take(&mut taint.tainted), &lines);
         taint
     });
-    let lines = source.lines();
-    let blankings = Blankings::new(lines.iter().map(|line| &**line), &L::LEXICON, L::call_code);
-    let forms = blankings.forms();
-    Ok(analysis::<L>(file, spec, hints, &forms, OfFile { of_text: &of_text, taint }, tree, fallback))
+    let blankings = |source: &Source| Blankings::new(source.lines().iter().map(|line| &**line), &L::LEXICON, L::call_code);
+    let written = blankings(&source);
+    let read = matches!(changed, Cow::Owned(_)).then(|| blankings(&Source::new(&changed)));
+    let written = written.forms();
+    let read = read.as_ref().map(Blankings::forms);
+    let texts = Texts { forms: read.as_ref().unwrap_or(&written), written: &written, text: &changed };
+    Ok(analysis::<L>(file, spec, hints, texts, OfFile { of_text: &of_text, taint }, tree, fallback))
 }
 
 /// What is known of a file before its lines are read.
@@ -91,12 +95,13 @@ fn analysis<'t, L: Language>(
     file: &File<'t>,
     spec: &Spec,
     hints: &FrameworkHints,
-    forms: &'t Forms<'t>,
+    texts: Texts<'t>,
     OfFile { of_text, taint }: OfFile,
     tree: Option<Tree<'t>>,
     fallback: Option<&str>,
 ) -> String {
-    let program = L::Reading::new(forms, file);
+    let forms = texts.forms;
+    let program = L::Reading::new(texts, file);
     let mut draft = Draft { is_parsed: tree.is_some(), ..Draft::default() };
     let mut outside = None;
     let mut flow = Vec::new();

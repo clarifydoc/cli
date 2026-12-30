@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::{undecorated, Facts, File};
-use file_program::{Class, Declared, Draft, Entities, Forms, Function, Head, Import, Language, LiteralRules, Made};
+use file_program::{Class, Declared, Draft, Entities, Function, Head, Import, Language, LiteralRules, Made, Texts};
 use js_regex::js_regex;
 use lookup::LookupMap;
 use model::Writer;
@@ -60,9 +60,9 @@ fn variable_name(line: &str) -> Option<&str> {
 }
 
 impl<'t> file_program::Program<'t> for Program<'t> {
-    fn new(forms: &'t Forms<'t>, file: &File<'t>) -> Self {
-        let text = Text::new(forms);
-        Program { func_vars: func_vars::func_vars(forms), functions: functions(&text), text, source: file.text, path: file.path }
+    fn new(texts: Texts<'t>, file: &File<'t>) -> Self {
+        let text = Text::new(texts.forms);
+        Program { func_vars: func_vars::func_vars(texts.forms), functions: functions(&text), text, source: file.text, path: file.path }
     }
 
     // port: src/extractors/plugins/go/index.ts#goSpec@f565d7a8b4b0
