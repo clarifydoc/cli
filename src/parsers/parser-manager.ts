@@ -15,6 +15,7 @@ import { createRequire } from "module";
 import type { Language } from "../types/analysis.js";
 import type { CaptureResult } from "../types/plugin.js";
 import type { GrammarSpec, GrammarVariant } from "../types/language-plugin.js";
+import { underCompileLock } from "./compile-lock.js";
 import { flattenTree, isFlatTree } from "./flat-tree.js";
 import { parseText, useCallStack } from "./parse-text.js";
 import { useRuntime } from "./tree-cursor.js";
@@ -225,18 +226,22 @@ function wasmTieringGivenByUser(): boolean {
  * compilation off it compiles every function of the module now — so both flags hold for this one
  * synchronous compile and nothing else (no JavaScript runs in between), and are put back after it. The
  * runtime and the other grammars keep tiering up; a parse reads the same tree on either tier. The flags
- * are process-wide: a worker thread compiling a function in the same few milliseconds leaves it on the
- * baseline tier too — slower, never different.
+ * are process-wide, so one thread at a time compiles this way (`underCompileLock`). A worker thread that
+ * compiles another function in the same few milliseconds leaves it on the baseline tier too — slower,
+ * never different.
  */
-function compileBaselineOnly(bytes: Uint8Array<ArrayBuffer>): WebAssembly.Module {
-  v8.setFlagsFromString("--no-wasm-lazy-compilation");
-  v8.setFlagsFromString("--wasm-tier-up-filter=2147483647");
-  try {
-    return new WebAssembly.Module(bytes);
-  } finally {
-    v8.setFlagsFromString("--wasm-tier-up-filter=-1");
-    v8.setFlagsFromString("--wasm-lazy-compilation");
-  }
+export function compileBaselineOnly(bytes: Uint8Array<ArrayBuffer>): WebAssembly.Module {
+  return underCompileLock(
+    () => {
+      v8.setFlagsFromString("--no-wasm-lazy-compilation");
+      v8.setFlagsFromString("--wasm-tier-up-filter=2147483647");
+      return new WebAssembly.Module(bytes);
+    },
+    () => {
+      v8.setFlagsFromString("--wasm-tier-up-filter=-1");
+      v8.setFlagsFromString("--wasm-lazy-compilation");
+    },
+  );
 }
 
 /** Load a grammar's WebAssembly; one with an outsized function stays on the baseline tier. */

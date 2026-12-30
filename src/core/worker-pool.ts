@@ -18,6 +18,7 @@ import { Worker } from "worker_threads";
 import os from "os";
 import v8 from "v8";
 import { visibleName } from "./visible-text.js";
+import { compileLock } from "../parsers/compile-lock.js";
 import { noteEngineDifferences } from "./engine-switch.js";
 import type { FileTask, FileResult, SkippedFile } from "./file-analyzer.js";
 
@@ -97,7 +98,11 @@ function youngFromEnv(): number {
   return Number.isInteger(n) && n >= 0 ? n : 16;
 }
 
-const WORKER_OPTIONS = WORKER_YOUNG_MB > 0 ? { resourceLimits: { maxYoungGenerationSizeMb: WORKER_YOUNG_MB } } : {};
+/** What every worker starts with: its bound, and the lock it shares with this thread and the other workers (compile-lock.ts). */
+const WORKER_OPTIONS = {
+  workerData: { compileLock },
+  ...(WORKER_YOUNG_MB > 0 ? { resourceLimits: { maxYoungGenerationSizeMb: WORKER_YOUNG_MB } } : {}),
+};
 
 /** How long one file may take in a worker before it is killed and reported failed. */
 const DEFAULT_DEADLINE_MS = 180_000;
