@@ -346,7 +346,7 @@ impl<'r, 'm> Asking<'r, 'm> {
             ("isFragmentExtension", [family, ending]) => json!(link_shared::is_fragment_extension(family.as_str(), text(ending), run)),
             ("relativeModulePath", [path]) => json!(link_shared::relative_module_path(text(path))),
             ("stripTypeArguments", [path]) => json!(link_shared::strip_type_arguments(text(path))),
-            ("stripAngleGroups", [path]) => json!(link_shared::strip_angle_groups(text(path))),
+            ("stripAngleGroups", [path]) => json!(model::type_text::strip_angle_groups(text(path))),
             ("trimTrailingSlashes", [path]) => json!(link_shared::trim_trailing_slashes(text(path))),
             ("isNamespacePath", [path]) => json!(link_shared::is_namespace_path(text(path))),
             ("inStandardNamespace", [path]) => json!(link_shared::in_standard_namespace(text(path))),

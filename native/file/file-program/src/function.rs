@@ -39,6 +39,11 @@ pub struct Function<'t> {
     pub locals: Vec<Local<'t>>,
     /// They were there before the type around it was read: the TypeScript writes them there.
     pub locals_first: bool,
+    /// Its type parameters and names were told before the part of the project that can call it: the TypeScript writes them
+    /// there.
+    pub restricted_late: bool,
+    /// It was read of the lines of a type first, and its flow of a tree at last.
+    pub flow_last: bool,
     /// The interface that it is a member of, as the type that implements it writes it.
     pub implements: Option<Cow<'t, str>>,
     /// The part of the project that can call it.
@@ -215,7 +220,9 @@ impl Record for Function<'_> {
         out.key("calls").list(&self.calls.list, write_record);
         out.key("line").whole(self.line.into());
         out.key("endLine").whole(self.end_line.into());
-        out.some_list("valueFlow", &self.flow, write_record);
+        if !self.flow_last {
+            out.some_list("valueFlow", &self.flow, write_record);
+        }
         out.some_list("responses", &self.responses, write_record);
         out.some_list("requestAccess", &self.request_access, write_record);
         if let Some(generic) = &self.generic {
@@ -228,17 +235,25 @@ impl Record for Function<'_> {
             out.some_list("localTypes", &self.locals, write_record);
         }
         text(out, "traitImpl", self.implements.as_deref());
-        text(out, "restrictedTo", self.restricted_to.as_deref());
+        if !self.restricted_late {
+            text(out, "restrictedTo", self.restricted_to.as_deref());
+        }
         names(out, "typeParameterNames", &self.type_parameters);
         flag(out, "pointerReceiver", self.pointer_receiver);
         names(out, "boundNames", &self.bound_names);
         if !self.locals_first {
             out.some_list("localTypes", &self.locals, write_record);
         }
+        if self.restricted_late {
+            text(out, "restrictedTo", self.restricted_to.as_deref());
+        }
         out.some_list("fieldWrites", &self.field_writes, write_record);
         out.some_list("fieldReads", &self.field_reads, write_record);
         text(out, "cfg", self.built_if.as_deref());
         flag(out, "defaultBody", self.has_default_body);
+        if self.flow_last {
+            out.some_list("valueFlow", &self.flow, write_record);
+        }
         if let Some(test) = &self.test {
             out.key("testCase").object(|out| {
                 out.key("title").text(&test.title);

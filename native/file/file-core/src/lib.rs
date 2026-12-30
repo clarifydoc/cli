@@ -33,7 +33,7 @@ mod type_names;
 
 pub use analysis::{read, Answer, File, OtherFile};
 pub use arguments::arguments_at;
-pub use blanked_text::without_comments_and_strings;
+pub use blanked_text::{line_without_comments_and_strings, without_comments_and_strings};
 pub use blocks::{brace_end, indent_end, inline_body};
 pub use calls::{is_keyword, is_keyword_as_written, is_noise, is_type_shaped, Calls, LineCalls};
 pub use code::Blanked;

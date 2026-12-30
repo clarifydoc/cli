@@ -41,21 +41,6 @@ pub fn trim_trailing_slashes(text: &str) -> &str {
     text.trim_end_matches('/')
 }
 
-/// The text without its `<…>` groups; a `<` that nothing closes goes with everything after it.
-// port: src/extractors/plugins/shared/path-utils.ts#stripAngleGroups@d6486ae35a82
-pub fn strip_angle_groups(text: &str) -> String {
-    let (mut out, mut depth) = (String::with_capacity(text.len()), 0usize);
-    for c in text.chars() {
-        match c {
-            '<' => depth += 1,
-            '>' if depth > 0 => depth -= 1,
-            _ if depth == 0 => out.push(c),
-            _ => {}
-        }
-    }
-    out
-}
-
 /// A relative module written as dots and a dotted name as the relative path it stands for: `.graph` → `./graph`,
 /// `..utils.text` → `../utils/text`, `...` → `../..`. The first dot is the importer's own folder, each further one a
 /// folder up. A path in any other form stays, without the query or fragment after its name (`./pitch.js?raw`).

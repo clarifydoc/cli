@@ -17,6 +17,21 @@ pub fn closing_bracket(text: &str, from: usize, (opens, closes): (u8, u8)) -> Op
     })
 }
 
+/// The text without its `<…>` groups; a `<` that nothing closes goes with everything after it.
+// port: src/extractors/plugins/shared/path-utils.ts#stripAngleGroups@d6486ae35a82
+pub fn strip_angle_groups(text: &str) -> String {
+    let (mut out, mut depth) = (String::with_capacity(text.len()), 0usize);
+    for c in text.chars() {
+        match c {
+            '<' => depth += 1,
+            '>' if depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// A written supertype up to its first `<`, `[` or `(`: `Base` of `Base[T]` and of `Base(metaclass=M)`. Not trimmed.
 pub fn before_brackets(written: &str) -> &str {
     written.find(['<', '[', '(']).map_or(written, |at| &written[..at])

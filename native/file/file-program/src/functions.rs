@@ -13,7 +13,7 @@ use crate::flow::Flow;
 use crate::forms::Forms;
 use crate::function::Function;
 use crate::parsed::Span;
-use crate::program::{Draft, Language, Program};
+use crate::program::{Declared, Draft, Language, Program};
 use crate::recorder::{calls_in, calls_of_lines, record, FoundCall};
 
 /// The functions that a tree gives, each with what its declaration says.
@@ -112,14 +112,19 @@ pub fn of_lines<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>) ->
             continue;
         }
         let Some(declared) = program.declared(row) else { continue };
-        let end = forms.block_end(row);
-        let body = program.body_column(row, declared.at + declared.name.len());
-        let mut function = of_head::<L>(forms, program, row, Some(declared.at), declared.name.into(), end as u32);
-        function.calls = calls_in::<L>(forms, body.map(|from| (row, from)), row + 1..end);
-        program.handler(&mut function);
-        functions.push(function);
+        functions.push(of_line::<L>(forms, program, row, declared));
     }
     functions
+}
+
+/// The function that a line declares, with all that its lines say.
+pub fn of_line<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, row: usize, declared: Declared<'t>) -> Function<'t> {
+    let end = forms.block_end(row);
+    let body = program.body_column(row, declared.at + declared.name.len());
+    let mut function = of_head::<L>(forms, program, row, Some(declared.at), declared.name.into(), end as u32);
+    function.calls = calls_in::<L>(forms, body.map(|from| (row, from)), row + 1..end);
+    program.handler(&mut function);
+    function
 }
 
 /// The types of a file, with the functions that are methods in them.
@@ -176,6 +181,12 @@ fn adopt<'t>(draft: &mut Draft<'t>, extents: &[(u32, u32)]) {
 ///
 // port: src/core/regex-extractor.ts#adoptParsedMembers@f69e0ffd5885
 pub fn adopt_made<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t>>) {
+    let mut taken = tell_made(classes, functions).into_iter();
+    functions.retain(|_| !taken.next().unwrap_or_default());
+}
+
+/// What `adopt_made` does, and the functions stay. Gives for each whether a method is made of it.
+pub fn tell_made<'t>(classes: &mut [Class<'t>], functions: &[Function<'t>]) -> Vec<bool> {
     let mut by_place: LookupMap<(u32, Cow<str>), usize> = LookupMap::new();
     for (at, function) in functions.iter().enumerate() {
         by_place.insert((function.line, function.name.clone()), at);
@@ -188,11 +199,11 @@ pub fn adopt_made<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t
         method.calls = function.calls.clone();
         method.end_line = function.end_line;
         method.flow = function.flow.clone();
+        method.flow_last = true;
         method.locals = function.locals.clone();
         method.request_access = function.request_access.clone();
     }
-    let mut taken = taken.into_iter();
-    functions.retain(|_| !taken.next().unwrap_or_default());
+    taken
 }
 
 /// What the file runs outside of its functions, as a function of its own. None where it calls nothing there and `data`, the
