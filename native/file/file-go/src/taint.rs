@@ -189,10 +189,6 @@ struct GoTaint<'t> {
     dangers: Vec<Danger>,
 }
 
-fn made(source: &str, flags: &str) -> Rc<JsRegex> {
-    dynamic(source, flags).expect("the pattern is one")
-}
-
 impl<'t> GoTaint<'t> {
     /// Something is read of the request only by the names that the requests of the file have. A database is asked only by a
     /// name that says that it is one, as `Query` of a `repo` is a method like any other.
@@ -214,7 +210,13 @@ impl<'t> GoTaint<'t> {
         let reads = format!(
             r"(?<![\w.]){request}\.[\w.()]*?(?:Query|Param|PostForm|FormValue|PostFormValue|PathValue|GetHeader|QueryParam|DefaultQuery|Cookie|Get)\([^()]*\)"
         );
-        GoTaint { root, source: made(&source, ""), fills: made(&fills, ""), reads: made(&reads, "g"), dangers: dangers(&request) }
+        GoTaint {
+            root,
+            source: dynamic(&source, "").expect("the pattern is one"),
+            fills: dynamic(&fills, "").expect("the pattern is one"),
+            reads: dynamic(&reads, "g").expect("the pattern is one"),
+            dangers: dangers(&request),
+        }
     }
 }
 
@@ -224,9 +226,11 @@ fn dangers(request: &str) -> Vec<Danger> {
     let database = format!(
         r"^(?=.*\b(?:[dD][bB]\w*|\w*(?:DB|Db)\w*|[tT]x|\w*Tx|[cC]onn\w*|\w*Conn|[pP]ool\w*|\w*Pool|[sS]tmt\w*|\w*Stmt|[dD]atabase|[gG]orm\w*|[sS]qlx?\w*|\w*Sql\w*|\w*SQL\w*|[sS]ession|[rR]ows)\b)(?!{request}\.)"
     );
-    let queries = made(&format!(r"{database}.*\.(?:Query|QueryRow|Queryx|QueryRowx|Exec|MustExec|Prepare|Preparex|Raw|Where|Order|Having|Joins)$"), "");
+    let queries = dynamic(&format!(r"{database}.*\.(?:Query|QueryRow|Queryx|QueryRowx|Exec|MustExec|Prepare|Preparex|Raw|Where|Order|Having|Joins)$"), "")
+        .expect("the pattern is one");
     let queries_with_context =
-        made(&format!(r"{database}.*\.(?:QueryContext|QueryRowContext|ExecContext|PrepareContext|QueryxContext|NamedQueryContext)$"), "");
+        dynamic(&format!(r"{database}.*\.(?:QueryContext|QueryRowContext|ExecContext|PrepareContext|QueryxContext|NamedQueryContext)$"), "")
+            .expect("the pattern is one");
     let sql = |callee: Rc<JsRegex>, argument| danger(callee, argument, SecurityCategory::SqlInjection, "CWE-89", "the SQL text");
     let program = |callee: &'static JsRegex, argument| danger(callee, argument, SecurityCategory::CommandInjection, "CWE-78", "the command");
     let script =
