@@ -13,7 +13,6 @@ mod jvm_library;
 pub mod launch;
 mod own_value;
 mod paths;
-pub mod posix;
 mod reactive;
 mod resolve_target;
 pub mod services;
@@ -30,7 +29,7 @@ pub use destructuring::{destructured_array_props, destructured_props, destructur
 pub use external::{has_own_import_rules, is_external_import_source, is_external_package, is_standard_import, names_package_of};
 pub use file_path_map::{cut, FilePathMap};
 pub use jvm_library::jvm_library_ancestors;
-pub use model::{only, split_top_level, Split, Tail};
+pub use model::{only, posix, split_top_level, Split, Tail};
 pub use own_value::own_value;
 pub use paths::*;
 pub use reactive::same_cell;

@@ -34,6 +34,7 @@ mod js;
 mod keys;
 mod macros;
 mod ordered;
+pub mod posix;
 mod rare;
 mod read;
 pub mod recording;

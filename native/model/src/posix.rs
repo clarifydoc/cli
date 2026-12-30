@@ -1,4 +1,4 @@
-//! `path.posix` of Node, as far as the linker uses it. Paths of the project and of its imports, and no file system.
+//! `path.posix` of Node, as far as it is needed. Paths of the project and of its imports, and no file system.
 
 /// `a/b/c` → `a/b`; a path of one name is in `.`.
 pub fn dirname(path: &str) -> &str {
