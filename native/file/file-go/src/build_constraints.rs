@@ -160,8 +160,8 @@ impl Expression<'_> {
 // port: src/extractors/plugins/go/build-constraints.ts#evalPlusBuildLine@ed7f8ad4c6f4
 fn older(line: &str) -> Answer {
     let term = |term: &str| term.strip_prefix('!').map_or_else(|| tag(term), |name| not(tag(name)));
-    let part = |part: &str| part.split(',').fold(Some(true), |all, name| and(all, term(name)));
-    line.split(model::is_space).filter(|text| !text.is_empty()).fold(Some(false), |any, text| or(any, part(text)))
+    let part = |part: &str| part.split(',').map(term).reduce(and).unwrap_or(Some(true));
+    line.split(model::is_space).filter(|text| !text.is_empty()).map(part).reduce(or).unwrap_or(Some(false))
 }
 
 /// The end of a file's name that keeps it out: `_windows` of `kit_windows_test.go`.
@@ -201,7 +201,7 @@ pub fn exclusion(source: &str, path: &str) -> Option<String> {
             break;
         }
     }
-    let is_out = lines.iter().fold(Some(true), |all, line| and(all, older(line))) == Some(false);
+    let is_out = lines.iter().map(|line| older(line)).reduce(and).unwrap_or(Some(true)) == Some(false);
     is_out.then(|| lines.iter().map(|line| format!("// +build {line}")).collect::<Vec<_>>().join("; "))
 }
 
