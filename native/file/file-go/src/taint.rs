@@ -4,9 +4,12 @@
 use file_program::Taint;
 use file_taint::{followed, Assignment, Call, Danger, Part, Pattern, TaintSpec};
 use js_regex::{dynamic, escape, js_regex, JsRegex};
-use model::{is_space, SecurityCategory};
+use model::SecurityCategory;
 use reader_core::abi::parse;
+use std::borrow::Cow;
 use std::rc::Rc;
+
+use crate::syntax::without_space;
 
 /// Where the values of requests go in a text with `\n` at the end of each line. None: no type of it stands for a request.
 ///
@@ -40,13 +43,9 @@ fn ends_without_name(root: Part) -> bool {
     last.kind().is_empty()
 }
 
-fn spaceless(text: &str) -> String {
-    text.chars().filter(|c| !is_space(*c)).collect()
-}
-
 /// The type of what stands in the field `type`, without white space.
-fn type_of(part: Part) -> String {
-    spaceless(part.field("type").map_or("", Part::text))
+fn type_of<'a>(part: Part<'a>) -> Cow<'a, str> {
+    without_space(part.field("type").map_or("", Part::text))
 }
 
 /// Whether a parameter is a request or what a router hands to a handler for one. `context.Context` is none.
@@ -298,13 +297,13 @@ impl TaintSpec for GoTaint<'_> {
         }
         let callee = node.field("function").map(Part::text).filter(|callee| !callee.is_empty())?;
         let arguments = node.field("arguments").into_iter().flat_map(Part::named).filter(|part| !part.is("comment"));
-        Some(Call { callee: spaceless(callee), arguments: arguments.collect() })
+        Some(Call { callee: without_space(callee).into_owned(), arguments: arguments.collect() })
     }
 
     fn binds(&self, node: Part, function: Part) -> Vec<String> {
         let first = || {
             let callee = node.field("function").filter(|_| node.is("call_expression"))?;
-            node.field("arguments").filter(|_| self.fills.test(&*spaceless(callee.text())))?.first_named()
+            node.field("arguments").filter(|_| self.fills.test(&*without_space(callee.text())))?.first_named()
         };
         let Some(variable) = first().and_then(filled) else { return Vec::new() };
         let fields = local_struct(function, variable).and_then(|of| text_fields(self.root, of, variable));
