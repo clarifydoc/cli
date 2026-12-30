@@ -43,7 +43,7 @@ export interface RegexFile extends ImportingFile {
   /** The folders the project has declared test code (test-file-detector.ts). */
   testDirectories: readonly string[];
   /** How its JSON is laid out where the caller writes it; absent: it asks for none. */
-  json?: "compact" | "indented";
+  json?: { pretty: boolean };
 }
 
 /** A file that was read. */
@@ -166,7 +166,7 @@ function readText(file: RegexFile, prepared: PreprocessOutcome | null, parts: Re
 export function asReading(file: RegexFile, analysis: FileAnalysis): RegexAnalysis {
   if (!file.json) return { analysis };
   dropSecretConstants(analysis);
-  return { analysis, json: encodeFileAnalysis(analysis, { pretty: file.json === "indented" }) };
+  return { analysis, json: encodeFileAnalysis(analysis, file.json) };
 }
 
 /** The analysis of a file, from its text and what was found out about it before. */

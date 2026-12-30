@@ -50,7 +50,7 @@ describe("a language that looks at a file before it reads it", () => {
 
   const read = async (engine: string, source: string) => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
-    const file = { ...readerFile("garage/away.kit", source, "compact"), language: KIT };
+    const file = { ...readerFile("garage/away.kit", source, { pretty: false }), language: KIT };
     return readPreparedFile(file, null, NO_FLAGS, async () => ({}), (message) => { throw new Error(message); });
   };
   /** The outcome, with the bytes of the JSON as text. */

@@ -419,7 +419,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       const { readPreparedFile } = await regexFile();
       let reads: string[] | undefined;
       const reading = await readPreparedFile(
-        { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: outputOpts.pretty ? "indented" as const : "compact" as const }) },
+        { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: { pretty: outputOpts.pretty === true } }) },
         await adoptedFile(file.language, rawSource, file.relativePath),
         { flags, bytes: rawSource.length === fullSource.length ? bytes : undefined },
         async (language, source, prepared) => {
@@ -447,7 +447,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // A module in Rust reads a file with a grammar as well, without the grammar here. Where it gives none, the steps below
     // read the file, and under `both` its answer is compared with theirs.
     const engine = filePlugin?.readInRust ? engineOf("files") : "ts";
-    const given: RegexFile = { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: outputOpts.pretty ? "indented" : "compact" }) };
+    const given: RegexFile = { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: { pretty: outputOpts.pretty === true } }) };
     const givenBytes = rawSource.length === fullSource.length ? bytes : undefined;
     if (engine === "rust") {
       const { readEither } = await regexFile();

@@ -152,7 +152,7 @@ describe("the file reader in Rust", () => {
   const text = ({ json }: RegexAnalysis): string => new TextDecoder().decode(json);
 
   it.each(Object.entries(READER_CASES))("gives the bytes of the TypeScript for %s", (path, source) => {
-    for (const json of ["compact", "indented"] as const) {
+    for (const json of [{ pretty: false }, { pretty: true }]) {
       const [ts, rust] = [read("ts", readerFile(path, source, json)), read("rust", readerFile(path, source, json))];
       expect(text(rust)).toBe(text(ts));
       expect(rust.analysis).toEqual(ts.analysis);
@@ -165,7 +165,7 @@ describe("the file reader in Rust", () => {
   it("takes the path, the project and the declared test folders as they are, whatever signs they hold", () => {
     const secret = READER_CASES["garage/secret.scss"]!;
     for (const [folder, declared] of [["b\na", ["b\na"]], ["a", ["b\na"]], ["b", ["b\na"]], ["a\0b", ["a\0b", "é\n3\n"]], ["é\n3\n", ["", "a\0b", "é\n3\n"]], ["", [""]], ["garage", []]] as const) {
-      const file = { ...readerFile(`${folder}/secret.scss`, secret, "compact"), projectId: "league\n1\n\0", testDirectories: declared };
+      const file = { ...readerFile(`${folder}/secret.scss`, secret, { pretty: false }), projectId: "league\n1\n\0", testDirectories: declared };
       const { analysis } = read("both", file);
       expect(analysis).toMatchObject({ filePath: `${folder}/secret.scss`, projectId: "league\n1\n\0" });
       expect(analysis.securityIssues!.some((issue) => issue.category === "hardcoded-secret")).toBe(!(declared as readonly string[]).includes(folder));
@@ -178,7 +178,7 @@ describe("the file reader in Rust", () => {
     const secret = "\ufeff@mixin é($漢: '🏎') { @include lap; }\n";
     for (const [bytes, source, taken] of [[Buffer.from(secret), secret, true], [Buffer.from("@mixin a { b: '\xe9' }", "latin1"), "@mixin a { b: '\ufffd' }", false]] as const) {
       expect(bytes.toString("utf8")).toBe(source);
-      const file = readerFile("garage/bytes.scss", source, "compact");
+      const file = readerFile("garage/bytes.scss", source, { pretty: false });
       const plain = text(read("rust", file));
       encoded.mockClear();
       const reading = readRegexFile(file, { bytes }, (message) => { throw new Error(message); });
@@ -237,7 +237,7 @@ describe("the file reader in Rust", () => {
   });
 
   it("keeps one instance, whose memory many files do not grow, and lets go of one that a giant grew", () => {
-    const files = Object.entries(READER_CASES).map(([path, source]) => readerFile(path, source, "indented"));
+    const files = Object.entries(READER_CASES).map(([path, source]) => readerFile(path, source, { pretty: true }));
     for (const file of files) read("rust", file);
     const instances = memories.length;
     const size = memories.at(-1)!.buffer.byteLength;

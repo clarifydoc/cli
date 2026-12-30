@@ -152,6 +152,6 @@ export function readWithModule(name: string, file: RegexFile, bytes?: Uint8Array
     rewriteModuleSources(analysis.imports, analysis.language, file);
     isWhole = !analysis.imports.some((imported) => imported.rewritten);
   }
-  const json = file.json === "compact" && isWhole ? reader.result().slice() : file.json && encodeFileAnalysis(analysis, { pretty: file.json === "indented" });
+  const json = file.json && (isWhole && !file.json.pretty ? reader.result().slice() : encodeFileAnalysis(analysis, file.json));
   return keep(json ? { analysis, json } : { analysis });
 }
