@@ -2,10 +2,11 @@
 //! `wire.Bind(new(Keeper), new(*Club))`, `fx.Annotate(NewClub, fx.As(new(Keeper)))`.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 use file_program::Binding;
 use js_regex::js_regex;
-use lookup::LookupMap;
+use lookup::{LookupMap, LookupSet};
 use model::only;
 
 use crate::syntax::{closing, entries, is_type_keyword, result_text, result_types, simple_type_name};
@@ -21,10 +22,20 @@ pub fn bindings<'t>(text: &Text<'t>) -> Vec<Binding<'t>> {
     }
     let lines: Vec<&str> = (0..text.count()).map(|row| text.plain(row)).collect();
     let code = lines.join("\n");
+    // The places are asked for in their order, but for those of the next pattern.
+    let (mut read, mut row) = (0, 1);
+    let mut line_of = |at: usize| {
+        if at < read {
+            (read, row) = (0, 1);
+        }
+        row += code[read..at].bytes().filter(|byte| *byte == b'\n').count() as u32;
+        read = at;
+        row
+    };
     let mut add = |service: Option<&str>, implementation: Option<&str>, at: usize, via: &'static str, qualifier: Option<&str>| {
         if let (Some(service), Some(implementation)) = (service, implementation) {
             if service != implementation {
-                let line = code[..at].bytes().filter(|byte| *byte == b'\n').count() as u32 + 1;
+                let line = line_of(at);
                 let owned = |name: &str| Cow::Owned(name.to_owned());
                 let (service, implementation) = (owned(service), owned(implementation));
                 all.push(Binding { service, implementation, line, via, qualifier: qualifier.map(owned), keyed_only: qualifier.is_some() });
@@ -38,7 +49,7 @@ pub fn bindings<'t>(text: &Text<'t>) -> Vec<Binding<'t>> {
             add(found.get(1).and_then(simple_type_name), found.get(2).and_then(simple_type_name), found.start(), via, None);
         }
     }
-    let mut providers = Providers { code: &code, functions: None };
+    let providers = Providers { code: &code, functions: OnceCell::new(), structs: OnceCell::new() };
     let annotated = js_regex!(r"\bfx\.Annotate\(", "g");
     let provided = js_regex!(r"\.Provide\(", "g");
     for (pattern, names, via) in [(annotated, "fx.As(", "fx.As"), (provided, "dig.As(", "dig.As")] {
@@ -82,21 +93,22 @@ pub fn bindings<'t>(text: &Text<'t>) -> Vec<Binding<'t>> {
 struct Providers<'c> {
     code: &'c str,
     /// The bracket that opens the parameters of each function without a receiver.
-    functions: Option<LookupMap<&'c str, usize>>,
+    functions: OnceCell<LookupMap<&'c str, usize>>,
+    structs: OnceCell<LookupSet<&'c str>>,
 }
 
 impl<'c> Providers<'c> {
     /// The type that a provider builds: a function that is written in its place, behind `from`, or one that is named. One of
     /// another file or package stands for itself, and the linker reads its result.
     // port: src/extractors/plugins/go/di-bindings.ts#ProviderTypes.typeOf@1d79a20cf2ac
-    fn type_of(&mut self, provider: &'c str, from: usize) -> Option<&'c str> {
+    fn type_of(&self, provider: &'c str, from: usize) -> Option<&'c str> {
         let code = self.code;
         if js_regex!(r"^func\s*\(").test(provider) {
             let at = from + code[from..].find(provider)?;
             return self.built(at + code[at..].find('(')?);
         }
         let name = js_regex!(r"^(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)$").first_group(provider)?;
-        let functions = self.functions.get_or_insert_with(|| functions(code));
+        let functions = self.functions.get_or_init(|| functions(code));
         match functions.get(name).copied().filter(|_| !provider.contains('.')) {
             Some(open) => self.built(open),
             None => Some(name),
@@ -118,8 +130,11 @@ impl<'c> Providers<'c> {
         }
         let declared = result_types(result).first().copied().filter(|of| !of.is_empty())?;
         let name = simple_type_name(declared)?;
-        let mut structs = js_regex!(r"^type\s+([A-Za-z_]\w*)(?:\[[^\]]*\])?\s+struct\b", "gm").match_all(self.code);
-        (declared.starts_with('*') || structs.any(|of| of.get(1) == Some(name))).then_some(name)
+        let structs = || {
+            let all = js_regex!(r"^type\s+([A-Za-z_]\w*)(?:\[[^\]]*\])?\s+struct\b", "gm").match_all(self.code);
+            all.filter_map(|of| of.get(1)).collect()
+        };
+        (declared.starts_with('*') || self.structs.get_or_init(structs).contains(name)).then_some(name)
     }
 }
 

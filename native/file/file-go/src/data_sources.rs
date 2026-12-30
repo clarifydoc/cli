@@ -2,6 +2,7 @@
 //! reads.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 use file_program::{dapr, sql_strings, DataSource, DbVerbs};
 use js_regex::{column, dynamic, js_regex, Match};
@@ -28,6 +29,8 @@ pub fn sources<'t>(text: &Text<'t>, functions: &[GoFunction<'t>]) -> Vec<DataSou
         constants: Constants::new(text.forms),
         has_resty,
         has_dapr: js_regex!(r#""github\.com\/dapr\/go-sdk\b"#).test(whole),
+        has_mqtt: js_regex!(r#"["/]eclipse\/paho\.mqtt\.golang["/]|\bmqtt\.NewClient\b"#).test(whole),
+        has_store: OnceCell::new(),
         has_aws: js_regex!(r#""github\.com\/aws\/aws-sdk-go-v2\/service\/(?:sqs|sns)""#).test(whole),
         clients,
         all: sql_strings::sources(quoted_by_lines(whole).split('\n')),
@@ -99,6 +102,8 @@ struct Reader<'a, 't> {
     constants: Constants<'t>,
     has_resty: bool,
     has_dapr: bool,
+    has_mqtt: bool,
+    has_store: OnceCell<bool>,
     has_aws: bool,
     /// The names that have a base.
     clients: LookupSet<Cow<'t, str>>,
@@ -240,7 +245,7 @@ impl<'t> Reader<'_, 't> {
         let import = js_regex!(
             r#""[^"]*(?:\/go-redis\/|redis\/go-redis|gomodule\/redigo|\/gomemcache\/|\/memcache"|\/bigcache|\/groupcache|\/etcd\/client|hashicorp\/consul\/api|\/ristretto|\/badger)[^"]*""#
         );
-        self.text.forms.raw.iter().any(|line| import.test(line.text))
+        *self.has_store.get_or_init(|| self.text.forms.raw.iter().any(|line| import.test(line.text)))
     }
 
     fn new_request(&self, found: &Match<'t>, line: &'t str, row: usize) -> Option<DataSource<'t>> {
@@ -296,10 +301,7 @@ impl<'t> Reader<'_, 't> {
         let call =
             js_regex!(r#"\b\w+\.(Publish|Subscribe|SubscribeMultiple)\s*\(\s*(?:"([^"]+)"|([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*[,)]|(map\[string\]byte\s*\{))"#);
         let mut all = Vec::new();
-        let Some(found) = call.exec(line, 0) else { return all };
-        if !js_regex!(r#"["/]eclipse\/paho\.mqtt\.golang["/]|\bmqtt\.NewClient\b"#).test(self.text.forms.text) {
-            return all;
-        }
+        let Some(found) = call.exec(line, 0).filter(|_| self.has_mqtt) else { return all };
         let is_publish = found.get(1) == Some("Publish");
         let mut add = |text: Option<&'t str>, name: Option<&'t str>| {
             let target = text.map(Cow::Borrowed).or_else(|| self.constant(name?));
