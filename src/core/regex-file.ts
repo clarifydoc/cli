@@ -31,8 +31,8 @@ import { visibleName } from "./visible-text.js";
 
 /** A file as the unit takes it: plain data. */
 export interface RegexFile extends ImportingFile {
-  /** The text as it was read. */
-  source: string;
+  /** The text as it was read. It can be a getter that decodes the file when it is asked for: a module takes the bytes. */
+  readonly source: string;
   /** The language whose file it is. */
   language: Language;
   /** The language that reads it, where that one has handed it on. */

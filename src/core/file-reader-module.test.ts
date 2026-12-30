@@ -172,7 +172,7 @@ describe("the file reader in Rust", () => {
     }
   });
 
-  it("takes the bytes of a file for its text, where they are UTF-8", async () => {
+  it("takes the bytes of a file for its text, where they are UTF-8, and then asks for no text", async () => {
     vi.stubEnv("CLARIFYDOC_ENGINE", "rust");
     const encoded = vi.spyOn(TextEncoder.prototype, "encodeInto");
     const secret = "\ufeff@mixin é($漢: '🏎') { @include lap; }\n";
@@ -181,7 +181,9 @@ describe("the file reader in Rust", () => {
       const file = readerFile("garage/bytes.scss", source, { pretty: false });
       const plain = text(await read("rust", file));
       encoded.mockClear();
-      const reading = await readByPatterns(file, undefined, bytes);
+      const asked = vi.fn(() => source);
+      const reading = await readByPatterns(Object.defineProperty({ ...file }, "source", { get: asked, enumerable: true }), undefined, bytes);
+      expect(asked.mock.calls.length > 0).toBe(!taken);
       expect(text(reading as RegexAnalysis)).toBe(plain);
       expect(encoded.mock.calls.some(([given]) => given === source)).toBe(!taken);
     }

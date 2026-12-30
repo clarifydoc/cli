@@ -370,12 +370,15 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // The bytes stay only where a module in Rust can take them: with every file in flight they would be as much again as its text.
     const takesBytes = task.sourceText === undefined && encoding === "utf-8" && filePlugin?.readInRust && engineOf("files") !== "ts";
     const bytes = !takesBytes ? undefined : isMainThread ? await readFile(file.absolutePath) : readFileSync(file.absolutePath);
-    const fullSource = task.sourceText ?? (bytes ? decodeSource(bytes) : await textOf(file.absolutePath, encoding));
-    const rawSource = task.sourceHead !== undefined && fullSource.length > task.sourceHead ? fullSource.slice(0, Math.max(fullSource.lastIndexOf("\n", task.sourceHead), 0)) : fullSource;
+    let decoded = task.sourceText ?? (bytes ? undefined : await textOf(file.absolutePath, encoding));
+    if (decoded !== undefined && task.sourceHead !== undefined && decoded.length > task.sourceHead) decoded = decoded.slice(0, Math.max(decoded.lastIndexOf("\n", task.sourceHead), 0));
     let known: FileFlags | undefined;
-    // Worked out when a step asks: a reader in Rust finds them itself.
-    const flags = (): FileFlags => (known ??= flagsOf(rawSource, file.language));
-    if (rawSource.length > GENERATED_MAX_CHARS && flags().generated) {
+    // Both are worked out when a step asks: a reader in Rust takes the bytes and finds the flags itself.
+    const text = (): string => (decoded ??= decodeSource(bytes!));
+    const flags = (): FileFlags => (known ??= flagsOf(text(), file.language));
+    // A text has no more characters than its file has bytes.
+    if ((bytes ?? text()).length > GENERATED_MAX_CHARS && text().length > GENERATED_MAX_CHARS && flags().generated) {
+      const rawSource = text();
       const skip = `generated, ${(rawSource.length / 1e6).toFixed(1)} MB`;
       if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${skip}`);
       // Its head still names what it loads: read as a file of its own, never stored.
@@ -386,6 +389,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
 
     // Formats with their own dedicated parser (e.g. Delphi .dfm — no tree-sitter)
     if (filePlugin?.customParse) {
+      const rawSource = text();
       // A byte-order mark is no part of the file: strip it for every custom parser, as the UTF-8 character
       // or, in a latin1 read (a form that may be a binary stream), as its three bytes.
       const customSource = rawSource.startsWith("\ufeff") ? rawSource.slice(1) : rawSource.startsWith("\u00ef\u00bb\u00bf") ? rawSource.slice(3) : rawSource;
@@ -400,9 +404,9 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       return { analysis, rawSource: null, complexities: [], securityIssues: [], ...(await store(analysis)) };
     }
 
-    const given: RegexFile = { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: { pretty: outputOpts.pretty === true } }) };
+    const given: RegexFile = { get source() { return text(); }, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: { pretty: outputOpts.pretty === true } }) };
     const byPatterns = filePlugin?.parsing === "regex";
-    const adopted = byPatterns ? await adoptedFile(file.language, rawSource, file.relativePath) : null;
+    const adopted = byPatterns ? await adoptedFile(file.language, text, file.relativePath) : null;
     let reads: string[] | undefined;
     const readTs = async (): Promise<RegexAnalysis | RefusedFile> => {
       if (!byPatterns) return readWithGrammar(given, routeScope, flags, verbose);
@@ -416,7 +420,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     };
     // What another language has made of the file is read by TypeScript alone.
     const reading = filePlugin?.readInRust && !adopted
-      ? await (await regexFile()).readEither(given, rawSource.length === fullSource.length ? bytes : undefined, readTs)
+      ? await (await regexFile()).readEither(given, bytes, readTs)
       : await readTs();
     if ("refused" in reading) {
       if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${visibleName(reading.refused)}`);
@@ -426,7 +430,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     const stored = json ? { json } : await store(analysis);
     // A file whose grammar failed says too little of itself to back a screen.
     const shown = !analysis.extraction?.fallback && backsScreen(analysis);
-    return { analysis, rawSource: shown ? rawSource : null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...stored, ...(reads ? { reads } : {}) };
+    return { analysis, rawSource: shown ? text() : null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...stored, ...(reads ? { reads } : {}) };
   } catch (err) {
     console.error(
       `  Error analyzing ${visibleName(file.relativePath)}: ${visibleName((err as Error).message)}`,

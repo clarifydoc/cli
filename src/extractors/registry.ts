@@ -450,12 +450,12 @@ export function preprocessApplies(language: Language, relativePath: string): boo
   return adopterOf(relativePath, language) !== undefined || pluginFor(language)?.preprocess !== undefined;
 }
 
-/** What a plugin that adopts the file's suffix makes of its content, or null: the owner reads it. The adopter is loaded on that first file. */
-export async function adoptedFile(language: Language, rawSource: string, relativePath: string): Promise<PreprocessOutcome | null> {
+/** What a plugin that adopts the file's suffix makes of its content, or null: the owner reads it. The adopter is loaded on that first file, and no other's text is asked for. */
+export async function adoptedFile(language: Language, rawSource: () => string, relativePath: string): Promise<PreprocessOutcome | null> {
   const adopter = adopterOf(relativePath, language);
   if (!adopter) return null;
   await ensureLanguagesLoaded([adopter]);
-  return pluginFor(adopter)?.adopt?.(rawSource, relativePath) ?? null;
+  return pluginFor(adopter)?.adopt?.(rawSource(), relativePath) ?? null;
 }
 
 /** What a file's plugin makes of its content before it is read: a plugin that adopts its suffix is asked first, then the owner's own `preprocess`. */
@@ -465,7 +465,7 @@ export async function preprocessFile(
   relativePath: string,
   context?: PreprocessContext,
 ): Promise<PreprocessOutcome | { skip: string } | null> {
-  const adopted = await adoptedFile(language, rawSource, relativePath);
+  const adopted = await adoptedFile(language, () => rawSource, relativePath);
   return adopted ?? pluginFor(language)?.preprocess?.(rawSource, relativePath, context) ?? null;
 }
 
