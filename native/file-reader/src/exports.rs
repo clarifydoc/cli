@@ -32,10 +32,14 @@ impl Open {
     }
 }
 
+/// The input. It is not looked through again: that takes longer than to refuse a file, which is all that is done with most.
+///
 /// # Safety
-/// `len` bytes were written at `ptr`.
-unsafe fn text<'a>(ptr: *const u8, len: usize) -> Done<&'a str> {
-    std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).map_err(|why| format!("the input is no text: {why}"))
+/// `len` bytes of a text in UTF-8 were written at `ptr`. The host writes what its encoder gives, or bytes that it has checked.
+unsafe fn text<'a>(ptr: *const u8, len: usize) -> &'a str {
+    let bytes = std::slice::from_raw_parts(ptr, len);
+    debug_assert!(std::str::from_utf8(bytes).is_ok());
+    std::str::from_utf8_unchecked(bytes)
 }
 
 #[no_mangle]
@@ -65,22 +69,22 @@ pub extern "C" fn reader_open() -> *mut Open {
 /// Hands over what is the same for every file (`Reader::begin`) and gives the languages.
 ///
 /// # Safety
-/// `open` is of `reader_open`, and `len` bytes were written at `ptr`.
+/// `open` is of `reader_open`, and `len` bytes of UTF-8 were written at `ptr`.
 #[no_mangle]
 pub unsafe extern "C" fn begin(open: *mut Open, ptr: *const u8, len: usize) -> i32 {
     let open = &mut *open;
-    let done = text(ptr, len).and_then(|hints| open.reader.begin(hints)).map(|languages| (DONE, languages));
+    let done = open.reader.begin(text(ptr, len)).map(|languages| (DONE, languages));
     open.say(done)
 }
 
 /// Reads a file (`Reader::read`) and gives its JSON, or what the status says.
 ///
 /// # Safety
-/// `open` is of `reader_open`, and `len` bytes were written at `ptr`.
+/// `open` is of `reader_open`, and `len` bytes of UTF-8 were written at `ptr`.
 #[no_mangle]
 pub unsafe extern "C" fn read_file(open: *mut Open, language: usize, ptr: *const u8, len: usize) -> i32 {
     let open = &mut *open;
-    let done = text(ptr, len).and_then(|input| open.reader.read(language, input));
+    let done = open.reader.read(language, text(ptr, len));
     open.say(done.map(|answer| match answer {
         Answer::Json(json) => (DONE, json),
         Answer::Asks(paths) => (ASKS, asked(&paths)),

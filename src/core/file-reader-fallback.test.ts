@@ -146,7 +146,7 @@ describe("what a language makes of a file before it is read", () => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
     const warnings: string[] = [];
     const flags = () => ({ minified: false, vendored: false, generated: false });
-    const reading = await readPreparedFile(readerFile(path, SOURCE), null, flags, async () => ({}), (message) => void warnings.push(message));
+    const reading = await readPreparedFile(readerFile(path, SOURCE), null, { flags }, async () => ({}), (message) => void warnings.push(message));
     const read = "refused" in reading ? reading : { from: reading.analysis.filePath, by: reading.analysis.language, functions: reading.analysis.functions?.map((fn) => fn.name) };
     return { ...read, warnings, asked: preprocess.mock.calls.length };
   };

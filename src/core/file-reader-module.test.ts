@@ -43,7 +43,7 @@ it("a file that is handed on is read in Rust where both languages are", () => {
   const file = readerFile("kit.scss", "a");
   expect(readsInRust({ ...file, readAs: "graphql" })).toBe(true);
   expect(readsInRust({ ...file, readAs: "batch" })).toBe(false);
-  expect(readsInRust({ ...file, language: "openapi", readAs: "graphql" })).toBe(false);
+  expect(readsInRust({ ...file, language: "batch", readAs: "graphql" })).toBe(false);
 });
 
 /** Of one file, honoured in Rust. A key that is honoured only for some values has a check of its value. */
@@ -75,6 +75,8 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   testFilePatterns: true,
   packageRoots: true,
   folderRoleRoots: true,
+  // What it makes of a file before it is read, the crate of the language makes of it too: `Spec::claim`, and the reading itself.
+  preprocess: true,
   // It reads no class by a pattern, and takes only `//` for a comment that ends with its line, where it looks for functions.
   "regexSpec.classPatterns": (patterns) => (patterns as unknown[]).length === 0,
   "regexSpec.lineCommentPrefixes": (prefixes, spec) => String(prefixes) === "//" || spec.functionPatterns.length === 0,
@@ -83,7 +85,7 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
 const NOT_OF_ONE_FILE = new Set([
   "regexSpec", "regexSpec.language", "regexSpec.extensions",
   "family", "extensions", "parsing", "readInRust",
-  "packageEcosystems", "importsShareScope", "importLoadPaths", "partialPrefix", "importTarget", "apiContract", "requestSchema",
+  "packageEcosystems", "importsShareScope", "importLoadPaths", "partialPrefix", "importTarget", "apiContract", "requestSchema", "generatedClientRoleWords",
 ]);
 
 it.each(stated)("knows all that %s says of itself", (language) => {
@@ -149,6 +151,22 @@ describe("the file reader in Rust", () => {
       expect(analysis).toMatchObject({ filePath: `${folder}/secret.scss`, projectId: "league\n1\n\0" });
       expect(analysis.securityIssues!.some((issue) => issue.category === "hardcoded-secret")).toBe(!(declared as readonly string[]).includes(folder));
     }
+  });
+
+  it("takes the bytes of a file for its text, where they are UTF-8", () => {
+    vi.stubEnv("CLARIFYDOC_ENGINE", "rust");
+    const encoded = vi.spyOn(TextEncoder.prototype, "encodeInto");
+    const secret = "\ufeff@mixin é($漢: '🏎') { @include lap; }\n";
+    for (const [bytes, source, taken] of [[Buffer.from(secret), secret, true], [Buffer.from("@mixin a { b: '\xe9' }", "latin1"), "@mixin a { b: '\ufffd' }", false]] as const) {
+      expect(bytes.toString("utf8")).toBe(source);
+      const file = readerFile("garage/bytes.scss", source, "compact");
+      const plain = text(read("rust", file));
+      encoded.mockClear();
+      const reading = readRegexFile(file, { bytes }, (message) => { throw new Error(message); });
+      expect(text(reading as RegexAnalysis)).toBe(plain);
+      expect(encoded.mock.calls.some(([given]) => given === source)).toBe(!taken);
+    }
+    encoded.mockRestore();
   });
 
   it("finds something of each kind in these cases", () => {

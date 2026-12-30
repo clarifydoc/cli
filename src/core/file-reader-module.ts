@@ -1,7 +1,8 @@
+import { isUtf8 } from "node:buffer";
 import { FRAMEWORK_IMPORT_HINTS } from "../extractors/registry.js";
 import type { FileAnalysis, Language } from "../types/analysis.js";
 import { rewriteModuleSources } from "./module-sources.js";
-import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls } from "./native-module.js";
+import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls, type TextPiece } from "./native-module.js";
 import { encodeFileAnalysis } from "./output-writer.js";
 import type { RegexFile, RegexReading } from "./regex-file.js";
 
@@ -23,7 +24,7 @@ interface Reader extends Pick<NativeCalls, "result" | "text"> {
   /** The languages it reads, each at the number a file of it is asked for with. */
   languages: string[];
   /** A call of the module with a text: its status. Throws with what the module says where it fails. */
-  ask(call: (x: ReaderExports, open: number, ptr: number, length: number) => number, text: string): number;
+  ask(call: (x: ReaderExports, open: number, ptr: number, length: number) => number, text: TextPiece | readonly TextPiece[]): number;
 }
 
 /**
@@ -66,8 +67,11 @@ function newReader(): Reader {
 const field = (name: string, value: string): string => `${name} ${Buffer.byteLength(value)}\n${value}`;
 
 /** What the module is handed for a file: the fields, an empty line and the text. */
-const inputOf = (file: RegexFile): string =>
-  `${field("path", file.relativePath)}${field("project", file.projectId)}${file.readAs ? field("owner", file.language) : ""}${file.testDirectories.map((folder) => field("tests", folder)).join("")}\n${file.source}`;
+const inputOf = (file: RegexFile, bytes: Uint8Array | undefined): TextPiece[] => [
+  `${field("path", file.relativePath)}${field("project", file.projectId)}${file.readAs ? field("owner", file.language) : ""}${file.testDirectories.map((folder) => field("tests", folder)).join("")}\n`,
+  // The bytes of a file in UTF-8 are its text as the module wants it, and to encode that again takes longer than most readings.
+  bytes && isUtf8(bytes) ? bytes : file.source,
+];
 
 /** The languages the module reads. */
 export const moduleLanguages = (): readonly string[] => openReader().languages;
@@ -76,16 +80,17 @@ export const moduleLanguages = (): readonly string[] => openReader().languages;
  * Reads a file with native/file-reader: the text goes in, and the JSON of its analysis comes out, from which the analysis
  * in memory is parsed. What the project calls the modules it imports only this side knows: where it gives an import
  * another source, and where the JSON is to have a value on each line, the JSON is written here from the analysis. A file
- * that is none of its language comes back as the reason for it, or as the language that reads it.
+ * that is none of its language comes back as the reason for it, or as the language that reads it. `bytes`: what the text was
+ * read from, where the caller has it.
  */
-export function readWithModule(file: RegexFile): RegexReading {
+export function readWithModule(file: RegexFile, bytes?: Uint8Array): RegexReading {
   const reader = (kept ??= openReader());
   // Set again once the file is through: whatever is thrown before leaves the thread without an instance.
   kept = undefined;
   const name = file.readAs ?? file.language;
   const language = reader.languages.indexOf(name);
   if (language < 0) throw new Error(`the module reads no ${name}`);
-  const status = reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), inputOf(file));
+  const status = reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), inputOf(file, bytes));
   const read = reader.result();
   const keep = <R>(reading: R): R => {
     if (read.buffer.byteLength <= KEPT_MEMORY) kept = reader;

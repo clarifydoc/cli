@@ -35,10 +35,6 @@ export async function readSourceText(path: string): Promise<string> {
   return decodeSource(await readFile(path));
 }
 
-export function readSourceTextSync(path: string): string {
-  return decodeSource(readFileSync(path));
-}
-
 export async function readTextFile(path: string): Promise<string> {
   return decodeText(await readFile(path));
 }

@@ -71,6 +71,8 @@ export interface RegexParts {
   taint?: { issues: SecurityIssue[]; facts: TaintFacts } | null;
   /** What its text as a whole says of it, where the caller asks for that too. */
   flags?: () => FileFlags;
+  /** The bytes its text was read from, all of them. */
+  bytes?: Uint8Array;
 }
 
 /**
@@ -98,7 +100,7 @@ function ownPreprocess(file: RegexFile): () => Prepared {
 export async function readPreparedFile(
   file: RegexFile,
   adopted: PreprocessOutcome | null,
-  flags: () => FileFlags,
+  { flags, bytes }: Required<Pick<RegexParts, "flags">> & Pick<RegexParts, "bytes">,
   parse: (language: Language, sourceText: string, prepared: boolean) => Promise<Pick<RegexParts, "read" | "taint">>,
   warn: (message: string) => void = console.warn,
 ): Promise<RegexAnalysis | RefusedFile> {
@@ -109,12 +111,12 @@ export async function readPreparedFile(
       failed = true;
       warn(message);
     };
-    let reading = readRegexFile(file, { prepared, flags }, failing);
+    let reading = readRegexFile(file, { prepared, flags, bytes }, failing);
     // Where the module has failed on the file, all of it is TypeScript's.
     if ("readAs" in reading && !failed) {
       const { readAs } = reading;
       await ensureLanguagesLoaded([readAs]);
-      if (readsInRust({ ...file, readAs })) reading = readRegexFile({ ...file, readAs }, { prepared, flags }, failing);
+      if (readsInRust({ ...file, readAs })) reading = readRegexFile({ ...file, readAs }, { prepared, flags, bytes }, failing);
     }
     if (!("readAs" in reading)) return reading;
   }
@@ -127,7 +129,7 @@ export async function readPreparedFile(
 }
 
 /** The unit `files`: reads a file with the implementation `CLARIFYDOC_ENGINE` picks where there are two (`readsInRust`). */
-export function readRegexFile(file: RegexFile, parts: Pick<RegexParts, "prepared" | "flags"> = {}, warn: (message: string) => void = console.warn): RegexReading {
+export function readRegexFile(file: RegexFile, parts: Pick<RegexParts, "prepared" | "flags" | "bytes"> = {}, warn: (message: string) => void = console.warn): RegexReading {
   const ts = (given: RegexFile): RegexReading => readInTypeScript(given, parts);
   if (!readsInRust(file)) return ts(file);
   const path = visibleName(file.relativePath);
@@ -136,7 +138,7 @@ export function readRegexFile(file: RegexFile, parts: Pick<RegexParts, "prepared
     // A module that cannot be opened fails for every file, which is said once.
     if (!wasClosed) warn(`  The file reader in Rust ${isReaderClosed() ? "cannot be opened, so TypeScript reads every file" : `failed on ${path}, so TypeScript reads it`}: ${visibleName(why)}`);
   };
-  return runUnit("files", file, { ts, rust: readWithModule }, failing, path);
+  return runUnit("files", file, { ts, rust: (given) => readWithModule(given, parts.bytes) }, failing, path);
 }
 
 function readInTypeScript(file: RegexFile, { prepared = ownPreprocess(file), flags }: RegexParts): RegexReading {

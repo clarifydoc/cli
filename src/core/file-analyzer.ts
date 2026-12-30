@@ -2,7 +2,7 @@ import { readFileSync } from "fs";
 import { createHash } from "crypto";
 import { parseErrorsOf } from "./coverage.js";
 import { readFile } from "fs/promises";
-import { readSourceText, readSourceTextSync } from "./read-text-file.js";
+import { decodeSource } from "./read-text-file.js";
 import { isMainThread } from "worker_threads";
 import { countLines } from "../extractors/shared/source-lines.js";
 import type { DiscoveredFile } from "./file-discovery.js";
@@ -357,8 +357,8 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // A worker thread has one file in hand, so it reads without a round trip
     // through the I/O threads; the main thread keeps several files in flight.
     const encoding = filePlugin?.sourceEncoding ?? "utf-8";
-    const fullSource = task.sourceText !== undefined ? task.sourceText : encoding === "utf-8"
-      ? (isMainThread ? await readSourceText(file.absolutePath) : readSourceTextSync(file.absolutePath))
+    const bytes = task.sourceText !== undefined || encoding !== "utf-8" ? undefined : isMainThread ? await readFile(file.absolutePath) : readFileSync(file.absolutePath);
+    const fullSource = task.sourceText !== undefined ? task.sourceText : bytes ? decodeSource(bytes)
       : isMainThread ? await readFile(file.absolutePath, encoding) : readFileSync(file.absolutePath, encoding);
     const rawSource = task.sourceHead !== undefined && fullSource.length > task.sourceHead ? fullSource.slice(0, Math.max(fullSource.lastIndexOf("\n", task.sourceHead), 0)) : fullSource;
     let known: FileFlags | undefined;
@@ -396,7 +396,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       const reading = await readPreparedFile(
         { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: outputOpts.pretty ? "indented" as const : "compact" as const }) },
         await adoptedFile(file.language, rawSource, file.relativePath),
-        flags,
+        { flags, bytes: rawSource.length === fullSource.length ? bytes : undefined },
         async (language, source, prepared) => {
           const read = await readWithParser(language, source, file.relativePath, () => flags().generated, task.buildMacros, prepared ? undefined : task.reading, file.absolutePath, task.includeDirs);
           const taint = await regexTaintOf(language, source, file.relativePath, () => flags().generated || flags().minified || isTestFile(file.relativePath, language));

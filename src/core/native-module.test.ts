@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nativeCalls, nativeInstance, textWriter } from "./native-module.js";
+import { nativeCalls, nativeInstance, textWriter, type TextPiece } from "./native-module.js";
 
 /** A writer over a module of its own, and what was asked of the module. */
 function garage() {
@@ -11,8 +11,8 @@ function garage() {
     dealloc: (ptr, size) => (asked.push(`dealloc ${size}`), exports.dealloc(ptr, size)),
   });
   /** The bytes that lie where the writer says the text is. */
-  const written = (text: string): Buffer => {
-    const { ptr, length } = put(text);
+  const written = (...text: TextPiece[]): Buffer => {
+    const { ptr, length } = put(...text);
     return Buffer.from(new Uint8Array(exports.memory.buffer, ptr, length));
   };
   return { exports, asked, written };
@@ -30,6 +30,14 @@ it("texts go into one buffer of the module as UTF-8, and a longer one gets a lar
   exports.alloc(1 << 24);
   expect(exports.memory.buffer).not.toBe(buffer);
   expect(written("away")).toEqual(Buffer.from("away"));
+});
+
+it("pieces are written one behind the other, and bytes as they are", () => {
+  const { asked, written } = garage();
+  expect(written("Fußball\n", Buffer.from("⚽ goal"), "", new Uint8Array(0), "🏎")).toEqual(Buffer.from("Fußball\n⚽ goal🏎"));
+  // Three bytes for each unit of a string, one for each byte.
+  expect(written("goal", Buffer.alloc((1 << 17) - 12, "a")).length).toBe((1 << 17) - 8);
+  expect(asked).toEqual(["alloc 65536", "dealloc 65536", "alloc 131072"]);
 });
 
 it("the buffer may lie behind the first 2 GB", () => {

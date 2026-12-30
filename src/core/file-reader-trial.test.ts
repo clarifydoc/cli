@@ -55,7 +55,7 @@ describe("a language that looks at a file before it reads it", () => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
     const file = { ...readerFile("garage/away.kit", source, "compact"), language: KIT };
     const flags = () => ({ minified: false, vendored: false, generated: false });
-    return readPreparedFile(file, null, flags, async () => ({}), (message) => { throw new Error(message); });
+    return readPreparedFile(file, null, { flags }, async () => ({}), (message) => { throw new Error(message); });
   };
   /** The outcome, with the bytes of the JSON as text. */
   const shown = (outcome: Awaited<ReturnType<typeof read>>) => ("refused" in outcome ? outcome : { ...outcome, json: new TextDecoder().decode(outcome.json) });

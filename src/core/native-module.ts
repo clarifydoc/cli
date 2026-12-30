@@ -105,18 +105,30 @@ function room(x: NativeExports): (need: number) => { ptr: number; size: number }
   };
 }
 
+/** A piece of a text: a string, or the bytes of one in UTF-8. */
+export type TextPiece = string | Uint8Array;
+
 /**
  * Writes texts into the memory of an instance, one at a time and as UTF-8, and says where the text lies. All of them go
- * into one buffer, which grows for a longer text.
+ * into one buffer, which grows for a longer text. Pieces are written one behind the other: a long one is not copied into
+ * a string with the others first, and bytes are taken as they are.
  */
-export function textWriter(x: NativeExports, roomFor = room(x)): (text: string) => { ptr: number; length: number } {
+export function textWriter(x: NativeExports, roomFor = room(x)): (...pieces: TextPiece[]) => { ptr: number; length: number } {
   const encoder = new TextEncoder();
-  return (text) => {
+  return (...pieces) => {
     // UTF-8 takes at most three bytes per UTF-16 code unit.
-    const { ptr, size } = roomFor(text.length * 3);
+    const { ptr, size } = roomFor(pieces.reduce((sum, piece) => sum + (typeof piece === "string" ? piece.length * 3 : piece.length), 0));
     // A memory that has grown has a new buffer, so the view is made for each text.
-    const { written } = encoder.encodeInto(text, new Uint8Array(x.memory.buffer, ptr, size));
-    return { ptr, length: written };
+    const view = new Uint8Array(x.memory.buffer, ptr, size);
+    let length = 0;
+    for (const piece of pieces) {
+      if (typeof piece === "string") length += encoder.encodeInto(piece, view.subarray(length)).written;
+      else {
+        view.set(piece, length);
+        length += piece.length;
+      }
+    }
+    return { ptr, length };
   };
 }
 
@@ -141,8 +153,8 @@ export type TextCall = (ptr: number, length: number) => number;
 export interface NativeCalls {
   /** Makes a call. Throws what the module says where it fails: its error, or the message of its panic. */
   ask(call: () => number): number;
-  /** Makes a call with a text. `further`: the statuses that are an answer of this call besides those of every call. */
-  askWith(text: string, call: TextCall, further?: readonly number[]): number;
+  /** Makes a call with a text, or with the pieces of one. `further`: the statuses that are an answer of this call besides those of every call. */
+  askWith(text: TextPiece | readonly TextPiece[], call: TextCall, further?: readonly number[]): number;
   /** Hands over a list, each value a line of JSON, in as many calls as its length takes. An empty list takes none. */
   hand(values: Iterable<unknown>, take: TextCall): void;
   /**
@@ -178,7 +190,7 @@ export function nativeCalls({ exports: x, said }: NativeInstance<AnsweringExport
     return status;
   };
   const askWith: NativeCalls["askWith"] = (given, call, further) => {
-    const { ptr, length } = put(given);
+    const { ptr, length } = typeof given === "string" || given instanceof Uint8Array ? put(given) : put(...given);
     return ask(() => call(ptr, length), further);
   };
   return {
