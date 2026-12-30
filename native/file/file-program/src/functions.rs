@@ -200,6 +200,7 @@ pub fn tell_made<'t>(classes: &mut [Class<'t>], functions: &[Function<'t>]) -> V
         method.end_line = function.end_line;
         method.flow = function.flow.clone();
         method.flow_last = true;
+        method.locals_last = method.locals.is_empty();
         method.locals = function.locals.clone();
         method.request_access = function.request_access.clone();
     }

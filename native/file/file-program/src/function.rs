@@ -44,6 +44,8 @@ pub struct Function<'t> {
     pub restricted_late: bool,
     /// It was read of the lines of a type first, and its flow of a tree at last.
     pub flow_last: bool,
+    /// The lines of the type gave it none: they stand behind its flow.
+    pub locals_last: bool,
     /// The interface that it is a member of, as the type that implements it writes it.
     pub implements: Option<Cow<'t, str>>,
     /// The part of the project that can call it.
@@ -241,7 +243,7 @@ impl Record for Function<'_> {
         names(out, "typeParameterNames", &self.type_parameters);
         flag(out, "pointerReceiver", self.pointer_receiver);
         names(out, "boundNames", &self.bound_names);
-        if !self.locals_first {
+        if !self.locals_first && !self.locals_last {
             out.some_list("localTypes", &self.locals, write_record);
         }
         if self.restricted_late {
@@ -253,6 +255,9 @@ impl Record for Function<'_> {
         flag(out, "defaultBody", self.has_default_body);
         if self.flow_last {
             out.some_list("valueFlow", &self.flow, write_record);
+        }
+        if self.locals_last {
+            out.some_list("localTypes", &self.locals, write_record);
         }
         if let Some(test) = &self.test {
             out.key("testCase").object(|out| {

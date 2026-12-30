@@ -112,6 +112,12 @@ impl<'t> Bindings<'t> {
     }
 }
 
+/// The code of a line with one space for each UTF-16 unit that is blank in it, where it has one for each byte.
+fn one_space_a_sign(raw: &str, code: &str) -> String {
+    let signs = raw.char_indices().filter(|(at, _)| *at < code.len());
+    signs.map(|(at, sign)| if code.as_bytes()[at] == b' ' { &"  "[..sign.len_utf16()] } else { &code[at..at + sign.len_utf8()] }).collect()
+}
+
 /// A word that names no value of the body.
 // port: src/extractors/plugins/rust/locals.ts#RUST_VALUE_WORDS@1d82819131d7
 fn is_value_word(word: &str) -> bool {
@@ -144,6 +150,7 @@ pub fn locals<'t>(forms: &'t Forms<'t>, body: &Body<'t>, params: &[Param<'t>]) -
         bindings.flow.bind(name, param.of.clone(), false);
     }
     for (raw, code) in body.raw.iter().zip(body.lines()) {
+        let code = if raw.is_ascii() { code } else { forms.hold(0, one_space_a_sign(raw, code)) };
         // port: src/extractors/plugins/rust/locals.ts#WRITE_LINE@2f9c1e72557c
         let writes = |line: &str| line.contains('=') && js_regex!(r"(?:^|[{}])\s*[a-z_]\w*\s*(?:[-+*/%&|^]|<<|>>)?=(?![=>])").test(line);
         if !raw.contains("let") && !raw.contains("for") && !raw.contains('|') && !writes(raw) {
@@ -226,6 +233,11 @@ mod tests {
             r#"{"name":"a","type":"Arc<dyn Store>"}"#,
         ];
         assert_eq!(read, all.join("\n"));
+    }
+
+    #[test]
+    fn a_sign_between_quotes_is_as_wide_as_in_utf_16() {
+        assert_eq!(read("let ß = 1; let a = club.find('é', '█', \"🏆\"); // é", &[]), r#"{"name":"a","type":"","from":"club.find(' ', ' ', \"\")"}"#);
     }
 
     #[test]
