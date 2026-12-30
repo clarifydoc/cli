@@ -1,11 +1,12 @@
 //! What a language with functions, types and calls gives of itself.
 
 use file_core::docs::DocComments;
-use file_core::{Facts, File, Relation};
+use file_core::{Facts, File};
 use js_regex::JsRegex;
 use model::Writer;
 
 use crate::class::Class;
+use crate::entities::Entities;
 use crate::forms::{Forms, Lexicon};
 use crate::function::{Function, Param};
 use crate::import::Import;
@@ -92,8 +93,8 @@ pub trait Program<'t>: Sized {
     /// All other lists of the file.
     fn lists(&self, draft: &Draft<'t>, facts: &mut Facts);
 
-    /// The tables that types stand for, which it says of the types, and how they belong to each other.
-    fn entities(&self, draft: &mut Draft<'t>) -> Vec<Relation<'t>>;
+    /// The tables that types of the file stand for, and how they belong to each other.
+    fn entities(&self, draft: &mut Draft<'t>) -> Entities<'t>;
 
     /// Writes what only this language says of a file.
     fn flags(&self, _out: &mut Writer) {}

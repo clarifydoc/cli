@@ -7,6 +7,8 @@
 mod analysis;
 mod call;
 mod class;
+mod data;
+mod entities;
 mod flow;
 mod forms;
 mod function;
@@ -14,15 +16,21 @@ mod functions;
 mod import;
 mod made;
 mod parsed;
+#[cfg(test)]
+mod pieces;
 mod program;
 mod receivers;
 mod recorder;
 mod references;
+mod registrations;
+mod route;
 mod uses;
 
 pub use analysis::read;
 pub use call::{ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, Origin};
 pub use class::{Class, ClassKind, Field, Layout};
+pub use data::{DataSource, WhereField, WhereObject};
+pub use entities::{Entities, Relation, Said};
 pub use flow::{Cell, Flow};
 pub use forms::{blank_group_word, blank_word, blanked_text, Blankings, Forms, Lexicon, Quoted};
 pub use function::{FieldUse, Function, Generic, Local, Param, RequestAccess, Response, Test};
@@ -32,4 +40,6 @@ pub use parsed::{decode, Span, Tree};
 pub use program::{Declared, Draft, Head, Language, Program};
 pub use receivers::receiver_type_name;
 pub use recorder::{calls_in, calls_of_lines, record, ChainPatterns, FoundCall, Recorder};
+pub use registrations::{Binding, ClientBase, Job, PathCall};
+pub use route::{Hole, Place, Route, RouteFact};
 pub use uses::Uses;

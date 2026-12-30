@@ -2,8 +2,8 @@
 
 use std::borrow::Cow;
 
-use file_core::{undecorated, Facts, File, Relation};
-use file_program::{Class, Declared, Draft, Forms, Function, Head, Import, LiteralRules, Made};
+use file_core::{undecorated, Facts, File};
+use file_program::{Class, Declared, Draft, Entities, Forms, Function, Head, Import, LiteralRules, Made};
 use js_regex::js_regex;
 use lookup::LookupMap;
 use model::Writer;
@@ -174,8 +174,8 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         facts.list("packageVariables", &package::names(text));
     }
 
-    fn entities(&self, _draft: &mut Draft<'t>) -> Vec<Relation<'t>> {
-        Vec::new()
+    fn entities(&self, _draft: &mut Draft<'t>) -> Entities<'t> {
+        Entities::default()
     }
 
     fn flags(&self, _out: &mut Writer) {}

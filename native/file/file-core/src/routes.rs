@@ -80,8 +80,8 @@ impl RouteMeta<'_> {
     /// Writes `auth`, `versions`, `deprecatedVersions`, `params` and `filters`, those that there are.
     // port: src/extractors/shared/route-metadata.ts#applyRouteMeta@d4ebb285d996
     pub fn write(&self, out: &mut Writer) {
-        if self.guards().next().is_some() {
-            self.write_auth(out);
+        if let Some(auth) = Auth::of(self.inherited, self.own) {
+            auth.write(out);
         }
         if let Some(version) = self.version {
             out.key("versions").list([version], |out, version| out.text(version));
@@ -115,23 +115,61 @@ impl RouteMeta<'_> {
             });
         });
     }
+}
 
+/// Who may call a route, by its guards.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Auth<'g> {
+    pub policies: Vec<Cow<'g, str>>,
+    pub roles: Vec<Cow<'g, str>>,
+    pub schemes: Vec<Cow<'g, str>>,
+    /// It lets everyone in.
+    pub anonymous: bool,
+    /// All of it comes from what the route is declared in.
+    pub inherited: bool,
+}
+
+impl<'g> Auth<'g> {
+    /// What the guards of what a route is declared in and its own ones ask for, each once. None without a guard.
     // port: src/extractors/shared/route-metadata.ts#buildAuth@3411c6472c4a
-    fn write_auth(&self, out: &mut Writer) {
-        out.key("auth").object(|out| {
-            for (key, of) in
-                [("policies", (|guard| &guard.policies) as fn(&Guard) -> &Vec<String>), ("roles", |guard| &guard.roles), ("schemes", |guard| &guard.schemes)]
-            {
-                let mut each: Vec<&str> = Vec::new();
-                for text in self.guards().flat_map(of) {
-                    if !each.contains(&&**text) {
-                        each.push(text);
+    pub fn of(inherited: impl IntoIterator<Item = &'g Guard>, own: impl IntoIterator<Item = &'g Guard>) -> Option<Self> {
+        let mut auth = Auth { inherited: true, ..Auth::default() };
+        let mut is_guarded = false;
+        let mut take = |guard: &'g Guard| {
+            is_guarded = true;
+            auth.anonymous |= guard.anonymous;
+            for (all, of) in [(&mut auth.policies, &guard.policies), (&mut auth.roles, &guard.roles), (&mut auth.schemes, &guard.schemes)] {
+                for text in of {
+                    if !all.iter().any(|known| known == text) {
+                        all.push(Cow::Borrowed(text));
                     }
                 }
-                out.key(key).list(each, |out, text| out.text(text));
             }
-            out.key("anonymous").boolean(self.guards().any(|guard| guard.anonymous));
-            out.key("inherited").boolean(self.own.is_empty());
+        };
+        inherited.into_iter().for_each(&mut take);
+        let mut has_own = false;
+        own.into_iter().for_each(|guard| {
+            has_own = true;
+            take(guard);
+        });
+        auth.inherited = !has_own;
+        is_guarded.then_some(auth)
+    }
+
+    /// The same, held on its own.
+    pub fn into_owned(self) -> Auth<'static> {
+        let own = |all: Vec<Cow<str>>| all.into_iter().map(|text| Cow::Owned(text.into_owned())).collect();
+        Auth { policies: own(self.policies), roles: own(self.roles), schemes: own(self.schemes), anonymous: self.anonymous, inherited: self.inherited }
+    }
+
+    /// Writes the key `auth`.
+    pub fn write(&self, out: &mut Writer) {
+        out.key("auth").object(|out| {
+            for (key, all) in [("policies", &self.policies), ("roles", &self.roles), ("schemes", &self.schemes)] {
+                out.key(key).list(all, |out, text| out.text(text));
+            }
+            out.key("anonymous").boolean(self.anonymous);
+            out.key("inherited").boolean(self.inherited);
         });
     }
 }

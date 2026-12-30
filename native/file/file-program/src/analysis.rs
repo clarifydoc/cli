@@ -7,6 +7,7 @@ use file_core::{complexity, is_test, write_export, write_record, Answer, Blanked
 use js_regex::{js_regex, units};
 use model::{Kind, Writer};
 
+use crate::entities::merge;
 use crate::forms::{Blankings, Forms};
 use crate::functions::{of_lines, of_tree, setup, structure};
 use crate::import::Import;
@@ -100,7 +101,8 @@ fn analysis<'t, L: Language>(
         draft.functions.insert(0, setup);
     }
     program.lists(&draft, &mut facts);
-    let relations = program.entities(&mut draft);
+    let found = program.entities(&mut draft);
+    let relations = merge(&mut draft.classes, found);
     facts.list("entityRelations", &relations);
     receivers::restore::<L>(&mut draft, &imports, file.builtin_types);
     for import in &mut imports {

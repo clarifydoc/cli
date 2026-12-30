@@ -2,12 +2,13 @@
 
 use std::borrow::Cow;
 
-use file_core::{type_names, type_references, Relation, TypeReference};
+use file_core::{type_names, type_references, TypeReference};
 use lookup::LookupSet;
 use model::type_text::bare_supertype_name;
 use model::Writer;
 
 use crate::class::Class;
+use crate::entities::Relation;
 use crate::function::Function;
 use crate::program::Draft;
 
@@ -60,12 +61,12 @@ impl References<'_, '_> {
             named(of, "extends", &class.name);
         }
         // port: src/core/typed-receivers.ts#declaredSupertypes@d3cc01fbd56d
-        let held: LookupSet<&str> = own().map(|relation| relation.to_entity).collect();
+        let held: LookupSet<&str> = own().map(|relation| &*relation.to_entity).collect();
         for of in class.implements.iter().filter(|of| !held.contains(bare_supertype_name(of))) {
             named(of, "implements", &class.name);
         }
         for relation in own() {
-            named(relation.to_entity, "field", &field(relation.from_field));
+            named(&relation.to_entity, "field", &field(&relation.from_field));
         }
         for (name, of) in class.fields.iter().filter_map(|field| Some((&field.name, field.of.as_deref()?))) {
             named(of, "field", &field(name));

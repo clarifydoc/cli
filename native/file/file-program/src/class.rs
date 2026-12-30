@@ -22,6 +22,8 @@ pub enum Layout {
     #[default]
     KindLast,
     KindBeforeTheLine,
+    /// The type is known by what a mapper says of it alone.
+    Entity,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -82,10 +84,15 @@ impl Record for Field<'_> {
 impl Record for Class<'_> {
     fn write(&self, out: &mut Writer) {
         out.key("name").text(&self.name);
+        let is_entity = self.layout == Layout::Entity;
+        if is_entity {
+            text(out, "tableName", self.table.as_deref());
+        }
         out.key("extends").text_or_null(self.extends.as_deref());
         text_list(out.key("implements"), &self.implements);
         out.key("decorators").empty_list();
-        if self.markers_first {
+        let markers_first = is_entity || self.markers_first;
+        if markers_first {
             names(out, "markers", &self.markers);
         }
         out.key("methods").list(&self.methods, write_record);
@@ -105,10 +112,12 @@ impl Record for Class<'_> {
         names(out, "embeds", &self.embeds);
         flag(out, "structural", self.structural);
         text(out, "definedOver", self.defined_over.as_deref());
-        if !self.markers_first {
+        if !markers_first {
             names(out, "markers", &self.markers);
         }
-        text(out, "tableName", self.table.as_deref());
+        if !is_entity {
+            text(out, "tableName", self.table.as_deref());
+        }
         text(out, "doc", self.doc.as_deref());
     }
 }
