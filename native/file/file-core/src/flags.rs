@@ -65,7 +65,7 @@ fn is_minified(source: &Source, marks: &Marks) -> bool {
 }
 
 /// The first `count` UTF-16 units of a text. A character that ends past them is part of it: no pattern asks for one here.
-fn head(text: &str, count: usize) -> &str {
+pub fn head(text: &str, count: usize) -> &str {
     if text.len() <= count {
         return text;
     }

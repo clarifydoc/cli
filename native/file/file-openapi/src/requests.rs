@@ -86,19 +86,16 @@ impl Record for Route<'_> {
         out.key("path").text(&self.path);
         out.key("httpMethod").text(&self.method.to_ascii_uppercase());
         out.key("kind").text("api");
-        match id {
-            Some(id) => out.key("handler").text(id),
-            None => out.key("handler").null(),
-        }
-        out.key("calls").list([(); 0], |_, ()| ());
+        out.key("handler").text_or_null(id);
+        out.key("calls").empty_list();
         let without_version = (deprecated && version.is_none()).then_some("deprecated");
         out.key("middleware").list(meta.middleware().chain(without_version), |out, text| out.text(text));
         out.key("line").whole(operation.line().into());
         if let (Some(id), Some(tag)) = (some(id), some(tag(operation))) {
-            out.key("contract").open(model::Kind::Object);
-            out.key("type").text(&interface(tag));
-            out.key("method").text(id);
-            out.close(model::Kind::Object);
+            out.key("contract").object(|out| {
+                out.key("type").text(&interface(tag));
+                out.key("method").text(id);
+            });
         }
         meta.write(out);
     }

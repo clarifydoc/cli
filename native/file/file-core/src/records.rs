@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
-use model::{trim, Kind, Writer};
+use model::{trim, Writer};
 
 use crate::type_names::type_names;
 
@@ -47,36 +47,29 @@ pub struct Field<'t> {
 impl Record for Class<'_> {
     fn write(&self, out: &mut Writer) {
         out.key("name").text(self.name);
-        text_or_null(out.key("extends"), self.extends);
+        out.key("extends").text_or_null(self.extends);
         out.key("implements").list(&self.implements, |out, name| out.text(name));
-        out.key("decorators").list([(); 0], |_, ()| ());
+        out.key("decorators").empty_list();
         out.key("markers").list(self.markers, |out, marker| out.text(marker));
-        out.key("methods").list([(); 0], |_, ()| ());
+        out.key("methods").empty_list();
         out.key("properties").list(&self.fields, |out, field| {
-            out.open(Kind::Object);
-            out.key("name").text(field.name);
-            text_or_null(out.key("type"), field.of.as_deref());
-            out.key("visibility").text("public");
-            out.key("isStatic").boolean(false);
-            out.key("isReadonly").boolean(field.read_only);
-            if field.required {
-                out.key("isRequired").boolean(true);
-            }
-            if let Some(of) = field.copy_of {
-                out.key("ref").text(of);
-            }
-            out.close(Kind::Object);
+            out.object(|out| {
+                out.key("name").text(field.name);
+                out.key("type").text_or_null(field.of.as_deref());
+                out.key("visibility").text("public");
+                out.key("isStatic").boolean(false);
+                out.key("isReadonly").boolean(field.read_only);
+                if field.required {
+                    out.key("isRequired").boolean(true);
+                }
+                if let Some(of) = field.copy_of {
+                    out.key("ref").text(of);
+                }
+            });
         });
         out.key("isExported").boolean(true);
         out.key("line").whole(self.line.into());
         out.key("endLine").whole(self.end_line.into());
-    }
-}
-
-pub(crate) fn text_or_null(out: &mut Writer, text: Option<&str>) {
-    match text {
-        Some(text) => out.text(text),
-        None => out.null(),
     }
 }
 
@@ -156,19 +149,19 @@ impl TypeReference<'_> {
     /// Writes the reference as the next item of a list.
     pub fn write(&self, out: &mut Writer, path: &str) {
         out.item();
-        out.open(Kind::Object);
-        out.key("rawType").text(self.raw);
-        out.key("typeName").text(self.name);
-        out.key("usageKind").text(self.usage);
-        out.key("sourceFile").text(path);
-        out.key("sourceLine").whole(self.line.into());
-        out.key("sourceSymbol").text(&self.symbol);
-        out.key("confidence").text(self.confidence);
-        // A class can have an empty name: a schema has that of its file, and a file can be named `.yaml`.
-        if let Some(class) = self.class.filter(|class| !class.is_empty()) {
-            out.key("sourceClass").text(class);
-        }
-        out.close(Kind::Object);
+        out.object(|out| {
+            out.key("rawType").text(self.raw);
+            out.key("typeName").text(self.name);
+            out.key("usageKind").text(self.usage);
+            out.key("sourceFile").text(path);
+            out.key("sourceLine").whole(self.line.into());
+            out.key("sourceSymbol").text(&self.symbol);
+            out.key("confidence").text(self.confidence);
+            // A class can have an empty name: a schema has that of its file, and a file can be named `.yaml`.
+            if let Some(class) = self.class.filter(|class| !class.is_empty()) {
+                out.key("sourceClass").text(class);
+            }
+        });
     }
 }
 
@@ -257,11 +250,7 @@ impl<'a> Facts<'a> {
             return;
         }
         let mut out = Writer::default();
-        out.list(records, |out, record| {
-            out.open(Kind::Object);
-            record.write(out);
-            out.close(Kind::Object);
-        });
+        out.list(records, |out, record| out.object(|out| record.write(out)));
         self.lists.push((key, out.finish()));
     }
 
@@ -358,9 +347,9 @@ fn by_class<'r, 't>(relations: &'r [Relation<'t>]) -> LookupMap<&'t str, Vec<&'r
 /// Writes an export as the next item of a list.
 pub fn write_export(out: &mut Writer, name: &str, kind: &str, line: u32) {
     out.item();
-    out.open(Kind::Object);
-    out.key("name").text(name);
-    out.key("kind").text(kind);
-    out.key("line").whole(line.into());
-    out.close(Kind::Object);
+    out.object(|out| {
+        out.key("name").text(name);
+        out.key("kind").text(kind);
+        out.key("line").whole(line.into());
+    });
 }

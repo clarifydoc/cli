@@ -3,8 +3,8 @@
 
 use std::sync::LazyLock;
 
-use file_core::{Claim, File};
-use js_regex::{js_regex, offset_of, Needles, Text};
+use file_core::{head, Claim, File};
+use js_regex::{js_regex, Needles, Text};
 use model::{is_word, trim_end, trim_start, LINE_ENDS};
 
 /// What a file describes, by what it says of itself.
@@ -22,12 +22,9 @@ pub enum Described {
 const HEAD: usize = 8192;
 
 /// The head of a text and, where there is more, the whole text.
-fn head(text: &str) -> (&str, Option<&str>) {
-    let end = if text.len() <= HEAD { None } else { offset_of(text, HEAD) };
-    match end {
-        Some(end) if end < text.len() => (&text[..end], Some(text)),
-        _ => (text, None),
-    }
+fn begun(text: &str) -> (&str, Option<&str>) {
+    let start = head(text, HEAD);
+    (start, (start.len() < text.len()).then_some(text))
 }
 
 /// What the file describes, or nothing.
@@ -86,7 +83,7 @@ fn refused() -> Claim {
 
 // port: src/extractors/plugins/openapi/meta.ts#isOpenApiDocument@9f370af05366
 fn describes_requests(text: &str) -> bool {
-    let (head, whole) = head(text);
+    let (head, whole) = begun(text);
     let head = Text::new(head);
     if js_regex!(r"^\s*\{").test(head) {
         js_regex!(r#""(openapi|swagger)"\s*:\s*"\d"#).test(head) || whole.is_some_and(has_version)
@@ -113,12 +110,9 @@ fn has_version(text: &str) -> bool {
                 while at < bytes.len() && bytes[at] != b'"' {
                     at += if bytes[at] == b'\\' { 2 } else { 1 };
                 }
-                if depth == 1 && matches!(bytes.get(start..at), Some(b"openapi" | b"swagger")) && at < bytes.len() {
-                    let behind = &text[at + 1..];
-                    let behind = offset_of(behind, 63).map_or(behind, |end| &behind[..end]);
-                    if js_regex!(r#"^\s*:\s*"\d"#).test(behind) {
-                        return true;
-                    }
+                let is_key = depth == 1 && at < bytes.len() && matches!(&bytes[start..at], b"openapi" | b"swagger");
+                if is_key && js_regex!(r#"^\s*:\s*"\d"#).test(head(&text[at + 1..], 63)) {
+                    return true;
                 }
             }
             b'{' | b'[' => depth += 1,
@@ -132,7 +126,7 @@ fn has_version(text: &str) -> bool {
 
 // port: src/extractors/plugins/openapi/asyncapi.ts#isAsyncApiDocument@450683e07fda
 fn describes_channels(text: &str) -> bool {
-    let (head, whole) = head(text);
+    let (head, whole) = begun(text);
     if js_regex!(r"^\s*\{").test(head) {
         return js_regex!(r#""asyncapi"\s*:\s*"\d"#).test(head);
     }

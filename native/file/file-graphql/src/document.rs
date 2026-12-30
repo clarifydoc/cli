@@ -3,7 +3,7 @@
 use file_core::Record;
 use js_regex::units;
 use lookup::LookupSet;
-use model::{is_space, is_word_byte, trim_start, Writer};
+use model::{begins_name, is_space, is_word_byte, trim_start, Writer};
 
 use crate::text::without_comments;
 
@@ -24,7 +24,7 @@ impl Record for Request {
         out.key("kind").text("api-call");
         out.key("name").text("post");
         out.key("target").text(&format!("/graphql/{}", self.field));
-        out.key("calls").list([(); 0], |_, ()| ());
+        out.key("calls").empty_list();
         out.key("line").whole(self.line as i64);
         out.key("column").whole(self.column as i64);
     }
@@ -97,7 +97,7 @@ fn root_fields(selection: &str) -> Vec<&str> {
             b'}' => depth -= 1,
             b'(' => parens += 1,
             b')' => parens = parens.saturating_sub(1),
-            _ if depth == 1 && parens == 0 && (byte.is_ascii_alphabetic() || *byte == b'_') => {
+            _ if depth == 1 && parens == 0 && begins_name((*byte).into()) => {
                 let start = at - 1;
                 at += bytes[at..].iter().take_while(|byte| is_word_byte(**byte)).count();
                 let name = &selection[start..at];

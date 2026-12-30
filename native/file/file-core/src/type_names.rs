@@ -1,7 +1,7 @@
 //! The names of types in the text of a type: `Map<string, Club[]> | null`.
 
 use js_regex::js_regex;
-use model::{is_word_byte, trim};
+use model::{begins_name, is_word_byte, trim};
 
 /// A name in the text of a type.
 #[derive(Debug, PartialEq, Eq)]
@@ -86,7 +86,7 @@ fn without_one(text: &str) -> Option<&str> {
     if let Some(rest) = ["mut ", "*const ", "*mut "].iter().find_map(|sign| text.strip_prefix(sign)) {
         return Some(rest);
     }
-    if let Some(rest) = text.strip_prefix('*').filter(|rest| rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')) {
+    if let Some(rest) = text.strip_prefix('*').filter(|rest| rest.starts_with(begins_name)) {
         return Some(rest);
     }
     if let Some(rest) = text.strip_suffix('?').or_else(|| text.strip_suffix("[]")) {

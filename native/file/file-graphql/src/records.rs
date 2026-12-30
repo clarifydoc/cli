@@ -34,7 +34,7 @@ impl Record for Route<'_> {
         out.key("httpMethod").text("POST");
         out.key("kind").text("api");
         out.key("handler").text(name);
-        out.key("calls").list([(); 0], |_, ()| ());
+        out.key("calls").empty_list();
         out.key("middleware").list(meta.middleware().chain(directives.deprecated.iter().map(|text| &**text)), |out, text| out.text(text));
         out.key("line").whole((*line).into());
         meta.write(out);

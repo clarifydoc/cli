@@ -29,6 +29,7 @@ pub use blocks::{brace_end, indent_end};
 pub use calls::Calls;
 pub use document::{Document, Node, TooDeep};
 pub use facts::{Function, Param};
+pub use flags::head;
 pub use frameworks::FrameworkHints;
 pub use lines::{has, Line, Texts};
 pub use marks::{Mark, Word};

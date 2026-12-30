@@ -36,7 +36,12 @@ pub fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// The same for a byte of a text: those of a character past ASCII are none.
+/// Whether a name can begin with it: `[A-Za-z_]`.
+pub fn begins_name(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_'
+}
+
+/// The same as `is_word` for a byte of a text: those of a character past ASCII are none.
 pub fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
@@ -141,6 +146,7 @@ mod tests {
         for c in ('\0'..'\u{250}').chain(['\u{212a}', '\u{ff21}']) {
             assert_eq!(is_word(c), matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'), "{c:?}");
             assert_eq!(is_word(c), c.to_string().bytes().all(is_word_byte), "{c:?}");
+            assert_eq!(begins_name(c), is_word(c) && !c.is_ascii_digit(), "{c:?}");
         }
     }
 

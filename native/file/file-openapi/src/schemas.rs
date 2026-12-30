@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use file_core::{Class, Field, Node, Relation, SaidBy};
 use js_regex::js_regex;
 use lookup::LookupSet;
+use model::begins_name;
 
 /// What a schema is made of, where it is made of others.
 const PARTS: [&str; 3] = ["allOf", "oneOf", "anyOf"];
@@ -19,7 +20,7 @@ pub fn ref_name(to: &str) -> Option<&str> {
         return None;
     }
     let name = without_ending(to.rsplit('/').next().unwrap_or_default());
-    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_').then_some(name)
+    name.starts_with(begins_name).then_some(name)
 }
 
 /// A name of a file without the ending of a document.
@@ -102,7 +103,7 @@ fn schemas(root: Node<'_>) -> impl Iterator<Item = (&str, Node<'_>)> {
 /// The schemas that are entities.
 // port: src/extractors/plugins/openapi/index.ts#extractOpenApiEntities@e607508f688a
 pub fn named_schemas(root: Node<'_>) -> impl Iterator<Item = (&str, Node<'_>)> {
-    schemas(root).filter(|(name, _)| name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
+    schemas(root).filter(|(name, _)| name.starts_with(begins_name))
 }
 
 /// The fields of a schema, and those of the parts it is put together from.

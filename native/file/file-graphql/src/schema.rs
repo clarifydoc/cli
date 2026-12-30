@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_core::{split_list, Line, Pattern, Source, Texts};
 use js_regex::js_regex;
-use model::{trim, trim_start};
+use model::{begins_name, trim, trim_start};
 
 use crate::directives::Directives;
 use crate::text::without_comment_lines;
@@ -114,7 +114,7 @@ fn with_arguments<'t>(line: &Line<'t>, lines: &[Line<'t>], row: &mut usize) -> C
 
 /// `player(id: ID!): Player @auth`.
 fn field(line: &str, number: u32) -> Option<Field> {
-    if !trim_start(line).starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+    if !trim_start(line).starts_with(begins_name) {
         return None;
     }
     let found = js_regex!(r"^\s*([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*:\s*([\[\]A-Za-z_!\s]+?)\s*(@.*|=.*)?$").exec(line, 0)?;

@@ -6,8 +6,6 @@ use std::borrow::Cow;
 use js_regex::{js_regex, JsRegex};
 use model::{RouteFilterKind, Value, Writer};
 
-use crate::records::text_or_null;
-
 /// What guards a route, as it is declared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guard {
@@ -66,10 +64,10 @@ impl RouteMeta<'_> {
             }
         }
         out.some_list("params", &self.params, |out, param| {
-            object(out, |out| {
+            out.object(|out| {
                 out.key("name").text(param.name);
-                text_or_null(out.key("type"), param.kind.as_deref());
-                text_or_null(out.key("binding"), param.binding);
+                out.key("type").text_or_null(param.kind.as_deref());
+                out.key("binding").text_or_null(param.binding);
                 if let Some(file) = param.declared_in {
                     out.key("ref").text(file);
                 }
@@ -81,7 +79,7 @@ impl RouteMeta<'_> {
         };
         let filters = [filters(self.inherited, true), filters(self.own, false)].concat();
         out.some_list("filters", &filters, |out, (kind, text, inherited)| {
-            object(out, |out| {
+            out.object(|out| {
                 out.key("text").text(text);
                 kind.write(out.key("kind"), &());
                 if *inherited {
@@ -96,8 +94,7 @@ impl RouteMeta<'_> {
 
     // port: src/extractors/shared/route-metadata.ts#buildAuth@3411c6472c4a
     fn write_auth(&self, out: &mut Writer) {
-        out.key("auth");
-        object(out, |out| {
+        out.key("auth").object(|out| {
             for (key, of) in
                 [("policies", (|guard| &guard.policies) as fn(&Guard) -> &Vec<String>), ("roles", |guard| &guard.roles), ("schemes", |guard| &guard.schemes)]
             {
@@ -113,12 +110,6 @@ impl RouteMeta<'_> {
             out.key("inherited").boolean(self.own.is_empty());
         });
     }
-}
-
-fn object(out: &mut Writer, write: impl FnOnce(&mut Writer)) {
-    out.open(model::Kind::Object);
-    write(out);
-    out.close(model::Kind::Object);
 }
 
 type Pattern = fn() -> &'static JsRegex;
@@ -315,7 +306,7 @@ mod tests {
 
     fn written(meta: &RouteMeta) -> String {
         let mut out = Writer::default();
-        object(&mut out, |out| meta.write(out));
+        out.object(|out| meta.write(out));
         out.finish()
     }
 

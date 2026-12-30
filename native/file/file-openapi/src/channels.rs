@@ -124,7 +124,7 @@ impl Record for Contract<'_> {
         out.key("kind").text(kind);
         out.key("name").text(name);
         out.key("target").text(&self.target);
-        out.key("calls").list([(); 0], |_, ()| ());
+        out.key("calls").empty_list();
         out.key("line").whole(self.line.into());
         out.key("fromContract").boolean(true);
         if let Some(broker) = &self.broker {

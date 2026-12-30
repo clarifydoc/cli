@@ -71,6 +71,25 @@ impl Writer {
         }
     }
 
+    /// A list with nothing in it.
+    pub fn empty_list(&mut self) {
+        self.json("[]");
+    }
+
+    /// An object with the keys that `write` writes.
+    pub fn object(&mut self, write: impl FnOnce(&mut Self)) {
+        self.open(Kind::Object);
+        write(self);
+        self.close(Kind::Object);
+    }
+
+    pub fn text_or_null(&mut self, text: Option<&str>) {
+        match text {
+            Some(text) => self.text(text),
+            None => self.null(),
+        }
+    }
+
     pub fn text(&mut self, text: &str) {
         self.out.push('"');
         let mut from = 0;

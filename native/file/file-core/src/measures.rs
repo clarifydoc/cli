@@ -1,7 +1,7 @@
 //! What is worked out of the functions: how many ways lead through each, and the types it names.
 
 use js_regex::js_regex;
-use model::{is_space, is_word_byte};
+use model::{begins_name, is_space, is_word_byte};
 
 use crate::code::Blanked;
 use crate::facts::Function;
@@ -118,7 +118,7 @@ pub fn type_references<'f>(functions: &'f [Function], builtin_types: &[&str]) ->
 fn named_type(call: &str) -> Option<&str> {
     let (head, member) = call.split_once('.')?;
     let named = head.starts_with(|c: char| c.is_ascii_uppercase()) && head.bytes().all(is_word_byte);
-    (named && member.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')).then_some(head)
+    (named && member.starts_with(begins_name)).then_some(head)
 }
 
 #[cfg(test)]

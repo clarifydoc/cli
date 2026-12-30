@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_core::{brace_end, has, indent_end, CallPattern, Calls, ImportPattern, Line, Pattern, Spec};
 use js_regex::{js_regex, Match};
-use model::is_word_byte;
+use model::{begins_name, is_word_byte};
 
 use crate::builtins::{is_builtin, is_module};
 use crate::values::{param, source};
@@ -112,7 +112,7 @@ fn function_calls(code: &str) -> impl Iterator<Item = (usize, usize, usize)> + '
     let bytes = code.as_bytes();
     bytes.iter().enumerate().filter(|(_, byte)| **byte == b'(').filter_map(|(end, _)| {
         let leaf = word_start(bytes, end);
-        if leaf == end || !(bytes[leaf].is_ascii_alphabetic() || bytes[leaf] == b'_') {
+        if leaf == end || !begins_name(bytes[leaf].into()) {
             return None;
         }
         let start = if leaf > 0 && bytes[leaf - 1] == b'.' { word_start(bytes, leaf - 1) } else { leaf };

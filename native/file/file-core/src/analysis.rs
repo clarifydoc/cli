@@ -196,17 +196,13 @@ fn write_function(out: &mut Writer, function: &Function, exported: bool) {
         out.open(Kind::Object);
         out.key("name").text(name);
         out.key("type").null();
-        out.key("defaultValue");
-        match default {
-            Some(default) => out.text(default),
-            None => out.null(),
-        }
+        out.key("defaultValue").text_or_null(default.as_deref());
         out.close(Kind::Object);
     });
     out.key("returnType").null();
     out.key("isAsync").boolean(false);
     out.key("isExported").boolean(exported);
-    out.key("decorators").list([(); 0], |_, ()| ());
+    out.key("decorators").empty_list();
     out.key("calls").list(&function.calls, |out, call| {
         out.open(Kind::Object);
         out.key("name").text(&call.name);
