@@ -15,6 +15,8 @@ pub struct Found<'t> {
     /// The calls outside of every function.
     pub outside: Calls<'t>,
     pub sources: Vec<DataSource<'t>>,
+    /// Why the file cannot be read here. TypeScript reads it then.
+    pub failed: Option<&'static str>,
 }
 
 pub struct Import<'t> {

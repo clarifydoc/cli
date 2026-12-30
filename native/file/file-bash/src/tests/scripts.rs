@@ -82,6 +82,15 @@ fn a_file_is_loaded_or_run() {
     );
 }
 
+/// JavaScript cuts it at a unit, and half a character is left.
+#[test]
+fn a_string_without_an_end_is_not_read_within_a_character() {
+    let fails = |text: &str| found(text, |found| found.failed.is_some());
+    assert!(fails("bash $\"./tidy.sh\u{1f3c6}"));
+    assert!(!fails("bash $\"./tidy.sh\u{1f3c6}\"") && !fails("bash $\"./tidy.sh\u{e9}") && !fails("bash './\u{1f3c6}"));
+    assert_eq!(imports("bash $\"./tidy.sh\u{e9}"), ["!tidy.sh@1"]);
+}
+
 #[test]
 fn a_request_has_a_method_and_an_address() {
     assert_eq!(sources("curl \"$API_URL/clubs/$ID\"\ncurl \"${api:-http://x}/v1/${B}\"\nhttp $URL\nls /clubs"), ["GET /clubs/{ID}@1 API_URL", "GET /v1/{B}@2"]);

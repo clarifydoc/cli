@@ -42,6 +42,9 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     let tree = reader.read(text).ok_or("the runtime gives no tree")?;
 
     let mut found = (syntax.read)(&tree);
+    if let Some(why) = found.failed {
+        return Err(why.to_string());
+    }
     for import in &mut found.imports {
         if let Some((_, name)) = file.renamed.iter().find(|(written, _)| *written == import.source) {
             import.source = Cow::Borrowed(name);

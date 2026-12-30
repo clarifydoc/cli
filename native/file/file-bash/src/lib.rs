@@ -14,7 +14,7 @@ use file_core::docs::HASH_DOCS;
 use file_core::Spec;
 use file_module::{Language, Open};
 use file_syntax::{Calls, Found, Function, Places, Syntax};
-use file_tree::{LanguageFn, Tree};
+use file_tree::{LanguageFn, Node, Tree};
 use js_regex::js_regex;
 
 use crate::commands::{is_call, program};
@@ -108,7 +108,11 @@ fn read<'t>(tree: &'t Tree<'t>) -> Found<'t> {
             }
         }
     }
-    Found { imports: imports.found, functions, outside, sources: sources.finish() }
+    // The last sign of a string is taken for its quote. Where the quote is missing that is another sign, and TypeScript
+    // leaves half of one that takes two units: no text here can hold that.
+    let is_cut = |node: Node| node.kind() == kinds.string && node.text().ends_with(|sign: char| sign.len_utf16() == 2);
+    let failed = (tree.has_error() && tree.nodes().any(is_cut)).then_some("a string without an end is cut within a character");
+    Found { imports: imports.found, functions, outside, sources: sources.finish(), failed }
 }
 
 /// The reader of the module.
