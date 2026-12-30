@@ -9,9 +9,8 @@ import type { Language } from "../types/analysis.js";
 import type { LanguagePluginManifest, LanguagePluginMeta, PreprocessOutcome } from "../types/language-plugin.js";
 import { takeEngineDifferences } from "./engine-switch.js";
 import { expectOfItsSources } from "./engine-testkit.js";
-import { NO_FLAGS, readerFile } from "./file-reader-testkit.js";
+import { readByPatterns, readerFile } from "./file-reader-testkit.js";
 import { hasNativeModule } from "./native-module.js";
-import { readPreparedFile } from "./regex-file.js";
 
 const KIT = "kit" as Language;
 const { plugin, preprocess } = vi.hoisted(() => {
@@ -51,7 +50,7 @@ describe("a language that looks at a file before it reads it", () => {
   const read = async (engine: string, source: string) => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
     const file = { ...readerFile("garage/away.kit", source, { pretty: false }), language: KIT };
-    return readPreparedFile(file, null, NO_FLAGS, async () => ({}), (message) => { throw new Error(message); });
+    return readByPatterns(file);
   };
   /** The outcome, with the bytes of the JSON as text. */
   const shown = (outcome: Awaited<ReturnType<typeof read>>) => ("refused" in outcome ? outcome : { ...outcome, json: new TextDecoder().decode(outcome.json) });

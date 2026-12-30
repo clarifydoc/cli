@@ -30,7 +30,7 @@ import { mergeTaint } from "./taint-findings.js";
 import { flagsOf, stampFlags, type FileFlags } from "./file-flags.js";
 import { extractTypeReferences } from "./type-reference-extractor.js";
 import { engineOf } from "./engine-switch.js";
-import type { RegexFile } from "./regex-file.js";
+import type { RefusedFile, RegexAnalysis, RegexFile } from "./regex-file.js";
 import { enrichFileDataSources } from "./import-index.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
 import type { BuildMacros, ParsedStructure, VariableAliasBinding } from "../types/language-plugin.js";
@@ -318,8 +318,8 @@ async function textOf(path: string, encoding: BufferEncoding): Promise<string> {
 }
 
 /**
- * Whether the raw source of a file with a grammar is kept, as one that can back a screen: a route-config file
- * (caption/nav) and the UI component files routes resolve to (Vue/JSX/TSX, or anything with template components /
+ * Whether the raw source of a file is kept, as one that can back a screen: a route-config file (caption/nav), an HTML or
+ * Razor page, and the UI component files routes resolve to (Vue/JSX/TSX, or anything with template components /
  * interactive elements). buildScreen re-parses the .vue template from this to recover nesting + v-for.
  */
 const backsScreen = (analysis: FileAnalysis): boolean =>
@@ -357,20 +357,6 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
   };
 
   const from: ImportingFile = { relativePath: file.relativePath, absolutePath: file.absolutePath, projectRoot, tsconfigAliases };
-
-  /** A route's lazily imported component (`() => import('@/views/Home.vue')`), written as a module path: rewritten like an import. */
-  const applyAliasesToComponentPaths = (a: FileAnalysis): void => {
-    const lazy = a.routes.filter((r) => r.componentPath && r.componentPath.includes("/") && !/^[./]/.test(r.componentPath));
-    if (lazy.length === 0) return;
-    const nearest = loadTsconfigAliasesForDir(dirname(file.absolutePath));
-    const aliases = nearest.size > 0 ? nearest : tsconfigAliases;
-    for (const r of lazy) {
-      let spec = r.componentPath!;
-      if (aliases.size > 0) spec = applyAliases(spec, aliases, projectRoot);
-      if (extensionFamily(file.relativePath) === "script") spec = applySourceRoot(spec, file.absolutePath, projectRoot);
-      r.componentPath = spec;
-    }
-  };
 
   try {
     // Safety net for entry points that never ran the analyzer's bulk load
@@ -414,511 +400,33 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       return { analysis, rawSource: null, complexities: [], securityIssues: [], ...(await store(analysis)) };
     }
 
-    // Languages without tree-sitter grammars: use regex extraction
-    if (filePlugin?.parsing === "regex") {
-      const { readPreparedFile } = await regexFile();
-      let reads: string[] | undefined;
-      const reading = await readPreparedFile(
-        { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: { pretty: outputOpts.pretty === true } }) },
-        await adoptedFile(file.language, rawSource, file.relativePath),
-        { flags, bytes: rawSource.length === fullSource.length ? bytes : undefined },
-        async (language, source, prepared) => {
-          const read = await readWithParser(language, source, file.relativePath, () => flags().generated, task.buildMacros, prepared ? undefined : task.reading, file.absolutePath, task.includeDirs);
-          const taint = await regexTaintOf(language, source, file.relativePath, () => flags().generated || flags().minified || isTestFile(file.relativePath, language));
-          reads = read?.reads;
-          return { read, taint };
-        },
-      );
-      if ("refused" in reading) {
-        if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${visibleName(reading.refused)}`);
-        return task.reportSkips ? { skipped: reading.refused } : null;
-      }
-      const { analysis, json } = reading;
-      const stored = json ? { json } : await store(analysis);
-      // Keep raw source for regex-path UI files that back a screen (HTML pages,
-      // Blazor .razor) so buildScreen can recover the page caption + navigation.
-      const isUiSource =
-        analysis.routes.some((r) => r.kind === "frontend") ||
-        analysis.subComponents.length > 0 ||
-        analysis.interactiveElements.length > 0;
-      return { analysis, rawSource: isUiSource ? rawSource : null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...stored, ...(reads ? { reads } : {}) };
-    }
-
-    // A module in Rust reads a file with a grammar as well, without the grammar here. Where it gives none, the steps below
-    // read the file, and under `both` its answer is compared with theirs.
-    const engine = filePlugin?.readInRust ? engineOf("files") : "ts";
     const given: RegexFile = { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: { pretty: outputOpts.pretty === true } }) };
-    const givenBytes = rawSource.length === fullSource.length ? bytes : undefined;
-    if (engine === "rust") {
-      const { readEither } = await regexFile();
-      const reading = readEither(given, () => ({ readAs: file.language }), givenBytes);
-      if ("analysis" in reading) {
-        const { analysis, json } = reading;
-        const stored = json ? { json } : await store(analysis);
-        return { analysis, rawSource: backsScreen(analysis) ? rawSource : null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...stored };
-      }
-    }
-
-    // Container-format preprocessing (e.g. Vue SFC → its <script> block)
-    let sourceText: string = rawSource;
-    let language: Language = file.language;
-    let postExtract: ((analysis: FileAnalysis, raw: string) => void) | undefined;
-    let embedded = false;
-    let lineSource = rawSource;
-    const pre = filePlugin?.preprocess?.(rawSource, file.relativePath, { absolutePath: file.absolutePath, projectRoot: task.projectRoot });
-    if (pre) {
-      if ("skip" in pre) {
-        if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${visibleName(pre.skip)}`);
-        return task.reportSkips ? { skipped: pre.skip } : null;
-      }
-      sourceText = pre.sourceText;
-      language = pre.language;
-      postExtract = pre.postExtract;
-      embedded = pre.embedded === true;
-      // The file's own bytes are no code (a notebook's JSON, its output lines megabytes long): minified and
-      // line count are judged on the text that is read.
-      if (pre.codeOnly) {
-        lineSource = sourceText;
-        flags().minified = isMinifiedSource(sourceText);
-      }
-      // The effective language can differ from the file's (Vue SFC → its
-      // <script> block); make sure ITS plugin is loaded too.
-      await ensureLanguagesLoaded([language]);
-    }
-
-    let tree;
-    try {
-      tree = await parseSource(sourceText, language as any, file.relativePath);
-    } catch (parseErr) {
-      // Tree-sitter parse failure: fall back to regex extraction. Marked on the
-      // analysis, because the result is otherwise indistinguishable from a
-      // first-class regex language — and the realistic trigger is a grammar
-      // that failed to load, which degrades EVERY file of that language at once.
-      if (verbose) console.log(`    Parse failed for ${visibleName(file.relativePath)}, using regex fallback`);
-      const { extractWithRegex } = await import("./regex-extractor.js");
-      const analysis = extractWithRegex(rawSource, file.relativePath, file.language);
-      restoreTypedReceiverCalls(analysis, pluginFor(analysis.language)?.caseInsensitiveNames === true);
-      analysis.extraction = { method: "regex", fallback: true, reason: fallbackReason(parseErr) };
-      analysis.frameworks = inferFileFrameworks(analysis.imports, file.relativePath);
-      analysis.projectId = projectId;
-      analysis.lineCount = countLines(rawSource);
-      stampFlags(analysis, flags());
-      rewriteModuleSources(analysis.imports, analysis.language, from);
-      attachDocComments(analysis, rawSource, manifestFor(analysis.language)?.docComments);
-      const fileSecurityIssues = scanSecurity(rawSource, file.relativePath, file.language);
-      if (fileSecurityIssues.length > 0) analysis.securityIssues = fileSecurityIssues;
-      const fallbackTypeRefs = extractTypeReferences(analysis, file.language);
-      if (fallbackTypeRefs.length > 0) analysis.typeReferences = fallbackTypeRefs;
-      return { analysis, rawSource: null, complexities: [], securityIssues: fileSecurityIssues, ...(await store(analysis)) };
-    }
-
-    const analysis = createEmptyAnalysis(file.relativePath, language);
-    analysis.projectId = projectId;
-    analysis.lineCount = countLines(lineSource);
-    const parseErrors = parseErrorsOf(tree, sourceText.length);
-    if (parseErrors) analysis.parseErrors = parseErrors;
-    stampFlags(analysis, flags());
-
-    // Language-specific AST hooks (looked up for the effective language —
-    // for .vue files that's the <script> block's language).
-    const hooks = astHooksFor(language);
-
-    // Run all extractors
-    analysis.imports = extractImports(tree, sourceText, language, embedded);
-    // Rewrite tsconfig path aliases (e.g. "@/utils/foo" → "src/utils/foo")
-    // BEFORE classifyCalls so the importMap it builds uses resolved paths.
-    const writtenSources = analysis.imports.map((i) => i.source);
-    rewriteModuleSources(analysis.imports, analysis.language, from);
-    // The modules this file names by a path of the project (relative, or an alias the project's own configuration rewrote).
-    const projectSources = new Set(analysis.imports.filter((i, n) => i.source.startsWith(".") || i.source !== writtenSources[n]).map((i) => i.source));
-    analysis.exports = extractExports(tree, sourceText, language, file.relativePath);
-    analysis.functions = extractFunctions(tree, sourceText, language);
-    analysis.classes = extractClasses(tree, sourceText, language);
-    keepSharedLineColumns(analysis);
-    // Test files (unit/integration/e2e specs) never expose real routes — a
-    // Cypress `cy.get('button')` or `request(app).get('/x')` is not an endpoint.
-    const isTest = isTestFile(file.relativePath, language);
-    hooks?.testCases?.(analysis.functions, analysis.classes, isTest);
-    const routeFacts: RouteFact[] = [];
-    analysis.routes = isTest ? [] : extractRoutes(tree, sourceText, language, analysis.filePath, routeFacts);
-    applyAliasesToComponentPaths(analysis);
-    if (routeFacts.length > 0) analysis.routeFacts = routeFacts;
-    // Data sources + mutations share one tree walk (extractDataAccess);
-    // mutations are assigned further down at their original position.
-    const dataAccess = extractDataAccess(tree, sourceText, language);
-    analysis.dataSources = dataAccess.dataSources;
-    // Backfill missing `target` on data sources by tracing each call's root
-    // identifier through this file's imports (named imports, namespace
-    // aliases, and global/wildcard namespaces).
-    // Variable aliases must exist BEFORE enrichment: they are what resolves a
-    // receiver bound to an imported constructor or factory. They were computed
-    // afterwards, so even the factory shape the extractor already understood
-    // (`const db = drizzle(...)`) reached enrichment too late to help.
-    const variableAliases = hooks?.variableAliases?.(tree, analysis.imports) ?? new Map<string, VariableAliasBinding>();
-    enrichFileDataSources(analysis, undefined, variableAliases);
-    // ORM entity & relationship extraction (TypeORM/Mongoose/Sequelize, JPA,
-    // EF Core, etc.). Entities are merged into analysis.classes by name so they
-    // flow into the class/data-model graph; relations are persisted separately.
-    const entityResult = extractEntities(analysis, sourceText, language);
-    mergeEntities(analysis, entityResult);
-    if (entityResult.relations.length > 0) analysis.entityRelations = entityResult.relations;
-    if (entityResult.schemaTables && entityResult.schemaTables.length > 0) {
-      analysis.railsSchemaTables = entityResult.schemaTables;
-    }
-    if (entityResult.schemaOps && entityResult.schemaOps.length > 0) analysis.schemaOps = entityResult.schemaOps;
-    analysis.dataMutations = dataAccess.dataMutations;
-    analysis.events = hooks?.events?.(sourceText) ?? [];
-    analysis.subComponents = hooks?.subComponents?.(tree, sourceText, analysis.imports) ?? [];
-
-    // Extract top-level calls (Vue <script setup>, module-level hooks)
-    // and variable aliases (const userStore = useUserStore())
-    const topLevelCalls = extractTopLevelCalls(tree, language);
-
-    // A module that only declares typed variables (`let ticket: SeasonTicket;`) has no statement to run, yet its
-    // functions read those names (where the manifest's `moduleLocalsInScope` says they do): the pseudo-function is
-    // made for its locals too, but only when the file has a function or class to read them (a module of constants,
-    // `export const routes: Routes = […]`, gets none).
-    const topLocals = hooks?.topLevelLocalTypes?.(tree, sourceText);
-    const localsRead = (analysis.functions.length > 0 || analysis.classes.length > 0) && !!pluginFor(language)?.moduleLocalsInScope;
-    // Only a local whose type is stated (`let ticket: SeasonTicket;`): one typed by its initializer alone is a value
-    // a statement makes, and a file with no top-level statement makes none (an Options API component's method locals).
-    const declaredLocals = !!topLocals?.some((l) => l.type !== "");
-    if (topLevelCalls.length > 0 || (declaredLocals && localsRead)) {
-      const setupFn: FunctionInfo = {
-        name: "<setup>",
-        params: [],
-        returnType: null,
-        isAsync: false,
-        isExported: false,
-        decorators: [],
-        calls: topLevelCalls,
-        line: 1,
-        endLine: 1,
-      };
-      if (topLocals && topLocals.length > 0) setupFn.localTypes = topLocals;
-      analysis.functions.unshift(setupFn);
-    }
-
-    // Member calls held back as noise by their leaf name (`repo.find`) come
-    // back when their receiver has a declared type — before classification,
-    // so they are classified like every other call.
-    // A receiver bound from a factory of the project (`const store = useClubStore()`) is the factory's product,
-    // whose members the project states: a call on it is held back no longer.
-    const factoryHeads = new Set<string>();
-    for (const [name, binding] of variableAliases) if (!name.includes(".") && typeof binding !== "string" && binding.factory && projectSources.has(binding.source)) factoryHeads.add(name);
-    restoreTypedReceiverCalls(analysis, pluginFor(analysis.language)?.caseInsensitiveNames === true, factoryHeads);
-
-    // Dependency-injection registrations this file makes (project-level
-    // linking joins them to injection points).
-    const diBindings = hooks?.diBindings?.(tree, sourceText, file.relativePath);
-    if (diBindings && diBindings.length > 0) analysis.diBindings = diBindings;
-    const typeAliases = hooks?.typeAliases?.(tree, sourceText);
-    if (typeAliases && typeAliases.length > 0) analysis.typeAliases = typeAliases;
-    const nameAliases = hooks?.nameAliases?.(tree, sourceText);
-    if (nameAliases && nameAliases.length > 0) analysis.nameAliases = nameAliases;
-    const moduleBindings = hooks?.moduleBindings?.(tree, sourceText);
-    if (moduleBindings && moduleBindings.length > 0) analysis.moduleBindings = moduleBindings;
-    const moduleNames = hooks?.moduleNames?.(tree, sourceText);
-    if (moduleNames && moduleNames.length > 0) analysis.moduleNames = moduleNames;
-    const blockNames = hooks?.blockNames?.(tree, sourceText, file.relativePath);
-    if (blockNames && blockNames.length > 0) analysis.blockNames = blockNames;
-    const declaredNamespace = hooks?.declaredNamespace?.(tree, sourceText);
-    if (declaredNamespace) analysis.declaredNamespace = declaredNamespace;
-    const facadeFunctions = hooks?.facadeFunctions?.(tree, sourceText, file.relativePath);
-    // A function the file writes under the accessor's name stands in its place.
-    const written = new Set(analysis.functions.map((f) => f.name));
-    for (const fn of facadeFunctions ?? []) if (!written.has(fn.name)) analysis.functions.push(fn);
-    const facadeClass = analysis.functions.some((f) => !f.name.startsWith("<")) ? hooks?.facadeClass?.(sourceText, file.relativePath) : null;
-    if (facadeClass) analysis.facadeClass = facadeClass;
-    const packageName = hooks?.packageName?.(tree, sourceText);
-    if (packageName) analysis.packageName = packageName;
-    const packageBlocks = hooks?.packageBlocks?.(tree, sourceText);
-    if (packageBlocks && packageBlocks.length > 0) analysis.packageBlocks = packageBlocks;
-    const localTypes = hooks?.localTypes?.(tree);
-    if (localTypes && localTypes.length > 0) analysis.localTypes = localTypes;
-    const packageHeads = hooks?.packageHeads?.(tree, analysis);
-    if (packageHeads && packageHeads.length > 0) analysis.packageHeads = packageHeads;
-
-    // Classify calls using import context, language patterns, and variable
-    // aliases — and what this file defines itself, so a call into the file's
-    // own code is never mistaken for a DB/API call by its method name.
-    const localSymbols = new Set<string>();
-    for (const fn of analysis.functions) {
-      if (fn.name === "<setup>") continue;
-      localSymbols.add(fn.name);
-      if (fn.name.includes(".")) localSymbols.add(fn.name.slice(0, fn.name.indexOf(".")));
-    }
-    for (const cls of analysis.classes) localSymbols.add(cls.name);
-    // Top-level functions — none nested in another's body: what a bare call names over an import of its name.
-    // A test block (`describe('useClub', …)`) is named for its title and declares nothing.
-    const nested = nestedFunctions(analysis.functions);
-    const ownFunctions = new Set(analysis.functions
-      .filter((fn) => !fn.testCase && !fn.name.includes(".") && !fn.name.startsWith("<") && !nested.has(fn))
-      .map((fn) => fn.name));
-    // A dispatch map the file declares whose every value is a function the file defines or a
-    // name it imports (`const ACTIONS = { save: saveClub, list: loadMatches }`): `ACTIONS.save()`
-    // is a call through it, whatever its key is called. A map of members (`{ get: client.get }`)
-    // may hold a library's, and its calls keep what their names say.
-    const imported = new Set(analysis.imports.flatMap((i) => i.specifiers));
-    const mapHolders = new Map<string, boolean>();
-    for (const fn of [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)]) {
-      for (const c of fn.calls) {
-        const dot = c.passed === "property" ? c.returnedAs?.indexOf(".") ?? -1 : -1;
-        if (dot <= 0) continue;
-        const holder = c.returnedAs!.slice(0, dot);
-        const own = !c.name.includes(".") && (localSymbols.has(c.name) || imported.has(c.name));
-        mapHolders.set(holder, (mapHolders.get(holder) ?? true) && own);
-      }
-    }
-    for (const [holder, own] of mapHolders) if (own) localSymbols.add(holder);
-    // A parameter shadows a file-level alias of the same name (`function second(club)` vs another function's `const club = useClub()`);
-    // a destructuring one binds the names its pattern does (`{ refresh: again }` binds `again`, never `refresh`).
-    const paramNames = (fn: FunctionInfo): Set<string> | undefined =>
-      fn.params.length > 0 ? new Set(fn.params.flatMap((p) => patternBindings(p.name) ?? p.name.match(/[A-Za-z_$][\w$]*/g) ?? [])) : undefined;
-    // Declared receiver types, for a language whose DB roots are constrained by type (`dbRootTypes`).
-    const typed = hasDbRootTypes(language);
-    const receiverTypes = (fn: FunctionInfo, cls?: ClassInfo): Map<string, string> | undefined => {
-      if (!typed) return undefined;
-      const out = new Map<string, string>();
-      for (const p of cls?.properties ?? []) if (p.type) out.set(p.name, p.type);
-      for (const p of fn.params) if (p.type) out.set(p.name, p.type);
-      for (const l of fn.localTypes ?? []) if (l.type) out.set(l.name, l.type);
-      return out;
+    const byPatterns = filePlugin?.parsing === "regex";
+    const adopted = byPatterns ? await adoptedFile(file.language, rawSource, file.relativePath) : null;
+    let reads: string[] | undefined;
+    const readTs = async (): Promise<RegexAnalysis | RefusedFile> => {
+      if (!byPatterns) return readWithGrammar(given, routeScope, flags, verbose);
+      const { readWithPatterns } = await regexFile();
+      return readWithPatterns(given, adopted, flags, async (language, source, prepared) => {
+        const read = await readWithParser(language, source, file.relativePath, () => flags().generated, task.buildMacros, prepared ? undefined : task.reading, file.absolutePath, task.includeDirs);
+        const taint = await regexTaintOf(language, source, file.relativePath, () => flags().generated || flags().minified || isTestFile(file.relativePath, language));
+        reads = read?.reads;
+        return { read, taint };
+      });
     };
-    // Locals initialized from a call that states no type (`request` ← `pool.request()`).
-    const receiverOrigins = (fn: FunctionInfo): Map<string, string> | undefined => {
-      let out: Map<string, string> | undefined;
-      for (const l of fn.localTypes ?? []) {
-        if (l.type || !l.from || l.fromIndex !== undefined || l.element || l.destructured || l.member) continue;
-        // One binding with two initializers says nothing.
-        if (out?.has(l.name)) out.set(l.name, "");
-        else (out ??= new Map()).set(l.name, l.from.replace(/\(\)$/, ""));
-      }
-      return out;
-    };
-    // An import inside a function (`ImportInfo.scope`) binds for the calls within its lines only.
-    const classify = (calls: CallInfo[], ...rest: RestOfClassify): CallInfo[] =>
-      classifyInScope(calls, analysis.imports, (group, imports) => classifyCalls(group, imports, language, variableAliases, localSymbols, ...rest));
-    for (const fn of analysis.functions) {
-      fn.calls = classify(fn.calls, paramNames(fn), receiverTypes(fn), receiverOrigins(fn), ownFunctions);
+    // What another language has made of the file is read by TypeScript alone.
+    const reading = filePlugin?.readInRust && !adopted
+      ? await (await regexFile()).readEither(given, rawSource.length === fullSource.length ? bytes : undefined, readTs)
+      : await readTs();
+    if ("refused" in reading) {
+      if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${visibleName(reading.refused)}`);
+      return task.reportSkips ? { skipped: reading.refused } : null;
     }
-    for (const cls of analysis.classes) {
-      for (const method of cls.methods) {
-        method.calls = classify(method.calls, paramNames(method), receiverTypes(method, cls), receiverOrigins(method), ownFunctions);
-      }
-    }
-    for (const route of analysis.routes) {
-      route.calls = classify(route.calls);
-    }
-    // Also classify calls inside data source callbacks (lifecycle hooks, watchers)
-    for (const ds of analysis.dataSources) {
-      if (ds.calls.length > 0) {
-        ds.calls = classify(ds.calls);
-      }
-    }
-
-    // Extract interactive elements (buttons, inputs, forms with event bindings)
-    analysis.interactiveElements = hooks?.interactiveElements?.(tree, sourceText) ?? [];
-
-    // Angular @Component with an external templateUrl: record the url so a
-    // project-level pass can read the sibling .html and back-fill this
-    // component's template-derived data (interactiveElements/templateTree).
-    const externalTpl = hooks?.externalTemplate?.(sourceText);
-    if (externalTpl) analysis.angularTemplateUrl = externalTpl;
-
-    // Web Component registrations (customElements.define / Lit @customElement),
-    // so the component graph can join `<kebab-tag>` markup usages to this file.
-    const customEls = hooks?.customElements?.(sourceText);
-    if (customEls && customEls.length > 0) analysis.customElements = customEls;
-    const globalMembers = hooks?.globalMembers?.(sourceText);
-    if (globalMembers && globalMembers.length > 0) analysis.globalMembers = globalMembers;
-
-    // HTTP client instances with a base URL (`axios.create({ baseURL })`) —
-    // the project pass prepends the base to calls made through them.
-    const clientBases = hooks?.httpClientBases?.(tree, sourceText);
-    if (clientBases && Object.keys(clientBases).length > 0) analysis.httpClientBases = clientBases;
-    const serverListens = hooks?.serverListens?.(tree, sourceText);
-    if (serverListens && serverListens.length > 0) analysis.serverListens = serverListens;
-    const storeModules = hooks?.storeModules?.(tree, sourceText);
-    if (storeModules && storeModules.length > 0) analysis.storeModules = storeModules;
-    const storeShapes = hooks?.storeShapes?.(tree, sourceText, analysis.filePath);
-    if (storeShapes) analysis.storeShapes = storeShapes;
-    const entryPoints = hooks?.entryPoints?.(tree, sourceText);
-    if (entryPoints && entryPoints.length > 0) analysis.entryPoints = entryPoints;
-    const deployed = hooks?.deployedResources?.(tree, sourceText);
-    if (deployed && deployed.length > 0) analysis.deployedResources = deployed;
-    const clientRegistrations = hooks?.httpClientRegistrations?.(tree, sourceText);
-    if (clientRegistrations && clientRegistrations.length > 0) analysis.httpClientRegistrations = clientRegistrations;
-    const proxyRules = hooks?.proxyRules?.(tree, sourceText, file.relativePath);
-    if (proxyRules && proxyRules.length > 0) analysis.proxyRules = proxyRules;
-    const generatedClients = hooks?.generatedClients?.(tree, sourceText, file.relativePath);
-    if (generatedClients && generatedClients.length > 0) analysis.generatedClients = generatedClients;
-    const mocked = hooks?.mockedModules?.(tree, sourceText);
-    if (mocked && mocked.length > 0) {
-      const items = mocked.map((source) => ({ source }));
-      rewriteModuleSources(items, analysis.language, from);
-      analysis.mockedModules = items.map((m) => m.source);
-    }
-    const filePathReads = hooks?.filePathReads?.(tree, sourceText);
-    if (filePathReads && filePathReads.length > 0) analysis.filePathReads = filePathReads;
-    // A bare-word site (`send("club-1")`) in a test names a fixture, never an endpoint's parameter: not kept.
-    const pathArgCalls = hooks?.pathArgCalls?.(tree, sourceText)?.filter((site) => !(site.bare && isTest));
-    if (pathArgCalls && pathArgCalls.length > 0) analysis.pathArgCalls = pathArgCalls;
-    const domBindings = hooks?.domBindings?.(tree, sourceText);
-    if (domBindings && domBindings.length > 0) analysis.domBindings = domBindings;
-    const scopeRegistrations = hooks?.scopeRegistrations?.(tree, sourceText);
-    if (scopeRegistrations && scopeRegistrations.length > 0) analysis.scopeRegistrations = scopeRegistrations;
-    const instantiations = hooks?.instantiations?.(tree, sourceText);
-    if (instantiations && instantiations.length > 0) analysis.instantiations = instantiations;
-    const moduleValues = hooks?.moduleValues?.(tree, sourceText);
-    if (moduleValues && Object.keys(moduleValues).length > 0) analysis.moduleValues = moduleValues;
-    const stringConstants = hooks?.stringConstants?.(tree, sourceText);
-    if (stringConstants && Object.keys(stringConstants).length > 0) analysis.stringConstants = stringConstants;
-    const moduleValueFlow = hooks?.moduleValueFlow?.(tree, sourceText);
-    if (moduleValueFlow && moduleValueFlow.length > 0) analysis.moduleValueFlow = moduleValueFlow;
-    const functionTypeAliases = hooks?.functionTypeAliases?.(tree, sourceText);
-    if (functionTypeAliases && functionTypeAliases.length > 0) analysis.functionTypeAliases = functionTypeAliases;
-    const attributeReads = hooks?.attributeReads?.(tree, sourceText);
-    if (attributeReads && attributeReads.length > 0) analysis.attributeReads = attributeReads;
-    const browserNavigations = hooks?.browserNavigations?.(tree, sourceText);
-    if (browserNavigations && browserNavigations.length > 0) analysis.browserNavigations = browserNavigations;
-    const appMount = hooks?.appMount?.(tree, sourceText, file.relativePath, routeScope.frameworkIds);
-    if (appMount) analysis.appMount = appMount;
-
-    // Paths named as string data the toolchain loads (glob imports, worker
-    // URLs, config-file script paths) — dead-code reachability follows them.
-    const pathRefs = hooks?.pathReferences?.(sourceText);
-    if (pathRefs && pathRefs.length > 0) analysis.pathReferences = pathRefs;
-
-    // Designer screens embedded in source files (e.g. WinForms *.Designer.cs).
-    const hookScreens = hooks?.screens?.(tree, sourceText, file.relativePath);
-    if (hookScreens && hookScreens.length > 0) analysis.screens = hookScreens;
-
-    // Nested component tree from the AST (React JSX, Angular inline templates).
-    // Vue/Svelte SFCs populate this from their preprocess postExtract instead,
-    // which runs below and overrides this (their <script> AST has no JSX).
-    analysis.templateTree = hooks?.componentTree?.(tree, sourceText, analysis.imports) ?? [];
-
-    // Infer frameworks for this specific file based on its imports
-    analysis.frameworks = inferFileFrameworks(analysis.imports, file.relativePath);
-
-    // Merge container-format data back in (e.g. Vue template elements/components)
-    postExtract?.(analysis, lineSource);
-    // What the markup's handlers call, in the component scope the template closes over.
-    const declared = new Set([...analysis.functions.map((f) => f.name), ...analysis.classes.flatMap((c) => c.methods.map((m) => m.name))]);
-    const markupCalls = hooks?.markupCalls?.(analysis.interactiveElements, file.relativePath, declared) ?? [];
-    if (markupCalls.length > 0) {
-      const classified = classify(markupCalls);
-      let setup = analysis.functions.find((f) => f.name === "<setup>");
-      if (!setup) {
-        setup = { name: "<setup>", params: [], returnType: null, isAsync: false, isExported: false, decorators: [], calls: [], line: 1, endLine: 1 };
-        analysis.functions.unshift(setup);
-      }
-      // A handler that sends a request is also an expression of the template (`withMarkupExpressions`): its call is already there.
-      const own = setup.calls;
-      setup.calls.push(...classified.filter((c) => !own.some((x) => x.line === c.line && x.name === c.name)));
-    }
-    const propBindings = hooks?.propBindings?.(tree, sourceText, lineSource, file.relativePath);
-    if (propBindings && propBindings.length > 0) analysis.propBindings = propBindings;
-    const unreadBindings = hooks?.unreadPropBindings?.(tree);
-    if (unreadBindings && unreadBindings.length > 0) analysis.unreadPropBindings = unreadBindings;
-    const propElements = hooks?.propElements?.(tree, sourceText);
-    if (propElements && propElements.length > 0) analysis.propElements = propElements;
-    const functionProps = hooks?.functionProps?.(tree, sourceText, declared, analysis.imports);
-    if (functionProps && functionProps.length > 0) analysis.functionProps = [...(analysis.functionProps ?? []), ...functionProps];
-    const subscriptions = hooks?.componentSubscriptions?.(tree, sourceText);
-    if (subscriptions && subscriptions.length > 0) analysis.componentSubscriptions = subscriptions;
-    const contextValues = hooks?.contextValues?.(tree, sourceText);
-    if (contextValues && contextValues.length > 0) analysis.contextValues = contextValues;
-    const busEvents = hooks?.busEvents?.(tree, sourceText);
-    if (busEvents && busEvents.length > 0) analysis.busEvents = busEvents;
-    const contractCalls = hooks?.contractCalls?.(tree, sourceText);
-    if (contractCalls && contractCalls.length > 0) analysis.contractCalls = contractCalls;
-    for (const fn of hooks?.markupFunctions?.(analysis.interactiveElements, file.relativePath, declared) ?? []) {
-      fn.calls = classify(fn.calls);
-      analysis.functions.push(fn);
-    }
-    if (hooks?.propFlows) {
-      const flowFns = [...analysis.functions.filter((f) => f.name !== "<setup>"), ...analysis.classes.flatMap((c) => c.methods.map((m) => ({ name: `${c.name}.${m.name}`, line: m.line, endLine: m.endLine })))];
-      const flows = hooks.propFlows(tree, sourceText, lineSource, file.relativePath, flowFns);
-      if (flows) analysis.propFlows = flows;
-    }
-    if (hooks?.subjectFlows) {
-      const flowFns = [...analysis.functions.filter((f) => f.name !== "<setup>"), ...analysis.classes.flatMap((c) => c.methods.map((m) => ({ name: `${c.name}.${m.name}`, line: m.line, endLine: m.endLine })))];
-      const subjects = hooks.subjectFlows(tree, sourceText, flowFns);
-      if (subjects) analysis.subjectFlows = subjects;
-    }
-    if (hooks?.storeWatch) {
-      const storeFns = [...analysis.functions.filter((f) => f.name !== "<setup>"), ...analysis.classes.flatMap((c) => c.methods.map((m) => ({ name: `${c.name}.${m.name}`, line: m.line, endLine: m.endLine })))];
-      const store = hooks.storeWatch(tree, sourceText, storeFns);
-      if (store) analysis.storeWatch = store;
-    }
-    if (hooks?.reactiveCells) {
-      const named = [
-        ...analysis.functions.filter((f) => f.name !== "<setup>"),
-        ...analysis.classes.flatMap((c) => c.methods.map((m) => ({ name: `${c.name}.${m.name}`, line: m.line, endLine: m.endLine }))),
-      ];
-      const cells = hooks.reactiveCells(tree, sourceText, named);
-      if (cells && cells.triggers.length > 0 && (cells.writes.length > 0 || cells.triggers.some((t) => t.immediate))) {
-        analysis.reactiveCells = cells;
-        // The component's own pseudo-function, where the template's writes and an Options API `immediate` run sit.
-        if (cells.component && !analysis.functions.some((f) => f.name === "<setup>")) {
-          analysis.functions.unshift({ name: "<setup>", params: [], returnType: null, isAsync: false, isExported: false, decorators: [], calls: [], line: 1, endLine: 1 });
-        }
-      }
-    }
-
-    // File-based routing: the route comes from where the file sits, read by the language's own hook with the
-    // file's sub-project frameworks and its path below that root. Skipped for test files, as AST routes are.
-    if (!isTest && hooks?.fileRoutes) {
-      const placed = hooks.fileRoutes({ relativePath: routeScope.relativePath, frameworkIds: routeScope.frameworkIds, absolutePath: file.absolutePath, analysis, sourceText, rawSource });
-      analysis.routes.push(...placed.routes);
-      if (placed.facts.length > 0) analysis.routeFacts = [...(analysis.routeFacts ?? []), ...placed.facts];
-    }
-
-    // Detect React directives: 'use client' / 'use server'
-    detectDirectives(sourceText, analysis);
-
-    // Advanced per-file analysis: complexity and security
-    const fileComplexities = computeComplexity(tree, language, analysis.functions, analysis.classes);
-    let fileSecurityIssues = scanSecurity(sourceText, file.relativePath, language);
-    // Request input followed to a sink inside each handler; it says more than
-    // the regex finding of the same kind on the same line, which it replaces.
-    const taintFacts: TaintFacts = { summaries: [], calls: [] };
-    const rawTainted = isTest || isMinifiedSource(sourceText) ? [] : hooks?.taint?.(tree, sourceText, file.relativePath, taintFacts) ?? [];
-    // What another file's handler may pass request input into, and what this file's handlers pass on.
-    fileSecurityIssues = mergeTaint(rawTainted, sourceText, fileSecurityIssues, taintFacts);
-    if (taintFacts.summaries.length || taintFacts.calls.length) analysis.taintFacts = taintFacts;
-
-    // Attach to the analysis itself so an incremental run can read both back
-    // from disk and reconstruct the project-level aggregates without re-parsing.
-    if (fileComplexities.length > 0) analysis.complexities = fileComplexities;
-    if (fileSecurityIssues.length > 0) analysis.securityIssues = fileSecurityIssues;
-
-    // Type-position references — combine FileAnalysis-level refs (classes,
-    // named functions) with AST-level refs (arrow functions, variable type
-    // annotations, casts, new-expressions). Dedup on
-    // (typeName, kind, sourceFile, sourceLine, sourceSymbol).
-    const fileLevelTypeRefs = extractTypeReferences(analysis, language);
-    const astLevelTypeRefs = hooks?.typeReferences?.(tree, file.relativePath) ?? [];
-    const combinedTypeRefs = mergeTypeRefs(fileLevelTypeRefs, astLevelTypeRefs);
-    if (combinedTypeRefs.length > 0) analysis.typeReferences = combinedTypeRefs;
-    // Read from the source as written: a container's preprocess keeps its lines in place; a `codeOnly` one
-    // (a notebook) hands the facts' lines of its own text, so that is what is read.
-    attachDocComments(analysis, lineSource, manifestFor(language)?.docComments);
-
-    if (engine === "both") {
-      const { asReading, readEither } = await regexFile();
-      readEither(given, () => asReading(given, analysis), givenBytes);
-    }
-    const stored = await store(analysis);
-    return {
-      analysis,
-      rawSource: backsScreen(analysis) ? rawSource : null,
-      complexities: fileComplexities,
-      securityIssues: fileSecurityIssues,
-      ...stored,
-    };
+    const { analysis, json } = reading;
+    const stored = json ? { json } : await store(analysis);
+    // A file whose grammar failed says too little of itself to back a screen.
+    const shown = !analysis.extraction?.fallback && backsScreen(analysis);
+    return { analysis, rawSource: shown ? rawSource : null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...stored, ...(reads ? { reads } : {}) };
   } catch (err) {
     console.error(
       `  Error analyzing ${visibleName(file.relativePath)}: ${visibleName((err as Error).message)}`,
@@ -928,6 +436,470 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     }
     return null;
   }
+}
+
+/** A route's lazily imported component (`() => import('@/views/Home.vue')`), written as a module path: rewritten like an import. */
+function applyAliasesToComponentPaths(a: FileAnalysis, file: ImportingFile): void {
+  const lazy = a.routes.filter((r) => r.componentPath && r.componentPath.includes("/") && !/^[./]/.test(r.componentPath));
+  if (lazy.length === 0) return;
+  const nearest = loadTsconfigAliasesForDir(dirname(file.absolutePath));
+  const aliases = nearest.size > 0 ? nearest : file.tsconfigAliases;
+  for (const r of lazy) {
+    let spec = r.componentPath!;
+    if (aliases.size > 0) spec = applyAliases(spec, aliases, file.projectRoot);
+    if (extensionFamily(file.relativePath) === "script") spec = applySourceRoot(spec, file.absolutePath, file.projectRoot);
+    r.componentPath = spec;
+  }
+}
+
+/** Reads a file of a language with a grammar: its tree, the hooks of its language, and what core adds to every file. */
+async function readWithGrammar(file: RegexFile, routeScope: { relativePath: string; frameworkIds: string[] }, flags: () => FileFlags, verbose: boolean): Promise<RegexAnalysis | RefusedFile> {
+  const { source: rawSource } = file;
+  // Container-format preprocessing (e.g. Vue SFC → its <script> block)
+  let sourceText: string = rawSource;
+  let language: Language = file.language;
+  let postExtract: ((analysis: FileAnalysis, raw: string) => void) | undefined;
+  let embedded = false;
+  let lineSource = rawSource;
+  const pre = pluginFor(file.language)?.preprocess?.(rawSource, file.relativePath, { absolutePath: file.absolutePath, projectRoot: file.projectRoot });
+  if (pre) {
+    if ("skip" in pre) return { refused: pre.skip };
+    sourceText = pre.sourceText;
+    language = pre.language;
+    postExtract = pre.postExtract;
+    embedded = pre.embedded === true;
+    // The file's own bytes are no code (a notebook's JSON, its output lines megabytes long): minified and
+    // line count are judged on the text that is read.
+    if (pre.codeOnly) {
+      lineSource = sourceText;
+      flags().minified = isMinifiedSource(sourceText);
+    }
+    // The effective language can differ from the file's (Vue SFC → its
+    // <script> block); make sure ITS plugin is loaded too.
+    await ensureLanguagesLoaded([language]);
+  }
+
+  let tree;
+  try {
+    tree = await parseSource(sourceText, language as any, file.relativePath);
+  } catch (parseErr) {
+    // Tree-sitter parse failure: fall back to regex extraction. Marked on the
+    // analysis, because the result is otherwise indistinguishable from a
+    // first-class regex language — and the realistic trigger is a grammar
+    // that failed to load, which degrades EVERY file of that language at once.
+    if (verbose) console.log(`    Parse failed for ${visibleName(file.relativePath)}, using regex fallback`);
+    const { extractWithRegex } = await import("./regex-extractor.js");
+    const analysis = extractWithRegex(rawSource, file.relativePath, file.language);
+    restoreTypedReceiverCalls(analysis, pluginFor(analysis.language)?.caseInsensitiveNames === true);
+    analysis.extraction = { method: "regex", fallback: true, reason: fallbackReason(parseErr) };
+    analysis.frameworks = inferFileFrameworks(analysis.imports, file.relativePath);
+    analysis.projectId = file.projectId;
+    analysis.lineCount = countLines(rawSource);
+    stampFlags(analysis, flags());
+    rewriteModuleSources(analysis.imports, analysis.language, file);
+    attachDocComments(analysis, rawSource, manifestFor(analysis.language)?.docComments);
+    const fileSecurityIssues = scanSecurity(rawSource, file.relativePath, file.language);
+    if (fileSecurityIssues.length > 0) analysis.securityIssues = fileSecurityIssues;
+    const fallbackTypeRefs = extractTypeReferences(analysis, file.language);
+    if (fallbackTypeRefs.length > 0) analysis.typeReferences = fallbackTypeRefs;
+    return { analysis };
+  }
+
+  const analysis = createEmptyAnalysis(file.relativePath, language);
+  analysis.projectId = file.projectId;
+  analysis.lineCount = countLines(lineSource);
+  const parseErrors = parseErrorsOf(tree, sourceText.length);
+  if (parseErrors) analysis.parseErrors = parseErrors;
+  stampFlags(analysis, flags());
+
+  // Language-specific AST hooks (looked up for the effective language —
+  // for .vue files that's the <script> block's language).
+  const hooks = astHooksFor(language);
+
+  // Run all extractors
+  analysis.imports = extractImports(tree, sourceText, language, embedded);
+  // Rewrite tsconfig path aliases (e.g. "@/utils/foo" → "src/utils/foo")
+  // BEFORE classifyCalls so the importMap it builds uses resolved paths.
+  const writtenSources = analysis.imports.map((i) => i.source);
+  rewriteModuleSources(analysis.imports, analysis.language, file);
+  // The modules this file names by a path of the project (relative, or an alias the project's own configuration rewrote).
+  const projectSources = new Set(analysis.imports.filter((i, n) => i.source.startsWith(".") || i.source !== writtenSources[n]).map((i) => i.source));
+  analysis.exports = extractExports(tree, sourceText, language, file.relativePath);
+  analysis.functions = extractFunctions(tree, sourceText, language);
+  analysis.classes = extractClasses(tree, sourceText, language);
+  keepSharedLineColumns(analysis);
+  // Test files (unit/integration/e2e specs) never expose real routes — a
+  // Cypress `cy.get('button')` or `request(app).get('/x')` is not an endpoint.
+  const isTest = isTestFile(file.relativePath, language);
+  hooks?.testCases?.(analysis.functions, analysis.classes, isTest);
+  const routeFacts: RouteFact[] = [];
+  analysis.routes = isTest ? [] : extractRoutes(tree, sourceText, language, analysis.filePath, routeFacts);
+  applyAliasesToComponentPaths(analysis, file);
+  if (routeFacts.length > 0) analysis.routeFacts = routeFacts;
+  // Data sources + mutations share one tree walk (extractDataAccess);
+  // mutations are assigned further down at their original position.
+  const dataAccess = extractDataAccess(tree, sourceText, language);
+  analysis.dataSources = dataAccess.dataSources;
+  // Backfill missing `target` on data sources by tracing each call's root
+  // identifier through this file's imports (named imports, namespace
+  // aliases, and global/wildcard namespaces).
+  // Variable aliases must exist BEFORE enrichment: they are what resolves a
+  // receiver bound to an imported constructor or factory. They were computed
+  // afterwards, so even the factory shape the extractor already understood
+  // (`const db = drizzle(...)`) reached enrichment too late to help.
+  const variableAliases = hooks?.variableAliases?.(tree, analysis.imports) ?? new Map<string, VariableAliasBinding>();
+  enrichFileDataSources(analysis, undefined, variableAliases);
+  // ORM entity & relationship extraction (TypeORM/Mongoose/Sequelize, JPA,
+  // EF Core, etc.). Entities are merged into analysis.classes by name so they
+  // flow into the class/data-model graph; relations are persisted separately.
+  const entityResult = extractEntities(analysis, sourceText, language);
+  mergeEntities(analysis, entityResult);
+  if (entityResult.relations.length > 0) analysis.entityRelations = entityResult.relations;
+  if (entityResult.schemaTables && entityResult.schemaTables.length > 0) {
+    analysis.railsSchemaTables = entityResult.schemaTables;
+  }
+  if (entityResult.schemaOps && entityResult.schemaOps.length > 0) analysis.schemaOps = entityResult.schemaOps;
+  analysis.dataMutations = dataAccess.dataMutations;
+  analysis.events = hooks?.events?.(sourceText) ?? [];
+  analysis.subComponents = hooks?.subComponents?.(tree, sourceText, analysis.imports) ?? [];
+
+  // Extract top-level calls (Vue <script setup>, module-level hooks)
+  // and variable aliases (const userStore = useUserStore())
+  const topLevelCalls = extractTopLevelCalls(tree, language);
+
+  // A module that only declares typed variables (`let ticket: SeasonTicket;`) has no statement to run, yet its
+  // functions read those names (where the manifest's `moduleLocalsInScope` says they do): the pseudo-function is
+  // made for its locals too, but only when the file has a function or class to read them (a module of constants,
+  // `export const routes: Routes = […]`, gets none).
+  const topLocals = hooks?.topLevelLocalTypes?.(tree, sourceText);
+  const localsRead = (analysis.functions.length > 0 || analysis.classes.length > 0) && !!pluginFor(language)?.moduleLocalsInScope;
+  // Only a local whose type is stated (`let ticket: SeasonTicket;`): one typed by its initializer alone is a value
+  // a statement makes, and a file with no top-level statement makes none (an Options API component's method locals).
+  const declaredLocals = !!topLocals?.some((l) => l.type !== "");
+  if (topLevelCalls.length > 0 || (declaredLocals && localsRead)) {
+    const setupFn: FunctionInfo = {
+      name: "<setup>",
+      params: [],
+      returnType: null,
+      isAsync: false,
+      isExported: false,
+      decorators: [],
+      calls: topLevelCalls,
+      line: 1,
+      endLine: 1,
+    };
+    if (topLocals && topLocals.length > 0) setupFn.localTypes = topLocals;
+    analysis.functions.unshift(setupFn);
+  }
+
+  // Member calls held back as noise by their leaf name (`repo.find`) come
+  // back when their receiver has a declared type — before classification,
+  // so they are classified like every other call.
+  // A receiver bound from a factory of the project (`const store = useClubStore()`) is the factory's product,
+  // whose members the project states: a call on it is held back no longer.
+  const factoryHeads = new Set<string>();
+  for (const [name, binding] of variableAliases) if (!name.includes(".") && typeof binding !== "string" && binding.factory && projectSources.has(binding.source)) factoryHeads.add(name);
+  restoreTypedReceiverCalls(analysis, pluginFor(analysis.language)?.caseInsensitiveNames === true, factoryHeads);
+
+  // Dependency-injection registrations this file makes (project-level
+  // linking joins them to injection points).
+  const diBindings = hooks?.diBindings?.(tree, sourceText, file.relativePath);
+  if (diBindings && diBindings.length > 0) analysis.diBindings = diBindings;
+  const typeAliases = hooks?.typeAliases?.(tree, sourceText);
+  if (typeAliases && typeAliases.length > 0) analysis.typeAliases = typeAliases;
+  const nameAliases = hooks?.nameAliases?.(tree, sourceText);
+  if (nameAliases && nameAliases.length > 0) analysis.nameAliases = nameAliases;
+  const moduleBindings = hooks?.moduleBindings?.(tree, sourceText);
+  if (moduleBindings && moduleBindings.length > 0) analysis.moduleBindings = moduleBindings;
+  const moduleNames = hooks?.moduleNames?.(tree, sourceText);
+  if (moduleNames && moduleNames.length > 0) analysis.moduleNames = moduleNames;
+  const blockNames = hooks?.blockNames?.(tree, sourceText, file.relativePath);
+  if (blockNames && blockNames.length > 0) analysis.blockNames = blockNames;
+  const declaredNamespace = hooks?.declaredNamespace?.(tree, sourceText);
+  if (declaredNamespace) analysis.declaredNamespace = declaredNamespace;
+  const facadeFunctions = hooks?.facadeFunctions?.(tree, sourceText, file.relativePath);
+  // A function the file writes under the accessor's name stands in its place.
+  const written = new Set(analysis.functions.map((f) => f.name));
+  for (const fn of facadeFunctions ?? []) if (!written.has(fn.name)) analysis.functions.push(fn);
+  const facadeClass = analysis.functions.some((f) => !f.name.startsWith("<")) ? hooks?.facadeClass?.(sourceText, file.relativePath) : null;
+  if (facadeClass) analysis.facadeClass = facadeClass;
+  const packageName = hooks?.packageName?.(tree, sourceText);
+  if (packageName) analysis.packageName = packageName;
+  const packageBlocks = hooks?.packageBlocks?.(tree, sourceText);
+  if (packageBlocks && packageBlocks.length > 0) analysis.packageBlocks = packageBlocks;
+  const localTypes = hooks?.localTypes?.(tree);
+  if (localTypes && localTypes.length > 0) analysis.localTypes = localTypes;
+  const packageHeads = hooks?.packageHeads?.(tree, analysis);
+  if (packageHeads && packageHeads.length > 0) analysis.packageHeads = packageHeads;
+
+  // Classify calls using import context, language patterns, and variable
+  // aliases — and what this file defines itself, so a call into the file's
+  // own code is never mistaken for a DB/API call by its method name.
+  const localSymbols = new Set<string>();
+  for (const fn of analysis.functions) {
+    if (fn.name === "<setup>") continue;
+    localSymbols.add(fn.name);
+    if (fn.name.includes(".")) localSymbols.add(fn.name.slice(0, fn.name.indexOf(".")));
+  }
+  for (const cls of analysis.classes) localSymbols.add(cls.name);
+  // Top-level functions — none nested in another's body: what a bare call names over an import of its name.
+  // A test block (`describe('useClub', …)`) is named for its title and declares nothing.
+  const nested = nestedFunctions(analysis.functions);
+  const ownFunctions = new Set(analysis.functions
+    .filter((fn) => !fn.testCase && !fn.name.includes(".") && !fn.name.startsWith("<") && !nested.has(fn))
+    .map((fn) => fn.name));
+  // A dispatch map the file declares whose every value is a function the file defines or a
+  // name it imports (`const ACTIONS = { save: saveClub, list: loadMatches }`): `ACTIONS.save()`
+  // is a call through it, whatever its key is called. A map of members (`{ get: client.get }`)
+  // may hold a library's, and its calls keep what their names say.
+  const imported = new Set(analysis.imports.flatMap((i) => i.specifiers));
+  const mapHolders = new Map<string, boolean>();
+  for (const fn of [...analysis.functions, ...analysis.classes.flatMap((c) => c.methods)]) {
+    for (const c of fn.calls) {
+      const dot = c.passed === "property" ? c.returnedAs?.indexOf(".") ?? -1 : -1;
+      if (dot <= 0) continue;
+      const holder = c.returnedAs!.slice(0, dot);
+      const own = !c.name.includes(".") && (localSymbols.has(c.name) || imported.has(c.name));
+      mapHolders.set(holder, (mapHolders.get(holder) ?? true) && own);
+    }
+  }
+  for (const [holder, own] of mapHolders) if (own) localSymbols.add(holder);
+  // A parameter shadows a file-level alias of the same name (`function second(club)` vs another function's `const club = useClub()`);
+  // a destructuring one binds the names its pattern does (`{ refresh: again }` binds `again`, never `refresh`).
+  const paramNames = (fn: FunctionInfo): Set<string> | undefined =>
+    fn.params.length > 0 ? new Set(fn.params.flatMap((p) => patternBindings(p.name) ?? p.name.match(/[A-Za-z_$][\w$]*/g) ?? [])) : undefined;
+  // Declared receiver types, for a language whose DB roots are constrained by type (`dbRootTypes`).
+  const typed = hasDbRootTypes(language);
+  const receiverTypes = (fn: FunctionInfo, cls?: ClassInfo): Map<string, string> | undefined => {
+    if (!typed) return undefined;
+    const out = new Map<string, string>();
+    for (const p of cls?.properties ?? []) if (p.type) out.set(p.name, p.type);
+    for (const p of fn.params) if (p.type) out.set(p.name, p.type);
+    for (const l of fn.localTypes ?? []) if (l.type) out.set(l.name, l.type);
+    return out;
+  };
+  // Locals initialized from a call that states no type (`request` ← `pool.request()`).
+  const receiverOrigins = (fn: FunctionInfo): Map<string, string> | undefined => {
+    let out: Map<string, string> | undefined;
+    for (const l of fn.localTypes ?? []) {
+      if (l.type || !l.from || l.fromIndex !== undefined || l.element || l.destructured || l.member) continue;
+      // One binding with two initializers says nothing.
+      if (out?.has(l.name)) out.set(l.name, "");
+      else (out ??= new Map()).set(l.name, l.from.replace(/\(\)$/, ""));
+    }
+    return out;
+  };
+  // An import inside a function (`ImportInfo.scope`) binds for the calls within its lines only.
+  const classify = (calls: CallInfo[], ...rest: RestOfClassify): CallInfo[] =>
+    classifyInScope(calls, analysis.imports, (group, imports) => classifyCalls(group, imports, language, variableAliases, localSymbols, ...rest));
+  for (const fn of analysis.functions) {
+    fn.calls = classify(fn.calls, paramNames(fn), receiverTypes(fn), receiverOrigins(fn), ownFunctions);
+  }
+  for (const cls of analysis.classes) {
+    for (const method of cls.methods) {
+      method.calls = classify(method.calls, paramNames(method), receiverTypes(method, cls), receiverOrigins(method), ownFunctions);
+    }
+  }
+  for (const route of analysis.routes) {
+    route.calls = classify(route.calls);
+  }
+  // Also classify calls inside data source callbacks (lifecycle hooks, watchers)
+  for (const ds of analysis.dataSources) {
+    if (ds.calls.length > 0) {
+      ds.calls = classify(ds.calls);
+    }
+  }
+
+  // Extract interactive elements (buttons, inputs, forms with event bindings)
+  analysis.interactiveElements = hooks?.interactiveElements?.(tree, sourceText) ?? [];
+
+  // Angular @Component with an external templateUrl: record the url so a
+  // project-level pass can read the sibling .html and back-fill this
+  // component's template-derived data (interactiveElements/templateTree).
+  const externalTpl = hooks?.externalTemplate?.(sourceText);
+  if (externalTpl) analysis.angularTemplateUrl = externalTpl;
+
+  // Web Component registrations (customElements.define / Lit @customElement),
+  // so the component graph can join `<kebab-tag>` markup usages to this file.
+  const customEls = hooks?.customElements?.(sourceText);
+  if (customEls && customEls.length > 0) analysis.customElements = customEls;
+  const globalMembers = hooks?.globalMembers?.(sourceText);
+  if (globalMembers && globalMembers.length > 0) analysis.globalMembers = globalMembers;
+
+  // HTTP client instances with a base URL (`axios.create({ baseURL })`) —
+  // the project pass prepends the base to calls made through them.
+  const clientBases = hooks?.httpClientBases?.(tree, sourceText);
+  if (clientBases && Object.keys(clientBases).length > 0) analysis.httpClientBases = clientBases;
+  const serverListens = hooks?.serverListens?.(tree, sourceText);
+  if (serverListens && serverListens.length > 0) analysis.serverListens = serverListens;
+  const storeModules = hooks?.storeModules?.(tree, sourceText);
+  if (storeModules && storeModules.length > 0) analysis.storeModules = storeModules;
+  const storeShapes = hooks?.storeShapes?.(tree, sourceText, analysis.filePath);
+  if (storeShapes) analysis.storeShapes = storeShapes;
+  const entryPoints = hooks?.entryPoints?.(tree, sourceText);
+  if (entryPoints && entryPoints.length > 0) analysis.entryPoints = entryPoints;
+  const deployed = hooks?.deployedResources?.(tree, sourceText);
+  if (deployed && deployed.length > 0) analysis.deployedResources = deployed;
+  const clientRegistrations = hooks?.httpClientRegistrations?.(tree, sourceText);
+  if (clientRegistrations && clientRegistrations.length > 0) analysis.httpClientRegistrations = clientRegistrations;
+  const proxyRules = hooks?.proxyRules?.(tree, sourceText, file.relativePath);
+  if (proxyRules && proxyRules.length > 0) analysis.proxyRules = proxyRules;
+  const generatedClients = hooks?.generatedClients?.(tree, sourceText, file.relativePath);
+  if (generatedClients && generatedClients.length > 0) analysis.generatedClients = generatedClients;
+  const mocked = hooks?.mockedModules?.(tree, sourceText);
+  if (mocked && mocked.length > 0) {
+    const items = mocked.map((source) => ({ source }));
+    rewriteModuleSources(items, analysis.language, file);
+    analysis.mockedModules = items.map((m) => m.source);
+  }
+  const filePathReads = hooks?.filePathReads?.(tree, sourceText);
+  if (filePathReads && filePathReads.length > 0) analysis.filePathReads = filePathReads;
+  // A bare-word site (`send("club-1")`) in a test names a fixture, never an endpoint's parameter: not kept.
+  const pathArgCalls = hooks?.pathArgCalls?.(tree, sourceText)?.filter((site) => !(site.bare && isTest));
+  if (pathArgCalls && pathArgCalls.length > 0) analysis.pathArgCalls = pathArgCalls;
+  const domBindings = hooks?.domBindings?.(tree, sourceText);
+  if (domBindings && domBindings.length > 0) analysis.domBindings = domBindings;
+  const scopeRegistrations = hooks?.scopeRegistrations?.(tree, sourceText);
+  if (scopeRegistrations && scopeRegistrations.length > 0) analysis.scopeRegistrations = scopeRegistrations;
+  const instantiations = hooks?.instantiations?.(tree, sourceText);
+  if (instantiations && instantiations.length > 0) analysis.instantiations = instantiations;
+  const moduleValues = hooks?.moduleValues?.(tree, sourceText);
+  if (moduleValues && Object.keys(moduleValues).length > 0) analysis.moduleValues = moduleValues;
+  const stringConstants = hooks?.stringConstants?.(tree, sourceText);
+  if (stringConstants && Object.keys(stringConstants).length > 0) analysis.stringConstants = stringConstants;
+  const moduleValueFlow = hooks?.moduleValueFlow?.(tree, sourceText);
+  if (moduleValueFlow && moduleValueFlow.length > 0) analysis.moduleValueFlow = moduleValueFlow;
+  const functionTypeAliases = hooks?.functionTypeAliases?.(tree, sourceText);
+  if (functionTypeAliases && functionTypeAliases.length > 0) analysis.functionTypeAliases = functionTypeAliases;
+  const attributeReads = hooks?.attributeReads?.(tree, sourceText);
+  if (attributeReads && attributeReads.length > 0) analysis.attributeReads = attributeReads;
+  const browserNavigations = hooks?.browserNavigations?.(tree, sourceText);
+  if (browserNavigations && browserNavigations.length > 0) analysis.browserNavigations = browserNavigations;
+  const appMount = hooks?.appMount?.(tree, sourceText, file.relativePath, routeScope.frameworkIds);
+  if (appMount) analysis.appMount = appMount;
+
+  // Paths named as string data the toolchain loads (glob imports, worker
+  // URLs, config-file script paths) — dead-code reachability follows them.
+  const pathRefs = hooks?.pathReferences?.(sourceText);
+  if (pathRefs && pathRefs.length > 0) analysis.pathReferences = pathRefs;
+
+  // Designer screens embedded in source files (e.g. WinForms *.Designer.cs).
+  const hookScreens = hooks?.screens?.(tree, sourceText, file.relativePath);
+  if (hookScreens && hookScreens.length > 0) analysis.screens = hookScreens;
+
+  // Nested component tree from the AST (React JSX, Angular inline templates).
+  // Vue/Svelte SFCs populate this from their preprocess postExtract instead,
+  // which runs below and overrides this (their <script> AST has no JSX).
+  analysis.templateTree = hooks?.componentTree?.(tree, sourceText, analysis.imports) ?? [];
+
+  // Infer frameworks for this specific file based on its imports
+  analysis.frameworks = inferFileFrameworks(analysis.imports, file.relativePath);
+
+  // Merge container-format data back in (e.g. Vue template elements/components)
+  postExtract?.(analysis, lineSource);
+  // What the markup's handlers call, in the component scope the template closes over.
+  const declared = new Set([...analysis.functions.map((f) => f.name), ...analysis.classes.flatMap((c) => c.methods.map((m) => m.name))]);
+  const markupCalls = hooks?.markupCalls?.(analysis.interactiveElements, file.relativePath, declared) ?? [];
+  if (markupCalls.length > 0) {
+    const classified = classify(markupCalls);
+    let setup = analysis.functions.find((f) => f.name === "<setup>");
+    if (!setup) {
+      setup = { name: "<setup>", params: [], returnType: null, isAsync: false, isExported: false, decorators: [], calls: [], line: 1, endLine: 1 };
+      analysis.functions.unshift(setup);
+    }
+    // A handler that sends a request is also an expression of the template (`withMarkupExpressions`): its call is already there.
+    const own = setup.calls;
+    setup.calls.push(...classified.filter((c) => !own.some((x) => x.line === c.line && x.name === c.name)));
+  }
+  const propBindings = hooks?.propBindings?.(tree, sourceText, lineSource, file.relativePath);
+  if (propBindings && propBindings.length > 0) analysis.propBindings = propBindings;
+  const unreadBindings = hooks?.unreadPropBindings?.(tree);
+  if (unreadBindings && unreadBindings.length > 0) analysis.unreadPropBindings = unreadBindings;
+  const propElements = hooks?.propElements?.(tree, sourceText);
+  if (propElements && propElements.length > 0) analysis.propElements = propElements;
+  const functionProps = hooks?.functionProps?.(tree, sourceText, declared, analysis.imports);
+  if (functionProps && functionProps.length > 0) analysis.functionProps = [...(analysis.functionProps ?? []), ...functionProps];
+  const subscriptions = hooks?.componentSubscriptions?.(tree, sourceText);
+  if (subscriptions && subscriptions.length > 0) analysis.componentSubscriptions = subscriptions;
+  const contextValues = hooks?.contextValues?.(tree, sourceText);
+  if (contextValues && contextValues.length > 0) analysis.contextValues = contextValues;
+  const busEvents = hooks?.busEvents?.(tree, sourceText);
+  if (busEvents && busEvents.length > 0) analysis.busEvents = busEvents;
+  const contractCalls = hooks?.contractCalls?.(tree, sourceText);
+  if (contractCalls && contractCalls.length > 0) analysis.contractCalls = contractCalls;
+  for (const fn of hooks?.markupFunctions?.(analysis.interactiveElements, file.relativePath, declared) ?? []) {
+    fn.calls = classify(fn.calls);
+    analysis.functions.push(fn);
+  }
+  if (hooks?.propFlows) {
+    const flowFns = [...analysis.functions.filter((f) => f.name !== "<setup>"), ...analysis.classes.flatMap((c) => c.methods.map((m) => ({ name: `${c.name}.${m.name}`, line: m.line, endLine: m.endLine })))];
+    const flows = hooks.propFlows(tree, sourceText, lineSource, file.relativePath, flowFns);
+    if (flows) analysis.propFlows = flows;
+  }
+  if (hooks?.subjectFlows) {
+    const flowFns = [...analysis.functions.filter((f) => f.name !== "<setup>"), ...analysis.classes.flatMap((c) => c.methods.map((m) => ({ name: `${c.name}.${m.name}`, line: m.line, endLine: m.endLine })))];
+    const subjects = hooks.subjectFlows(tree, sourceText, flowFns);
+    if (subjects) analysis.subjectFlows = subjects;
+  }
+  if (hooks?.storeWatch) {
+    const storeFns = [...analysis.functions.filter((f) => f.name !== "<setup>"), ...analysis.classes.flatMap((c) => c.methods.map((m) => ({ name: `${c.name}.${m.name}`, line: m.line, endLine: m.endLine })))];
+    const store = hooks.storeWatch(tree, sourceText, storeFns);
+    if (store) analysis.storeWatch = store;
+  }
+  if (hooks?.reactiveCells) {
+    const named = [
+      ...analysis.functions.filter((f) => f.name !== "<setup>"),
+      ...analysis.classes.flatMap((c) => c.methods.map((m) => ({ name: `${c.name}.${m.name}`, line: m.line, endLine: m.endLine }))),
+    ];
+    const cells = hooks.reactiveCells(tree, sourceText, named);
+    if (cells && cells.triggers.length > 0 && (cells.writes.length > 0 || cells.triggers.some((t) => t.immediate))) {
+      analysis.reactiveCells = cells;
+      // The component's own pseudo-function, where the template's writes and an Options API `immediate` run sit.
+      if (cells.component && !analysis.functions.some((f) => f.name === "<setup>")) {
+        analysis.functions.unshift({ name: "<setup>", params: [], returnType: null, isAsync: false, isExported: false, decorators: [], calls: [], line: 1, endLine: 1 });
+      }
+    }
+  }
+
+  // File-based routing: the route comes from where the file sits, read by the language's own hook with the
+  // file's sub-project frameworks and its path below that root. Skipped for test files, as AST routes are.
+  if (!isTest && hooks?.fileRoutes) {
+    const placed = hooks.fileRoutes({ relativePath: routeScope.relativePath, frameworkIds: routeScope.frameworkIds, absolutePath: file.absolutePath, analysis, sourceText, rawSource });
+    analysis.routes.push(...placed.routes);
+    if (placed.facts.length > 0) analysis.routeFacts = [...(analysis.routeFacts ?? []), ...placed.facts];
+  }
+
+  // Detect React directives: 'use client' / 'use server'
+  detectDirectives(sourceText, analysis);
+
+  // Advanced per-file analysis: complexity and security
+  const fileComplexities = computeComplexity(tree, language, analysis.functions, analysis.classes);
+  let fileSecurityIssues = scanSecurity(sourceText, file.relativePath, language);
+  // Request input followed to a sink inside each handler; it says more than
+  // the regex finding of the same kind on the same line, which it replaces.
+  const taintFacts: TaintFacts = { summaries: [], calls: [] };
+  const rawTainted = isTest || isMinifiedSource(sourceText) ? [] : hooks?.taint?.(tree, sourceText, file.relativePath, taintFacts) ?? [];
+  // What another file's handler may pass request input into, and what this file's handlers pass on.
+  fileSecurityIssues = mergeTaint(rawTainted, sourceText, fileSecurityIssues, taintFacts);
+  if (taintFacts.summaries.length || taintFacts.calls.length) analysis.taintFacts = taintFacts;
+
+  // Attach to the analysis itself so an incremental run can read both back
+  // from disk and reconstruct the project-level aggregates without re-parsing.
+  if (fileComplexities.length > 0) analysis.complexities = fileComplexities;
+  if (fileSecurityIssues.length > 0) analysis.securityIssues = fileSecurityIssues;
+
+  // Type-position references — combine FileAnalysis-level refs (classes,
+  // named functions) with AST-level refs (arrow functions, variable type
+  // annotations, casts, new-expressions). Dedup on
+  // (typeName, kind, sourceFile, sourceLine, sourceSymbol).
+  const fileLevelTypeRefs = extractTypeReferences(analysis, language);
+  const astLevelTypeRefs = hooks?.typeReferences?.(tree, file.relativePath) ?? [];
+  const combinedTypeRefs = mergeTypeRefs(fileLevelTypeRefs, astLevelTypeRefs);
+  if (combinedTypeRefs.length > 0) analysis.typeReferences = combinedTypeRefs;
+  // Read from the source as written: a container's preprocess keeps its lines in place; a `codeOnly` one
+  // (a notebook) hands the facts' lines of its own text, so that is what is read.
+  attachDocComments(analysis, lineSource, manifestFor(language)?.docComments);
+  return { analysis };
 }
 
 /**

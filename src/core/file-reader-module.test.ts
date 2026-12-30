@@ -8,9 +8,9 @@ import { ENGINE_UNITS, takeEngineDifferences } from "./engine-switch.js";
 import { expectOfItsSources } from "./engine-testkit.js";
 import { moduleLanguages } from "./file-reader-module.js";
 import { REFUSED_DOCUMENTS } from "./file-reader-documents-testkit.js";
-import { READER_CASES, readerFile } from "./file-reader-testkit.js";
+import { READER_CASES, readByPatterns, readerFile } from "./file-reader-testkit.js";
 import { hasNativeModule } from "./native-module.js";
-import { readRegexFile, readerInRust, type RegexAnalysis, type RegexFile } from "./regex-file.js";
+import { readerInRust, type RegexAnalysis, type RegexFile } from "./regex-file.js";
 
 const { memories } = vi.hoisted(() => ({ memories: [] as WebAssembly.Memory[] }));
 vi.mock("./native-module.js", async (original) => {
@@ -143,72 +143,73 @@ describe("the file reader in Rust", () => {
     takeEngineDifferences();
   });
 
-  const read = (engine: string, file: RegexFile): RegexAnalysis => {
+  const read = async (engine: string, file: RegexFile): Promise<RegexAnalysis> => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
-    const reading = readRegexFile(file, {}, (message) => { throw new Error(message); });
+    const reading = await readByPatterns(file);
     if (!("analysis" in reading)) throw new Error(`${file.relativePath} is not read`);
     return reading;
   };
   const text = ({ json }: RegexAnalysis): string => new TextDecoder().decode(json);
 
-  it.each(Object.entries(READER_CASES))("gives the bytes of the TypeScript for %s", (path, source) => {
+  it.each(Object.entries(READER_CASES))("gives the bytes of the TypeScript for %s", async (path, source) => {
     for (const json of [{ pretty: false }, { pretty: true }]) {
-      const [ts, rust] = [read("ts", readerFile(path, source, json)), read("rust", readerFile(path, source, json))];
+      const [ts, rust] = [await read("ts", readerFile(path, source, json)), await read("rust", readerFile(path, source, json))];
       expect(text(rust)).toBe(text(ts));
       expect(rust.analysis).toEqual(ts.analysis);
     }
     // Without the JSON the analysis is all there is, and it says nothing of what a writer would warn of.
-    const bare = read("both", readerFile(path, source));
-    expect(bare).toEqual({ analysis: read("rust", readerFile(path, source)).analysis });
+    const bare = await read("both", readerFile(path, source));
+    expect(bare).toEqual({ analysis: (await read("rust", readerFile(path, source))).analysis });
   });
 
-  it("takes the path, the project and the declared test folders as they are, whatever signs they hold", () => {
+  it("takes the path, the project and the declared test folders as they are, whatever signs they hold", async () => {
     const secret = READER_CASES["garage/secret.scss"]!;
     for (const [folder, declared] of [["b\na", ["b\na"]], ["a", ["b\na"]], ["b", ["b\na"]], ["a\0b", ["a\0b", "é\n3\n"]], ["é\n3\n", ["", "a\0b", "é\n3\n"]], ["", [""]], ["garage", []]] as const) {
       const file = { ...readerFile(`${folder}/secret.scss`, secret, { pretty: false }), projectId: "league\n1\n\0", testDirectories: declared };
-      const { analysis } = read("both", file);
+      const { analysis } = await read("both", file);
       expect(analysis).toMatchObject({ filePath: `${folder}/secret.scss`, projectId: "league\n1\n\0" });
       expect(analysis.securityIssues!.some((issue) => issue.category === "hardcoded-secret")).toBe(!(declared as readonly string[]).includes(folder));
     }
   });
 
-  it("takes the bytes of a file for its text, where they are UTF-8", () => {
+  it("takes the bytes of a file for its text, where they are UTF-8", async () => {
     vi.stubEnv("CLARIFYDOC_ENGINE", "rust");
     const encoded = vi.spyOn(TextEncoder.prototype, "encodeInto");
     const secret = "\ufeff@mixin é($漢: '🏎') { @include lap; }\n";
     for (const [bytes, source, taken] of [[Buffer.from(secret), secret, true], [Buffer.from("@mixin a { b: '\xe9' }", "latin1"), "@mixin a { b: '\ufffd' }", false]] as const) {
       expect(bytes.toString("utf8")).toBe(source);
       const file = readerFile("garage/bytes.scss", source, { pretty: false });
-      const plain = text(read("rust", file));
+      const plain = text(await read("rust", file));
       encoded.mockClear();
-      const reading = readRegexFile(file, { bytes }, (message) => { throw new Error(message); });
+      const reading = await readByPatterns(file, undefined, bytes);
       expect(text(reading as RegexAnalysis)).toBe(plain);
       expect(encoded.mock.calls.some(([given]) => given === source)).toBe(!taken);
     }
     encoded.mockRestore();
   });
 
-  it.each(Object.entries(REFUSED_DOCUMENTS))("refuses or hands on %s as the TypeScript does", (path, source) => {
-    const of = (engine: string): unknown => {
+  it.each(Object.entries(REFUSED_DOCUMENTS))("refuses or hands on %s as the TypeScript does", async (path, source) => {
+    const of = (engine: string) => {
       vi.stubEnv("CLARIFYDOC_ENGINE", engine);
-      return readRegexFile(readerFile(path, source), {}, (message) => { throw new Error(message); });
+      return readByPatterns(readerFile(path, source));
     };
-    expect(of("rust")).toEqual(of("ts"));
-    expect("refused" in (of("both") as object)).toBe(path !== "garage/subscription.yaml");
+    expect(await of("rust")).toEqual(await of("ts"));
+    expect("refused" in (await of("both"))).toBe(path !== "garage/subscription.yaml");
   });
 
-  it("leaves a file that it cannot read to the TypeScript, which says what is wrong with it", () => {
+  it("leaves a file that it cannot read to the TypeScript, which says what is wrong with it", async () => {
     const malformed = 'asyncapi: 2.0.0\nchannels: { a: { publish: { message: { $ref: "#/%zz" } } } }\n';
     const said: string[] = [];
     vi.stubEnv("CLARIFYDOC_ENGINE", "rust");
-    expect(() => readRegexFile(readerFile("garage/malformed.yaml", malformed), {}, (message) => said.push(message))).toThrow(URIError);
+    await expect(readByPatterns(readerFile("garage/malformed.yaml", malformed), (message) => void said.push(message))).rejects.toThrow(URIError);
     expect(said.join()).toContain("malformed");
     vi.stubEnv("CLARIFYDOC_ENGINE", "both");
-    expect(() => readRegexFile(readerFile("garage/malformed.yaml", malformed), {}, (message) => said.push(message))).toThrow(URIError);
+    await expect(readByPatterns(readerFile("garage/malformed.yaml", malformed), (message) => void said.push(message))).rejects.toThrow(URIError);
   });
 
-  it("finds something of each kind in these cases", () => {
-    const all: FileAnalysis[] = Object.entries(READER_CASES).map(([path, source]) => read("rust", readerFile(path, source)).analysis);
+  it("finds something of each kind in these cases", async () => {
+    const all: FileAnalysis[] = [];
+    for (const [path, source] of Object.entries(READER_CASES)) all.push((await read("rust", readerFile(path, source))).analysis);
     const some = (what: (a: FileAnalysis) => unknown): void => expect(all.some(what)).toBe(true);
     some((a) => a.imports.some((i) => i.rewritten && i.source === "a/pitch/lines"));
     some((a) => a.imports.some((i) => i.rewritten && i.source === "a/pitch/x\x001\x00away"));
@@ -236,19 +237,19 @@ describe("the file reader in Rust", () => {
     expect(kinds("drills/secret.scss")).toEqual(["todo-fixme"]);
   });
 
-  it("keeps one instance, whose memory many files do not grow, and lets go of one that a giant grew", () => {
+  it("keeps one instance, whose memory many files do not grow, and lets go of one that a giant grew", async () => {
     const files = Object.entries(READER_CASES).map(([path, source]) => readerFile(path, source, { pretty: true }));
-    for (const file of files) read("rust", file);
+    for (const file of files) await read("rust", file);
     const instances = memories.length;
     const size = memories.at(-1)!.buffer.byteLength;
-    for (let round = 0; round < 100; round++) for (const file of files) read("rust", file);
+    for (let round = 0; round < 100; round++) for (const file of files) await read("rust", file);
     expect(memories.length).toBe(instances);
     expect(memories.at(-1)!.buffer.byteLength).toBe(size);
 
     const giant = readerFile("garage/giant.scss", ".a { b: goal(1); }\n".repeat(600_000));
-    expect(read("rust", giant).analysis.lineCount).toBe(600_000);
+    expect((await read("rust", giant)).analysis.lineCount).toBe(600_000);
     expect(memories.at(-1)!.buffer.byteLength).toBeGreaterThan(32 << 20);
-    read("rust", files[0]!);
+    await read("rust", files[0]!);
     expect(memories.length).toBe(instances + 1);
     expect(memories.at(-1)!.buffer.byteLength).toBeLessThanOrEqual(size);
   });

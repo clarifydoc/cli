@@ -34,7 +34,7 @@ pub struct Prepared {
 }
 
 /// Reads a file: its analysis as JSON, or why it has none.
-// port: src/core/file-analyzer.ts#analyzeFileOutcome@4cdd8aa22739
+// port: src/core/file-analyzer.ts#readWithGrammar@321086e5d36a
 pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Syntax) -> Result<String, String> {
     let (prepared, finish) = syntax.prepare.and_then(|prepare| prepare(file)).map(|prepared| (prepared.text, prepared.finish)).unzip();
     let text = prepared.as_deref().unwrap_or(file.text);

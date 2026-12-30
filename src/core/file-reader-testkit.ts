@@ -2,6 +2,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getLanguageForFile } from "../parsers/language-map.js";
 import { DOCUMENT_CASES } from "./file-reader-documents-testkit.js";
+import { flagsOf } from "./file-flags.js";
+import * as regexFile from "./regex-file.js";
 import type { RegexFile } from "./regex-file.js";
 
 /**
@@ -85,5 +87,11 @@ export const readerFile = (path: string, source: string, json?: RegexFile["json"
   ...(json && { json }),
 });
 
-/** What is asked of a file before it is read, where it is a file as a person writes one. */
-export const NO_FLAGS = { flags: () => ({ minified: false, vendored: false, generated: false }) };
+/** Reads a file with the engine the run asks for, in TypeScript by the patterns of its language. A warning is an error where none is expected. */
+export const readByPatterns = (
+  file: RegexFile,
+  warn: (message: string) => void = (message) => { throw new Error(message); },
+  bytes?: Uint8Array,
+  { readEither, readWithPatterns }: typeof regexFile = regexFile,
+): ReturnType<typeof regexFile.readEither> =>
+  readEither(file, bytes, () => readWithPatterns(file, null, () => flagsOf(file.source, file.language), async () => ({})), warn);

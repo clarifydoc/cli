@@ -7,8 +7,7 @@ import { analyzeWorkingFiles } from "./changed-symbols.js";
 import { engineCheck, takeEngineDifferences } from "./engine-switch.js";
 import { pluginFor } from "../extractors/registry.js";
 import type { PreprocessOutcome } from "../types/language-plugin.js";
-import { NO_FLAGS, readerFile } from "./file-reader-testkit.js";
-import { readPreparedFile, readRegexFile } from "./regex-file.js";
+import { readByPatterns, readerFile } from "./file-reader-testkit.js";
 
 /** A module that finds nothing in any file. `read` says its error, or its answer with a status of its own. */
 const pit = vi.hoisted(() => ({ there: true, version: 6, said: "", opened: 0, read: (_text: string, _language: number): string | [number, string] => "" }));
@@ -40,10 +39,10 @@ afterEach(() => {
   takeEngineDifferences();
 });
 
-const read = (path: string, engine = "rust", readFile = readRegexFile) => {
+const read = async (path: string, engine = "rust", thread?: typeof import("./regex-file.js")) => {
   const warnings: string[] = [];
   vi.stubEnv("CLARIFYDOC_ENGINE", engine);
-  const reading = readFile(readerFile(path, "@mixin park($car) { }\n"), {}, (message) => warnings.push(message));
+  const reading = await readByPatterns(readerFile(path, "@mixin park($car) { }\n"), (message) => void warnings.push(message), undefined, thread);
   if (!("analysis" in reading)) throw new Error(`${path} is not read`);
   const { analysis } = reading;
   return { from: analysis.filePath, functions: analysis.functions?.map((fn) => fn.name), warnings };
@@ -61,57 +60,57 @@ const trap = (): never => { throw new WebAssembly.RuntimeError("unreachable"); }
 it("without the module, asking for it is one error that says how to build it, and nothing else needs it", async () => {
   pit.there = false;
   for (const engine of ["rust", "both"]) {
-    expect(() => read("bay.scss", engine)).toThrow("CLARIFYDOC_ENGINE asks for the file reader in Rust, and native/file-reader.wasm is not built: run `node scripts/build-engine.mjs`");
+    await expect(read("bay.scss", engine)).rejects.toThrow("CLARIFYDOC_ENGINE asks for the file reader in Rust, and native/file-reader.wasm is not built: run `node scripts/build-engine.mjs`");
     // A run asks before its first file, so that no file is lost to it.
     expect(engineCheck).toThrow("native/file-reader.wasm is not built");
     await expect(changed()).rejects.toThrow("native/file-reader.wasm is not built");
   }
   for (const engine of ["ts", ""]) {
-    expect(read("bay.scss", engine)).toEqual({ from: "bay.scss", functions: ["park"], warnings: [] });
+    expect(await read("bay.scss", engine)).toEqual({ from: "bay.scss", functions: ["park"], warnings: [] });
     expect(engineCheck).not.toThrow();
     expect(await changed()).toEqual(["park"]);
   }
 });
 
-it("a trap costs the file its reader and no other: TypeScript reads it, and the next one gets a new instance", () => {
-  expect(read("bay.scss")).toEqual(BY_RUST);
-  expect(read("lane.scss")).toEqual(BY_RUST);
+it("a trap costs the file its reader and no other: TypeScript reads it, and the next one gets a new instance", async () => {
+  expect(await read("bay.scss")).toEqual(BY_RUST);
+  expect(await read("lane.scss")).toEqual(BY_RUST);
   expect(pit.opened).toBe(1);
 
   pit.read = trap;
   pit.said = "\nthread 'main' panicked at /cli/native/garage.rs:7:3:\nno such bay\n";
-  expect(read("flat.scss")).toEqual(byTypeScript("flat.scss", "thread 'main' panicked at /cli/native/garage.rs:7:3: no such bay"));
+  expect(await read("flat.scss")).toEqual(byTypeScript("flat.scss", "thread 'main' panicked at /cli/native/garage.rs:7:3: no such bay"));
   expect(pit.opened).toBe(1);
   pit.said = "";
-  expect(read("flat.scss")).toEqual(byTypeScript("flat.scss", "unreachable"));
+  expect(await read("flat.scss")).toEqual(byTypeScript("flat.scss", "unreachable"));
   expect(pit.opened).toBe(2);
 
   pit.read = () => "";
-  expect(read("bay.scss")).toEqual(BY_RUST);
-  expect(read("lane.scss")).toEqual(BY_RUST);
+  expect(await read("bay.scss")).toEqual(BY_RUST);
+  expect(await read("lane.scss")).toEqual(BY_RUST);
   expect(pit.opened).toBe(3);
 });
 
-it("an error that the module says is one of that file", () => {
+it("an error that the module says is one of that file", async () => {
   pit.read = (text) => (text.includes("flat.scss") ? "the pit is closed" : "");
-  expect(read("flat.scss")).toEqual(byTypeScript("flat.scss", "the pit is closed"));
-  expect(read("bay.scss")).toEqual(BY_RUST);
+  expect(await read("flat.scss")).toEqual(byTypeScript("flat.scss", "the pit is closed"));
+  expect(await read("bay.scss")).toEqual(BY_RUST);
 });
 
-it("a language that the module does not list is no reading", () => {
-  expect(read("bay.sass")).toEqual(byTypeScript("bay.sass", "the module reads no sass"));
+it("a language that the module does not list is no reading", async () => {
+  expect(await read("bay.sass")).toEqual(byTypeScript("bay.sass", "the module reads no sass"));
 });
 
-it("what the module says is shown with its hidden characters, on one line", () => {
+it("what the module says is shown with its hidden characters, on one line", async () => {
   pit.read = () => "no \x1b[2Jbay\n  at \u202egarage";
-  expect(read("flat.scss")).toEqual(byTypeScript("flat.scss", "no \\u{1b}[2Jbay\\u{a}  at \\u{202e}garage"));
+  expect(await read("flat.scss")).toEqual(byTypeScript("flat.scss", "no \\u{1b}[2Jbay\\u{a}  at \\u{202e}garage"));
 });
 
-it("where both run, a trap or another answer is a difference that names the file's path", () => {
+it("where both run, a trap or another answer is a difference that names the file's path", async () => {
   pit.read = trap;
-  expect(() => read("flat.scss", "both")).toThrow('the two engines differ in unit "files", flat.scss: only Rust fails (unreachable)');
+  await expect(read("flat.scss", "both")).rejects.toThrow('the two engines differ in unit "files", flat.scss: only Rust fails (unreachable)');
   pit.read = () => "";
-  expect(() => read("pit/bay.scss", "both")).toThrow(/^the two engines differ in unit "files", pit\/bay\.scss: its output at /);
+  await expect(read("pit/bay.scss", "both")).rejects.toThrow(/^the two engines differ in unit "files", pit\/bay\.scss: its output at /);
 });
 
 it("a changed file is read as in an analysis: TypeScript takes over from a trap, and a difference is an error", async () => {
@@ -145,7 +144,7 @@ describe("what a language makes of a file before it is read", () => {
   const outcome = async (engine: string, path = "bay.scss") => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
     const warnings: string[] = [];
-    const reading = await readPreparedFile(readerFile(path, SOURCE), null, NO_FLAGS, async () => ({}), (message) => void warnings.push(message));
+    const reading = await readByPatterns(readerFile(path, SOURCE), (message) => void warnings.push(message));
     const read = "refused" in reading ? reading : { from: reading.analysis.filePath, by: reading.analysis.language, functions: reading.analysis.functions?.map((fn) => fn.name) };
     return { ...read, warnings, asked: preprocess.mock.calls.length };
   };
@@ -241,15 +240,15 @@ it("a module that cannot be opened is tried once and said once, and TypeScript r
   pit.version = 7;
   const opened = pit.opened;
   const why = "file-reader module is version 7, expected 6";
-  const all = ["bay.scss", "lane.scss", "flat.scss"].map((path) => read(path, "rust", thread.readRegexFile));
+  const all = [await read("bay.scss", "rust", thread), await read("lane.scss", "rust", thread), await read("flat.scss", "rust", thread)];
   expect(all.map(({ from, functions }) => [from, functions])).toEqual([["bay.scss", ["park"]], ["lane.scss", ["park"]], ["flat.scss", ["park"]]]);
   expect(all.flatMap(({ warnings }) => warnings)).toEqual([`  native/file-reader.wasm cannot be opened, so TypeScript reads its files: ${why}`]);
-  expect(() => read("bay.scss", "both", thread.readRegexFile)).toThrow(`only Rust fails (${why})`);
+  await expect(read("bay.scss", "both", thread)).rejects.toThrow(`only Rust fails (${why})`);
   expect(pit.opened).toBe(opened + 1);
 
   // The other modules are not concerned.
   vi.stubEnv("CLARIFYDOC_ENGINE", "rust");
-  const script = thread.readEither(readerFile("bay.sh", ""), () => ({ refused: "TypeScript reads it" }), undefined, (message) => { throw new Error(message); });
+  const script = await thread.readEither(readerFile("bay.sh", ""), undefined, async () => ({ refused: "TypeScript reads it" }), (message) => { throw new Error(message); });
   expect(script).toMatchObject({ analysis: { filePath: "read 0" } });
   expect(pit.opened).toBe(opened + 2);
 });
