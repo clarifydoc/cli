@@ -37,7 +37,7 @@ pub fn prepare(file: &File) -> Option<Prepared> {
 
 struct Tests<'t> {
     /// Those that a command finds through the `PATH` of the test.
-    scripts: LookupMap<&'t str, String>,
+    scripts: LookupMap<&'t str, &'t str>,
     /// By the names that the tests have as functions.
     titles: LookupMap<String, String>,
     runs: Vec<Import<'static>>,
@@ -96,7 +96,7 @@ impl<'t> Tests<'t> {
         }
         let word = js_regex!(r"^[ \t]*([\w.+-]+)(?=[ \t;|&]|$)").first_group(command);
         if let Some(script) = word.and_then(|word| self.scripts.get(word)) {
-            self.runs.push(runs(script.clone(), row));
+            self.runs.push(runs(script.to_string(), row));
         }
     }
 }

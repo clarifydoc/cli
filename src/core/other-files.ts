@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { relative } from "node:path";
 import { shebangScriptAt } from "./file-discovery.js";
 import { insideRoot } from "./inside-root.js";
 
@@ -56,8 +57,9 @@ export function scriptNames(projectRoot: string, folder: string, abs: string): s
 
 /**
  * What the reading of a file is told of another one that it asks for by its path from the root, or null where there is
- * nothing to tell: the text of a file, or, for a path that ends in `/`, the names of the scripts in that folder, each on
- * a line. The path is one that the file wrote, so it may not leave the root.
+ * nothing to tell: the text of a file, or, for a path that ends in `/`, the paths of the scripts in that folder, each on
+ * a line. Those are from the root, whichever way the file goes to the folder. The path is one that the file wrote, so it
+ * may not leave the root.
  */
 export function readOther(projectRoot: string, path: string): string | null {
   const folder = path.endsWith("/") ? path.slice(0, -1) : undefined;
@@ -65,7 +67,8 @@ export function readOther(projectRoot: string, path: string): string | null {
   if (!abs) return null;
   if (folder === undefined) return readText(abs);
   try {
-    return scriptNames(projectRoot, folder, abs).join("\n");
+    const from = relative(projectRoot, abs).split("\\").join("/");
+    return scriptNames(projectRoot, folder, abs).map((name) => `${from}/${name}`).join("\n");
   } catch {
     return null;
   }

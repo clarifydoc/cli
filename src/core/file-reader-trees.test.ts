@@ -39,6 +39,7 @@ const FILES: Record<string, string> = {
   "tests/club.bats": 'load kit\nload "tools.sh"\nsetup() { wash; }\n@test "parks  the \\"club\\"" {\n  A=1 run -1 club-park a\n  run ./bin/table\n  club-sell\n  run kickoff\n  run wash\n}\n\t@test \'é\' { pass; }\n@test "" { pass; }\ncat <<\'EOF\'\n@test "none" {\nEOF\n',
   "tests/kit.bash": 'PATH="${BATS_TEST_DIRNAME}/../libexec:$PATH"\nwash() { :; }\n',
   "tests/tools.sh": "PATH=$BATS_TEST_DIRNAME/bin:$PATH\n",
+  "tests/over.bats": 'PATH="$BATS_TEST_DIRNAME/../../clarifydoc-trees/libexec:$PATH"\n@test "a" {\n  run club-park\n}\n',
   "tests/bin/kickoff": "#!/bin/sh\n",
   "libexec/club-park": "#!/bin/sh\n",
   "libexec/club-sell": "#!/bin/sh\n",
@@ -102,5 +103,6 @@ describe("the languages whose grammar is in a module in Rust", () => {
     const test = of("tests/club.bats");
     expect(test.functions.flatMap(({ testCase }) => (testCase ? [testCase.title] : []))).toEqual(["setup", 'parks the "club"', "é"]);
     expect(test.imports.filter(({ executes }) => executes).map(({ source }) => source)).toEqual(["libexec/club-park", "bin/table", "libexec/club-sell", "tests/bin/kickoff"]);
+    expect(of("tests/over.bats").imports.map(({ source }) => source)).toEqual(["libexec/club-park"]);
   });
 });

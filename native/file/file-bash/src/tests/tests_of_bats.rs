@@ -85,18 +85,22 @@ fn what_a_test_runs_and_loads_stands_where_it_stood() {
 fn a_command_can_be_a_script_on_the_path() {
     let kit = ("garage/kit.bash", "PATH=\"${BATS_TEST_DIRNAME}/../libexec:$PATH\"\nwash() { :; }\nalias fold=x\n");
     let tools = ("garage/tools.sh", "export PATH=$BATS_TEST_DIRNAME/bin:/usr/bin:$x/y:${PATH}\n");
-    let project = [kit, tools, ("libexec/", "club-park\nfold\npass\nwash"), ("garage/bin/", "pass\nshoot")];
+    let project =
+        [kit, tools, ("libexec/", "libexec/club-park\nlibexec/fold\nlibexec/pass\nlibexec/wash"), ("garage/bin/", "garage/bin/pass\ngarage/bin/shoot")];
     let test = "load kit\nload tools\n@test \"a\" {\n  PATH=$BATS_TEST_DIRNAME/own:$PATH\n  run club-park x\n  pass; wash\n  run shoot\n  fold\n}\n@test \"b\" { PATH=/x; }\nfunction shoot { :; }\n";
     let (json, asked) = answer("garage/club.bats", test, &project);
     assert_eq!(asked, ["garage/kit.bash", "garage/tools.bash", "garage/tools.sh", "garage/bin/", "libexec/"]);
     assert_eq!(runs(&json), ["libexec/club-park@5", "garage/bin/pass@6"]);
     // One that drops what was there begins again, and what is above the project is asked for and not there.
     let again = "load kit\nPATH=/usr/bin\nPATH=\"$BATS_TEST_DIRNAME/../..:$PATH\"\nPATH=\"${BATS_TEST_DIRNAME}:$PATH\"\nclub-park\n";
-    let (json, asked) = answer("garage/club.bats", again, &[kit, ("garage/", "club-park")]);
+    let (json, asked) = answer("garage/club.bats", again, &[kit, ("garage/", "garage/club-park")]);
     assert_eq!(asked, ["garage/kit.bash", "garage/", "../"]);
     assert_eq!(runs(&json), ["garage/club-park@5"]);
     // A script at the root has a path that begins there.
-    assert_eq!(runs(&answer("club.bats", "PATH=$BATS_TEST_DIRNAME:$PATH\nkickoff\n", &[("./", "kickoff")]).0), ["/kickoff@2"]);
+    assert_eq!(runs(&answer("club.bats", "PATH=$BATS_TEST_DIRNAME:$PATH\nkickoff\n", &[("./", "/kickoff")]).0), ["/kickoff@2"]);
+    // A folder can be said over the name that the project's own one has on the disk.
+    let over = "PATH=$BATS_TEST_DIRNAME/../../league/bin:$PATH\nkickoff\n";
+    assert_eq!(runs(&answer("garage/club.bats", over, &[("../league/bin/", "bin/kickoff")]).0), ["bin/kickoff@2"]);
 }
 
 #[test]

@@ -32,7 +32,7 @@
 //! as a field `other`. The other side opens them, and it is the one that looks whether a path leaves the project. It calls
 //! again with the same input and, for each path, `other` with or without `holds`. A language can then ask for what those
 //! files name in turn. A path is asked for once, so it comes to an end. A path that ends in `/` is a folder: what it
-//! `holds` are the names of the scripts in it, each on a line.
+//! `holds` are the paths of the scripts in it from the root of the project, each on a line.
 //!
 //! **Names of modules.** What the project calls a module, by its configuration, only the other side knows. It looks at the
 //! imports of an analysis it got. Where a kind of call or a framework follows from the name (`Spec::read`), it calls again
