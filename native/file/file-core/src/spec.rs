@@ -1,6 +1,7 @@
 //! What a language says of its files. It is a table of patterns and small functions; the readers of this crate run them.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 use js_regex::{JsRegex, Match};
 
@@ -62,6 +63,25 @@ pub struct Reading<'a> {
     pub text: &'a str,
     pub lines: &'a [Line<'a>],
     pub functions: &'a [Function<'a>],
+    whole: OnceCell<Cow<'a, str>>,
+}
+
+impl<'a> Reading<'a> {
+    pub fn new(path: &'a str, text: &'a str, lines: &'a [Line<'a>], functions: &'a [Function<'a>]) -> Self {
+        Reading { path, text, lines, functions, whole: OnceCell::new() }
+    }
+
+    /// The lines in one text, each with a line feed behind it but the last. It is the text of the file itself where that has
+    /// no other line ends and nothing is cut from its lines.
+    pub fn whole(&self) -> &str {
+        self.whole.get_or_init(|| {
+            let len = self.lines.iter().map(|line| line.text.len() + 1).sum::<usize>() - 1;
+            if len == self.text.len() && !self.text.contains('\r') {
+                return self.text.into();
+            }
+            self.lines.iter().map(|line| line.text).collect::<Vec<_>>().join("\n").into()
+        })
+    }
 }
 
 impl Spec {
@@ -133,4 +153,30 @@ pub fn imports<'t>(lines: &[Line<'t>], spec: &Spec) -> Vec<Import<'t>> {
         }
     }
     imports
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::Source;
+
+    #[test]
+    fn the_whole_text_is_that_of_the_lines() {
+        let run = |len| " ".repeat(len);
+        for (text, whole) in [
+            ("club\n\nmatch\n".into(), None),
+            (String::new(), None),
+            (format!("club{}\n", run(256)), None),
+            (format!("club{}match\n", run(300)), Some(format!("club{}match\n", run(256)))),
+            (format!("club\n{}\nmatch", "a".repeat(100_001)), Some("club\n\nmatch".into())),
+            ("club\r\nmatch".into(), Some("club\nmatch".into())),
+            ("club\rmatch".into(), Some("club\nmatch".into())),
+        ] {
+            let lines = Source::new(&text).lines();
+            let lines: Vec<Line> = lines.iter().map(|line| Line::new(line)).collect();
+            let reading = Reading::new("kit", &text, &lines, &[]);
+            assert_eq!(reading.whole(), whole.as_ref().unwrap_or(&text));
+            assert_eq!(reading.whole().as_ptr() == text.as_ptr(), whole.is_none(), "{whole:?}");
+        }
+    }
 }

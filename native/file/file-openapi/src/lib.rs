@@ -20,8 +20,7 @@ const OPENAPI: Spec = Spec { claim: Some(claim::claim), searched: false, facts: 
 
 // port: src/extractors/plugins/openapi/index.ts#openapiSpec@5a50a80828b3
 fn read(reading: &Reading, facts: &mut Facts) {
-    let mut whole = String::new();
-    let Ok(document) = Document::read(reading.lines, &mut whole) else { return facts.fail("it is nested too deep") };
+    let Ok(document) = Document::read(reading) else { return facts.fail("it is nested too deep") };
     let root = document.root();
     facts.list("routes", &requests::Shared::of(root).routes());
     match described(reading.text, reading.path) {

@@ -92,7 +92,7 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     let imports = imports(&lines, spec);
     let mut facts = Facts::new(file.path, is_test(spec), owner.builtin_types);
     if let Some(read) = spec.facts {
-        read(&Reading { text: file.text, path: file.path, lines: &lines, functions: &functions }, &mut facts);
+        read(&Reading::new(file.path, file.text, &lines, &functions), &mut facts);
         if let Some(why) = facts.failed.take() {
             return Err(why);
         }

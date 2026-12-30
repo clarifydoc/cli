@@ -21,8 +21,7 @@ const GRAPHQL: Spec = Spec { searched: false, facts: Some(read), ..Spec::NONE };
 
 // port: src/extractors/plugins/graphql/index.ts#graphqlSpec@998438932987
 fn read(reading: &Reading, facts: &mut Facts) {
-    let whole = reading.lines.iter().map(|line| line.text).collect::<Vec<_>>().join("\n");
-    let text = text::without_descriptions(&whole);
+    let text = text::without_descriptions(reading.whole());
     let types = schema::types(&text);
     facts.list("routes", &routes(&types));
     let entities: Vec<&SchemaType> = types.iter().filter(|of| of.is_entity()).collect();

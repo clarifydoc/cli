@@ -8,6 +8,7 @@ use lookup::LookupMap;
 use model::{array_index, is_space, number, trim, trim_end, trim_start, Kind, Read, Reader};
 
 use crate::lines::Line;
+use crate::spec::Reading;
 
 /// A document. Its first node is the root.
 // port: src/extractors/shared/spec-document.ts#newSpecNode@a41b96d609f3
@@ -148,20 +149,14 @@ impl<'d> Node<'d> {
 }
 
 impl<'t> Document<'t> {
-    /// Reads the lines of a file. A text that begins with `{` is JSON, and a broken one says nothing. `whole` is where the
-    /// lines are put together again for that.
+    /// Reads the lines of a file. A text that begins with `{` is JSON, and a broken one says nothing.
     // port: src/extractors/shared/spec-document.ts#parsedOf@4fe9f60aac87
-    pub fn read(lines: &'t [Line<'t>], whole: &'t mut String) -> Result<Document<'t>, TooDeep> {
+    pub fn read(reading: &'t Reading) -> Result<Document<'t>, TooDeep> {
+        let lines = reading.lines;
         if lines.iter().find(|line| !line.is_blank()).map_or(0, Line::first) != b'{' {
             return Document::yaml(lines);
         }
-        for (row, line) in lines.iter().enumerate() {
-            if row > 0 {
-                whole.push('\n');
-            }
-            whole.push_str(line.text);
-        }
-        match Document::json(whole) {
+        match Document::json(reading.whole()) {
             Ok(read) => read.map(|document| document.placed(lines)),
             Err(_) => Ok(Document::empty()),
         }
@@ -550,8 +545,8 @@ mod tests {
             }
         }
         let lines: Vec<Line> = text.split('\n').map(Line::new).collect();
-        let mut whole = String::new();
-        let document = Document::read(&lines, &mut whole).unwrap();
+        let reading = Reading::new("kit", text, &lines, &[]);
+        let document = Document::read(&reading).unwrap();
         let mut out = String::new();
         show(document.root(), &mut out);
         out
@@ -608,7 +603,7 @@ mod tests {
 
     #[test]
     fn what_lies_too_deep_is_not_read() {
-        let read = |text: String| Document::read(&[Line::new(&text)], &mut String::new()).is_ok();
+        let read = |text: String| Document::read(&Reading::new("kit", &text, &[Line::new(&text)], &[])).is_ok();
         for (open, close) in [("[", "]"), ("[a: ", "]"), ("{b: ", "}")] {
             let text = |deep| format!("a: {}{}", open.repeat(deep), close.repeat(deep));
             assert!(read(text(1000)) && !read(text(DEEPEST + 1)));
