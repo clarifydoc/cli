@@ -12,11 +12,13 @@ import { readCSource, type CFunction, type CSource, type Opening } from "./c-sou
  *
  *  1. The function that opens it (`DialogBox(hInst, MAKEINTRESOURCE(DLG_SCORE), hWnd, lpProc)`, `LoadMenu`,
  *     `wc.lpszMenuName = …`) → the dialog, an `entry` link: core lists it as what starts the screen. Where the template
- *     is a parameter of the function, its callers are the ones that open: one step, `ShowBox(DLG_SCORE, ScoreProc)`.
+ *     is a parameter of the function, its callers are the ones that open: `ShowBox(DLG_SCORE, ScoreProc)`, through at
+ *     most three such wrappers. Both arms of a condition open. A local opens what it was given; where a branch chose
+ *     between several, each of them as `AMBIGUOUS`. A common dialog opens the template of its `lpTemplateName`.
  *  2. The dialog → the procedure Windows hands its messages to: the call's fourth argument, a name or a variable
- *     `MakeProcInstance` filled; for a menu the `lpfnWndProc` of the class.
+ *     `MakeProcInstance` filled; for a menu the `lpfnWndProc` of the class, for a common dialog its `lpfnHook`.
  *  3. A button, field or menu item → the function that tests its id (`case IDM_SCORE:`, `wParam == IDOK`): the
- *     procedure, else the one function of its folder it reaches that does, two calls deep. Where no procedure is known,
+ *     procedure, else the one function of its folder it reaches that does, two calls deep. Where no procedure is known, or a menu's own tests no such id (it sends it to a window inside),
  *     the one function with a `case` of the id that the folder's message handlers (what tests `WM_COMMAND`) reach so;
  *     not for the ids every dialog has (`IDOK`), and never the procedure of another dialog or what it alone reaches.
  *
@@ -24,13 +26,29 @@ import { readCSource, type CFunction, type CSource, type Opening } from "./c-sou
  * the one sharing the most folders; two equally near decide nothing, and neither does one sharing fewer folders than
  * another script does: another program's dialog. A script counts as standing in the folder of each script that includes
  * it too (by path, else the one script of that file name). A number means only the caller's own folder. A template read
- * from a variable opens nothing.
+ * from a table or a call's answer opens nothing.
  */
 
 /** A function and the source it stands in. */
 interface Place {
   source: CSource;
   fn: CFunction;
+}
+
+/** The procedure that answers a dialog, by name, and the source that names it. */
+interface Answer {
+  procedure: string | null;
+  source: CSource;
+}
+
+/** A function that opens the dialog a parameter names. */
+interface Wrapper {
+  source: CSource;
+  /** Where the template and the procedure stand among its parameters. */
+  at: { resource: number; procedure: number };
+  /** What answers, where no parameter says it. */
+  fixed: Answer | undefined;
+  oneOfSeveral: boolean;
 }
 
 interface Resource {
@@ -67,7 +85,9 @@ function nearestOf<T>(candidates: readonly T[], near: (c: T) => number): { hit: 
 }
 
 const isC = (a: FileAnalysis): boolean => a.language === "c" || a.language === "cpp";
-const OPENS = /^(?:(?:DialogBox|CreateDialog)(?:Param)?|LoadMenu|RegisterClass(?:Ex)?)[AW]?$/;
+const OPENS = /^(?:(?:DialogBox|CreateDialog)(?:Param)?|LoadMenu|RegisterClass(?:Ex)?|Choose(?:Font|Color)|Get(?:Open|Save)FileName|PrintDlg|FindText|ReplaceText)[AW]?$/;
+/** How many wrappers may hand a template on before the one that opens it. */
+const MAX_WRAPPERS = 3;
 const callsOneOf = (a: FileAnalysis, wanted: (name: string) => boolean): boolean =>
   a.functions.some((f) => f.calls.some((c) => wanted(c.name))) || a.classes.some((k) => k.methods.some((m) => m.calls.some((c) => wanted(c.name))));
 
@@ -185,8 +205,8 @@ export const winresOpenersPass: ProjectPass = {
       return near;
     };
 
-    /** `fixed` is the procedure the wrapper it calls names itself, and the source that says so. */
-    const open = async (o: Opening, source: CSource, type: "Dialog" | "Menu", fixed?: { procedure: string | null; source: CSource }): Promise<void> => {
+    /** `fixed` is what answers where the wrapper it calls says so itself. */
+    const open = async (o: Opening, source: CSource, type: "Dialog" | "Menu", fixed?: Answer, isOnlyAnswer = true): Promise<void> => {
       const { file } = source;
       const from = folderOf(file.filePath);
       const isTest = isTestFile(file.filePath, file.language);
@@ -199,7 +219,7 @@ export const winresOpenersPass: ProjectPass = {
       const found = nearestOf(named, (r) => nearestFolder(from, r.folders));
       if (!found || nearestFolder(from, found.hit.folders, sharedFolders) < mostShared(file)) return;
       const { screen, analysis, line } = found.hit;
-      const sure = found.near === Number.MAX_SAFE_INTEGER || found.alone;
+      const sure = !o.oneOfSeveral && (found.near === Number.MAX_SAFE_INTEGER || found.alone);
       link({
         sourceFile: file.filePath, sourceSymbol: o.in.symbol, sourceLine: o.line, callName: o.callName,
         targetFile: analysis.filePath, targetSymbol: screen.name, targetLine: line,
@@ -213,40 +233,67 @@ export const winresOpenersPass: ProjectPass = {
       link({
         sourceFile: analysis.filePath, sourceSymbol: screen.name, sourceLine: line, callName: answer.fn.name,
         targetFile: answer.source.file.filePath, targetSymbol: answer.fn.symbol, targetLine: answer.fn.line,
-        confidence: sure ? "INFERRED" : "AMBIGUOUS",
+        confidence: sure && isOnlyAnswer ? "INFERRED" : "AMBIGUOUS",
       });
     };
 
     // 1 and 2: the code that opens a dialog or menu, and the procedure it names.
-    const handedOn = new Map<string, Array<{ source: CSource; at: { resource: number; procedure: number }; procedure: string | null }>>();
+    let wrappers = new Map<string, Wrapper[]>();
+    const known = new Set<string>();
+    /** A function that hands its parameter on is a wrapper: its callers open. One seen before, as in a circle, ends there. */
+    const handOn = (o: Opening, source: CSource, into: Map<string, Wrapper[]>, fixed?: Answer): void => {
+      const at = o.passedOn!;
+      const answer = fixed ?? (at.procedure < 0 ? { procedure: o.procedure, source } : undefined);
+      const key = `${source.file.filePath}\0${o.in.symbol}\0${at.resource}\0${at.procedure}\0${answer?.source.file.filePath}\0${answer?.procedure}`;
+      if (known.has(key)) return;
+      known.add(key);
+      const list = into.get(o.in.name);
+      const wrapper = { source, at, fixed: answer, oneOfSeveral: o.oneOfSeveral };
+      if (list) list.push(wrapper);
+      else into.set(o.in.name, [wrapper]);
+    };
     for (const a of cFiles) {
       if (!callsOneOf(a, (name) => OPENS.test(name))) continue;
       const source = await sourceOf(a);
       if (!source) continue;
       for (const o of source.dialogs) {
-        if (o.passedOn) {
-          const list = handedOn.get(o.in.name) ?? [];
-          if (!list.some((w) => w.source === source)) list.push({ source, at: o.passedOn, procedure: o.procedure });
-          handedOn.set(o.in.name, list);
-        } else await open(o, source, "Dialog");
+        if (o.passedOn) handOn(o, source, wrappers);
+        else await open(o, source, "Dialog");
       }
       for (const o of source.menus) if (!o.passedOn) await open(o, source, "Menu");
     }
-    if (handedOn.size > 0) {
+    /** What calls of wrappers open, by call: a wrapper with two ways to open it may name another procedure on each. */
+    const throughWrappers = new Map<string, Array<{ o: Opening; source: CSource; fixed?: Answer }>>();
+    for (let depth = 0; depth < MAX_WRAPPERS && wrappers.size > 0; depth++) {
+      const outer = new Map<string, Wrapper[]>();
       for (const a of cFiles) {
         const called = new Set<string>();
-        callsOneOf(a, (name) => (handedOn.has(name) && called.add(name), false));
+        callsOneOf(a, (name) => (wrappers.has(name) && called.add(name), false));
         for (const name of called) {
           const source = await sourceOf(a);
           if (!source) continue;
           // The function of that name the call means: the file's own, else the nearest one it can reach.
           const target = await functionNamed(name, source);
-          const wrapper = target && handedOn.get(name)!.find((w) => w.source === target.source);
-          if (!wrapper) continue;
-          const fixed = wrapper.at.procedure < 0 ? wrapper : undefined;
-          for (const o of source.callsOf(name, wrapper.at.resource, wrapper.at.procedure)) if (!o.passedOn) await open(o, source, "Dialog", fixed);
+          for (const wrapper of wrappers.get(name)!) {
+            if (wrapper.source !== target?.source) continue;
+            for (const call of source.callsOf(name, wrapper.at.resource, wrapper.at.procedure)) {
+              const o = { ...call, oneOfSeveral: call.oneOfSeveral || wrapper.oneOfSeveral };
+              if (o.passedOn) handOn(o, source, outer, wrapper.fixed);
+              else {
+                const key = `${source.file.filePath}\0${o.in.symbol}\0${o.line}\0${o.callName}\0${o.resource}`;
+                const same = throughWrappers.get(key);
+                if (same) same.push({ o, source, fixed: wrapper.fixed });
+                else throughWrappers.set(key, [{ o, source, fixed: wrapper.fixed }]);
+              }
+            }
+          }
         }
       }
+      wrappers = outer;
+    }
+    for (const ways of throughWrappers.values()) {
+      const answers = new Set(ways.map((w) => (w.fixed ?? w.o).procedure).filter((name) => name !== null));
+      for (const { o, source, fixed } of ways) await open(o, source, "Dialog", fixed, answers.size < 2);
     }
 
     // 3: the function that tests the id of a control.
@@ -306,7 +353,9 @@ export const winresOpenersPass: ProjectPass = {
           const hit = tested(await reachedFrom(p), id);
           if (hit) answers.set(hit.fn, { source: hit.source, sure: true });
         }
-        if (r.procedures.length === 0 && !STANDARD_ID.test(id)) {
+        // A window passes on the menu commands it does not know, to a window inside it.
+        const isPassedOn = r.screen.formType === "Menu" && answers.size === 0;
+        if ((r.procedures.length === 0 || isPassedOn) && !STANDARD_ID.test(id)) {
           const cases = new Map<CFunction, CSource>();
           for (const folder of r.openedFrom.size > 0 ? r.openedFrom : r.folders) {
             for (const handler of await handlersIn(folder)) {

@@ -217,7 +217,7 @@ function blankBranches(text: string, cplusplus: boolean, keep: (frame: Frame) =>
 }
 
 /** Dead blocks (`#if 0`, a branch the build's macros rule out) blanked, their live branches kept. */
-function withoutDeadCode(text: string, cplusplus: boolean, macros?: BuildMacros): string {
+export function withoutDeadCode(text: string, cplusplus: boolean, macros?: BuildMacros): string {
   if (!text.includes("#")) return text;
   return blankBranches(text, cplusplus, (f) => !f.dead[f.branch], macros);
 }

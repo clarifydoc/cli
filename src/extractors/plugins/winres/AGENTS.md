@@ -8,6 +8,7 @@ Reads the resource scripts of Windows programs (`.rc`, `.rc2`, `.dlg`, any case)
 - [tokens.ts](tokens.ts) — the words of a script, without comments, preprocessor lines and `#if 0` arms.
 - [read.ts](read.ts) — dialogs, menus and controls. What is a screen, a component and an interactive element, and the sizes, are in its doc comment.
 - [c-source.ts](c-source.ts) — what one C file states about resources: the calls that open one, the window classes with a menu, the ids a function tests.
+- [reach.ts](reach.ts) — whether what is set at one place of a function is still there at a later one, past the arms of `if`, `switch` and `#if` and past jumps.
 - [openers.ts](openers.ts) — the project pass: code → dialog, dialog → its procedure, button → the function that tests its id. The rules and refusals are in its doc comment.
 
 ## Rules
@@ -16,4 +17,4 @@ Reads the resource scripts of Windows programs (`.rc`, `.rc2`, `.dlg`, any case)
 - **Ids every dialog has** (`IDOK`, `IDCANCEL`) are linked only where the dialog's procedure is known.
 - **Several screens per file.** Core, the exports and the viewer tell them apart by name; a control belongs to each screen with a component on its line, and one on no screen's line to all of them.
 - **A dialog's procedure answers for that dialog.** Where a dialog's own is unknown, a function that tests the id is no answer if it is the procedure of another dialog.
-- **Not read:** a dialog named by a condition, a local variable or `lpTemplateName`, one opened through two wrappers or by a C++ class that wraps the call, MFC's message maps, a dialog kept once per language, a dialog a program builds in memory, and resources with no window (icons, strings, versions).
+- **Not read:** a dialog whose name comes from a table or a call's answer, one a program loads itself (`FindResource` with `RT_DIALOG`), one opened by a C++ class that wraps the call, MFC's message maps, a dialog kept once per language, a dialog a program builds in memory, and resources with no window (icons, strings, versions).
