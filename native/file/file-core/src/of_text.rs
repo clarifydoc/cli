@@ -66,6 +66,6 @@ impl OfText {
 }
 
 /// Whether the file is a test by the rules of a language.
-pub(crate) fn is_test(file: &File, of: &Spec) -> bool {
+pub fn is_test(file: &File, of: &Spec) -> bool {
     is_test_path(file.path, file.test_directories.iter().copied(), of.names_test, of.test_folder_counts)
 }

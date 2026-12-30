@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::{brace_end, has, indent_end, CallPattern, Calls, ImportPattern, Line, Pattern, Spec};
+use file_core::{brace_end, has, indent_end, CallPattern, ImportPattern, Line, LineCalls, Pattern, Spec};
 use js_regex::{js_regex, Match};
 use model::{begins_name, is_word_byte};
 
@@ -81,7 +81,7 @@ fn namespace<'t>(path: &'t str, alias: Option<&'t str>) -> Vec<Cow<'t, str>> {
 }
 
 /// The calls of a mixin, whose name is the first group of `pattern`. Its characters are the same in the line and in `code`.
-fn each_include<'t>(line: &Line<'t>, code: &str, pattern: &js_regex::JsRegex, calls: &mut Calls<'t>) {
+fn each_include<'t>(line: &Line<'t>, code: &str, pattern: &js_regex::JsRegex, calls: &mut LineCalls<'t>) {
     for found in pattern.match_all(code) {
         let Some(name) = found.span(1).map(|span| &line.text[span]) else { continue };
         calls.add(line, name, name.rsplit('.').next().unwrap_or(name), found.start());

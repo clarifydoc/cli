@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use js_regex::{JsRegex, Match};
 
 use crate::analysis::File;
-use crate::calls::Calls;
+use crate::calls::LineCalls;
 use crate::facts::{Function, Import};
 use crate::frameworks::FrameworkHints;
 use crate::lines::Line;
@@ -141,8 +141,8 @@ pub struct ImportPattern {
 pub struct CallPattern {
     /// Whether such a call can stand in the line. It asks no more than what the line says of itself.
     pub may_be_in: fn(&Line) -> bool,
-    /// Gives each call to `Calls::add`. The second argument is the line with its strings and comments blanked.
-    pub read: for<'t> fn(&Line<'t>, &str, &mut Calls<'t>),
+    /// Gives each call to `LineCalls::add`. The second argument is the line with its strings and comments blanked.
+    pub read: for<'t> fn(&Line<'t>, &str, &mut LineCalls<'t>),
 }
 
 /// The imports of the lines: the first pattern that matches one says what it loads.
@@ -154,7 +154,7 @@ pub fn imports<'t>(lines: &[Line<'t>], spec: &Spec) -> Vec<Import<'t>> {
         for import in spec.imports {
             let Some(found) = import.pattern.read(line) else { continue };
             if let Some(source) = (import.source)(&found).filter(|source| !source.is_empty()) {
-                imports.push(Import { source, specifiers: (import.specifiers)(&found), line: row as u32 + 1 });
+                imports.push(Import { specifiers: (import.specifiers)(&found), ..Import::new(source, row as u32 + 1) });
             }
             break;
         }

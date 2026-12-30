@@ -13,7 +13,7 @@ mod found;
 mod places;
 
 pub use analysis::{analysis, Prepared, Syntax};
-pub use calls::{Call, Calls};
+pub use calls::take_call;
 pub use complexity::{Complexity, Decisions};
-pub use found::{Found, Function, Import, Runs, TestCase};
+pub use found::Found;
 pub use places::Places;

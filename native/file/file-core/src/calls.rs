@@ -6,7 +6,7 @@ use lookup::LookupSet;
 use model::is_word_byte;
 
 use crate::code::Blanked;
-use crate::facts::Call;
+use crate::facts::{Call, Reaches};
 use crate::lines::Line;
 use crate::spec::CallPattern;
 
@@ -144,15 +144,63 @@ fn is_type_shaped(name: &str) -> bool {
 /// The calls of one body, each name once: where it stands first.
 #[derive(Default)]
 pub struct Calls<'t> {
-    found: Vec<Call<'t>>,
-    /// Calls of a member with a name of every library, each with its place among `found`.
-    held: Vec<(usize, Call<'t>)>,
+    list: Vec<Taken<'t>>,
     seen: Seen<'t>,
+}
+
+struct Taken<'t> {
+    call: Call<'t>,
+    /// It is one of a member whose name says nothing. What stands before that name can still say that it is one of the
+    /// project, and until that is asked it does not count.
+    is_held: bool,
+}
+
+impl<'t> Calls<'t> {
+    /// Takes the call of a name that is a new one. `is_noise`: its last part is a name that says nothing of a project.
+    // port: src/extractors/shared/call-graph.ts#holdNoiseCall@dc861765ee99
+    pub fn take(&mut self, name: impl Into<Cow<'t, str>>, (line, column): (u32, u32), is_noise: bool) {
+        let name = name.into();
+        if self.seen.insert(&name) && (!is_noise || name.contains('.')) {
+            self.list.push(Taken { call: Call { name, line, column, reaches: Reaches::Internal }, is_held: is_noise });
+        }
+    }
+
+    /// Whether there is none but those that are held.
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Call<'t>> {
+        self.list.iter().filter(|taken| !taken.is_held).map(|taken| &taken.call)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Call<'t>> {
+        self.list.iter_mut().filter(|taken| !taken.is_held).map(|taken| &mut taken.call)
+    }
+
+    pub fn retain(&mut self, mut keeps: impl FnMut(&Call<'t>) -> bool) {
+        self.list.retain(|taken| keeps(&taken.call));
+    }
+
+    /// Those that are held and called on a type count from now on, each where it stands. The others go.
+    ///
+    // port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@82f2765a73c6
+    // port: src/extractors/shared/call-graph.ts#restoreHeldCalls@79660cd37d2c
+    pub fn restore(&mut self) {
+        self.list.retain(|taken| !taken.is_held || type_receiver(&taken.call.name).is_some());
+        self.list.iter_mut().for_each(|taken| taken.is_held = false);
+    }
+}
+
+/// The calls of a body that is read line by line.
+#[derive(Default)]
+pub struct LineCalls<'t> {
+    calls: Calls<'t>,
     row: u32,
     column: u32,
 }
 
-impl<'t> Calls<'t> {
+impl<'t> LineCalls<'t> {
     /// Reads a line of the body, or what a declaration line has of it from `from` on. `row` counts from 0.
     pub fn read(&mut self, patterns: &[CallPattern], line: &Line<'t>, (row, from): (usize, usize), blanked: &mut Blanked) {
         let part = if from == 0 { *line } else { Line::new(&line.text[from..]) };
@@ -172,40 +220,22 @@ impl<'t> Calls<'t> {
     /// Takes a call: its name, the last part of it, and where in the line it stands.
     ///
     // port: src/extractors/plugins/shared/regex-base.ts#callRecorder@44ad97d17b2f
-    // port: src/extractors/shared/call-graph.ts#holdNoiseCall@dc861765ee99
     pub fn add(&mut self, line: &Line, name: impl Into<Cow<'t, str>>, leaf: &str, at: usize) {
         let name = name.into();
-        if name.is_empty() || (!name.contains('.') && is_keyword(leaf)) || !self.seen.insert(&name) {
-            return;
-        }
-        let member = name.contains('.');
-        let call = Call { name, line: self.row, column: self.column + line.column(at) as u32 };
-        if !is_noise(leaf) {
-            self.found.push(call);
-        } else if member {
-            self.held.push((self.found.len(), call));
+        if !name.is_empty() && (name.contains('.') || !is_keyword(leaf)) {
+            self.calls.take(name, (self.row, self.column + line.column(at) as u32), is_noise(leaf));
         }
     }
 
     /// Whether a call was found that a name of every library does not hide.
     pub fn is_empty(&self) -> bool {
-        self.found.is_empty()
+        self.calls.is_empty()
     }
 
     /// The calls, with those held back whose receiver is a type.
-    ///
-    // port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@82f2765a73c6
-    // port: src/extractors/shared/call-graph.ts#restoreHeldCalls@79660cd37d2c
-    pub fn finish(self) -> Vec<Call<'t>> {
-        let mut calls = self.found;
-        let mut inserted = 0;
-        for (at, call) in self.held {
-            if type_receiver(&call.name).is_some() {
-                calls.insert(at + inserted, call);
-                inserted += 1;
-            }
-        }
-        calls
+    pub fn finish(mut self) -> Calls<'t> {
+        self.calls.restore();
+        self.calls
     }
 }
 
@@ -239,39 +269,44 @@ mod tests {
     use super::*;
     use crate::pieces::each_text;
 
-    fn names(calls: Vec<Call>) -> Vec<String> {
-        calls.into_iter().map(|call| call.name.to_string()).collect()
+    fn names(calls: &Calls) -> Vec<String> {
+        calls.iter().map(|call| call.name.to_string()).collect()
     }
 
     #[test]
     fn a_name_is_taken_once_and_a_keyword_never() {
-        let mut calls = Calls::default();
+        let mut calls = LineCalls::default();
         let line = Line::new("é kit");
         for (name, at) in [("kit", 3), ("If", 0), ("club.if", 0), ("kit", 0), ("", 0), ("SYNCHRONIZED", 0), ("synchronizedly", 0)] {
             calls.add(&line, name, name.rsplit('.').next().unwrap(), at);
         }
         let calls = calls.finish();
-        assert_eq!(calls[0].column, 2);
-        assert_eq!(names(calls), ["kit", "club.if", "synchronizedly"]);
+        assert_eq!(calls.iter().next().unwrap().column, 2);
+        assert_eq!(names(&calls), ["kit", "club.if", "synchronizedly"]);
     }
 
     #[test]
     fn a_name_of_every_library_counts_on_a_type() {
-        let mut calls = Calls::default();
+        let mut calls = LineCalls::default();
         let line = Line::new("");
         for name in ["map", "Kit.map", "goal", "Kit.each", "kit.map", "KIT.map", "None.map", "Ki-t.map", "Club.kit.map"] {
             calls.add(&line, name, name.rsplit('.').next().unwrap(), 0);
         }
-        assert_eq!(names(calls.finish()), ["Kit.map", "goal", "Kit.each"]);
+        assert_eq!(names(&calls.calls), ["goal"]);
+        assert_eq!(names(&calls.finish()), ["Kit.map", "goal", "Kit.each"]);
+
+        let mut held = LineCalls::default();
+        held.add(&line, "Kit.map", "map", 0);
+        assert!(held.is_empty() && !held.finish().is_empty());
     }
 
     #[test]
     fn many_names_are_told_apart_too() {
-        let mut calls = Calls::default();
+        let mut calls = LineCalls::default();
         for name in (0..100).chain(0..100) {
             calls.add(&Line::new(""), format!("goal{name}"), "goal", 0);
         }
-        assert_eq!(calls.finish().len(), 100);
+        assert_eq!(calls.finish().iter().count(), 100);
     }
 
     #[test]

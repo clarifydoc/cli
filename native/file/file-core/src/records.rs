@@ -15,6 +15,11 @@ pub trait Record {
     fn write(&self, out: &mut Writer);
 }
 
+/// Writes a record as an item of a list.
+pub fn write_record<R: Record>(out: &mut Writer, record: &R) {
+    out.object(|out| record.write(out));
+}
+
 /// What a record of a call says first. It calls nothing itself.
 pub fn call_head(out: &mut Writer, kind: &str, name: &str, target: &str, line: usize) {
     out.key("kind").text(kind);
@@ -281,7 +286,7 @@ pub struct Facts<'a> {
 }
 
 impl<'a> Facts<'a> {
-    pub(crate) fn new(path: &'a str, in_test: bool, builtin_types: &'a [&'a str]) -> Facts<'a> {
+    pub fn new(path: &'a str, in_test: bool, builtin_types: &'a [&'a str]) -> Facts<'a> {
         Facts { path, in_test, builtin_types, lists: Vec::new(), is_after: false, failed: None, exports: Writer::default(), type_references: Writer::default() }
     }
 
@@ -313,7 +318,7 @@ impl<'a> Facts<'a> {
         let before = self.take(key);
         assert!(self.is_after || before.is_none(), "{key} has its records");
         let mut out = Writer::default();
-        out.list(records, |out, record| out.object(|out| record.write(out)));
+        out.list(records, write_record);
         self.lists.push((key, out.finish()));
     }
 
@@ -376,7 +381,7 @@ impl<'a> Facts<'a> {
     }
 
     /// Writes the lists where an analysis has them. Each is dropped once it stands there.
-    pub(crate) fn write_lists(mut self, out: &mut Writer) {
+    pub fn write_lists(mut self, out: &mut Writer) {
         for key in LISTS.into_iter().chain(FURTHER_LISTS) {
             match self.take(key) {
                 Some(list) => out.key(key).json(&list),

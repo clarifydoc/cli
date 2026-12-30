@@ -4,13 +4,12 @@ use lookup::LookupSet;
 use model::{Kind, Writer};
 
 use crate::code::Blanked;
-use crate::facts::{Function, Param};
 use crate::frameworks::FrameworkHints;
 use crate::functions::{functions, setup};
 use crate::lines::Texts;
 use crate::measures::{complexities, type_references};
 use crate::of_text::{is_test, OfText};
-use crate::records::{write_export, Facts};
+use crate::records::{write_export, write_record, Facts};
 use crate::source::Source;
 use crate::spec::{imports, Claim, Reading, Spec};
 
@@ -112,21 +111,12 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     out.key("language").text(file.language);
     out.key("frameworks").list(hints.of(imports.iter().map(|import| &*import.source)), |out, framework| out.text(framework));
     out.key("projectId").text(file.project);
-    out.key("imports").list(&imports, |out, import| {
-        out.open(Kind::Object);
-        out.key("source").text(&import.source);
-        out.key("specifiers").list(&import.specifiers, |out, name| out.text(name));
-        out.key("isDefault").boolean(false);
-        out.key("isNamespace").boolean(false);
-        out.key("isType").boolean(false);
-        out.key("line").whole(import.line.into());
-        out.close(Kind::Object);
-    });
+    out.key("imports").list(&imports, write_record);
     out.key("exports").open(Kind::List);
     functions[exported..].iter().for_each(|function| write_export(&mut out, function.name, "function", function.line));
     write_items(&mut out, &std::mem::take(&mut facts.exports).finish());
     out.close(Kind::List);
-    out.key("functions").list(functions.iter().enumerate(), |out, (n, function)| write_function(out, function, n >= exported));
+    out.key("functions").list(&functions, write_record);
     let of_classes = std::mem::take(&mut facts.type_references).finish();
     facts.write_lists(&mut out);
     of_text.write_lines(&mut out);
@@ -161,34 +151,6 @@ pub(crate) fn write_items(out: &mut Writer, items: &str) {
         out.item();
         out.json(items);
     }
-}
-
-fn write_function(out: &mut Writer, function: &Function, exported: bool) {
-    out.open(Kind::Object);
-    out.key("name").text(function.name);
-    out.key("params").list(&function.params, |out, Param { name, default }| {
-        out.open(Kind::Object);
-        out.key("name").text(name);
-        out.key("type").null();
-        out.key("defaultValue").text_or_null(default.as_deref());
-        out.close(Kind::Object);
-    });
-    out.key("returnType").null();
-    out.key("isAsync").boolean(false);
-    out.key("isExported").boolean(exported);
-    out.key("decorators").empty_list();
-    out.key("calls").list(&function.calls, |out, call| {
-        out.open(Kind::Object);
-        out.key("name").text(&call.name);
-        out.key("kind").text("internal");
-        out.key("target").null();
-        out.key("line").whole(call.line.into());
-        out.key("column").whole(call.column.into());
-        out.close(Kind::Object);
-    });
-    out.key("line").whole(function.line.into());
-    out.key("endLine").whole(function.end_line.into());
-    out.close(Kind::Object);
 }
 
 #[cfg(test)]

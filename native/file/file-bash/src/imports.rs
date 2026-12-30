@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_syntax::{Import, Runs};
+use file_core::{Import, Runs};
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupSet;

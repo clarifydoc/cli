@@ -1,15 +1,11 @@
 //! The calls of a function: which of those in its body are kept, and what each is.
 //!
 //! What a language needs of it is here as far as one has asked: names. A call that hands a function on, arguments, bound
-//! names, receivers with a type and the roots of databases are not there yet (`extractCalls`, `restoreTypedReceiverCalls`
-//! and `classifyCalls` in TypeScript).
+//! names and the roots of databases are not there yet (`extractCalls` and `classifyCalls` in TypeScript). A language whose
+//! receivers can be types calls `Calls::restore` behind its walk (`restoreTypedReceiverCalls`).
 
-use file_core::SETUP;
-use js_regex::js_regex;
+use file_core::{Calls, Function, Import, Reaches, SETUP};
 use lookup::{LookupMap, LookupSet};
-use model::{Kind, Writer};
-
-use crate::found::{Function, Import};
 
 /// The members that every value of a language has, which say nothing of a project.
 // port: src/extractors/shared/call-graph.ts#NOISE_CALLS@07c74076f79d
@@ -20,90 +16,13 @@ const NOISE_CALLS: &[&str] = &[
     "every", "keys", "values", "entries", "join", "split", "trim", "replace", "parseInt", "parseFloat", "stringify", "parse",
 ];
 
-pub struct Call<'t> {
-    pub name: &'t str,
-    /// From 1.
-    pub line: u32,
-    /// From 0, as JavaScript counts characters.
-    pub column: u32,
-    is: Is,
-}
-
-/// What a call reaches.
-enum Is {
-    Internal,
-    /// A module that the file imports.
-    CrossFile(String),
-    Request,
-}
-
-/// The calls of one body, each name once.
-#[derive(Default)]
-pub struct Calls<'t> {
-    kept: Vec<Call<'t>>,
-    /// Those of a member that says nothing, and how many were kept before each: what stands before its name can still say
-    /// that it is one of the project.
-    held: Vec<(usize, Call<'t>)>,
-    seen: LookupSet<&'t str>,
-}
-
-impl<'t> Calls<'t> {
-    // port: src/extractors/shared/call-graph.ts#extractCalls@228fc188e850
-    // port: src/extractors/shared/call-graph.ts#extractTopLevelCalls@1accba4dc435
-    // port: src/extractors/shared/call-graph.ts#isNoise@b6b18b65364b
-    pub fn add(&mut self, name: &'t str, (line, column): (u32, u32)) {
-        if !self.seen.insert(name) {
-            return;
-        }
-        let call = Call { name, line, column, is: Is::Internal };
-        let member = name.rsplit_once('.').map(|(_, member)| member);
-        if !NOISE_CALLS.contains(&member.unwrap_or(name)) {
-            self.kept.push(call);
-        } else if member.is_some() {
-            self.held.push((self.kept.len(), call));
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.kept.is_empty()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &Call<'t>> {
-        self.kept.iter()
-    }
-
-    pub fn retain(&mut self, keeps: impl FnMut(&Call<'t>) -> bool) {
-        self.kept.retain(keeps);
-    }
-
-    /// Puts those back that were held and are called on a type, each where it stood.
-    // port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@82f2765a73c6
-    // port: src/extractors/shared/call-graph.ts#restoreHeldCalls@79660cd37d2c
-    pub(crate) fn restore(&mut self) {
-        let mut held = std::mem::take(&mut self.held);
-        held.retain(|(_, call)| is_on_type(call.name));
-        if held.is_empty() {
-            return;
-        }
-        let mut held = held.into_iter().peekable();
-        let mut all = Vec::with_capacity(self.kept.len() + held.len());
-        for (n, call) in std::mem::take(&mut self.kept).into_iter().enumerate() {
-            while let Some((_, before)) = held.next_if(|(at, _)| *at <= n) {
-                all.push(before);
-            }
-            all.push(call);
-        }
-        all.extend(held.map(|(_, call)| call));
-        self.kept = all;
-    }
-}
-
-/// Whether a name is that of a member of a type: `Club.find`.
-// port: src/core/typed-receivers.ts#classReceiver@17466d725100
-// port: src/core/typed-receivers.ts#TYPE_SHAPED@8688e6605a10
-fn is_on_type(name: &str) -> bool {
-    let Some((head, member)) = name.split_once('.') else { return false };
-    !member.contains('.') && js_regex!(r"^[A-Z][A-Za-z0-9_]*[a-z][A-Za-z0-9_]*$").test(head) && !matches!(head, "None" | "NoneType")
+/// Takes a call of the body, if its name is a new one there.
+// port: src/extractors/shared/call-graph.ts#extractCalls@228fc188e850
+// port: src/extractors/shared/call-graph.ts#extractTopLevelCalls@1accba4dc435
+// port: src/extractors/shared/call-graph.ts#isNoise@b6b18b65364b
+pub fn take_call<'t>(calls: &mut Calls<'t>, name: &'t str, place: (u32, u32)) {
+    let last = name.rsplit_once('.').map_or(name, |(_, member)| member);
+    calls.take(name, place, NOISE_CALLS.contains(&last));
 }
 
 /// The members of a client that send a request.
@@ -120,17 +39,17 @@ const API_METHODS: &[&str] = &[
 pub(crate) fn classify(functions: &mut [Function], imports: &[Import], roots: &[&str]) {
     let own: LookupSet<&str> = functions.iter().filter(|function| function.name != SETUP).flat_map(|function| [function.name, root(function.name)]).collect();
     let mut modules: Option<LookupMap<&str, &str>> = None;
-    for call in functions.iter_mut().flat_map(|function| &mut function.calls.kept) {
-        let root = root(call.name);
+    for call in functions.iter_mut().flat_map(|function| function.calls.iter_mut()) {
+        let root = root(&call.name);
         if root != call.name {
             let modules = modules.get_or_insert_with(|| by_last_part(imports));
             if let Some(module) = modules.get(root) {
-                call.is = Is::CrossFile(module.to_string());
+                call.reaches = Reaches::CrossFile(module.to_string());
                 continue;
             }
         }
-        if !own.contains(root) && sends_a_request(call.name, root, roots) {
-            call.is = Is::Request;
+        if !own.contains(root) && sends_a_request(&call.name, root, roots) {
+            call.reaches = Reaches::Request;
         }
     }
 }
@@ -154,38 +73,20 @@ fn sends_a_request(name: &str, root: &str, roots: &[&str]) -> bool {
     roots.iter().any(|known| root.eq_ignore_ascii_case(known)) || member.is_some_and(|member| API_METHODS.contains(&member))
 }
 
-impl Call<'_> {
-    pub(crate) fn write(&self, out: &mut Writer) {
-        let (kind, target, confidence) = match &self.is {
-            Is::Internal => ("internal", None, None),
-            Is::CrossFile(module) => ("cross-file", Some(module), Some("AMBIGUOUS")),
-            Is::Request => ("api-call", None, Some("EXTRACTED")),
-        };
-        out.open(Kind::Object);
-        out.key("name").text(self.name);
-        out.key("kind").text(kind);
-        out.key("target").text_or_null(target.map(|target| &**target));
-        out.key("line").whole(self.line.into());
-        out.key("column").whole(self.column.into());
-        if let Some(confidence) = confidence {
-            out.key("confidence").text(confidence);
-        }
-        out.close(Kind::Object);
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use file_core::Call;
+
     use super::*;
 
     fn calls(names: &[&'static str]) -> Calls<'static> {
         let mut calls = Calls::default();
-        (0..).zip(names).for_each(|(n, name)| calls.add(name, (1, n)));
+        (0..).zip(names).for_each(|(n, name)| take_call(&mut calls, name, (1, n)));
         calls
     }
 
-    fn names(calls: &Calls<'static>) -> Vec<&'static str> {
-        calls.iter().map(|call| call.name).collect()
+    fn names<'c>(calls: &'c Calls<'static>) -> Vec<&'c str> {
+        calls.iter().map(|call| &*call.name).collect()
     }
 
     #[test]
@@ -207,10 +108,10 @@ mod tests {
             Function { name: "coach.talk", calls: calls(&["<setup>", "fetch"]), ..Function::default() },
         ];
         classify(&mut functions, &imports, &["fetch"]);
-        let is = |call: &Call| match &call.is {
-            Is::Internal => "-".to_string(),
-            Is::CrossFile(module) => module.clone(),
-            Is::Request => "!".to_string(),
+        let is = |call: &Call| match &call.reaches {
+            Reaches::Internal => "-".to_string(),
+            Reaches::CrossFile(module) => module.clone(),
+            Reaches::Request => "!".to_string(),
         };
         let of = |function: &Function| function.calls.iter().map(is).collect::<Vec<_>>();
         assert_eq!(of(&functions[0]), ["lib/club.kit", "-", "pitch", "!", "!", "!", "-", "-", "-"]);

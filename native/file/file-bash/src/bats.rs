@@ -4,8 +4,8 @@
 
 use std::borrow::Cow;
 
-use file_core::File;
-use file_syntax::{Found, Import, Prepared, Runs, TestCase};
+use file_core::{File, Import, Runs, TestCase};
+use file_syntax::{Found, Prepared};
 use js_regex::{js_regex, units};
 use lookup::LookupMap;
 use model::trim;
@@ -125,7 +125,7 @@ fn name_tests(found: &mut Found, titles: LookupMap<String, String>, runs: Vec<Im
     found.imports.extend(runs);
     for function in &mut found.functions {
         // A test that could not be read as a function is still a command of the file.
-        function.calls.retain(|call| !js_regex!(r"^__bats_test_\d+$").test(call.name));
+        function.calls.retain(|call| !js_regex!(r"^__bats_test_\d+$").test(&*call.name));
         if let Some(title) = titles.get(function.name).filter(|title| !title.is_empty()) {
             function.title = Some(title.clone());
             function.test = Some(TestCase::Case);

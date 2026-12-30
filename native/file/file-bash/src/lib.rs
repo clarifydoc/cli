@@ -11,9 +11,9 @@ mod path;
 mod sources;
 
 use file_core::docs::HASH_DOCS;
-use file_core::Spec;
+use file_core::{Calls, Function, Spec};
 use file_module::{Language, Open};
-use file_syntax::{Calls, Found, Function, Places, Syntax};
+use file_syntax::{take_call, Found, Places, Syntax};
 use file_tree::{LanguageFn, Node, Tree};
 use js_regex::js_regex;
 
@@ -91,7 +91,7 @@ fn read<'t>(tree: &'t Tree<'t>) -> Found<'t> {
                 Some(function) => function.function.filter(|_| function.body.contains(&at)).map(|n| &mut functions[n].calls),
             };
             if let (Some(calls), Some(name)) = (calls, program.filter(|program| is_call(program))) {
-                calls.add(name, place);
+                take_call(calls, name, place);
             }
         } else if kind == kinds.variable_assignment && is_seen {
             imports.assignment(node, kinds);

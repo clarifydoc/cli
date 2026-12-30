@@ -13,7 +13,7 @@ fn found<T>(text: &str, look: impl FnOnce(&Found) -> T) -> T {
 
 /// Each function with the calls in it, the first those outside of every one.
 fn calls(text: &str) -> Vec<(String, String)> {
-    let joined = |calls: &file_syntax::Calls| calls.iter().map(|call| format!("{}@{}:{}", call.name, call.line, call.column)).collect::<Vec<_>>().join(" ");
+    let joined = |calls: &file_core::Calls| calls.iter().map(|call| format!("{}@{}:{}", call.name, call.line, call.column)).collect::<Vec<_>>().join(" ");
     found(text, |found| {
         let functions = found.functions.iter().map(|function| (function.name.to_string(), joined(&function.calls)));
         [(String::new(), joined(&found.outside))].into_iter().chain(functions).collect()

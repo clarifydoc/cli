@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::docs::{DocComments, Docs};
-use file_core::{type_references, DataSource, File, FrameworkHints, OfText, Record, Source, Spec, LISTS, SETUP};
+use file_core::{is_test, type_references, write_record, DataSource, Facts, File, FrameworkHints, Function, OfText, Source, Spec, SETUP};
 use file_tree::{LanguageFn, Reader, Tree};
 use js_regex::{js_regex, units};
 use lookup::LookupSet;
@@ -11,7 +11,7 @@ use model::{trim_start, Kind, Writer};
 
 use crate::calls::classify;
 use crate::complexity::Complexity;
-use crate::found::{write_function, write_import, Found, Function};
+use crate::found::Found;
 
 /// What a language with a grammar gives. Its [`Spec`] says the rest: `Spec::read` calls [`analysis`] with this.
 pub struct Syntax {
@@ -69,6 +69,9 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
             function.doc = docs.above(function.line);
         }
     }
+    let builtin_types = file.owner.unwrap_or(spec).builtin_types;
+    let mut facts = Facts::new(file.path, is_test(file, spec), builtin_types);
+    facts.list("dataSources", &found.sources);
     let of_text = OfText::new(&Source::new(file.text), prepared.as_deref().map(Source::new).as_ref(), file, spec);
 
     // The keys stand as the TypeScript writes them, so that the two give the same bytes.
@@ -79,13 +82,10 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     out.key("language").text(file.language);
     out.key("frameworks").list(frameworks, |out, framework| out.text(framework));
     out.key("projectId").text(file.project);
-    out.key("imports").list(&found.imports, write_import);
+    out.key("imports").list(&found.imports, write_record);
     out.key("exports").empty_list();
-    out.key("functions").list(&found.functions, write_function);
-    for key in LISTS {
-        let sources: &[DataSource] = if key == "dataSources" { &found.sources } else { &[] };
-        out.key(key).list(sources, |out, source| out.object(|out| source.write(out)));
-    }
+    out.key("functions").list(&found.functions, write_record);
+    facts.write_lists(&mut out);
     of_text.write_lines(&mut out);
     if tree.has_error() {
         write_errors(&mut out, &tree, units(text));
@@ -107,10 +107,8 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     });
     of_text.write_issues(&mut out, file.path);
     // port: src/core/file-analyzer.ts#mergeTypeRefs@5c2a59d395a9
-    let mut references = type_references(
-        found.functions.iter().map(|function| (function.called(), function.calls.iter().map(|call| (call.name, call.line)))),
-        file.owner.unwrap_or(spec).builtin_types,
-    );
+    let mut references =
+        type_references(found.functions.iter().map(|function| (function.called(), function.calls.iter().map(|call| (&*call.name, call.line)))), builtin_types);
     let mut seen = LookupSet::default();
     references.retain(|reference| seen.insert((reference.name, reference.line, reference.symbol.clone())));
     if !references.is_empty() {
