@@ -33,28 +33,35 @@ pub struct Text<'t> {
 const WIDE: [char; 2] = ['\u{a0}', '\u{2000}'];
 
 /// The lines without samples, or what is made of them, with a space for each byte of the white space that a comment outside
-/// ASCII leaves (`blanked_text`): for a pattern that names the space, where the TypeScript blanks with nothing else. White
-/// space that the file has itself stays.
+/// ASCII leaves: for a pattern that names the space. White space that the file has itself stays, beside a comment as well.
 pub fn with_spaces<'c>(blanked: &'c str, forms: &Forms) -> Cow<'c, str> {
     if !blanked.contains(WIDE) {
         return blanked.into();
     }
-    let is_blank = |c: char| c == ' ' || WIDE.contains(&c);
+    let is_blank = |c: char| c == ' ' || c == '\n' || WIDE.contains(&c);
     let mut out = String::with_capacity(blanked.len());
-    let mut rest = blanked;
-    while !rest.is_empty() {
-        let own = &forms.text[out.len()..];
-        let len = match rest.find(|c| !is_blank(c)) {
-            Some(0) => rest.find(is_blank).unwrap_or(rest.len()),
-            end => end.unwrap_or(rest.len()),
-        };
-        let (run, behind) = rest.split_at(len);
-        if run.contains(WIDE) && !own.starts_with(run) {
-            out.extend(std::iter::repeat_n(' ', len));
-        } else {
-            out.push_str(run);
+    while out.len() < blanked.len() {
+        let rest = &blanked[out.len()..];
+        // A comment begins and ends between two of its other signs, whatever lines it has.
+        let run = &rest[..rest.find(|c| !is_blank(c)).unwrap_or(rest.len())];
+        if !run.contains(WIDE) {
+            let behind = rest[run.len()..].find(is_blank).map_or(rest.len(), |end| run.len() + end);
+            out.push_str(&rest[..behind]);
+            continue;
         }
-        rest = behind;
+        let end = out.len() + run.len();
+        while out.len() < end {
+            let own = &forms.text[out.len()..end];
+            // What the file has here and no longer shows: up to where it ends, or the run.
+            let begun = [("/*", "*/"), ("//", "\n"), ("`", "`"), ("\"", "\n")].into_iter().find(|(begin, _)| own.starts_with(begin));
+            let hidden = begun.map(|(begin, close)| own[begin.len()..].find(close).map_or(own.len(), |at| begin.len() + at + close.len()));
+            let first = own.chars().next().map_or(0, char::len_utf8);
+            if hidden.is_none() && blanked[out.len()..].starts_with(&own[..first]) {
+                out.push_str(&own[..first]);
+            } else {
+                out.push_str(&js_regex::masked(&own[..hidden.unwrap_or(first)]));
+            }
+        }
     }
     out.into()
 }
@@ -188,7 +195,7 @@ impl<'t> Body<'t> {
 
 #[cfg(test)]
 mod tests {
-    use super::told;
+    use super::{told, with_spaces};
     use crate::testkit::with_text;
 
     #[test]
@@ -199,6 +206,14 @@ mod tests {
             assert_eq!((text.cut(0, 5), text.cut(1, 2), text.cut(2, 3)), (("a(\"x\n/* c", 0), ("/* c", 5), ("", 10)));
             assert_eq!([0, 4, 5, 9].map(|at| text.cut_row(at)), [0, 0, 1, 1]);
         });
+    }
+
+    #[test]
+    fn the_blanks_of_a_comment_stand_for_spaces() {
+        let read = |source: &str| with_text(source, |text| with_spaces(text.served.text, text.forms).into_owned());
+        assert_eq!(read("a /* é\n漢 */ b // 🏆\nc"), "a      \n       b        \nc");
+        assert_eq!(read("a\u{a0}/* é\u{a0} */\u{2000}b\u{a0}"), "a\u{a0}          \u{2000}b\u{a0}");
+        assert_eq!(read("return \"\u{a0}a\n\u{a0}b(`\n\u{a0}é\u{a0}`\u{a0})"), "return     \n\u{a0}b( \n       \u{a0})");
     }
 
     #[test]
