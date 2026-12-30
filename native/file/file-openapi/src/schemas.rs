@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use file_core::{Class, Field, Node, Relation, SaidBy};
 use js_regex::js_regex;
 use lookup::LookupSet;
-use model::begins_name;
+use model::{begins_name, only};
 
 /// What a schema is made of, where it is made of others.
 const PARTS: [&str; 3] = ["allOf", "oneOf", "anyOf"];
@@ -38,10 +38,6 @@ fn is_file(to: &str) -> bool {
     !to.contains('#') && without_ending(to).len() < to.len()
 }
 
-fn reference(node: Node<'_>) -> Option<&str> {
-    node.text("$ref").filter(|to| !to.is_empty())
-}
-
 /// The type that a schema stands for: the name of another, `string(date)`, `[]` behind what a list holds, `?` behind what
 /// can be nothing.
 // port: src/extractors/plugins/openapi/index.ts#schemaTypeText@80be31f2ee22
@@ -51,17 +47,17 @@ pub fn type_text(schema: Option<Node>) -> Option<Cow<str>> {
     let mut lists = Vec::new();
     let held = loop {
         let Some(schema) = at else { break None };
-        if let Some(name) = reference(schema).and_then(ref_name) {
+        if let Some(name) = schema.said("$ref").and_then(ref_name) {
             break Some(name.into());
         }
         let can_be_nothing = schema.text("nullable") == Some("true");
-        let text: Cow<str> = match schema.text("type").filter(|text| !text.is_empty()) {
+        let text: Cow<str> = match schema.said("type") {
             Some("array") => {
                 lists.push(can_be_nothing);
                 at = schema.get("items");
                 continue;
             }
-            Some(text) => match schema.text("format").filter(|format| !format.is_empty()) {
+            Some(text) => match schema.said("format") {
                 Some(format) => format!("{text}({format})").into(),
                 None => text.into(),
             },
@@ -85,12 +81,8 @@ pub fn type_text(schema: Option<Node>) -> Option<Cow<str>> {
 
 /// The name of the one schema that another is made of.
 fn only_part(schema: Node<'_>) -> Option<&str> {
-    let mut parts = PARTS.iter().find_map(|key| schema.get(key)?.list().filter(|parts| parts.len() > 0))?;
-    let first = parts.next()?;
-    if parts.len() > 0 {
-        return None;
-    }
-    ref_name(reference(first)?)
+    let parts = PARTS.iter().find_map(|key| schema.get(key)?.list().filter(|parts| parts.len() > 0))?;
+    ref_name(only(parts)?.said("$ref")?)
 }
 
 /// The schemas that a document declares, by their names: those of OpenAPI 3, or those of Swagger before it.
@@ -127,11 +119,11 @@ pub fn entity<'t>(name: &'t str, schema: Node<'t>) -> Class<'t> {
         of: type_text(Some(field)),
         read_only: field.text("readOnly") == Some("true"),
         required: required.contains(name),
-        copy_of: reference(field).filter(|to| is_field_of_another(to)),
+        copy_of: field.said("$ref").filter(|to| is_field_of_another(to)),
     });
     let mut parents: Vec<&str> = Vec::new();
     let mut seen: LookupSet<&str> = [name].into_iter().collect();
-    for parent in schema.get("allOf").into_iter().flat_map(|parts| parts.items()).filter_map(|part| ref_name(reference(part)?)) {
+    for parent in schema.get("allOf").into_iter().flat_map(|parts| parts.items()).filter_map(|part| ref_name(part.said("$ref")?)) {
         if seen.insert(parent) {
             parents.push(parent);
         }
@@ -181,15 +173,7 @@ pub fn relations_of<'t>(name: &'t str, schema: Node<'t>, known: &LookupSet<&str>
 // port: src/extractors/plugins/openapi/index.ts#refOf@28a8e4db2992
 fn held(schema: Option<Node<'_>>) -> Option<&str> {
     let schema = schema?;
-    let of_part = |key: &&str| {
-        let mut parts = schema.get(key)?.list()?;
-        let first = parts.next()?;
-        if parts.len() > 0 {
-            return None;
-        }
-        reference(first)
-    };
-    reference(schema).or_else(|| PARTS.iter().find_map(of_part))
+    schema.said("$ref").or_else(|| PARTS.iter().find_map(|key| only(schema.get(key)?.list()?)?.said("$ref")))
 }
 
 #[cfg(test)]

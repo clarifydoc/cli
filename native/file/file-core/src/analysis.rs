@@ -280,7 +280,7 @@ mod tests {
         static SEARCH: LazyLock<Search> = LazyLock::new(|| Search::new(&WORDS, &RULES));
         const TREE: Mark = Mark::own(0);
         const CLOUD: fn() -> &'static JsRegex = || js_regex!(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", "g");
-        const WORDS: [Word; 1] = [Word { text: "asia", mark: TREE, group: 0, counts: |_, _| true }];
+        const WORDS: [Word; 1] = [Word { text: "asia", mark: TREE, counts: |_, _| true }];
         static RULES: [Rule; 3] = [
             Rule { cwe: Some("CWE-1"), in_tests: true, ..Rule::new(TREE, SecurityCategory::Xss, SecuritySeverity::Low, CLOUD, "in tests") },
             Rule { priority: 99.0, ..Rule::new(TREE, SecurityCategory::Xss, SecuritySeverity::Low, CLOUD, "last") },

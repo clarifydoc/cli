@@ -15,11 +15,6 @@ const METHODS: [&str; 8] = ["get", "post", "put", "patch", "delete", "head", "op
 // port: src/extractors/plugins/openapi/index.ts#IN_BINDINGS@99b152781db5
 const BINDINGS: [(&str, &str); 6] = [("path", "route"), ("query", "query"), ("header", "header"), ("cookie", "header"), ("body", "body"), ("formData", "form")];
 
-/// A text, unless it is empty.
-fn some(text: Option<&str>) -> Option<&str> {
-    text.filter(|text| !text.is_empty())
-}
-
 pub struct Route<'d> {
     root: Node<'d>,
     version: Option<&'d str>,
@@ -48,7 +43,7 @@ impl<'d> Shared<'d> {
         Shared {
             root,
             guards: guards(root.get("security")),
-            version: some(root.get("info").and_then(|info| info.text("version"))),
+            version: root.get("info").and_then(|info| info.said("version")),
             base,
             served: base.is_empty().then(|| served(root)).flatten(),
         }
@@ -85,7 +80,7 @@ impl Record for Route<'_> {
         let meta = RouteMeta { inherited, own: &own, version, deprecated, params: params(root, self.below, operation) };
         let head = RouteHead { path: &self.path, method: &self.method.to_ascii_uppercase(), handler: id, line: operation.line() };
         head.write(&meta, (deprecated && version.is_none()).then_some("deprecated"), out);
-        if let (Some(id), Some(tag)) = (some(id), some(tag(operation))) {
+        if let (Some(id), Some(tag)) = (operation.said("operationId"), tag(operation).filter(|tag| !tag.is_empty())) {
             out.key("contract").object(|out| {
                 out.key("type").text(&interface(tag));
                 out.key("method").text(id);
@@ -151,19 +146,19 @@ fn name_elsewhere(to: &str) -> Option<&str> {
     let file = parts.next().unwrap_or_default();
     let inside = parts.next().unwrap_or_default();
     let name = inside.split('/').rfind(|part| !part.is_empty());
-    some(name.or_else(|| file.rsplit('/').next().map(without_ending)))
+    name.or_else(|| file.rsplit('/').next().map(without_ending)).filter(|name| !name.is_empty())
 }
 
 // port: src/extractors/plugins/openapi/index.ts#paramOf@12d613363d6b
 fn param<'d>(root: Node<'d>, written: Node<'d>) -> Option<RouteParam<'d>> {
     let of = resolved(root, written, "parameters");
-    if let (Some(name), Some(place)) = (some(of.text("name")), some(of.text("in"))) {
+    if let (Some(name), Some(place)) = (of.said("name"), of.said("in")) {
         let binding = BINDINGS.iter().find(|(word, _)| *word == place).map(|(_, binding)| *binding);
         // The type stands below `schema`, or in Swagger next to the name.
         return Some(RouteParam { name, kind: type_text(of.get("schema")).or_else(|| type_text(Some(of))), binding, declared_in: None });
     }
     // It is declared in a file that is not at hand. That the operation takes it is said all the same.
-    let to = some(of.text("$ref")).filter(|to| !to.starts_with('#'))?;
+    let to = of.said("$ref").filter(|to| !to.starts_with('#'))?;
     Some(RouteParam { name: name_elsewhere(to)?, declared_in: Some(to), ..RouteParam::default() })
 }
 
@@ -213,7 +208,7 @@ fn guards(security: Option<Node>) -> Vec<Guard> {
             guards.push(open("{}"));
         }
         for (scheme, scopes) in way.children() {
-            let roles: Vec<String> = scopes.items().filter_map(|scope| some(scope.value())).map(str::to_string).collect();
+            let roles: Vec<String> = scopes.items().filter_map(|scope| scope.value()).filter(|scope| !scope.is_empty()).map(str::to_string).collect();
             let text = if roles.is_empty() { scheme.to_string() } else { format!("{scheme}[{}]", roles.join(", ")) };
             guards.push(Guard { text, roles, schemes: vec![scheme.to_string()], ..Guard::default() });
         }

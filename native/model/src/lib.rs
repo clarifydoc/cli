@@ -136,6 +136,12 @@ impl Model {
     }
 }
 
+/// The one of the items; `None` for none and for several.
+pub fn only<T>(items: impl IntoIterator<Item = T>) -> Option<T> {
+    let mut items = items.into_iter();
+    items.next().filter(|_| items.next().is_none())
+}
+
 /// Reads one JSON text.
 pub fn read<S, T: Value<S>>(store: &mut S, json: &str) -> Read<T> {
     let mut reader = Reader::new(json);

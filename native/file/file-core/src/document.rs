@@ -130,6 +130,11 @@ impl<'d> Node<'d> {
         self.get(key)?.value()
     }
 
+    /// The text behind a key, unless it is empty.
+    pub fn said(&self, key: &str) -> Option<&'d str> {
+        self.text(key).filter(|text| !text.is_empty())
+    }
+
     /// The keys and what stands behind them.
     pub fn children(&self) -> impl ExactSizeIterator<Item = (&'d str, Node<'d>)> {
         let node = *self;

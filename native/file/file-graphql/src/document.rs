@@ -47,7 +47,7 @@ pub fn requests(text: &str) -> Vec<Request> {
                 let column = units(&text[line_start..at]);
                 requests.extend(root_fields(&text[open..end]).into_iter().map(|field| Request { field: field.into(), line, column }));
                 line += text[at..end].matches('\n').count();
-                line_start = text[..end].rfind('\n').map_or(0, |feed| feed + 1);
+                line_start = text[at..end].rfind('\n').map_or(line_start, |feed| at + feed + 1);
                 // Its closing brace is read with it.
                 from = (end + 1).min(text.len());
             }

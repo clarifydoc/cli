@@ -30,7 +30,7 @@ pub use destructuring::{destructured_array_props, destructured_props, destructur
 pub use external::{has_own_import_rules, is_external_import_source, is_external_package, is_standard_import, names_package_of};
 pub use file_path_map::{cut, FilePathMap};
 pub use jvm_library::jvm_library_ancestors;
-pub use model::{split_top_level, Split, Tail};
+pub use model::{only, split_top_level, Split, Tail};
 pub use own_value::own_value;
 pub use paths::*;
 pub use reactive::same_cell;
@@ -39,9 +39,3 @@ pub use test_files::{in_fixture_folder, is_test_file, is_test_or_story, is_test_
 pub use type_parser::{library_receiver_type, owner_type_path, receiver_type_candidates, receiver_type_name, Joined};
 pub use value_out::{IndexStep, ValueOutTables};
 pub use written::awaited_type;
-
-/// The one of the items; `None` for none and for several.
-pub fn only<T>(items: impl IntoIterator<Item = T>) -> Option<T> {
-    let mut items = items.into_iter();
-    items.next().filter(|_| items.next().is_none())
-}

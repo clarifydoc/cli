@@ -51,8 +51,6 @@ pub struct Word {
     pub text: &'static str,
     /// Its own (`Mark::own`), or one of every text that the word stands for as well.
     pub mark: Mark,
-    /// Its group in the search, as in `WORDS`.
-    pub group: usize,
     /// Whether a match of the mark's pattern can hold the word that stands at these bytes of a text.
     pub counts: fn(&str, Range<usize>) -> bool,
 }
@@ -132,18 +130,19 @@ struct Row {
 
 impl Words {
     pub fn new(own: &[Word]) -> Words {
-        let shared = WORDS.iter().map(|&(text, mark, group)| (Row { text, mark, counts: None }, group));
-        let own = own.iter().map(|word| (Row { text: word.text, mark: word.mark, counts: Some(word.counts) }, word.group));
-        let mut all: Vec<(Row, usize)> = shared.chain(own).collect();
+        let shared = WORDS.iter().map(|&(text, mark, group)| (Row { text, mark, counts: None }, Some(group)));
+        let own = own.iter().map(|word| (Row { text: word.text, mark: word.mark, counts: Some(word.counts) }, None));
+        let mut all: Vec<(Row, Option<usize>)> = shared.chain(own).collect();
         // A word stands before those that begin with it, and one of every text before the same one of a language.
         all.sort_by_key(|(row, _)| row.text);
-        let mut groups = Vec::new();
+        let mut groups: Vec<usize> = Vec::new();
         let mut rows: Vec<Vec<Row>> = Vec::new();
         for (row, group) in all {
             match rows.last_mut() {
                 Some(begun) if row.text.starts_with(begun[0].text) => begun.push(row),
                 _ => {
-                    groups.push(group);
+                    // A word of a language goes to the group of the word before it, which mostly begins alike.
+                    groups.push(group.or(groups.last().copied()).unwrap_or(0));
                     rows.push(vec![row]);
                 }
             }
@@ -302,7 +301,7 @@ mod tests {
     fn a_language_brings_words_of_its_own() {
         const GOAL: Mark = Mark::own(0);
         const SCORE: Mark = Mark::own(15);
-        let word = |text, mark, counts| Word { text, mark, group: 0, counts };
+        let word = |text, mark, counts| Word { text, mark, counts };
         let words = Words::new(&[
             word("goal", GOAL, |text, at| text[at.end..].starts_with('!')),
             // One that goes on behind a word of every text, one behind an own word, and one that is a word of every text.
