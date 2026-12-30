@@ -1,5 +1,6 @@
 //! All that is read of one file, and its JSON.
 
+use lookup::LookupSet;
 use model::{Kind, Writer};
 
 use crate::code::Blanked;
@@ -67,7 +68,9 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
         }
     }
     let mut asks: Vec<String> = spec.other_files.map(|of| of(file)).unwrap_or_default();
-    asks.retain(|path| file.other_files.iter().all(|other| other.path != path));
+    // Each once, however often the file names it: its whole text comes back.
+    let mut known: LookupSet<String> = file.other_files.iter().map(|other| other.path.to_string()).collect();
+    asks.retain(|path| known.insert(path.clone()));
     if asks.is_empty() {
         spec.read.unwrap_or(analysis)(file, spec, hints).map_or_else(Answer::Failed, Answer::Json)
     } else {
@@ -213,7 +216,7 @@ mod tests {
     #[test]
     fn a_file_is_read_once_the_files_it_needs_are_there() {
         let ask = |text, other_files: &[OtherFile]| read(&File { other_files, ..file("league", "cup", text) }, &LEAGUE, &FrameworkHints::default());
-        let text = "needs club\nneeds gone\n";
+        let text = "needs club\nneeds gone\nneeds club\n";
         let asks = |paths: &[&str]| Answer::Asks(paths.iter().map(|path| path.to_string()).collect());
         assert_eq!(ask(text, &[]), asks(&["club", "gone"]));
         let club = || OtherFile { path: "club", text: Some("needs player\nneeds club") };
