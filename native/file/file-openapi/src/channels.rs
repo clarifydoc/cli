@@ -290,3 +290,46 @@ fn once<'b, 'd: 'b>(brokers: impl Iterator<Item = &'b Option<Cow<'d, str>>>) -> 
     }
     each
 }
+
+#[cfg(test)]
+mod tests {
+    use file_core::pieces::json_of;
+
+    use super::{address_of, broker_of, decoded, Malformed};
+
+    #[test]
+    fn a_reference_is_decoded_as_a_uri() {
+        assert_eq!(decoded("match.finished"), Ok("match.finished".into()));
+        assert_eq!(decoded("club%2Fplayers%20of%C3%A9"), Ok("club/players ofé".into()));
+        for bad in ["%", "goal%2", "goal%zz", "%C3", "%C3a", "%80", "%ED%A0%80", "%+1a"] {
+            assert_eq!(decoded(bad), Err(Malformed), "{bad}");
+        }
+    }
+
+    #[test]
+    fn what_is_filled_in_later_is_a_hole() {
+        assert_eq!(address_of("club/{club}/player/{player}", Some("mqtt")), "club/+/player/+");
+        assert_eq!(address_of("club.{club}.{open", Some("kafka")), "club.*.{open");
+        assert_eq!(address_of("club.{}", None), "club.*");
+    }
+
+    #[test]
+    fn a_secure_protocol_is_of_the_same_broker() {
+        assert_eq!(broker_of("kafka-secure"), broker_of("kafka"));
+        assert_ne!(broker_of("kafka"), broker_of("mqtt"));
+    }
+
+    #[test]
+    fn a_channel_with_an_operation_is_a_contract() {
+        let json = json_of(
+            &crate::LANGUAGES,
+            "openapi",
+            "asyncapi: 2.6.0\ninfo:\n  title: Match events\nservers:\n  league:\n    protocol: kafka\nchannels:\n  match.finished:\n    subscribe:\n      message:\n        name: MatchFinished\n  lineup.{club}:\n    publish:\n      message:\n        name: Lineup\n",
+        );
+        let from = json.find("\"busContracts\":").unwrap();
+        assert_eq!(
+            &json[from..],
+            r#""busContracts":[{"kind":"queue-publish","name":"AsyncAPI: send","target":"match.finished","calls":[],"line":9,"fromContract":true,"broker":"kafka","entity":"MatchFinished"},{"kind":"queue-consume","name":"AsyncAPI: receive","target":"lineup.*","calls":[],"line":13,"fromContract":true,"broker":"kafka","entity":"Lineup"}],"lineCount":15}"#
+        );
+    }
+}
