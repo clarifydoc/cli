@@ -87,7 +87,6 @@ const FILES: Record<string, string> = {
   "tests/own.bats": '@test "a" {\n  pass() { :; }\n  PATH="$BATS_TEST_DIRNAME/../libexec:$PATH"\n}\n@test "b" {\n  run club-park\n}\n',
   "tests/bin/kickoff": "#!/bin/sh\n",
   "libexec/club-park": "#!/bin/sh\n",
-  // Of a Go file with functions, constants or a name alone on its line the module does not say all yet.
   "garage/club.go": [
     "// Package garage keeps the cars.", "package garage", "", 'import (', '\t"fmt"', '\tkit "example.com/league/kit"', '\t_ "example.com/league/bay"', ")", "", "// Player is one of a club. And more.", "type Player struct {",
     '\tName string `json:"name"`', "\tClub *Club // the one of now", "\t*Shirt", "}", "", "type (", "\tClub[T any] struct{ players []T }", "\tSquad = []*Player", "\tClubs map[string]*Player", ")", "",
