@@ -23,12 +23,12 @@ const SELF_HEADS: [&str; 7] = ["this", "self", "Self", "$this", "cls", "Me", "me
 const CTOR_NAMES: [&str; 7] = ["constructor", "__init__", "__construct", "New", "new", "init", "initialize"];
 
 /// The type whose methods are called on a value of a written type. None: it is a list, a type of the language, or no one
-/// type. No language that is read here has types that pass on the calls to what they hold, or names a type by its owner.
+/// type. A call on one of `wrappers` is one on what that holds. No language that is read here names a type by its owner.
 ///
 // port: src/extractors/shared/type-parser.ts#receiverTypeName@ef52398b6d7e
-pub fn receiver_type_name<'t>(raw: &'t str, builtin_types: &[&str]) -> Option<&'t str> {
+pub fn receiver_type_name<'t>(raw: &'t str, builtin_types: &[&str], wrappers: &[&str]) -> Option<&'t str> {
     let is_named = |name: &str| receiver_type::is_name(name, true) && !receiver_type::is_absent(name) && !builtin_types.contains(&name);
-    let name = receiver_type::last_part(receiver_type::peeled(raw, |_| false)?)?;
+    let name = receiver_type::last_part(receiver_type::peeled(raw, |name| wrappers.contains(&name))?)?;
     is_named(name).then_some(name)
 }
 
@@ -58,7 +58,7 @@ pub fn restore<'t, L: Language>(draft: &mut Draft<'t>, imports: &[Import<'t>], b
         for class in &draft.classes {
             by_name.insert(&class.name, class);
         }
-        draft.classes.iter().map(|class| members_of(class, &by_name, builtin_types)).collect()
+        draft.classes.iter().map(|class| members_of::<L>(class, &by_name, builtin_types)).collect()
     };
     for (class, (fields, methods)) in draft.classes.iter_mut().zip(&types) {
         class.methods.iter_mut().for_each(|method| file.restore(method, fields, methods));
@@ -77,9 +77,9 @@ struct InFile<'t, 'b, L> {
 }
 
 /// The fields of a type that have a type of their own, and its methods, with those of the types it extends.
-fn members_of<'t>(class: &Class<'t>, by_name: &LookupMap<&str, &Class<'t>>, builtin_types: &[&str]) -> (Names<'t>, Names<'t>) {
+fn members_of<'t, L: Language>(class: &Class<'t>, by_name: &LookupMap<&str, &Class<'t>>, builtin_types: &[&str]) -> (Names<'t>, Names<'t>) {
     let (mut fields, mut methods, mut seen) = (Names::default(), Names::default(), LookupSet::default());
-    let is_typed = |of: &Option<Cow<str>>| of.as_deref().is_some_and(|of| receiver_type_name(of, builtin_types).is_some());
+    let is_typed = |of: &Option<Cow<str>>| of.as_deref().is_some_and(|of| receiver_type_name(of, builtin_types, L::WRAPPERS).is_some());
     let mut next = Some(class);
     while let Some(class) = next.filter(|class| seen.insert(&*class.name)) {
         class.fields.iter().filter(|field| is_typed(&field.of)).for_each(|field| {
@@ -109,7 +109,7 @@ impl<'t, L: Language> InFile<'t, '_, L> {
         if function.calls.held().next().is_none() {
             return;
         }
-        let is_typed = |of: &str| receiver_type_name(of, self.builtin_types).is_some();
+        let is_typed = |of: &str| receiver_type_name(of, self.builtin_types, L::WRAPPERS).is_some();
         let typed_params = function.params.iter().filter(|param| param.of.as_deref().is_some_and(is_typed));
         let is_known =
             |local: &&Local| is_typed(&local.of) || local.of.is_empty() && (local.from.is_some() || local.alias_of.is_some() || local.element_of.is_some());
@@ -147,7 +147,7 @@ impl<'t, L: Language> InFile<'t, '_, L> {
         let is_owner = |name: &str| name.starts_with(|c: char| c.is_ascii_uppercase()) && name.chars().all(is_word);
         is_type_shaped(name)
             && (owners.is_empty() || owners.split("::").all(is_owner))
-            && receiver_type_name(head, self.builtin_types).is_some()
+            && receiver_type_name(head, self.builtin_types, L::WRAPPERS).is_some()
             && (!L::IMPORTS_BIND_NAMES || self.classes.contains(head) || self.imported.contains(head))
     }
 }
@@ -202,11 +202,11 @@ mod tests {
 
     #[test]
     fn the_type_of_a_receiver_is_its_last_name() {
-        for written in ["*league.Club", "Club", "Club[Player]", " *Club "] {
-            assert_eq!(receiver_type_name(written, &["int"]), Some("Club"), "{written}");
+        for written in ["*league.Club", "Club", "Club[Player]", " *Club ", "Kit<league::Club>"] {
+            assert_eq!(receiver_type_name(written, &["int"], &["Kit"]), Some("Club"), "{written}");
         }
-        for written in ["", "[]Club", "map[string]Club", "int", "nil", "chan Club", "func() Club"] {
-            assert_eq!(receiver_type_name(written, &["int"]), None, "{written}");
+        for written in ["", "[]Club", "map[string]Club", "int", "nil", "chan Club", "func() Club", "Kit<int>"] {
+            assert_eq!(receiver_type_name(written, &["int"], &["Kit"]), None, "{written}");
         }
     }
 }

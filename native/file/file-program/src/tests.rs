@@ -11,7 +11,8 @@ use js_regex::{js_regex, JsRegex};
 use model::Writer;
 
 use crate::{
-    read, Blocks, CallLine, Class, Declared, Draft, Forms, FoundCall, Function, Head, Import, Language, Lexicon, Param, Program, Quoted, Receiver, Texts,
+    adopt_made, read, Blocks, Call, CallLine, Class, Declared, Draft, Forms, FoundCall, Function, Head, Import, Language, Lexicon, Param, Program, Quoted,
+    Receiver, Texts,
 };
 
 pub(crate) struct Pitch;
@@ -44,6 +45,8 @@ impl Language for Pitch {
     const VALUE_PATHS: bool = false;
     const IMPORTS_BIND_NAMES: bool = false;
     const CONDITIONALS: bool = false;
+    const WRAPPERS: &'static [&'static str] = &["Kit"];
+    const FOLLOWS_IMPORTS: bool = true;
     const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", multiline_strings: false };
     const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = Some(attribute);
     type Reading<'t> = Reading<'t>;
@@ -130,7 +133,7 @@ impl<'t> Program<'t> for Reading<'t> {
         name.starts_with(|c: char| c.is_ascii_uppercase())
     }
 
-    fn classes(&self, _: &mut Vec<Function<'t>>) -> Vec<Class<'t>> {
+    fn classes(&self, _: &mut Vec<Function<'t>>, _: bool) -> Vec<Class<'t>> {
         let class = |row: usize| {
             let name = self.line(row).strip_prefix("squad ")?.split(' ').next()?;
             Some(Class { name: name.into(), is_exported: true, line: row as u32 + 1, end_line: self.forms.block_end(row) as u32, ..Class::default() })
@@ -139,7 +142,11 @@ impl<'t> Program<'t> for Reading<'t> {
     }
 
     fn imports(&self) -> Vec<Import<'t>> {
-        let import = |row: usize| Some(Import { source: self.line(row).strip_prefix("bring ")?.into(), line: row as u32 + 1, ..Import::default() });
+        let import = |row: usize| {
+            let (source, names) = self.line(row).strip_prefix("bring ").map(|text| text.split_once(": ").unwrap_or((text, "")))?;
+            let specifiers = names.split(' ').filter(|name| !name.is_empty()).map(Cow::from).collect();
+            Some(Import { source: source.into(), specifiers, line: row as u32 + 1, ..Import::default() })
+        };
         (0..self.forms.count()).filter_map(import).collect()
     }
 
@@ -149,6 +156,14 @@ impl<'t> Program<'t> for Reading<'t> {
 
     fn data_sources(&self, _: &Draft<'t>, _: &mut Facts) -> Vec<u32> {
         (1..).zip(&self.forms.raw).filter(|(_, line)| line.text.contains("select")).map(|(line, _)| line).collect()
+    }
+
+    /// The calls are settled by now.
+    fn settle(&self, draft: &mut Draft<'t>, imports: &[Import<'t>], _: &mut Facts) {
+        let targets = draft.members().flat_map(|function| function.calls.iter()).filter(|call| call.facts().target.is_some()).count();
+        if !imports.is_empty() && targets > 0 {
+            draft.functions.iter_mut().for_each(|function| function.is_async = true);
+        }
     }
 
     fn flags(&self, out: &mut Writer) {
@@ -209,6 +224,30 @@ fn what_a_file_loads_is_said_by_the_name_the_project_has_for_it() {
     };
     assert_eq!(loads(&[]), (r#""source":"league/cup""#.into(), false, true));
     assert_eq!(loads(&[("league/cup", "cups/main")]), (r#""source":"cups/main""#.into(), true, false));
+}
+
+#[test]
+fn a_name_that_is_imported_is_called_in_the_file_it_comes_from() {
+    let json = analysis("// @generated\nbring cup: kick Pass goal\nbring league: kick\nbring : shoot\nplay Pass(kit Kit<Club>) {\n  kick(); Pass(); shoot(); append(); kit.close()\n}\n");
+    assert_eq!(told(&json), ["Pass Pass:6 shoot:6 kit.close:6"]);
+    assert!(json.contains(r#""name":"kick","kind":"cross-file","target":"cup","line":6,"column":2,"confidence":"EXTRACTED""#), "{json}");
+    assert!(json.contains(r#""isAsync":true"#), "{json}");
+}
+
+#[test]
+fn a_method_of_the_lines_has_what_the_tree_says() {
+    let call = |name: &'static str| Call::new(name, 1, 0);
+    let mut functions: Vec<Function> = ["kick", "goal", "kick"].map(|name| Function::new(name, 3, 9)).into();
+    functions[0].calls.push(call("first"));
+    functions[2].calls.push(call("last"));
+    let method = |name| Function { calls: vec![call("own")].into(), returns_text: Some("own".into()), ..Function::new(name, 3, 4) };
+    let mut classes = [Class { methods: vec![method("kick"), method("pass")], ..Class::default() }];
+    adopt_made(&mut classes, &mut functions);
+    let told = |function: &Function| (function.name.to_string(), function.end_line, function.calls.first().map(|call| call.name.to_string()));
+    assert_eq!(classes[0].methods.iter().map(told).collect::<Vec<_>>(), [("kick".into(), 9, Some("last".into())), ("pass".into(), 4, Some("own".into()))]);
+    assert!(classes[0].methods.iter().all(|method| method.returns_text.is_some()));
+    // The first of the two is still there.
+    assert_eq!(functions.iter().map(told).collect::<Vec<_>>(), [("kick".into(), 9, Some("first".into())), ("goal".into(), 9, None)]);
 }
 
 #[test]

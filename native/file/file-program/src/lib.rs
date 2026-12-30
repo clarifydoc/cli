@@ -50,6 +50,7 @@ pub use entities::{Entities, Relation, Said};
 pub use flow::{Cell, Flow};
 pub use forms::{blank_group_word, blank_word, blanked_text, Blankings, Forms, Lexicon, Quoted};
 pub use function::{FieldUse, Function, Generic, Local, Param, RequestAccess, Response, Test};
+pub use functions::adopt_made;
 pub use http_status::status_code;
 pub use import::Import;
 pub use made::{LiteralRules, Made};

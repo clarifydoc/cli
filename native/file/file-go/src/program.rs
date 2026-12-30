@@ -105,7 +105,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         function.request_access = request_access::access(&self.text, rows);
     }
 
-    fn classes(&self, functions: &mut Vec<Function<'t>>) -> Vec<Class<'t>> {
+    fn classes(&self, functions: &mut Vec<Function<'t>>, _: bool) -> Vec<Class<'t>> {
         classes(&self.text, functions)
     }
 

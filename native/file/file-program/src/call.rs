@@ -49,6 +49,10 @@ pub struct CallFacts<'t> {
     pub receiver_untyped: bool,
     /// Where the value comes from that this binding holds.
     pub receiver_from: Option<ReceiverSource<'t>>,
+    /// The file or the module that it is a call of, as an import or a path of the text names it.
+    pub target: Option<Cow<'t, str>>,
+    /// The function of `target`, where the name of the call has a path before it.
+    pub member: Option<Cow<'t, str>>,
 }
 
 /// Where the value of a receiver comes from (`CallInfo.receiverFrom`).
@@ -150,6 +154,8 @@ impl<'t> Call<'t> {
             argument_sources: Vec::new(),
             receiver_untyped: false,
             receiver_from: None,
+            target: None,
+            member: None,
         };
         self.more.as_deref().unwrap_or(NONE)
     }
@@ -236,8 +242,8 @@ impl Record for Call<'_> {
     fn write(&self, out: &mut Writer) {
         let more = self.facts();
         out.key("name").text(&self.name);
-        out.key("kind").text("internal");
-        out.key("target").null();
+        out.key("kind").text(if more.target.is_some() { "cross-file" } else { "internal" });
+        out.key("target").text_or_null(more.target.as_deref());
         out.key("line").whole(self.line.into());
         out.key("column").whole(self.column.into());
         if more.constructs {
@@ -286,6 +292,9 @@ impl Record for Call<'_> {
                 text(out, "transform", argument.transform.as_deref());
             });
         });
+        text(out, "member", more.member.as_deref());
+        flag(out, "moduleMember", more.member.is_some());
+        text(out, "confidence", more.target.is_some().then_some("EXTRACTED"));
     }
 }
 
@@ -418,6 +427,14 @@ mod tests {
         assert!(
             json(&call).ends_with(r#""column":4,"receiverType":"Ranked","fallbackName":"Club.rank","fallbackReceiverType":"Club","fallbackTrait":"Ranked"}"#)
         );
+    }
+
+    #[test]
+    fn a_call_of_another_file_says_which() {
+        let mut call = Call::new("squad::pick", 2, 4);
+        (call.facts_mut().target, call.facts_mut().member) = (Some("crate::squad".into()), Some("pick".into()));
+        let told = r#"{"name":"squad::pick","kind":"cross-file","target":"crate::squad","line":2,"column":4,"member":"pick","moduleMember":true,"confidence":"EXTRACTED"}"#;
+        assert_eq!(json(&call), told);
     }
 
     #[test]

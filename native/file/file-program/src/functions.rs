@@ -128,7 +128,7 @@ pub fn of_lines<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>) ->
 pub fn structure<'t, P: Program<'t>>(program: &P, draft: &mut Draft<'t>) {
     let before: Vec<(u32, Cow<str>)> = draft.functions.iter().map(|function| (function.line, function.name.clone())).collect();
     let extents: Vec<(u32, u32)> = draft.functions.iter().map(|function| (function.line, function.end_line)).collect();
-    draft.classes = program.classes(&mut draft.functions);
+    draft.classes = program.classes(&mut draft.functions, draft.is_parsed);
     if draft.classes.is_empty() {
         return;
     }
@@ -169,6 +169,30 @@ fn adopt<'t>(draft: &mut Draft<'t>, extents: &[(u32, u32)]) {
             None => draft.functions.push(function),
         }
     }
+}
+
+/// The methods that are made of the lines of types, with what a tree says of the functions that they are. Those functions
+/// go. Of several with one name on a line the last one counts.
+///
+// port: src/core/regex-extractor.ts#adoptParsedMembers@f69e0ffd5885
+pub fn adopt_made<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t>>) {
+    let mut by_place: LookupMap<(u32, Cow<str>), usize> = LookupMap::new();
+    for (at, function) in functions.iter().enumerate() {
+        by_place.insert((function.line, function.name.clone()), at);
+    }
+    let mut taken = vec![false; functions.len()];
+    for method in classes.iter_mut().flat_map(|class| &mut class.methods) {
+        let Some(at) = by_place.get(&(method.line, method.name.clone())) else { continue };
+        let function = &functions[*at];
+        taken[*at] = true;
+        method.calls = function.calls.clone();
+        method.end_line = function.end_line;
+        method.flow = function.flow.clone();
+        method.locals = function.locals.clone();
+        method.request_access = function.request_access.clone();
+    }
+    let mut taken = taken.into_iter();
+    functions.retain(|_| !taken.next().unwrap_or_default());
 }
 
 /// What the file runs outside of its functions, as a function of its own. None where it calls nothing there and `data`, the

@@ -5,8 +5,10 @@ use std::borrow::Cow;
 use file_core::docs::Docs;
 use file_core::{complexity, is_test, write_export, write_record, Answer, Blanked, Facts, File, FrameworkHints, OfText, Source, Spec, SETUP};
 use js_regex::{js_regex, units};
+use lookup::LookupMap;
 use model::{is_space, Kind, Writer};
 
+use crate::call::CallList;
 use crate::entities::merge;
 use crate::forms::{Blankings, Forms};
 use crate::functions::{of_lines, of_tree, setup, structure};
@@ -133,6 +135,10 @@ fn analysis<'t, L: Language>(
     let relations = merge(&mut draft.classes, found);
     facts.list("entityRelations", &relations);
     receivers::restore::<L>(&mut draft, &imports, file.builtin_types);
+    if L::FOLLOWS_IMPORTS {
+        follow_imports(&mut draft, &imports);
+    }
+    program.settle(&mut draft, &imports, &mut facts);
     for import in &mut imports {
         if let Some((_, name)) = file.renamed.iter().find(|(written, _)| *written == import.source) {
             import.source = Cow::Borrowed(name);
@@ -184,6 +190,34 @@ fn analysis<'t, L: Language>(
     write_complexities::<L>(&mut out, forms, &draft);
     out.close(Kind::Object);
     out.finish()
+}
+
+/// A bare call of a name that the file imports is one of what it loads there. A name that it declares itself is its own.
+///
+// port: src/core/regex-file.ts#importedNameCalls@9e1b12a741c8
+fn follow_imports<'t>(draft: &mut Draft<'t>, imports: &[Import<'t>]) {
+    let mut imported: LookupMap<Cow<'t, str>, Cow<'t, str>> = LookupMap::new();
+    for import in imports {
+        for name in &import.specifiers {
+            imported.entry(name.clone()).or_insert_with(|| import.source.clone());
+        }
+    }
+    for own in draft.functions.iter().map(|function| &function.name).chain(draft.classes.iter().map(|class| &class.name)) {
+        imported.remove(own);
+    }
+    if imported.is_empty() {
+        return;
+    }
+    let follow = |calls: &mut CallList<'t>| {
+        for call in calls.iter_mut().filter(|call| call.facts().target.is_none()) {
+            // An import of nothing names no file.
+            if let Some(source) = imported.get(&call.name).filter(|source| !source.is_empty()) {
+                call.facts_mut().target = Some(source.clone());
+            }
+        }
+    };
+    draft.members_mut().for_each(|function| follow(&mut function.calls));
+    draft.routes.iter_mut().for_each(|route| follow(&mut route.calls));
 }
 
 /// The frameworks that the imports tell of, by the names that the project has for them.

@@ -16,6 +16,7 @@ use crate::function::{Function, Param};
 use crate::import::Import;
 use crate::metrics::Blocks;
 use crate::recorder::{CallLine, FoundCall};
+use crate::route::Route;
 use crate::taint::Taint;
 
 /// A language of programs.
@@ -30,6 +31,10 @@ pub trait Language {
     const VALUE_PATHS: bool;
     /// A type of another file has a name only where an import gives it one (`importsBindNames`).
     const IMPORTS_BIND_NAMES: bool;
+    /// Types that pass on the calls to what they hold (`transparentTypeWrappers`).
+    const WRAPPERS: &'static [&'static str] = &[];
+    /// The project says which file an import loads, so a call of an imported name is one of that file (`resolveImport`).
+    const FOLLOWS_IMPORTS: bool = false;
     /// It has `a ? b : c`.
     const CONDITIONALS: bool;
     /// What runs outside of the functions of a file is a function of its own (`topLevelCalls`).
@@ -127,8 +132,9 @@ pub trait Program<'t>: Sized {
     /// Reads what a handler answers with and what it takes of a request.
     fn handler(&self, _function: &mut Function<'t>) {}
 
-    /// The types of the file. A function that is a method goes from the list into its type.
-    fn classes(&self, functions: &mut Vec<Function<'t>>) -> Vec<Class<'t>>;
+    /// The types of the file. A function that is a method goes from the list into its type. `is_parsed`: a tree gives the
+    /// functions, and what it says of one is so of a method that is made of the lines of a type (`adopt_made`).
+    fn classes(&self, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>>;
 
     fn imports(&self) -> Vec<Import<'t>>;
 
@@ -151,6 +157,9 @@ pub trait Program<'t>: Sized {
         Entities::default()
     }
 
+    /// What is read last, once each call that was held as noise is back or gone.
+    fn settle(&self, _draft: &mut Draft<'t>, _imports: &[Import<'t>], _facts: &mut Facts) {}
+
     /// Writes what only this language says of a file.
     fn flags(&self, _out: &mut Writer) {}
 }
@@ -160,6 +169,8 @@ pub trait Program<'t>: Sized {
 pub struct Draft<'t> {
     pub functions: Vec<Function<'t>>,
     pub classes: Vec<Class<'t>>,
+    /// Those that `settle` still changes, and writes.
+    pub routes: Vec<Route<'t>>,
     /// There is a tree of the file: what it says of the calls is all there is of them.
     pub is_parsed: bool,
 }
