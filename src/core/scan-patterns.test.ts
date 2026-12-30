@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CALL_NOISE, CONTROL_FLOW_KEYWORDS } from "../extractors/plugins/shared/regex-base.js";
-import { REGISTERED_LANGUAGES, manifestFor, regexSpecFor } from "../extractors/registry.js";
+import { REGISTERED_LANGUAGES, manifestFor, pluginFor, regexSpecFor } from "../extractors/registry.js";
 import { REGEX_COMPLEXITY_DEFAULT } from "../extractors/shared/complexity-defaults.js";
 import { createEmptyAnalysis } from "../types/analysis.js";
 
@@ -113,6 +113,19 @@ describe("the patterns and words of what Rust reads of a file", () => {
       ["directives.rs", "OPEN", "ANONYMOUS_DIRECTIVES"],
       ["directives.rs", "ROLE_ARGUMENTS", "ROLE_ARGS"],
     ] as const) expect(words(`file-graphql/src/${path}`, `const ${name}:`, "];"), name).toEqual(sorted(quoted(constant(SCHEMA, original))));
+  });
+
+  it.each(REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust))("say of %s what its manifest says", (language) => {
+    // `("club", &kit::CLUB)` in the crate of the language, and the table of that name.
+    const crate = rust.filter(({ file }) => !file.startsWith("file-core"));
+    const table = crate.flatMap(({ text }) => [...text.matchAll(/\("(\w+)", &(?:\w+::)*(\w+)\)/g)]).find(([, name]) => name === language)![2]!;
+    const spec = crate.map(({ text }) => new RegExp(`const ${table}: Spec = Spec \\{([\\s\\S]*?)\\.\\.Spec::NONE\\s*\\};?`).exec(text)?.[1]).find((found) => found !== undefined)!;
+    const { skipSecurityScan = false, builtinTypes = [], testFilePatterns, packageRoots, folderRoleRoots } = { ...manifestFor(language), ...pluginFor(language) };
+    expect(!/\bsearched: false\b/.test(spec)).toBe(!skipSecurityScan);
+    const listed = /\bbuiltin_types: (?:&\[([^\]]*)\]|&?(\w+))/.exec(spec);
+    const types = listed?.[2] ? crate.map(({ text }) => new RegExp(`const ${listed[2]}: [^=]*= &?\\[([^\\]]*)\\]`).exec(text)?.[1]).find((found) => found !== undefined)! : (listed?.[1] ?? "");
+    expect(sorted(quoted(types))).toEqual(sorted(builtinTypes));
+    expect([/\bnames_test\b/.test(spec), /\btest_folder_counts\b/.test(spec)]).toEqual([(testFilePatterns ?? []).length > 0, [...(packageRoots ?? []), ...(folderRoleRoots ?? [])].length > 0]);
   });
 
   it("put the lists of an analysis where the TypeScript has them", () => {

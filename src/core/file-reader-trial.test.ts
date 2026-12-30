@@ -16,9 +16,9 @@ import { readPreparedFile } from "./regex-file.js";
 const KIT = "kit" as Language;
 const { plugin, preprocess } = vi.hoisted(() => {
   const preprocess = vi.fn((source: string): PreprocessOutcome | { skip: string } | null => {
-    const first = source.split("\n")[0]!.replace(/^[/# ]+/, "");
+    const first = source.split(/\r?\n/)[0]!.replace(/^[/# ]+/, "");
     if (first === "kit") return null;
-    const asked = /^read as (.*)$/.exec(first)?.[1];
+    const asked = first.startsWith("read as ") ? first.slice("read as ".length) : undefined;
     return asked === undefined ? { skip: `no kit list: "${first}"` } : { sourceText: source, language: asked as Language };
   });
   const spec = { language: "kit", extensions: [".kit"], functionPatterns: [], classPatterns: [], importPatterns: [], lineCommentPrefixes: ["//"] };
@@ -92,6 +92,14 @@ describe("a language that looks at a file before it reads it", () => {
     const schema = await both("# read as graphql\ntype Club {\n  boot: Boot\n  coach: Coach\n}\n");
     expect(schema).toMatchObject({ language: "graphql", classes: [{ name: "Club" }] });
     expect((schema as { typeReferences: Array<{ typeName: string }> }).typeReferences.map((type) => type.typeName)).toEqual(["Coach"]);
+  });
+
+  it("reads a file that is handed to its own language, and takes a line to end as the line does", async () => {
+    expect(await both("read as kit\nshirt\n")).toMatchObject({ language: "kit", lineCount: 2 });
+    expect(await both("kit\r\nshirt\r\n")).toMatchObject({ language: "kit", lineCount: 2 });
+    expect(await both("# read as scss\r\n@mixin lap($a) { }\r\n")).toMatchObject({ language: "scss", functions: [{ name: "lap" }] });
+    expect(await both("club\r\nkit")).toBe('no kit list: "club"');
+    expect(await both("kit\r")).toBe('no kit list: "kit\r"');
   });
 
   it("hands a file on to a language that only TypeScript reads", async () => {

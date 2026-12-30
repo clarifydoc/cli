@@ -59,6 +59,8 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
         match claim(file) {
             Claim::Read => {}
             Claim::Refused(why) => return Answer::Refused(why),
+            // Its own language is one it need not be handed to.
+            Claim::ReadAs(language) if language == file.language => {}
             Claim::ReadAs(language) => return Answer::ReadAs(language),
         }
     }
@@ -79,15 +81,14 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
     let search = (owner.search)();
     let marks = Marks::of(file.text, &search.words);
     let flags = flags::of(&source, &marks);
-    // No language that is read here has names of tests of its own or folders that are packages.
-    let is_test = is_test_path(file.path, file.test_directories.iter().copied(), |_| false, |_| true);
-    let issues = if owner.searched { scan(&source, &marks, &flags, search, file.path, is_test) } else { Vec::new() };
+    let is_test = |of: &Spec| is_test_path(file.path, file.test_directories.iter().copied(), of.names_test, of.test_folder_counts);
+    let issues = if owner.searched { scan(&source, &marks, &flags, search, file.path, is_test(owner)) } else { Vec::new() };
     let texts = Texts::of(&source);
     let lines = texts.lines();
     let mut blanked = Blanked::default();
     let mut functions = functions(&lines, spec, &mut blanked);
     let imports = imports(&lines, spec);
-    let mut facts = Facts::new(file.path, is_test, owner.builtin_types);
+    let mut facts = Facts::new(file.path, is_test(spec), owner.builtin_types);
     if let Some(read) = spec.facts {
         read(&Reading { path: file.path, lines: &lines, functions: &functions }, &mut facts);
     }
@@ -221,7 +222,7 @@ mod tests {
 
     use super::*;
     use crate::marks::{Mark, Word};
-    use crate::records::{Class, Field, Record, Relation};
+    use crate::records::{Class, Field, Record, Relation, SaidBy};
     use crate::security::{Rule, Search};
 
     /// A language whose files name others, `needs <path>` on a line of its own, and those others again.
@@ -271,6 +272,8 @@ mod tests {
         assert_eq!(read("give club", &CUP, None), Answer::ReadAs("club".to_string()));
         assert_eq!(read("needs b", &CUP, None), Answer::Asks(vec!["b".to_string()]));
         assert!(matches!(read("goal", &LEAGUE, None), Answer::Json(_)));
+        // One that names itself reads the file.
+        assert_eq!(read("give cup", &CUP, None), read("give cup", &CUP, Some(&CUP)));
 
         // Who was handed a file is not asked, and the search and the names of types are those of the owner.
         assert!(matches!(read("goal", &CUP, Some(&CLUB)), Answer::Json(_)));
@@ -321,7 +324,10 @@ mod tests {
             squads.push(Class { name, markers, fields: fields.collect(), line, end_line: line });
         }
         if !squads.is_empty() {
-            facts.classes(squads, &[Relation { from_entity: "First", from_field: "hidden", to_entity: "Coach", many: false, orm: "club" }]);
+            facts.classes(
+                squads,
+                &[Relation { from_entity: "First", from_field: "hidden", to_entity: "Coach", many: false, orm: "club", said_by: SaidBy::Schema }],
+            );
         }
         facts.list("routes", &names);
         facts.list("testSuites", &names);
@@ -354,6 +360,49 @@ mod tests {
     fn a_test_has_no_routes() {
         let json = club("tests/a.club", "squad First");
         assert!(json.contains(r#""endLine":1}],"routes":[],"#), "{json}");
+    }
+
+    #[test]
+    fn a_language_has_a_rule_of_its_own_for_the_paths_of_tests() {
+        const CUP: Spec = Spec { names_test: |path| path.ends_with("_drill.cup"), test_folder_counts: |path| !path.starts_with("src/"), ..CLUB };
+        // Whether the file has routes, which is for the language that reads it to say, and whether it is searched as a test.
+        let found = |path, spec, owner| {
+            let text = format!("squad First\ngoal = {}", ["ASIA", "Q7ZK9WM3", "XV5T2BR8"].concat());
+            let file = File { text: &text, path, language: "cup", project: "root", test_directories: &[], other_files: &[], owner };
+            let Answer::Json(json) = read(&file, spec, &FrameworkHints::default()) else { panic!("it is read") };
+            (!json.contains(r#""routes":[]"#), !json.contains("Hardcode"))
+        };
+        assert_eq!(found("kit_drill.cup", &CUP, None), (false, true));
+        assert_eq!(found("kit_drill.cup", &CLUB, None), (true, false));
+        assert_eq!(found("test/kit.cup", &CUP, None), (false, true));
+        assert_eq!(found("src/test/kit.cup", &CUP, None), (true, false));
+        assert_eq!(found("src/test/kit.cup", &CLUB, None), (false, true));
+        assert_eq!(found("kit_drill.cup", &CUP, Some(&CLUB)), (false, false));
+        assert_eq!(found("kit_drill.cup", &CLUB, Some(&CUP)), (true, true));
+    }
+
+    #[test]
+    fn what_a_mapper_takes_for_another_entity_is_no_column() {
+        let squad = |name, markers| {
+            let fields = ["coach", "coachId", "kit", "rival", "goals"].map(|name| Field { name, of: "Text", required: false });
+            Class { name, markers, fields: fields.into(), line: 1, end_line: 1 }
+        };
+        let to = |from_entity, from_field, said_by| Relation { from_entity, from_field, to_entity: "Coach", many: false, orm: "club", said_by };
+        let mapper = |foreign_key| SaidBy::Mapper { foreign_key };
+        let relations = [
+            to("Home", "coach", mapper(Some("coachId"))),
+            to("Home", "coachId", mapper(None)),
+            to("Home", "kit", mapper(None)),
+            to("Home", "rival", SaidBy::Schema),
+            to("Away", "goals", mapper(None)),
+            to("Bench", "goals", mapper(None)),
+        ];
+        let mut facts = Facts::new("a.club", false, &[]);
+        facts.classes(vec![squad("Home", &["entity"]), squad("Away", &["entity"]), squad("Bench", &[])], &relations);
+        let fields = |json: &str| ["coach", "coachId", "kit", "rival", "goals"].map(|name| json.contains(&format!(r#"{{"name":"{name}","type""#)));
+        let classes: Vec<_> = facts.of("classes").unwrap().split(r#""markers""#).skip(1).map(fields).collect();
+        assert_eq!(classes, [[false, true, false, true, true], [true, true, true, true, false], [true; 5]]);
+        assert!(facts.of("entityRelations").unwrap().contains(r#""cardinality":"many-to-one","foreignKey":"coachId","orm":"club""#));
     }
 
     #[test]

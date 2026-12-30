@@ -7,7 +7,7 @@ mod records;
 mod schema;
 mod text;
 
-use file_core::{Facts, Reading, Relation, Spec};
+use file_core::{Facts, Reading, Relation, SaidBy, Spec};
 use lookup::LookupSet;
 
 use records::{entity, Route};
@@ -45,7 +45,14 @@ fn relations<'t>(entities: &[&'t SchemaType]) -> Vec<Relation<'t>> {
         for field in &of.fields {
             let to = field.named();
             if !BUILTIN.contains(&to) && known.contains(to) && to != of.name {
-                relations.push(Relation { from_entity: &of.name, from_field: &field.name, to_entity: to, many: field.kind.contains('['), orm: "graphql" });
+                relations.push(Relation {
+                    from_entity: &of.name,
+                    from_field: &field.name,
+                    to_entity: to,
+                    many: field.kind.contains('['),
+                    orm: "graphql",
+                    said_by: SaidBy::Schema,
+                });
             }
         }
     }

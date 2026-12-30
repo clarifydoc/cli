@@ -31,7 +31,7 @@ pub use frameworks::FrameworkHints;
 pub use lines::{has, Line, Texts};
 pub use marks::{Mark, Word};
 pub use params::split_list;
-pub use records::{Class, Facts, Field, Record, Relation};
+pub use records::{Class, Facts, Field, Record, Relation, SaidBy};
 pub use routes::{Guard, RouteMeta, RouteParam};
 pub use security::{Reads, Rule, Search};
 pub use source::Source;

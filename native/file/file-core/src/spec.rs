@@ -42,6 +42,12 @@ pub struct Spec {
     pub top_level_calls: bool,
     /// Whether the text is searched for what it should not hold.
     pub searched: bool,
+    /// Whether a path is that of a test by a rule of the language (`testFilePatterns` in its manifest), besides the names that
+    /// say so in every language.
+    pub names_test: fn(&str) -> bool,
+    /// Whether a path with a folder like `test` has it above the roots of the language's packages and routes (`packageRoots`,
+    /// `folderRoleRoots`), below which such a folder is a part of a package.
+    pub test_folder_counts: fn(&str) -> bool,
     /// The words that the text is searched for, and the rules: one `LazyLock` of the language, or the shared one.
     pub search: fn() -> &'static Search,
     /// The names of types that are none of the project.
@@ -70,6 +76,8 @@ impl Spec {
         other_files: None,
         top_level_calls: false,
         searched: true,
+        names_test: |_| false,
+        test_folder_counts: |_| true,
         search: Search::shared,
         builtin_types: &[],
         facts: None,

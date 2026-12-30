@@ -35,7 +35,7 @@ const stated = REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.
 
 it("a language says that Rust reads it only where nothing but its patterns does", () => {
   expect(stated.length).toBeGreaterThan(0);
-  for (const language of stated) expect(readsInRust({ language, relativePath: `kit.${language}` }), language).toBe(true);
+  for (const language of stated) for (const ending of manifestFor(language)!.extensions) expect(readsInRust({ language, relativePath: `kit${ending}` }), language + ending).toBe(true);
   expect(readsInRust({ language: "ruby", relativePath: "kit.rb" })).toBe(false);
 });
 
@@ -70,6 +70,11 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   "regexSpec.extractEntityRelations": true,
   "regexSpec.extractDataSources": true,
   skipSecurityScan: true,
+  // Held against what the crate of the language says by scan-patterns.test.ts.
+  builtinTypes: true,
+  testFilePatterns: true,
+  packageRoots: true,
+  folderRoleRoots: true,
   // It reads no class by a pattern, and takes only `//` for a comment that ends with its line, where it looks for functions.
   "regexSpec.classPatterns": (patterns) => (patterns as unknown[]).length === 0,
   "regexSpec.lineCommentPrefixes": (prefixes, spec) => String(prefixes) === "//" || spec.functionPatterns.length === 0,

@@ -10,7 +10,7 @@ pub const LANGUAGES: [(&str, &Spec); 1] = [("kit", &KIT)];
 const KIT: Spec = Spec { claim: Some(claim), searched: false, builtin_types: &["Boot"], ..Spec::NONE };
 
 fn claim(file: &File) -> Claim {
-    let first = file.text.split('\n').next().unwrap_or_default().trim_start_matches(['/', '#', ' ']);
+    let first = file.text.lines().next().unwrap_or_default().trim_start_matches(['/', '#', ' ']);
     match (first, first.strip_prefix("read as ")) {
         ("kit", _) => Claim::Read,
         (_, Some(language)) => Claim::ReadAs(language.to_string()),

@@ -83,6 +83,17 @@ pub struct Relation<'t> {
     pub many: bool,
     /// What the entities are declared with.
     pub orm: &'static str,
+    pub said_by: SaidBy<'t>,
+}
+
+/// What a relation is read from, which decides whether its field is a column of the entity too.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SaidBy<'t> {
+    /// A schema, whose types are the entities (`extractEntityRelations` in TypeScript): the field stays.
+    Schema,
+    /// A mapper of classes (`entities` in a plugin): the field stands for the other entity and is no column, unless a
+    /// relation of the entity has it for its key.
+    Mapper { foreign_key: Option<&'t str> },
 }
 
 impl Record for Relation<'_> {
@@ -91,9 +102,23 @@ impl Record for Relation<'_> {
         out.key("fromField").text(self.from_field);
         out.key("toEntity").text(self.to_entity);
         out.key("cardinality").text(if self.many { "one-to-many" } else { "many-to-one" });
+        if let SaidBy::Mapper { foreign_key: Some(key) } = self.said_by {
+            out.key("foreignKey").text(key);
+        }
         out.key("orm").text(self.orm);
         out.key("confidence").text("EXTRACTED");
     }
+}
+
+/// Whether a field with this name holds another entity, by the relations of its own, and no key.
+fn stands_for_another(name: &str, own: &[&Relation]) -> bool {
+    let mapped = || {
+        own.iter().filter_map(|relation| match relation.said_by {
+            SaidBy::Mapper { foreign_key } => Some((relation.from_field, foreign_key)),
+            SaidBy::Schema => None,
+        })
+    };
+    mapped().any(|(field, _)| field == name) && !mapped().any(|(_, key)| key == Some(name))
 }
 
 /// A type that is named at a line of the file.
@@ -209,21 +234,22 @@ impl<'a> Facts<'a> {
     }
 
     /// Gives the classes and what their fields stand for. Each class is an export of the file, and names the types of its
-    /// fields. The fields of an entity are its columns: one that is none is left out here, for every language. A relation
-    /// from such a field stays.
+    /// fields. The fields of an entity are its columns: one that is none is left out here, for every language: a setting of
+    /// a mapper, and what stands for another entity (`SaidBy::Mapper`). A relation from such a field stays.
     // port: src/extractors/entities/index.ts#pruneRelationColumns@082c98d9ca85
     // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
     // port: src/core/type-reference-extractor.ts#emitClassRefs@025b8f70b1f1
     pub fn classes(&mut self, mut classes: Vec<Class>, relations: &[Relation]) {
-        for entity in classes.iter_mut().filter(|class| class.markers.contains(&"entity")) {
-            entity.fields.retain(|field| is_column(field.name));
-        }
-        self.put("classes", &classes);
-        self.put("entityRelations", relations);
         let mut of_class: LookupMap<&str, Vec<&Relation>> = LookupMap::new();
         for relation in relations {
             of_class.entry(relation.from_entity).or_default().push(relation);
         }
+        for entity in classes.iter_mut().filter(|class| class.markers.contains(&"entity")) {
+            let own = of_class.get(entity.name).map_or(&[][..], |own| own);
+            entity.fields.retain(|field| is_column(field.name) && !stands_for_another(field.name, own));
+        }
+        self.put("classes", &classes);
+        self.put("entityRelations", relations);
         for class in &classes {
             write_export(&mut self.exports, class.name, "class", class.line);
             for relation in of_class.get(class.name).into_iter().flatten() {
