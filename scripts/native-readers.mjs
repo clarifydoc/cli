@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { posixFrom } from "./lib/files.mjs";
 
 // The WebAssembly readers of native/: crate `native/<name>/` (`crateName`) → module `native/<name>.wasm`. `reads` is
@@ -24,13 +24,16 @@ export const TARGET = "wasm32-wasip1";
 /** PATH with cargo on it: rustup installs it in ~/.cargo/bin, which a shell profile adds and a spawned node may not have. */
 export const cargoPath = () => [join(process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "bin"), process.env.PATH].filter(Boolean).join(delimiter);
 
+/** The folder cargo builds the workspace `native` in. */
+const targetFolder = (native) => resolve(native, process.env.CARGO_TARGET_DIR ?? "target");
+
 /** Builds an example of a package of the workspace in `cli`/native and gives the path of the program. */
 export function buildExample(cli, packageName, example) {
   const native = join(cli, "native");
   const env = { ...process.env, PATH: cargoPath() };
   const built = spawnSync("cargo", ["build", "--release", "--quiet", "-p", packageName, "--example", example], { cwd: native, env, stdio: "inherit" });
   if (built.status !== 0) throw new Error(`the example ${example} of ${packageName} was not built`);
-  return join(native, "target", "release", "examples", example);
+  return join(targetFolder(native), "release", "examples", example);
 }
 
 /** The Cargo package of module `name`. */
@@ -183,12 +186,13 @@ const filesUnder = (path) =>
 /**
  * The local files the compiler or a build script read for module `name` (its `<crate>.d` file, as Cargo writes it) that
  * `sourcesHash` leaves out: data a crate includes from elsewhere, or a file named like a test. The build refuses them.
- * What the build itself wrote, under `target`, is none of them.
+ * What the build itself wrote is none of them. It lies in two folders of `target`, which can be the checkout itself.
  */
 export function unhashedSources(root, name, depInfo, target = join(root, "native", "target")) {
   const hashed = new Set(cratesOf(root, name).folders.flatMap(crateFiles).map((file) => posixFrom(root, file)));
   const read = depInfo.slice(depInfo.indexOf(": ") + 2).split("\n")[0].split(/(?<!\\) /).filter(Boolean);
-  const files = read.flatMap((path) => filesUnder(path.replaceAll("\\ ", " "))).filter((file) => posixFrom(target, file).startsWith("../"));
+  const built = [join(target, TARGET), join(target, "release", "build")];
+  const files = read.flatMap((path) => filesUnder(path.replaceAll("\\ ", " "))).filter((file) => built.every((folder) => posixFrom(folder, file).startsWith("../")));
   return files.map((file) => posixFrom(root, file)).filter((file) => !hashed.has(file));
 }
 

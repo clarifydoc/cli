@@ -243,8 +243,13 @@ name = "tree-sitter"`);
     expect(unhashedSources(at, "match-reader", read("scripts"))).toEqual(["scripts/build-native.mjs", "scripts/lib/build-module.mjs"]);
     // Built in another folder, which stands beside the sources or among them.
     for (const folder of ["../built", "native/built"]) {
-      expect(unhashedSources(at, "match-reader", read(`${folder}/release/out/table.rs`), join(at, folder))).toEqual([]);
+      expect(unhashedSources(at, "match-reader", read(`${folder}/release/build/out/table.rs`), join(at, folder))).toEqual([]);
       expect(unhashedSources(at, "match-reader", read(`${folder}-by-hand/table.rs`), join(at, folder))).toHaveLength(1);
+    }
+    // The checkout itself or a folder above it: what lies beside the two folders of the build is a source.
+    for (const target of [".", ".."]) {
+      expect(unhashedSources(at, "match-reader", read(`${target}/wasm32-wasip1/release/build/out/table.rs`), join(at, target))).toEqual([]);
+      expect(unhashedSources(at, "match-reader", read("native/match-reader/src/lib.rs", "native/shared data/kinds.txt"), join(at, target))).toEqual(["native/shared data/kinds.txt"]);
     }
   });
 });
