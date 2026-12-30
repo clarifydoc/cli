@@ -20,6 +20,7 @@ mod marks;
 mod measures;
 mod of_text;
 mod params;
+mod path_params;
 #[cfg(any(test, feature = "testing"))]
 pub mod pieces;
 pub mod queries;
@@ -47,6 +48,7 @@ pub use marks::{Mark, Word};
 pub use measures::{complexity, type_references};
 pub use of_text::{is_test, OfText};
 pub use params::{param_list, split_list};
+pub use path_params::{inferred_param, joined_path, path_param_names};
 pub use records::{
     call_head, is_column, stands_for_another, write_export, write_record, Class, DataSource, Facts, Field, Record, Relation, SaidBy, TypeReference,
 };

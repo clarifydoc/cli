@@ -155,7 +155,7 @@ fn param<'d>(root: Node<'d>, written: Node<'d>) -> Option<RouteParam<'d>> {
     if let (Some(name), Some(place)) = (of.said("name"), of.said("in")) {
         let binding = BINDINGS.iter().find(|(word, _)| *word == place).map(|(_, binding)| *binding);
         // The type stands below `schema`, or in Swagger next to the name.
-        return Some(RouteParam { name, kind: type_text(of.get("schema")).or_else(|| type_text(Some(of))), binding, declared_in: None });
+        return Some(RouteParam { name, kind: type_text(of.get("schema")).or_else(|| type_text(Some(of))), binding, ..RouteParam::default() });
     }
     // It is declared in a file that is not at hand. That the operation takes it is said all the same.
     let to = of.said("$ref").filter(|to| !to.starts_with('#'))?;
@@ -181,7 +181,7 @@ fn params<'d>(root: Node<'d>, below: Node<'d>, operation: Node<'d>) -> Vec<Route
 
 /// The body of a request: the fields of an object that has no name, or one parameter.
 fn body_params<'d>(root: Node<'d>, content: Node<'d>, params: &mut Vec<RouteParam<'d>>) {
-    let of = |name, schema| RouteParam { name, kind: type_text(schema), binding: Some("body"), declared_in: None };
+    let of = |name, schema| RouteParam { name, kind: type_text(schema), binding: Some("body"), ..RouteParam::default() };
     let schema = content.children().next().and_then(|(_, first)| first.get("schema"));
     let fields = schema.filter(|schema| schema.get("$ref").is_none()).and_then(|schema| schema.get("properties"));
     if let Some(fields) = fields.filter(|fields| fields.children().len() > 0 && fields.get("body").is_none()) {

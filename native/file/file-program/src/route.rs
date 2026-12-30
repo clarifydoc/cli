@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::{write_record, Auth, Record};
+use file_core::{write_record, Auth, Record, RouteParam};
 use model::Writer;
 
 use crate::call::{names, text, text_list, whole, CallList};
@@ -29,6 +29,8 @@ pub struct Route<'t> {
     pub holes: Vec<Hole<'t>>,
     /// The types that its handler works on.
     pub handler_types: Vec<Cow<'t, str>>,
+    /// Those of its handler, where the file says them.
+    pub params: Vec<RouteParam<'t>>,
     pub auth: Option<Auth<'t>>,
     /// Why its path is no whole one.
     pub prefix_unresolved: Option<Cow<'t, str>>,
@@ -76,6 +78,7 @@ impl Record for Route<'_> {
             });
         });
         names(out, "handlerTypes", &self.handler_types);
+        out.some_list("params", &self.params, write_record);
         called(out, Place::BeforeAuth);
         if let Some(auth) = &self.auth {
             auth.write(out);
@@ -130,13 +133,14 @@ mod tests {
             registrar: Some("Serve".into()),
             holes: vec![Hole { hole: "{club}".into(), param: Some(1), method: Some("Name".into()) }],
             handler_types: vec!["Club".into()],
+            params: vec![RouteParam { name: "club", binding: Some("route"), inferred: true, ..RouteParam::default() }],
             auth: Some(Auth { roles: vec!["COACH".into()], ..Auth::default() }),
             prefix_unresolved: Some("base:league".into()),
             ..Route::default()
         };
         assert_eq!(
             json(&route),
-            r#"{"path":"/clubs/{club}","httpMethod":"GET","kind":"api","handler":"clubs.Show","calls":[],"middleware":["Referee()"],"middlewareCalls":["Referee"],"line":4,"owner":"fn:Serve","registrar":"Serve","registrarHoles":[{"hole":"{club}","param":1,"method":"Name"}],"handlerTypes":["Club"],"auth":{"policies":[],"roles":["COACH"],"schemes":[],"anonymous":false,"inherited":false},"prefixUnresolved":"base:league"}"#
+            r#"{"path":"/clubs/{club}","httpMethod":"GET","kind":"api","handler":"clubs.Show","calls":[],"middleware":["Referee()"],"middlewareCalls":["Referee"],"line":4,"owner":"fn:Serve","registrar":"Serve","registrarHoles":[{"hole":"{club}","param":1,"method":"Name"}],"handlerTypes":["Club"],"params":[{"name":"club","type":null,"binding":"route","inferred":true}],"auth":{"policies":[],"roles":["COACH"],"schemes":[],"anonymous":false,"inherited":false},"prefixUnresolved":"base:league"}"#
         );
     }
 

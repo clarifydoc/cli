@@ -6,8 +6,10 @@ use std::borrow::Cow;
 use js_regex::{js_regex, JsRegex};
 use model::{RouteFilterKind, Value, Writer};
 
+use crate::records::{write_record, Record};
+
 /// What guards a route, as it is declared.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guard {
     /// As a reader would know it: `@hasRole(role: "COACH")`.
     pub text: String,
@@ -26,10 +28,16 @@ impl Guard {
         let text = text.into();
         Guard { kind: filter_kind(&text), text, anonymous: false, policies: Vec::new(), roles: Vec::new(), schemes: Vec::new() }
     }
+
+    /// Whether it asks the caller for anything.
+    // port: src/extractors/shared/route-metadata.ts#isAuthGuard@70df04f5473a
+    pub fn is_auth(&self) -> bool {
+        !(self.policies.is_empty() && self.roles.is_empty() && self.schemes.is_empty())
+    }
 }
 
 /// A parameter and the part of the request that it is read from.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RouteParam<'t> {
     pub name: &'t str,
     /// Its type as it is written, where one is.
@@ -37,6 +45,22 @@ pub struct RouteParam<'t> {
     pub binding: Option<&'static str>,
     /// Where it is declared, if that is another file.
     pub declared_in: Option<&'t str>,
+    /// The binding is worked out from the path or the type: nothing in the declaration says it.
+    pub inferred: bool,
+}
+
+impl Record for RouteParam<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("name").text(self.name);
+        out.key("type").text_or_null(self.kind.as_deref());
+        out.key("binding").text_or_null(self.binding);
+        if let Some(file) = self.declared_in {
+            out.key("ref").text(file);
+        }
+        if self.inferred {
+            out.key("inferred").boolean(true);
+        }
+    }
 }
 
 /// What every route says first.
@@ -89,16 +113,7 @@ impl RouteMeta<'_> {
                 out.key("deprecatedVersions").list([version], |out, version| out.text(version));
             }
         }
-        out.some_list("params", &self.params, |out, param| {
-            out.object(|out| {
-                out.key("name").text(param.name);
-                out.key("type").text_or_null(param.kind.as_deref());
-                out.key("binding").text_or_null(param.binding);
-                if let Some(file) = param.declared_in {
-                    out.key("ref").text(file);
-                }
-            });
-        });
+        out.some_list("params", &self.params, write_record);
         // port: src/extractors/shared/route-metadata.ts#routeFilters@3e9a852bd990
         let each = self.inherited.iter().map(|guard| (guard, true)).chain(self.own.iter().map(|guard| (guard, false)));
         let filters: Vec<_> = each.filter_map(|(guard, inherited)| Some((guard.kind?, &guard.text, inherited))).collect();
@@ -405,6 +420,12 @@ mod tests {
         let params = vec![RouteParam { name: "limit", declared_in: Some("common/limit.yaml"), ..RouteParam::default() }];
         let params = RouteMeta { params, ..RouteMeta::default() };
         assert_eq!(written(&params), r#"{"params":[{"name":"limit","type":null,"binding":null,"ref":"common/limit.yaml"}]}"#);
+    }
+
+    #[test]
+    fn a_guard_asks_for_what_it_names() {
+        let scheme = Guard { schemes: vec!["bearer".into()], ..Guard::default() };
+        assert_eq!([guard("a", &["b"], &[]), guard("a", &[], &["b"]), scheme, Guard::of("auth")].map(|guard| guard.is_auth()), [true, true, true, false]);
     }
 
     #[test]
