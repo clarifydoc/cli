@@ -13,6 +13,8 @@ recorded in the git history only.
 
 ### Added
 
+- **Assembly** (`.asm`, and the `.inc` files it includes): procedures, calls, jumps and includes of MASM, with the
+  16-bit and driver macros, linked across files and to and from C by name. A `.def` file says what a program exports.
 - `NOTICE` and `THIRD-PARTY-NOTICES.md`: the attribution to keep, and where the license of each component of others is.
 
 ## 1.4.0 — 2026-12-22

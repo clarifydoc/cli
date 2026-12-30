@@ -191,15 +191,15 @@ describe("claimedFragments", () => {
 
   it("claims what an includer names, through the include directory or beside it, and what a claimed fragment includes", () => {
     const claimed = claimedFragments("/r", ["a/tables/one.def", "a/tables/inner.def", "vendor/two.inc", "b/three.def", "a/other.def"], includers, read);
-    expect([...claimed].sort()).toEqual(["a/tables/inner.def", "a/tables/one.def", "vendor/two.inc"]);
+    expect([...claimed.keys()].sort()).toEqual(["a/tables/inner.def", "a/tables/one.def", "vendor/two.inc"]);
   });
 
   it("takes the file beside the includer before an include-directory match, and none of two that end alike", () => {
     const here = [{ relativePath: "native/main.c", absolutePath: "/r/native/main.c", language: "c" as const }];
     const r = (p: string): string | null => (p === "/r/native/main.c" ? `#include "config.inc"\n` : null);
-    expect([...claimedFragments("/r", ["native/config.inc", "web/config.inc"], here, r)]).toEqual(["native/config.inc"]);
+    expect([...claimedFragments("/r", ["native/config.inc", "web/config.inc"], here, r).keys()]).toEqual(["native/config.inc"]);
     expect(claimedFragments("/r", ["web/config.inc", "ops/config.inc"], here, r).size).toBe(0);
-    expect([...claimedFragments("/r", ["web/config.inc"], here, r)]).toEqual(["web/config.inc"]);
+    expect([...claimedFragments("/r", ["web/config.inc"], here, r).keys()]).toEqual(["web/config.inc"]);
   });
 
   it("claims nothing when nothing of the family includes a candidate", () => {

@@ -16,9 +16,9 @@ export function isFragmentCandidate(path: string): boolean {
   return FRAGMENT_CLAIMS.has(extensionOf(path));
 }
 
-/** The language that reads a claimed fragment, and whether the file is a data table (its macro calls are no function calls). */
-export function fragmentClaim(path: string): FragmentClaim | undefined {
-  return FRAGMENT_CLAIMS.get(extensionOf(path));
+/** How `language` reads a claimed fragment, and whether the file is a data table (its macro calls are no function calls). */
+export function fragmentClaim(path: string, language: Language): FragmentClaim | undefined {
+  return FRAGMENT_CLAIMS.get(extensionOf(path))?.find((c) => c.language === language);
 }
 
 /** An include as written, cleaned of separators and a leading `./`; null for a path no include may mean (absolute, drive, NUL). */
@@ -67,17 +67,17 @@ function readOrNull(absolutePath: string): string | null {
 }
 
 /**
- * The candidates (paths from `root`) that a file of their family includes: `includers` are the discovered files, with
- * their language; each claimed fragment is read for includes in turn (a table including another). Reads only files of a
- * family a candidate extension belongs to, and none when there is no candidate.
+ * The candidates (paths from `root`) that a file of their family includes, each with the language that reads it:
+ * `includers` are the discovered files, with their language; each claimed fragment is read for includes in turn (a table
+ * including another). Reads only files of a family a candidate extension belongs to, and none when there is no candidate.
  */
 export function claimedFragments(
   root: string,
   candidates: readonly string[],
   includers: ReadonlyArray<{ relativePath: string; absolutePath: string; language: Language }>,
   read: (absolutePath: string) => string | null = readOrNull,
-): Set<string> {
-  const claimed = new Set<string>();
+): Map<string, Language> {
+  const claimed = new Map<string, Language>();
   if (candidates.length === 0) return claimed;
   const byExt = new Map<string, string[]>();
   for (const c of candidates) {
@@ -85,11 +85,11 @@ export function claimedFragments(
     (byExt.get(ext) ?? byExt.set(ext, []).get(ext)!).push(c);
   }
   const indexes = new Map([...byExt].map(([ext, files]) => [ext, indexFragments(files)]));
-  const queue: Array<{ relativePath: string; absolutePath: string; family: string }> = [];
-  const families = new Set([...byExt.keys()].map((e) => FRAGMENT_CLAIMS.get(e)!.family));
+  const queue: Array<{ relativePath: string; absolutePath: string; language: Language; family: string }> = [];
+  const families = new Set([...byExt.keys()].flatMap((e) => FRAGMENT_CLAIMS.get(e)!.map((c) => c.family)));
   for (const f of includers) {
     const family = manifestFor(f.language)?.family;
-    if (family && families.has(family)) queue.push({ relativePath: f.relativePath, absolutePath: f.absolutePath, family });
+    if (family && families.has(family)) queue.push({ relativePath: f.relativePath, absolutePath: f.absolutePath, language: f.language, family });
   }
   for (let i = 0; i < queue.length; i++) {
     const from = queue[i]!;
@@ -97,15 +97,14 @@ export function claimedFragments(
     if (!text) continue;
     const dir = posix.dirname(from.relativePath);
     for (const [ext, index] of indexes) {
-      const claim = FRAGMENT_CLAIMS.get(ext)!;
-      if (claim.family !== from.family) continue;
-      const spellings = claim.includes(text, ext);
-      if (spellings.length === 0) continue;
-      for (const spelled of spellings) {
-        const file = named(spelled, dir, index);
-        if (!file || claimed.has(file) || file === from.relativePath) continue;
-        claimed.add(file);
-        queue.push({ relativePath: file, absolutePath: `${root}/${file}`, family: claim.family });
+      for (const claim of FRAGMENT_CLAIMS.get(ext)!) {
+        if (claim.ownFilesOnly ? claim.language !== from.language : claim.family !== from.family) continue;
+        for (const spelled of claim.includes(text, ext)) {
+          const file = claim.resolve ? claim.resolve(from.relativePath, spelled, index.files) : named(spelled, dir, index);
+          if (!file || claimed.has(file) || file === from.relativePath) continue;
+          claimed.set(file, claim.language);
+          queue.push({ relativePath: file, absolutePath: `${root}/${file}`, language: claim.language, family: claim.family });
+        }
       }
     }
   }

@@ -124,6 +124,7 @@ import { haxeManifest } from "./plugins/haxe/manifest.js";
 import { mojoManifest } from "./plugins/mojo/manifest.js";
 import { lessManifest, sassManifest, scssManifest } from "./plugins/stylesheet/manifest.js";
 import { autohotkeyManifest } from "./plugins/autohotkey/manifest.js";
+import { asmManifest } from "./plugins/asm/manifest.js";
 import { autoitManifest } from "./plugins/autoit/manifest.js";
 import { applescriptManifest } from "./plugins/applescript/manifest.js";
 import { nimManifest } from "./plugins/nim/manifest.js";
@@ -177,6 +178,7 @@ const ALL_MANIFESTS: readonly LanguagePluginManifest[] = [
   sassManifest,
   lessManifest,
   autohotkeyManifest,
+  asmManifest,
   autoitManifest,
   applescriptManifest,
   nimManifest,
@@ -283,6 +285,7 @@ const LOADERS: readonly PluginLoader[] = [
   { languages: ["mojo"], load: () => import("./plugins/mojo/meta.js").then((m) => [m.mojoMeta]) },
   { languages: ["scss", "sass", "less"], load: () => import("./plugins/stylesheet/meta.js").then((m) => [m.scssMeta, m.sassMeta, m.lessMeta]) },
   { languages: ["autohotkey"], load: () => import("./plugins/autohotkey/meta.js").then((m) => [m.autohotkeyMeta]) },
+  { languages: ["asm"], load: () => import("./plugins/asm/meta.js").then((m) => [m.asmMeta]) },
   { languages: ["autoit"], load: () => import("./plugins/autoit/meta.js").then((m) => [m.autoitMeta]) },
   { languages: ["applescript"], load: () => import("./plugins/applescript/meta.js").then((m) => [m.applescriptMeta]) },
   { languages: ["tcl"], load: () => import("./plugins/tcl/meta.js").then((m) => [m.tclMeta]) },
@@ -415,24 +418,27 @@ export interface FragmentClaim {
   language: Language;
   family: string;
   includes(text: string, extension: string): readonly string[];
+  resolve?(importingFile: string, written: string, files: ReadonlySet<string>): string | null;
   dataOnly: boolean;
+  ownFilesOnly: boolean;
 }
 
 /**
- * Fragment extensions (`includedFragments`) by extension: the language that reads such a file once a file of its family
- * includes it, and how that family spells an include. One claim per extension (`claimTable` throws on a second).
+ * Fragment extensions (`includedFragments`) by extension: the languages that read such a file once a file that includes it
+ * says so, and how each spells an include. Where an extension has several readers (`.inc`: C and assembler), a file is the
+ * language's whose include names it.
  */
-export const FRAGMENT_CLAIMS: ReadonlyMap<string, FragmentClaim> = (() => {
-  const owners = claimTable(ALL_MANIFESTS, (m) => m.includedFragments?.extensions ?? [], "Fragment extension");
-  const out = new Map<string, FragmentClaim>();
+export const FRAGMENT_CLAIMS: ReadonlyMap<string, readonly FragmentClaim[]> = (() => {
+  const out = new Map<string, FragmentClaim[]>();
   for (const manifest of ALL_MANIFESTS) {
     const spec = manifest.includedFragments;
     if (!spec) continue;
     if (!manifest.family) throw new Error(`${manifest.language} declares includedFragments without a family`);
     const dataOnly = new Set((spec.dataOnly ?? []).map((e) => e.toLowerCase()));
-    for (const ext of spec.extensions) {
-      const key = ext.toLowerCase();
-      if (owners.get(key) === manifest.language) out.set(key, { language: manifest.language, family: manifest.family, includes: spec.includes, dataOnly: dataOnly.has(key) });
+    for (const ext of new Set(spec.extensions.map((e) => e.toLowerCase()))) {
+      const claim: FragmentClaim = { language: manifest.language, family: manifest.family, includes: spec.includes, dataOnly: dataOnly.has(ext), ownFilesOnly: spec.ownFilesOnly === true };
+      if (spec.resolve) claim.resolve = spec.resolve;
+      (out.get(ext) ?? out.set(ext, []).get(ext)!).push(claim);
     }
   }
   return out;
@@ -715,9 +721,9 @@ export const FAMILY_OF_EXTENSION: ReadonlyMap<string, string> = new Map(
 
 /** The fragment extensions a family's includes name (`.def` is no family's file by extension). */
 export const FRAGMENT_EXTENSIONS_OF_FAMILY: ReadonlyMap<string, ReadonlySet<string>> = new Map(
-  [...new Set([...FRAGMENT_CLAIMS.values()].map((c) => c.family))].map((family) => [
+  [...new Set([...FRAGMENT_CLAIMS.values()].flat().map((c) => c.family))].map((family) => [
     family,
-    new Set([...FRAGMENT_CLAIMS].filter(([, c]) => c.family === family).map(([ext]) => ext)),
+    new Set([...FRAGMENT_CLAIMS].filter(([, claims]) => claims.some((c) => c.family === family)).map(([ext]) => ext)),
   ]),
 );
 

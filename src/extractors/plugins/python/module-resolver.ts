@@ -1,5 +1,5 @@
 import type { ImportResolveContext } from "../../../types/language-plugin.js";
-import { relativeModulePath } from "../shared/path-utils.js";
+import { normalizeJoin, relativeModulePath } from "../shared/path-utils.js";
 import { pythonStandardImport } from "./standard-library.js";
 import { isDottedName, isModuleText } from "./identifiers.js";
 
@@ -87,17 +87,6 @@ export function resolvePythonImportByFiles(importingFile: string, source: string
     if (hasFile(joined + ext)) return joined + ext;
   }
   return undefined;
-}
-
-/** Join a directory and a relative path, resolving `.` and `..` segments, posix-style. */
-function normalizeJoin(dir: string, rel: string): string {
-  const out: string[] = [];
-  for (const part of `${dir}/${rel}`.split("/")) {
-    if (part === "" || part === ".") continue;
-    if (part === "..") out.pop();
-    else out.push(part);
-  }
-  return out.join("/");
 }
 
 /** Python files by the last two parts of their path, per project file set (built on first use). */

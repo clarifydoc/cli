@@ -2387,11 +2387,16 @@ export interface LanguagePluginManifest {
    * definition) is read only when one does. Discovery reads the includers of the family once, and only when such a
    * file exists. `includes` returns every path the text writes in an include of that extension (written, not
    * resolved: discovery matches it to a file); `dataOnly` lists the extensions whose files are tables of macro
-   * calls, never code (their calls are no function calls).
+   * calls, never code (their calls are no function calls). `ownFilesOnly`: only a file of this very language spells an
+   * include this way, not its whole family. `resolve` finds the file an include means where the language looks it up by
+   * rules of its own (any letter case); absent, core takes the file beside the includer, then the one path ending so.
+   * An extension may have several readers: a file is read by the language whose include named it first.
    */
   includedFragments?: {
     extensions: readonly string[];
     includes(text: string, extension: string): readonly string[];
+    resolve?(importingFile: string, written: string, files: ReadonlySet<string>): string | null;
+    ownFilesOnly?: true;
     dataOnly?: readonly string[];
   };
   /**

@@ -148,7 +148,7 @@ pub fn shared_directories(a: &str, b: &str) -> usize {
 /// The path of a folder and one from there, without the steps in it. A step above the root stays there. Core reads a
 /// backslash as a slash, which is done before.
 // port: src/core/import-index.ts#normalizeJoin@0dd3a028cc7e
-// port: src/extractors/plugins/python/module-resolver.ts#normalizeJoin@65344b0c8438
+// port: src/extractors/plugins/shared/path-utils.ts#normalizeJoin@65344b0c8438
 pub fn normalize_join(dir: &str, path: &str) -> String {
     let mut parts = Vec::new();
     for part in dir.split('/').chain(path.split('/')) {

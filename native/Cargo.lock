@@ -193,6 +193,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "link-asm"
+version = "0.1.0"
+dependencies = [
+ "js_regex",
+ "link-api",
+ "link-shared",
+ "lookup",
+ "model",
+]
+
+[[package]]
 name = "link-cobol"
 version = "0.1.0"
 dependencies = [
@@ -358,6 +369,7 @@ name = "link-plugins"
 version = "0.1.0"
 dependencies = [
  "link-api",
+ "link-asm",
  "link-cobol",
  "link-cpp",
  "link-csharp",

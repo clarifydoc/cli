@@ -18,7 +18,7 @@ import { engineOf, runUnit } from "./engine-switch.js";
 import { featureEnabled } from "./feature-flags.js";
 import { isReaderClosed, readWithModule } from "./file-reader-module.js";
 import { stampFlags, type FileFlags } from "./file-flags.js";
-import { fragmentClaim } from "./fragment-files.js";
+import { fragmentClaim, isFragmentCandidate } from "./fragment-files.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
 import { encodeFileAnalysis } from "./output-writer.js";
 import { extractWithRegex } from "./regex-extractor.js";
@@ -76,7 +76,7 @@ export interface RegexParts {
 export function readerInRust(file: Pick<RegexFile, "language" | "relativePath" | "readAs">): string | undefined {
   const plugin = pluginFor(file.readAs ?? file.language);
   const module = plugin?.readInRust;
-  if (!module || pluginFor(file.language)?.readInRust !== module || fragmentClaim(file.relativePath)) return undefined;
+  if (!module || pluginFor(file.language)?.readInRust !== module || isFragmentCandidate(file.relativePath)) return undefined;
   const { treeSitter, antlr, regexTaint } = plugin;
   const parts = [treeSitter && `tree-sitter:${treeSitter.grammar}`, antlr && `antlr:${antlr.grammar}`, regexTaint && "taint"];
   return parts.every((part) => !part || featureEnabled(part)) ? module : undefined;
@@ -168,7 +168,7 @@ function analyzeRegexFile(file: RegexFile, prepared: PreprocessOutcome | null, f
   const analysis = extractWithRegex(sourceText, relativePath, language, lines, read?.parsed);
   if (read) analysis.frontEnd = read.frontEnd;
   // A table of macro calls (`CLUB(Rovers, 1902)`) holds no function: nothing that parses out of it is one.
-  if (fragmentClaim(relativePath)?.dataOnly) {
+  if (fragmentClaim(relativePath, file.language)?.dataOnly) {
     analysis.functions = [];
     analysis.classes = [];
   }

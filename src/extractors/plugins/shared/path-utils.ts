@@ -118,6 +118,17 @@ export function extensionFamily(path: string): string | null {
   return EXT_FAMILY.get(path.slice(dot + 1).toLowerCase()) ?? null;
 }
 
+/** Join a directory and a relative path, resolving `.` and `..` segments, posix-style; a `..` above the root stays there. */
+export function normalizeJoin(dir: string, rel: string): string {
+  const out: string[] = [];
+  for (const part of `${dir}/${rel}`.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") out.pop();
+    else out.push(part);
+  }
+  return out.join("/");
+}
+
 /**
  * The folders of a file's path from its own folder up to the root, innermost first, the root as `""`
  * (`a/b/c.gd` → `a/b`, `a`, ``). A file at the root yields only `""`.

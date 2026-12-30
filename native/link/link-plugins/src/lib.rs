@@ -15,6 +15,7 @@ pub const LAUNCHES: &[LaunchRule] = &[link_javascript::launches::component_launc
 /// The languages with a function here, in any order. What the plugin of a language has, and the order of the
 /// plugins, says the plugin table.
 pub const PLUGINS: &[Plugin] = &[
+    Plugin { language: Language::Asm, hooks: &link_asm::HOOKS },
     Plugin { language: Language::Cobol, hooks: &link_cobol::HOOKS },
     Plugin { language: Language::Commonlisp, hooks: &link_import_keys::lisp::COMMONLISP },
     Plugin { language: Language::Cpp, hooks: &link_cpp::HOOKS },

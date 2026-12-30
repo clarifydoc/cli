@@ -13,6 +13,7 @@ file-tree = { path = "file/file-tree" }
 grammar-build = { path = "grammar-build" }
 js_regex = { path = "js-regex" }
 link-api = { path = "link/link-api" }
+link-asm = { path = "link/link-asm" }
 link-cobol = { path = "link/link-cobol" }
 link-core = { path = "link/link-core" }
 link-cpp = { path = "link/link-cpp" }
@@ -54,6 +55,7 @@ tree-sitter = "=0.27.2"
 # What of native/ belongs to one language: its plugin folder in src/extractors/plugins/, and the crates, or files and
 # folders inside one, that hold its code. Everything else is core and names no language (scripts/check-rust-source.mjs).
 [workspace.metadata.languages]
+asm = ["link/link-asm"]
 bash = ["file/file-bash"]
 cobol = ["link/link-cobol"]
 cpp = ["link/link-cpp"]

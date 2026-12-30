@@ -7,7 +7,7 @@ import { EXTENSION_TO_LANGUAGE, getLanguageForFile, getLanguageForShebang } from
 import { CODE_LANGUAGES, FRAGMENT_CLAIMS, NAMED_FILE_LANGUAGE, PACKAGE_ROOTS, PATH_SCOPED_EXTENSIONS, READMIT_FILES, SHEBANG_EXTRA_SCRIPT_DIRS, SHEBANG_INTERPRETERS, SOURCE_DIRS, UNCLAIMED_CODE_EXTENSIONS } from "../extractors/registry.js";
 import { loadIgnorePatterns, isIgnored, ignoredDirectories } from "./clarifydoc-ignore.js";
 import { ensureLanguagesLoaded, preprocessFile } from "../extractors/registry.js";
-import { claimedFragments, fragmentClaim, isFragmentCandidate } from "./fragment-files.js";
+import { claimedFragments, isFragmentCandidate } from "./fragment-files.js";
 import { extensionOf } from "./file-extension.js";
 
 /**
@@ -354,8 +354,9 @@ export async function discoverFiles(
     const claimed = claimedFragments(root, fragments.map((f) => f.relativePath), results);
     for (const f of fragments) {
       // A fragment its owner reads (an `.inc` holding PHP) stays the owner's, whoever includes it.
-      const owned = claimed.has(f.relativePath) && f.language !== null && (await ownerReads(f.language, f.absolutePath, f.relativePath, root));
-      const language = claimed.has(f.relativePath) && !owned ? fragmentClaim(f.relativePath)!.language : f.language;
+      const reader = claimed.get(f.relativePath);
+      const owned = reader !== undefined && f.language !== null && (await ownerReads(f.language, f.absolutePath, f.relativePath, root));
+      const language = reader !== undefined && !owned ? reader : f.language;
       if (language) admit(f.absolutePath, f.relativePath, language);
     }
   }

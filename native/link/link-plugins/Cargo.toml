@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 link-api = { workspace = true }
+link-asm = { workspace = true }
 link-cobol = { workspace = true }
 link-cpp = { workspace = true }
 link-csharp = { workspace = true }

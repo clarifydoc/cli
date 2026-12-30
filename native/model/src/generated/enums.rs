@@ -97,6 +97,7 @@ crate::literals! {
         Apex = Text("apex"),
         Sfmarkup = Text("sfmarkup"),
         Bms = Text("bms"),
+        Asm = Text("asm"),
     }
     FileAnalysisExtractionReason {
         GrammarUnavailable = Text("grammar-unavailable"),
