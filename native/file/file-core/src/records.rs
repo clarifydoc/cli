@@ -16,18 +16,53 @@ pub trait Record {
 
 /// A record of the list `classes`. What a class takes over from others, its methods and its type parameters are not asked
 /// for: no language that is read so far has any.
-pub trait Class: Record {
-    fn name(&self) -> &str;
-    /// From 1.
-    fn line(&self) -> u32;
-    /// The name of each of its fields, and the type as it is written.
-    fn fields(&self) -> impl Iterator<Item = (&str, &str)>;
+pub struct Class<'t> {
+    pub name: &'t str,
+    /// What it is: `entity` for one whose fields hold data.
+    pub markers: &'static [&'static str],
+    pub fields: Vec<Field<'t>>,
+    /// From 1, both of them.
+    pub line: u32,
+    pub end_line: u32,
 }
 
-/// Whether an entity can keep its data in a field of this name: it is none of those that tell a mapper what to do. The entity
-/// of a language ([`Class`]) leaves the others out, in what it writes and in what it says of its fields.
-// port: src/extractors/entities/index.ts#pruneRelationColumns@082c98d9ca85
-pub fn is_column(name: &str) -> bool {
+/// A field of a class.
+pub struct Field<'t> {
+    pub name: &'t str,
+    /// Its type as it is written.
+    pub of: &'t str,
+    /// It is never without a value.
+    pub required: bool,
+}
+
+impl Record for Class<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("name").text(self.name);
+        out.key("extends").null();
+        out.key("implements").list([(); 0], |_, ()| ());
+        out.key("decorators").list([(); 0], |_, ()| ());
+        out.key("markers").list(self.markers, |out, marker| out.text(marker));
+        out.key("methods").list([(); 0], |_, ()| ());
+        out.key("properties").list(&self.fields, |out, field| {
+            out.open(Kind::Object);
+            out.key("name").text(field.name);
+            out.key("type").text(field.of);
+            out.key("visibility").text("public");
+            out.key("isStatic").boolean(false);
+            out.key("isReadonly").boolean(false);
+            if field.required {
+                out.key("isRequired").boolean(true);
+            }
+            out.close(Kind::Object);
+        });
+        out.key("isExported").boolean(true);
+        out.key("line").whole(self.line.into());
+        out.key("endLine").whole(self.end_line.into());
+    }
+}
+
+/// Whether an entity can keep its data in a field of this name: it is none of those that tell a mapper what to do.
+fn is_column(name: &str) -> bool {
     #[rustfmt::skip]
     const SETTINGS: [&str; 22] = [
         "fillable", "guarded", "casts", "hidden", "visible", "appends", "dates",
@@ -151,8 +186,14 @@ impl<'a> Facts<'a> {
         Facts { path, in_test, builtin_types, lists: Vec::new(), exports: Writer::default(), type_references: Writer::default() }
     }
 
-    /// Gives the list `key` its records. Nothing serves a route of a test, so there are none in a file of test code.
+    /// Gives the list `key` its records; those of `classes` go through [`Facts::classes`]. Nothing serves a
+    /// route of a test, so there are none in a file of test code.
     pub fn list<R: Record>(&mut self, key: &'static str, records: &[R]) {
+        assert!(key != "classes", "classes are given with `Facts::classes`");
+        self.put(key, records);
+    }
+
+    fn put<R: Record>(&mut self, key: &'static str, records: &[R]) {
         assert!(LISTS.contains(&key) || FURTHER_LISTS.contains(&key), "{key} is no list of an analysis");
         assert!(self.of(key).is_none(), "{key} has its records");
         if records.is_empty() || (self.in_test && key == "routes") {
@@ -167,39 +208,44 @@ impl<'a> Facts<'a> {
         self.lists.push((key, out.finish()));
     }
 
-    /// Gives the classes and what their fields stand for. Each class is an export of the file, and names the types of
-    /// its fields.
+    /// Gives the classes and what their fields stand for. Each class is an export of the file, and names the types of its
+    /// fields. The fields of an entity are its columns: one that is none is left out here, for every language. A relation
+    /// from such a field stays.
+    // port: src/extractors/entities/index.ts#pruneRelationColumns@082c98d9ca85
     // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
     // port: src/core/type-reference-extractor.ts#emitClassRefs@025b8f70b1f1
-    pub fn classes<C: Class>(&mut self, classes: &[C], relations: &[Relation]) {
-        self.list("classes", classes);
-        self.list("entityRelations", relations);
+    pub fn classes(&mut self, mut classes: Vec<Class>, relations: &[Relation]) {
+        for entity in classes.iter_mut().filter(|class| class.markers.contains(&"entity")) {
+            entity.fields.retain(|field| is_column(field.name));
+        }
+        self.put("classes", &classes);
+        self.put("entityRelations", relations);
         let mut of_class: LookupMap<&str, Vec<&Relation>> = LookupMap::new();
         for relation in relations {
             of_class.entry(relation.from_entity).or_default().push(relation);
         }
-        for class in classes {
-            write_export(&mut self.exports, class.name(), "class", class.line());
-            for relation in of_class.get(class.name()).into_iter().flatten() {
+        for class in &classes {
+            write_export(&mut self.exports, class.name, "class", class.line);
+            for relation in of_class.get(class.name).into_iter().flatten() {
                 self.field_type(class, relation.from_field, relation.to_entity);
             }
-            for (field, of) in class.fields() {
-                self.field_type(class, field, of);
+            for field in &class.fields {
+                self.field_type(class, field.name, field.of);
             }
         }
     }
 
     // port: src/extractors/shared/type-parser.ts#emitTypeRefs@77e54a6065b6
-    fn field_type(&mut self, class: &impl Class, field: &str, of: &str) {
+    fn field_type(&mut self, class: &Class, field: &str, of: &str) {
         for named in type_names(of, self.builtin_types) {
             let reference = TypeReference {
                 raw: named.raw,
                 name: named.name,
                 usage: if named.argument { "generic-arg" } else { "field" },
-                line: class.line(),
-                symbol: format!("{}.{field}", class.name()).into(),
+                line: class.line,
+                symbol: format!("{}.{field}", class.name).into(),
                 confidence: "EXTRACTED",
-                class: Some(class.name()),
+                class: Some(class.name),
             };
             reference.write(&mut self.type_references, self.path);
         }

@@ -10,7 +10,7 @@ mod text;
 use file_core::{Facts, Reading, Relation, Spec};
 use lookup::LookupSet;
 
-use records::{Entity, Route};
+use records::{entity, Route};
 use schema::{SchemaType, BUILTIN};
 
 /// The language of this crate by its name in an analysis.
@@ -25,8 +25,8 @@ fn read(reading: &Reading, facts: &mut Facts) {
     let text = text::without_descriptions(&whole);
     let types = schema::types(&text);
     facts.list("routes", &routes(&types));
-    let entities: Vec<Entity> = types.iter().filter(|of| of.is_entity()).map(Entity).collect();
-    facts.classes(&entities, &relations(&entities));
+    let entities: Vec<&SchemaType> = types.iter().filter(|of| of.is_entity()).collect();
+    facts.classes(entities.iter().copied().map(entity).collect(), &relations(&entities));
     facts.list("dataSources", &document::requests(&text));
 }
 
@@ -38,10 +38,10 @@ fn routes(types: &[SchemaType]) -> Vec<Route<'_>> {
 
 /// The fields that hold other entities of the file.
 // port: src/extractors/plugins/shared/graphql-sdl.ts#extractGraphqlRelations@fb161c92594f
-fn relations<'t>(entities: &[Entity<'t>]) -> Vec<Relation<'t>> {
-    let known: LookupSet<&str> = entities.iter().map(|entity| &*entity.0.name).collect();
+fn relations<'t>(entities: &[&'t SchemaType]) -> Vec<Relation<'t>> {
+    let known: LookupSet<&str> = entities.iter().map(|of| &*of.name).collect();
     let mut relations = Vec::new();
-    for Entity(of) in entities {
+    for of in entities {
         for field in &of.fields {
             let to = field.named();
             if !BUILTIN.contains(&to) && known.contains(to) && to != of.name {

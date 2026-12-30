@@ -205,7 +205,7 @@ mod tests {
 
     use super::*;
     use crate::marks::{Mark, Word};
-    use crate::records::{Class, Record, Relation};
+    use crate::records::{Class, Field, Record, Relation};
     use crate::security::{Rule, Search};
 
     /// A language whose files name others, `needs <path>` on a line of its own, and those others again.
@@ -233,7 +233,8 @@ mod tests {
         assert!(matches!(ask("", &[]), Answer::Json(_)));
     }
 
-    /// A language with words, rules, types and records of its own: a line is `squad <name>`, with ` of <type>` behind it.
+    /// A language with words, rules, types and records of its own: a line is `squad <name>`, or `entity <name>`,
+    /// with ` of <field> <type>; <field> <type>` behind it.
     const CLUB: Spec = Spec { search: club_search, builtin_types: &["Text"], facts: Some(squads), ..Spec::NONE };
 
     fn club_search() -> &'static Search {
@@ -249,48 +250,33 @@ mod tests {
         &SEARCH
     }
 
-    struct Squad<'t> {
-        name: &'t str,
-        of: Option<&'t str>,
-        line: u32,
-    }
+    struct Name<'t>(&'t str);
 
-    impl Record for Squad<'_> {
+    impl Record for Name<'_> {
         fn write(&self, out: &mut Writer) {
-            out.key("name").text(self.name);
-        }
-    }
-
-    impl Class for Squad<'_> {
-        fn name(&self) -> &str {
-            self.name
-        }
-
-        fn line(&self) -> u32 {
-            self.line
-        }
-
-        fn fields(&self) -> impl Iterator<Item = (&str, &str)> {
-            self.of.map(|of| ("of", of)).into_iter()
+            out.key("name").text(self.0);
         }
     }
 
     fn squads(reading: &Reading, facts: &mut Facts) {
-        let squads: Vec<Squad> = reading
-            .lines
-            .iter()
-            .enumerate()
-            .filter_map(|(row, line)| {
-                let squad = line.text.strip_prefix("squad ")?;
-                let (name, of) = squad.split_once(" of ").map_or((squad, None), |(name, of)| (name, Some(of)));
-                Some(Squad { name, of, line: row as u32 + 1 })
-            })
-            .collect();
-        if !squads.is_empty() {
-            facts.classes(&squads, &[Relation { from_entity: "First", from_field: "coach", to_entity: "Coach", many: false, orm: "club" }]);
+        let mut names = Vec::new();
+        let mut squads = Vec::new();
+        for (line, text) in (1..).zip(reading.lines.iter().map(|line| line.text)) {
+            let (markers, squad): (&[&str], _) = match (text.strip_prefix("squad "), text.strip_prefix("entity ")) {
+                (Some(squad), _) => (&[], squad),
+                (_, Some(squad)) => (&["entity"], squad),
+                _ => continue,
+            };
+            let (name, fields) = squad.split_once(" of ").unwrap_or((squad, ""));
+            let fields = fields.split("; ").filter_map(|field| field.split_once(' ')).map(|(name, of)| Field { name, of, required: false });
+            names.push(Name(name));
+            squads.push(Class { name, markers, fields: fields.collect(), line, end_line: line });
         }
-        facts.list("routes", &squads);
-        facts.list("testSuites", &squads);
+        if !squads.is_empty() {
+            facts.classes(squads, &[Relation { from_entity: "First", from_field: "hidden", to_entity: "Coach", many: false, orm: "club" }]);
+        }
+        facts.list("routes", &names);
+        facts.list("testSuites", &names);
     }
 
     /// The analysis of a file of that language.
@@ -302,8 +288,10 @@ mod tests {
 
     #[test]
     fn the_records_of_a_language_stand_where_the_analysis_has_them() {
-        let json = club("a.club", "squad First of Map<Text, Player[]>\nsquad Second");
-        let lists = r#""exports":[{"name":"First","kind":"class","line":1},{"name":"Second","kind":"class","line":2}],"functions":[],"classes":[{"name":"First"},{"name":"Second"}],"routes":[{"name":"First"},{"name":"Second"}],"dataSources":[],"#;
+        let json = club("a.club", "squad First of of Map<Text, Player[]>\nsquad Second");
+        let lists = r#""exports":[{"name":"First","kind":"class","line":1},{"name":"Second","kind":"class","line":2}],"functions":[],"classes":[{"name":"First","extends":null,"#;
+        assert!(json.contains(lists), "{json}");
+        let lists = r#""isExported":true,"line":2,"endLine":2}],"routes":[{"name":"First"},{"name":"Second"}],"dataSources":[],"#;
         assert!(json.contains(lists), "{json}");
         // The lists of every analysis, the others where there is something in one, then the measures of the text.
         assert!(json.contains(r#""screens":[],"testSuites":[{"name":"First"},{"name":"Second"}],"entityRelations":[{"fromEntity":"First","#), "{json}");
@@ -317,7 +305,20 @@ mod tests {
     #[test]
     fn a_test_has_no_routes() {
         let json = club("tests/a.club", "squad First");
-        assert!(json.contains(r#""classes":[{"name":"First"}],"routes":[],"#), "{json}");
+        assert!(json.contains(r#""endLine":1}],"routes":[],"#), "{json}");
+    }
+
+    #[test]
+    fn a_name_that_a_mapper_takes_for_a_setting_is_no_column_of_an_entity() {
+        const FIELDS: &str = "of hidden Player; table Text; tables Cup";
+        let json = club("a.club", &format!("entity First {FIELDS}\nsquad Second {FIELDS}"));
+        let (entity, squad) = json.split_once(r#""classes":["#).unwrap().1.split_once(r#"{"name":"Second""#).unwrap();
+        let fields = |class: &str| ["hidden", "table", "tables"].map(|name| class.contains(&format!(r#"{{"name":"{name}","type""#)));
+        assert_eq!((fields(entity), fields(squad)), ([false, false, true], [true; 3]));
+        // What an entity says of other entities stays, also from such a field.
+        assert!(json.contains(r#""fromField":"hidden""#), "{json}");
+        let symbols: Vec<_> = json.split(r#""sourceSymbol":""#).skip(1).map(|rest| rest.split_once('"').unwrap().0).collect();
+        assert_eq!(symbols, ["First.hidden", "First.tables", "Second.hidden", "Second.tables"]);
     }
 
     #[test]
