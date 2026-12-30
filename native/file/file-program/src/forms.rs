@@ -220,7 +220,7 @@ fn character_literal(text: &str) -> Option<usize> {
 }
 
 /// White space in place of each character but the line feeds.
-fn blank(out: &mut [u8], text: &str) {
+pub(crate) fn blank(out: &mut [u8], text: &str) {
     for (at, c) in text.char_indices() {
         let space = match c.len_utf8() {
             1 if c == '\n' => continue,
