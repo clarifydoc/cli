@@ -187,6 +187,7 @@ mod tests {
         assert_eq!(said("# Starts the match\n@home\n@away({\n  goals: \")\",\n})\nkickoff"), Some("Starts the match".into()));
         assert_eq!(said("# Starts the match\n@away(1)\n  goals)\nkickoff"), None);
         assert_eq!(said("# Starts the match\n@away({\n\n})\nkickoff"), None);
+        assert_eq!(said("# Starts the match\n@away(1)\n(2)\nkickoff"), None);
         let long = |rows| said(&format!("# Starts the match\n@away({}\n)\nkickoff", "\n1".repeat(rows)));
         assert_eq!((long(14).is_some(), long(15).is_some()), (true, false));
     }

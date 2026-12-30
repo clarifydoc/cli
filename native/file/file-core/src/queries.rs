@@ -615,6 +615,10 @@ mod tests {
             ("WITH top AS (SELECT * FROM goals) SELECT * FROM top JOIN clubs", "SELECT goals, +SELECT clubs"),
             ("WITH top AS (SELECT * FROM goals) UPDATE clubs SET a = 1 FROM top", "UPDATE clubs, +SELECT goals"),
             ("SELECT 1 FROM cards WHERE x IS DISTINCT FROM kits", "SELECT cards"),
+            ("SELECT * FROM (SELECT * FROM clubs c JOIN kits k ON k.club = c.id) s, shirts WHERE 1", "SELECT clubs, +SELECT kits"),
+            ("SELECT * FROM clubs--no JOIN kits", "SELECT clubs"),
+            ("SELECT * FROM clubs a JOIN Clubs b ON 1 = 1", "SELECT clubs"),
+            ("DELETE a FROM clubs a JOIN kits a ON 1 = 1", "DELETE FROM kits, +SELECT clubs"),
         ] {
             assert_eq!(read(text).join(", "), all, "{text}");
         }
