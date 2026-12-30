@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use js_regex::js_regex;
-use lookup::LookupMap;
+use lookup::{LookupMap, LookupSet};
 use model::{trim, Kind, Writer};
 
 use crate::type_names::type_names;
@@ -164,7 +164,8 @@ impl TypeReference<'_> {
         out.key("sourceLine").whole(self.line.into());
         out.key("sourceSymbol").text(&self.symbol);
         out.key("confidence").text(self.confidence);
-        if let Some(class) = self.class {
+        // A class can have an empty name: a schema has that of its file, and a file can be named `.yaml`.
+        if let Some(class) = self.class.filter(|class| !class.is_empty()) {
             out.key("sourceClass").text(class);
         }
         out.close(Kind::Object);
@@ -300,8 +301,11 @@ impl<'a> Facts<'a> {
                 self.types(class, class.name.into(), "extends", name);
             }
             // port: src/core/typed-receivers.ts#declaredSupertypes@d3cc01fbd56d
-            for name in class.implements.iter().filter(|name| !own.iter().any(|relation| relation.to_entity == bare(name))) {
-                self.types(class, class.name.into(), "implements", name);
+            if !class.implements.is_empty() {
+                let held: LookupSet<&str> = own.iter().map(|relation| relation.to_entity).collect();
+                for name in class.implements.iter().filter(|name| !held.contains(bare(name))) {
+                    self.types(class, class.name.into(), "implements", name);
+                }
             }
             let field = |name: &str| format!("{}.{name}", class.name).into();
             for relation in own {
