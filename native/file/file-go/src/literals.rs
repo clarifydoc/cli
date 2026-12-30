@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_program::Function;
-use js_regex::{column, js_regex};
+use js_regex::{js_regex, units};
 use lookup::LookupSet;
 use model::{cut_text, Ordered};
 
@@ -111,10 +111,11 @@ impl<'t> Literals<'t> {
 
     /// Says of each call of a member of a name what the name is where it stands in a function that binds it. A call that is
     /// written in several places is one in the list: one that sees another type is added. Gives the lines of the calls
-    /// that have a type now.
+    /// that have a type now. `raw` has the lines of the body as they are written: a blanked string has another count of
+    /// characters.
     ///
     // port: src/extractors/plugins/go/literal-params.ts#typeLiteralParamCalls@71f0630cd6f8
-    pub fn type_calls(&self, function: &mut Function<'t>, name: &'t str) -> LookupSet<u32> {
+    pub fn type_calls(&self, raw: &[&str], function: &mut Function<'t>, name: &'t str) -> LookupSet<u32> {
         let mut lines = LookupSet::new();
         let is_member = |row: &usize| {
             let call = &function.calls[*row];
@@ -131,7 +132,8 @@ impl<'t> Literals<'t> {
             let inner = spans.iter().rfind(|span| span.from < at && at < span.to);
             let inner = inner.filter(|inner| !declared.iter().any(|declared| inner.from < *declared && *declared < at));
             let of = inner.map(|inner| inner.of.clone().map_or(Written::Unread, Written::As));
-            sites.push(member, Site { line, column: column(&self.text[start..], at - start) as u32, of });
+            let column = units(&raw[(line - self.line) as usize][..at - start]) as u32;
+            sites.push(member, Site { line, column, of });
         }
         for (member, sites) in sites.rows() {
             let own: Vec<usize> = rows.iter().copied().filter(|row| pair(&function.calls[*row].name).is_some_and(|(_, called)| called == *member)).collect();
@@ -199,12 +201,14 @@ mod tests {
 
     #[test]
     fn a_call_sees_the_nearest_name() {
-        let text = "\nuse(func(c *kit.Car) {\n  c.Go(); c.Stop()\n})\nc.Go()\nc.Park()\nuse(func(c interface{ Go() }) { c.Go() })\nuse(func(c Bay) { c := 1; c.Go() })";
+        let text = "\nuse(func(c *kit.Car) {\n  c.Go(); c.Stop()\n})\nc.Go()\nc.Park()\nuse(func(c interface{ Go() }) {    ;c.Go() })\nuse(func(c Bay) { c := 1; c.Go() })";
         let mut function = Function::new("f", 1, 20);
         for (name, line) in [("c.Go", 12), ("c.Stop", 12), ("c.Park", 15), ("c.d.Go", 12)] {
             function.calls.push(Call::new(name, line, 3));
         }
-        let mut lines = Literals::read(text, 10).type_calls(&mut function, "c");
+        let mut raw: Vec<&str> = text.split('\n').collect();
+        raw[6] = "use(func(c interface{ Go() }) {'é';c.Go() })";
+        let mut lines = Literals::read(text, 10).type_calls(&raw, &mut function, "c");
         let told: Vec<String> = function
             .calls
             .iter()
@@ -216,7 +220,7 @@ mod tests {
             "c.Park 15:3 None false",
             "c.d.Go 12:3 None false",
             "c.Go 14:0 None false",
-            "c.Go 16:32 None true",
+            "c.Go 16:35 None true",
         ];
         assert_eq!(told, all);
         assert_eq!([12, 14, 16, 17].map(|line| !lines.insert(line)), [true, false, true, false]);

@@ -188,7 +188,7 @@ impl<'e, 't> Around<'e, 't> {
         for (name, differs) in literals.bound() {
             let outer = if receiver_name == Some(name) { receiver.map(|receiver| receiver.of.into()) } else { scope.param_type(name) };
             if scope.declared.contains(name) || outer.is_some_and(|outer| differs(&outer)) {
-                literal_lines.insert(name, literals.type_calls(function, name));
+                literal_lines.insert(name, literals.type_calls(&body.raw, function, name));
             }
         }
         function.generic = generic(signature.as_ref(), &function.params, &scope.given.written);
