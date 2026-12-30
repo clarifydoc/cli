@@ -144,11 +144,11 @@ dependencies = [
  "file-program",
  "file-taint",
  "file-walk",
+ "go_grammar",
  "js_regex",
  "lookup",
  "model",
  "tree-sitter",
- "tree-sitter-go",
 ]
 
 [[package]]
@@ -182,12 +182,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "go_grammar"
+version = "0.1.0"
+dependencies = [
+ "grammar-build",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "go_reader"
 version = "0.1.0"
 dependencies = [
+ "go_grammar",
  "reader_core",
  "tree-sitter",
- "tree-sitter-go",
 ]
 
 [[package]]
@@ -796,16 +804,6 @@ dependencies = [
  "regex",
  "serde_json",
  "streaming-iterator",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-go"
-version = "0.25.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8560a4d2f835cc0d4d2c2e03cbd0dde2f6114b43bc491164238d333e28b16ea"
-dependencies = [
- "cc",
  "tree-sitter-language",
 ]
 

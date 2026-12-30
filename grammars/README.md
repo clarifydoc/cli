@@ -30,6 +30,14 @@ statically linked (Go's and Rust's). The crates, how the modules are built and w
   and build the wasm in `scripts/setup-grammars.mjs`. Patch the scanner in `scripts/grammar-patches.mjs` when it
   cannot link in Wasm (`fprintf`/`exit`), or keeps state across parses. Record the pin, and the reason for it, on
   this page.
+- **A rule of our own** is a patch in `scripts/grammar-patches.mjs` too, and the patched parser is committed here
+  (`grammars/<npm package>/`: `parser.c` for the Rust crates, the wasm for web-tree-sitter), where every user takes it
+  before the npm package. `node scripts/build-grammar-copies.mjs` writes it from the package and the patch in a
+  second; `src/parsers/grammar-copies.test.ts` fails on a copy that is not what they generate. Compare the trees of
+  both parsers on real repositories before you commit one: only files that hold the new form may change.
+  - [tree-sitter-go](tree-sitter-go/) 0.25.0 with Go 1.26's `new(<value>)` (`new(20)`, `new(player.Name)`). The npm
+    grammar takes a type there only, so the whole file got an error. `new(Club)` stays a type, as names alone cannot
+    say which it is.
 
 ## tree-sitter grammars on npm (checked under web-tree-sitter 0.27)
 

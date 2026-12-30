@@ -168,6 +168,18 @@ import "github.com/gin-gonic/gin"
 func ListPlayers(c *gin.Context) { db.Query("SELECT " + c.Query("a")
 `)).toEqual([]);
   });
+
+  it("reads a file that hands a value to `new`", async () => {
+    const found = await findings(`package club
+import "github.com/gin-gonic/gin"
+func ListPlayers(c *gin.Context) {
+	limit := new(20)
+	db.Query("SELECT " + c.Query("a"), limit)
+}
+`);
+    expect(found).toHaveLength(1);
+  });
+
   it("follows a request body bound into a struct, by the fields that can hold text", async () => {
     const src = `package club
 

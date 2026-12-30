@@ -65,6 +65,17 @@ func (r *Referee) Whistle(m *Match) {
 
 var kickoff = func(m *Match) { m.Start() }
 `,
+  // `new` takes a value too since Go 1.26; what reads as a type stays one.
+  newOfValue: `package league
+
+func Draw(h *Handler, seats int, clubs []Club) {
+	h.Play(new(h.repo.LoadMatch(7)))
+	h.Seat(new(seats), new(3), new("home"), new(seats*2), new(!open), new(true))
+	h.Host(new(Seats(3)), new(clubs[0]), new(&Club{Name: town.Name()}), new([]int{first(clubs)}))
+	h.Later(new(func() int { return h.Count() }()))
+	keep(new(Club), new(store.Club), new([]Club), new(map[string]Club), new(*Club), new(Box[Club]), new(func(int) string), new(struct{ A int }))
+}
+`,
   // Function values that flow through locals, fields and returns.
   valueFlow: `package league
 
@@ -94,12 +105,11 @@ describe("Go through tree-sitter (WebAssembly)", () => {
   });
 
   it("reports syntax errors for a form the grammar does not parse, so the ANTLR reader reads the file", async () => {
-    // Go 1.26 `new(expr)`: tree-sitter-go 0.25 parses no expression there.
+    // A method with type parameters of its own: tree-sitter-go 0.25 parses none.
     const source = `package league
 
-func Draw(h *Handler) {
-	match := new(h.repo.LoadMatch(7))
-	h.Play(match)
+func (c *Club) Sign[T any](h *Handler, player T) {
+	h.Play(player)
 }
 `;
     expect(readGoTreeSitter(source).syntaxErrors).toBeGreaterThan(0);

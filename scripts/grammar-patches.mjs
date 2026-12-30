@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Source patches a grammar package needs before its wasm is built, applied by
-// setup-grammars.mjs (to a copy) and by the root Dockerfile's grammar stage:
+// setup-grammars.mjs and build-grammar-copies.mjs (to a copy) and by the root Dockerfile's grammar stage:
 //
 //   node scripts/grammar-patches.mjs <package> <dir>     # patches <dir> in place
 //
@@ -26,9 +26,26 @@ export function patchSwiftScanner(source) {
   return patched;
 }
 
+/**
+ * Go's grammar with the `new(<value>)` of Go 1.26: npm's reads the first argument of `new` as a type and gives an error
+ * for `new(7)` or `new(club.Find(3))`. An argument that reads as both (`new(club)`) stays the type it was: the weight is
+ * below every other one of the grammar, a type name's own -1 included.
+ */
+export function patchGoNew(source) {
+  const call = "        field('arguments', alias($.special_argument_list, $.argument_list)),\n      ),\n";
+  const list = "    argument_list: $ => seq(\n";
+  if (source.split(call).length !== 2 || source.split(list).length !== 2) {
+    throw new Error("tree-sitter-go's grammar changed — update patchGoNew in scripts/grammar-patches.mjs");
+  }
+  const newCall = "      seq(\n        field('function', alias('new', $.identifier)),\n        field('arguments', alias($.value_argument_list, $.argument_list)),\n      ),\n";
+  const values = "    value_argument_list: $ => prec.dynamic(-10, seq(\n      '(',\n      $._expression,\n      repeat(seq(',', $._expression)),\n      optional(','),\n      ')',\n    )),\n\n";
+  return source.replace(call, () => call + newCall).replace(list, () => values + list);
+}
+
 /** Per package: the file to rewrite, relative to the package root, and how. */
 export const GRAMMAR_PATCHES = {
   "tree-sitter-swift": { "src/scanner.c": patchSwiftScanner },
+  "tree-sitter-go": { "grammar.js": patchGoNew },
 };
 
 /** Rewrites `dir`'s files as `pkg`'s patches say; a package with none is left alone. */

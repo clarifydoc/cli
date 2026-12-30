@@ -25,7 +25,7 @@ model = { workspace = true }
 # What the walk is written with, by the name that it has there.
 reader_core = { package = "file-walk", path = "../file-walk" }
 tree-sitter = { workspace = true }
-tree-sitter-go = "=0.25.0"
+go_grammar = { workspace = true }
 
 [dev-dependencies]
 file-core = { workspace = true, features = ["testing"] }

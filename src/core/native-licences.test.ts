@@ -69,6 +69,12 @@ describe("check-licences", () => {
     expect(problems(crates, { "kick-grammar.LICENSE": "2026" })).toEqual([]);
   });
 
+  it("wants that text too where the C sources are our copy of the package", () => {
+    const crates: Record<string, Crate> = { league: { own: true, cSources: ["../../grammars/kick-grammar/src"] } };
+    expect(problems(crates)).toEqual(["kick-grammar.LICENSE is missing, and kick-grammar is linked"]);
+    expect(problems(crates, { "kick-grammar.LICENSE": "2026" })).toEqual([]);
+  });
+
   it("wants one for a crate that a test and the module both need", () => {
     expect(problems({ league: { own: true, needs: { referee: "dev", club: null } }, club: { files: { LICENSE: "club" }, needs: { referee: null } }, referee: { files: { LICENSE: "referee" } } }, { "club.LICENSE": "club" })).toEqual(["referee.LICENSE is missing, and referee is linked"]);
   });

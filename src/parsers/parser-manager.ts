@@ -128,9 +128,11 @@ function resolveGrammarKey(language: TreeSitterLanguage, filePath?: string): Gra
 /**
  * The grammars the package carries: the build copies every variant's wasm to
  * `dist/grammars/` (scripts/copy-grammars.mjs), so an installed package needs
- * no grammar package. Running from src/ there is none and node_modules answers.
+ * no grammar package. Running from src/ there is none: a grammar with rules of our own answers from the
+ * repository's `grammars/<package>/` (scripts/build-grammar-copies.mjs), every other one from node_modules.
  */
 const BUNDLED_GRAMMARS = new URL("./grammars/", import.meta.url);
+const GRAMMAR_COPIES = new URL("../../grammars/", import.meta.url);
 
 /** Find the grammar WASM file path */
 function getGrammarPath(key: GrammarKey): string {
@@ -140,6 +142,8 @@ function getGrammarPath(key: GrammarKey): string {
   }
   const bundled = fileURLToPath(new URL(variant.wasm, BUNDLED_GRAMMARS));
   if (existsSync(bundled)) return bundled;
+  const copy = fileURLToPath(new URL(`${variant.pkg}/${variant.wasm}`, GRAMMAR_COPIES));
+  if (existsSync(copy)) return copy;
   const pkgJsonPath = require.resolve(`${variant.pkg}/package.json`);
   return join(dirname(pkgJsonPath), variant.wasm);
 }

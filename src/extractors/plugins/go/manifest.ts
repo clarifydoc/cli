@@ -39,7 +39,7 @@ export const goManifest: LanguagePluginManifest = {
   packageEcosystems: ["go"],
   parsing: "regex",
   readInRust: "file-go",
-  // Read by the taint reader only (meta.regexTaint): the wasm tree-sitter-go ships.
+  // Read by the taint reader only (meta.regexTaint): our copy of tree-sitter-go (grammars/).
   grammar: { variants: { go: { pkg: "tree-sitter-go", wasm: "tree-sitter-go.wasm" } } },
   extensions: [".go"],
   // One type spans files here: a type's methods sit in any file of its package directory.

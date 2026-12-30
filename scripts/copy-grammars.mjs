@@ -45,7 +45,9 @@ const missing = [];
 const licensed = new Set();
 for (const [wasm, pkg] of variants) {
   const pkgDir = join(root, "node_modules", ...pkg.split("/"));
-  const from = join(pkgDir, wasm);
+  // A grammar with rules of our own comes from the repository (build-grammar-copies.mjs), not from npm.
+  const copy = join(root, "grammars", pkg, wasm);
+  const from = existsSync(copy) ? copy : join(pkgDir, wasm);
   if (!existsSync(from)) {
     missing.push(`${pkg}/${wasm}`);
     continue;

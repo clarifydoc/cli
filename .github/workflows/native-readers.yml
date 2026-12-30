@@ -14,6 +14,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "grammars/**"
       - "native/**"
       - "scripts/build-engine.mjs"
       - "scripts/build-native.mjs"
@@ -21,6 +22,7 @@ on:
       - "scripts/check-native.mjs"
       - "scripts/check-rust.mjs"
       - "scripts/copy-grammars.mjs"
+      - "scripts/grammar-patches.mjs"
       - "scripts/install-size-floor.json"
       - "scripts/lib/build-module.mjs"
       - "scripts/lib/files.mjs"
@@ -36,6 +38,7 @@ on:
       - ".github/workflows/native-readers.yml"
   pull_request:
     paths:
+      - "grammars/**"
       - "native/**"
       - "scripts/build-engine.mjs"
       - "scripts/build-native.mjs"
@@ -43,6 +46,7 @@ on:
       - "scripts/check-native.mjs"
       - "scripts/check-rust.mjs"
       - "scripts/copy-grammars.mjs"
+      - "scripts/grammar-patches.mjs"
       - "scripts/install-size-floor.json"
       - "scripts/lib/build-module.mjs"
       - "scripts/lib/files.mjs"
@@ -126,6 +130,7 @@ jobs:
             native/linker.wasm
             native/file-reader.wasm
             native/file-bash.wasm
+            native/file-go.wasm
           if-no-files-found: error
           retention-days: 7
 

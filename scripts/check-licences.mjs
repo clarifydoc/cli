@@ -33,10 +33,10 @@ function linkedPackages({ packages, resolve: { nodes }, workspace_members }) {
   return [...linked].filter((id) => !workspace_members.includes(id)).map((id) => packageOf.get(id));
 }
 
-/** The npm packages whose C sources a crate of the workspace compiles (`c-sources` in its manifest). */
+/** The npm packages whose C sources a crate of the workspace compiles (`c-sources` in its manifest), as npm has them or as our copy in grammars/. */
 function compiledPackages({ packages }) {
   const folders = packages.flatMap((p) => (p.metadata?.["c-sources"] ?? []).map((folder) => posixFrom(dirname(p.manifest_path), resolve(dirname(p.manifest_path), folder))));
-  return [...new Set(folders.map((folder) => /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(folder)?.[1]).filter(Boolean))];
+  return [...new Set(folders.map((folder) => /(?:^|\/)(?:node_modules|grammars)\/((?:@[^/]+\/)?[^/]+)/.exec(folder)?.[1]).filter(Boolean))];
 }
 
 /** The texts the linked crates need: `{ name, crate, from }`, `from` null where no file is known to hold it. */

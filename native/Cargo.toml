@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["lookup", "grammar-build", "reader-core", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*", "pass/*", "linker", "file/*", "file-reader", "file-reader-trial"]
+members = ["lookup", "grammar-build", "reader-core", "go-grammar", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*", "pass/*", "linker", "file/*", "file-reader", "file-reader-trial"]
 
 [workspace.dependencies]
 file-core = { path = "file/file-core" }
@@ -12,6 +12,7 @@ file-stylesheet = { path = "file/file-stylesheet" }
 file-syntax = { path = "file/file-syntax" }
 file-taint = { path = "file/file-taint" }
 file-tree = { path = "file/file-tree" }
+go_grammar = { path = "go-grammar" }
 grammar-build = { path = "grammar-build" }
 js_regex = { path = "js-regex" }
 link-api = { path = "link/link-api" }
@@ -68,7 +69,7 @@ dlang = ["link/link-import-keys/src/dlang.rs"]
 elixir = ["link/link-elixir"]
 erb = ["link/link-erb"]
 gdscript = ["link/link-gdscript"]
-go = ["file/file-go", "go-reader", "link/link-go"]
+go = ["file/file-go", "go-grammar", "go-reader", "link/link-go"]
 graphql = ["file/file-graphql"]
 groovy = ["link/link-groovy"]
 haskell = ["link/link-import-keys/src/haskell.rs"]

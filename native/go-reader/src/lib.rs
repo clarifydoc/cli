@@ -25,7 +25,7 @@ use tree_sitter::Node;
 /// Bumped with every change to what the reader emits; `tree-sitter.ts` refuses a module of another version.
 pub const READER_VERSION: u32 = 1;
 
-const GRAMMAR: Grammar = Grammar { language: || tree_sitter_go::LANGUAGE.into(), comments: &["comment"], rewrite: None };
+const GRAMMAR: Grammar = Grammar { language: || go_grammar::LANGUAGE.into(), comments: &["comment"], rewrite: None };
 
 export_reader!(GRAMMAR, READER_VERSION, |src, root| Reader { src }.file(root));
 
