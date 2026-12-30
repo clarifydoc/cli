@@ -12,6 +12,7 @@ use crate::entities::Entities;
 use crate::forms::{Forms, Lexicon};
 use crate::function::{Function, Param};
 use crate::import::Import;
+use crate::metrics::Blocks;
 use crate::taint::Taint;
 
 /// A language of programs.
@@ -28,6 +29,8 @@ pub trait Language {
     const IMPORTS_BIND_NAMES: bool;
     /// It has `a ? b : c`.
     const CONDITIONALS: bool;
+    /// How the statements of a body are read of its lines.
+    const BLOCKS: Blocks;
     /// What is read of one of its files.
     type Reading<'t>: Program<'t>;
 

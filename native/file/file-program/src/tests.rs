@@ -8,7 +8,7 @@ use file_core::{Answer, Facts, File, FrameworkHints, Spec};
 use js_regex::JsRegex;
 use model::Writer;
 
-use crate::{read, Class, Declared, Draft, Entities, Forms, Function, Head, Import, Language, Lexicon, Param, Program, Quoted};
+use crate::{read, Blocks, Class, Declared, Draft, Entities, Forms, Function, Head, Import, Language, Lexicon, Param, Program, Quoted};
 
 struct Pitch;
 
@@ -27,6 +27,7 @@ impl Language for Pitch {
     const VALUE_PATHS: bool = false;
     const IMPORTS_BIND_NAMES: bool = false;
     const CONDITIONALS: bool = false;
+    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", multiline_strings: false };
     type Reading<'t> = Reading<'t>;
 
     fn parse(text: &str) -> Option<String> {

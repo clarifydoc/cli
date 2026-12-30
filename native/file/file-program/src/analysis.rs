@@ -205,7 +205,7 @@ fn write_complexities<L: Language>(out: &mut Writer, forms: &Forms, draft: &Draf
             out.key("complexity").whole(complexity(&forms.raw, function.line, function.end_line, L::CONDITIONALS, &mut blanked).into());
             out.key("line").whole(function.line.into());
             out.key("endLine").whole(function.end_line.into());
-            if let Some(measured) = metrics::of(forms, function.line, function.end_line) {
+            if let Some(measured) = metrics::of::<L>(forms, function.line, function.end_line) {
                 out.key("cognitive").whole(measured.cognitive.into());
                 out.key("nestingDepth").whole(measured.nesting_depth.into());
             }
