@@ -13,8 +13,10 @@ use crate::lines::Line;
 // port: src/extractors/shared/spec-document.ts#newSpecNode@a41b96d609f3
 pub struct Document<'t>(Vec<Held<'t>>);
 
-/// Lists and objects that lie in one another in a document that is read. TypeScript goes some thousand deeper, until its
-/// stack is full.
+/// Lists and objects that lie in one another in a document that is read. TypeScript goes on until its stack is full: beyond
+/// 10,000 in a worker, so there it reads all that is read here and what is deeper. On the main thread, whose stack is
+/// smaller, that is at 2,500 to 7,000, by what they are: a document can be read here of which TypeScript reads nothing (in
+/// JSON) or at which it fails (in YAML).
 const DEEPEST: usize = 5000;
 
 /// More of them lie in one another than that.
