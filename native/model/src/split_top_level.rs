@@ -60,13 +60,13 @@ pub fn split_top_level<'t>(text: &'t str, by: Split) -> Vec<&'t str> {
         }
     }
     pieces.push(&text[start..]);
-    let blank = |piece: &str| model::trim(piece).is_empty();
+    let blank = |piece: &str| crate::trim(piece).is_empty();
     if by.tail == Tail::Blank && pieces.last().is_some_and(|last| blank(last)) {
         pieces.pop();
     }
     pieces.retain(|piece| !(by.drop_blank && blank(piece)));
     if by.trim {
-        pieces.iter_mut().for_each(|piece| *piece = model::trim(piece));
+        pieces.iter_mut().for_each(|piece| *piece = crate::trim(piece));
     }
     pieces
 }

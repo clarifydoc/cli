@@ -422,7 +422,8 @@ fn unquoted(text: &str) -> &str {
     within(text, '"', '"').or_else(|| within(text, '\'', '\'')).unwrap_or(text)
 }
 
-/// The parts of a list or an object in brackets, each up to a comma that stands in no brackets and no quotes of its own.
+/// The parts of a list or an object in brackets, each up to a comma that stands in no brackets and no quotes of its own. Not
+/// `split_top_level`: a document can be one long line, and this goes through it by its bytes in a third of the time.
 // port: src/extractors/shared/spec-document.ts#splitFlow@aaf39268b0e6
 fn split_flow(inner: &str) -> Vec<&str> {
     let mut parts = Vec::new();

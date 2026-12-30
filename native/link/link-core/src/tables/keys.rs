@@ -1,6 +1,7 @@
 //! The keys of the tables that are spelled and not written in the source, and the bare names of written types.
 
 use crate::basics::names::{after_last, before_brackets, before_generics};
+pub use model::type_text::bare_supertype_name;
 
 /// What the key of a class-level member carries before its name, where an instance member of that name is declared beside it.
 pub(crate) const CLASS_LEVEL: &str = ".self";
@@ -10,15 +11,6 @@ pub(crate) const CLASS_LEVEL: &str = ".self";
 pub(crate) fn bare_class_name(written: &str) -> &str {
     let bare = model::trim(before_arguments(written));
     after_last(bare, ".")
-}
-
-/// The simple name of a supertype as written: `Base<T>`, `App.Domain.IRepo`, `\\App\\Repo\\IRepo`, `Mod::Name`, `Base(…)`. An empty
-/// last part is passed over.
-// port: src/core/typed-receivers.ts#bareSupertypeName@40b8ea2153f6
-pub fn bare_supertype_name(written: &str) -> &str {
-    let bare = before_brackets(written);
-    let parts = model::trim(bare).split(['\\', '.']).flat_map(|part| part.split("::"));
-    parts.filter(|part| !part.is_empty()).last().unwrap_or("")
 }
 
 /// The simple name of a written type without its arguments, its namespace and its package (`league::Table<Club>`).

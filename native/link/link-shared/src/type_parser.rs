@@ -1,8 +1,9 @@
 //! The class that a written type names (`src/extractors/shared/type-parser.ts`).
 
+use crate::is_builtin_type;
 use crate::written::{is_capitalized, is_word, trim_start};
-use crate::{is_builtin_type, split_top_level, Split};
 use link_api::Run;
+use model::type_text::{closing_bracket, match_generic, split_on};
 use model::{is_space, trim, Language, LanguagePluginMetaNestedTypeSeparator, List, Str};
 use std::borrow::Cow;
 
@@ -189,7 +190,7 @@ fn peel(s: &str, is_wrapper: impl Fn(&str) -> bool) -> Peeled<'_> {
         return To(inner);
     }
     // One pair of parentheses around the whole, as in `(any Club)?`: `(Int) -> Int` is left alone.
-    if s.starts_with('(') && match_close(s, 0, '(', ')') == Some(s.len() - 1) {
+    if s.starts_with('(') && closing_bracket(s, 0, (b'(', b')')) == Some(s.len() - 1) {
         return To(&s[1..s.len() - 1]);
     }
     if let Some(inner) = s.strip_prefix('*').filter(|inner| inner.starts_with(|c: char| is_word(c) && !c.is_ascii_digit())) {
@@ -289,7 +290,7 @@ pub fn receiver_type_candidates<'t>(raw: &'t str, language: Language, run: &Run)
     const MOST: usize = 8;
     let mut s = trim(raw);
     // Parentheses around the whole.
-    while s.starts_with('(') && match_close(s, 0, '(', ')') == Some(s.len() - 1) {
+    while s.starts_with('(') && closing_bracket(s, 0, (b'(', b')')) == Some(s.len() - 1) {
         s = trim(&s[1..s.len() - 1]);
     }
     let (mut members, mut kind) = (split_on(s, '|'), Joined::Union);
@@ -310,47 +311,6 @@ pub fn receiver_type_candidates<'t>(raw: &'t str, language: Language, run: &Run)
         }
     }
     (names.len() >= 2).then_some((names, kind))
-}
-
-/// `Name<arguments>`, or `Name[arguments]` as Python writes it. The parts are trimmed.
-struct Generic<'t> {
-    name: &'t str,
-    body: &'t str,
-    brackets: bool,
-}
-
-// port: src/extractors/shared/type-parser.ts#matchGeneric@3753db6bf0b3
-fn match_generic(text: &str) -> Option<Generic<'_>> {
-    // port: src/extractors/shared/type-parser.ts#firstUnescapedOpen@b19a172ec948
-    let open = text.find(['<', '['])?;
-    let brackets = text[open..].starts_with('[');
-    let (opener, closer) = if brackets { ('[', ']') } else { ('<', '>') };
-    let close = match_close(text, open, opener, closer)?;
-    let is_whole = trim(&text[close + 1..]).is_empty();
-    is_whole.then(|| Generic { name: trim(&text[..open]), body: trim(&text[open + 1..close]), brackets })
-}
-
-/// Where the bracket at `open` closes. Other brackets count for nothing.
-// port: src/extractors/shared/type-parser.ts#matchClose@7ef53ba755b4
-fn match_close(text: &str, open: usize, opener: char, closer: char) -> Option<usize> {
-    let mut depth = 0;
-    for (at, c) in text[open..].char_indices() {
-        if c == opener {
-            depth += 1;
-        } else if c == closer {
-            depth -= 1;
-            if depth == 0 {
-                return Some(open + at);
-            }
-        }
-    }
-    None
-}
-
-/// The pieces between the separators outside of all brackets, trimmed and without the empty ones.
-// port: src/extractors/shared/type-parser.ts#splitTopLevel@20ed5aff2df7
-fn split_on(text: &str, separator: char) -> Vec<&str> {
-    split_top_level(text, Split { separator, brackets: "()[]{}<>", quotes: "", trim: true, drop_blank: true, ..Split::default() })
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ use crate::{split_top_level, Split, Tail};
 use model::{is_space, trim, LINE_ENDS};
 use std::borrow::Cow;
 
+pub use model::type_text::closing_bracket;
 pub use model::{is_word, trim_end, trim_start};
 
 /// `/^[A-Za-z_]\w*$/`.
@@ -100,20 +101,6 @@ pub fn split_type_args(inner: &str) -> Vec<&str> {
 // port: src/extractors/plugins/shared/text-scan.ts#matchingParen@a2cacbbea5a6
 pub fn matching_paren(text: &str, open: usize) -> Option<usize> {
     closing_bracket(text, open, (b'(', b')'))
-}
-
-/// Where the depth of the brackets of one kind is back at none, from `from` on.
-pub fn closing_bracket(text: &str, from: usize, (opens, closes): (u8, u8)) -> Option<usize> {
-    let mut depth = 0i32;
-    text.bytes().enumerate().skip(from).find_map(|(at, c)| {
-        if c == opens {
-            depth += 1;
-        } else if c == closes {
-            depth -= 1;
-            return (depth == 0).then_some(at);
-        }
-        None
-    })
 }
 
 /// `written.split(/\.|::/).pop()`.

@@ -38,8 +38,10 @@ mod rare;
 mod read;
 pub mod recording;
 mod resolver_ids;
+mod split_top_level;
 mod strings;
 mod test_path;
+pub mod type_text;
 mod values;
 mod write;
 
@@ -62,6 +64,7 @@ pub use ordered::Ordered;
 #[doc(hidden)]
 pub use rare::{widest, Rare, RareFields, RareRow, Slot};
 pub use read::{Kind, Problem, Read, Reader};
+pub use split_top_level::{split_top_level, Split, Tail};
 pub use strings::{said, says, Slots, Str, Strings};
 pub use test_path::{has_folder, is_test_folder, is_test_path};
 #[doc(hidden)]

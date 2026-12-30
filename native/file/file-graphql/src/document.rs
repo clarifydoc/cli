@@ -3,6 +3,7 @@
 use file_core::Record;
 use js_regex::units;
 use lookup::LookupSet;
+use model::type_text::closing_bracket;
 use model::{begins_name, is_space, is_word_byte, trim_start, Writer};
 
 use crate::text::without_comments;
@@ -46,7 +47,7 @@ pub fn requests(text: &str) -> Vec<Request> {
             b'\n' => (line, line_start) = (line + 1, from),
             _ if depth == 0 && text[..at].chars().next_back().is_none_or(|c| is_space(c) || c == '}') => {
                 let Some(open) = selection(text, at) else { continue };
-                let end = closing(text, open);
+                let end = closing_bracket(text, open, (b'{', b'}')).unwrap_or(text.len());
                 let column = units(&text[line_start..at]);
                 requests.extend(root_fields(&text[open..end]).into_iter().map(|field| Request { field: field.into(), line, column }));
                 line += text[at..end].matches('\n').count();
@@ -70,16 +71,6 @@ fn selection(text: &str, at: usize) -> Option<usize> {
     // A unit is three bytes at most.
     let open = rest.bytes().take(3 * HEAD).position(|byte| byte == b'{')?;
     (units(&rest[..open]) < HEAD).then_some(at + open)
-}
-
-/// The brace that closes the one at `open`, or the end of the text.
-fn closing(text: &str, open: usize) -> usize {
-    let mut depth = 0;
-    let brace = text.bytes().enumerate().skip(open).find(|(_, byte)| {
-        depth += i32::from(*byte == b'{') - i32::from(*byte == b'}');
-        depth == 0
-    });
-    brace.map_or(text.len(), |(at, _)| at)
 }
 
 /// The fields that a selection, given from its brace on, asks for itself, each once. An alias is not the name of one.

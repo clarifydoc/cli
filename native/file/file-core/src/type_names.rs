@@ -1,6 +1,7 @@
 //! The names of types in the text of a type: `Map<string, Club[]> | null`.
 
 use js_regex::js_regex;
+use model::type_text::{match_generic, split_on, Generic};
 use model::{begins_name, is_word_byte, trim};
 
 /// A name in the text of a type.
@@ -45,15 +46,15 @@ fn collect<'t>(raw: &'t str, builtin: &[&str], place: Place, found: &mut Vec<Typ
         }
     };
     let text = undecorated(raw);
-    let parts = split(text, &['|', '&']);
+    let parts: Vec<_> = split_on(text, '|').into_iter().flat_map(|part| split_on(part, '&')).collect();
     if parts.len() > 1 {
         let inside = if place == Place::Whole { Place::Member } else { Place::Argument };
         for part in parts {
             collect(part, builtin, inside, found);
         }
-    } else if let Some((name, arguments)) = generic(text) {
+    } else if let Some(Generic { name, body, .. }) = match_generic(text) {
         add(name, found);
-        for part in split(arguments, &[',']) {
+        for part in split_on(body, ',') {
             collect(part, builtin, Place::Argument, found);
         }
     } else {
@@ -96,42 +97,6 @@ fn without_one(text: &str) -> Option<&str> {
         return Some(text.trim_end_matches(['*', '&']));
     }
     text.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')).filter(|inner| is_balanced(inner))
-}
-
-/// `Name<arguments>` or `Name[arguments]`, with nothing behind it: the name and the arguments.
-// port: src/extractors/shared/type-parser.ts#matchGeneric@3753db6bf0b3
-// port: src/extractors/shared/type-parser.ts#firstUnescapedOpen@b19a172ec948
-// port: src/extractors/shared/type-parser.ts#matchClose@7ef53ba755b4
-fn generic(text: &str) -> Option<(&str, &str)> {
-    let open = text.find(['<', '['])?;
-    let (opener, closer) = if text.as_bytes()[open] == b'<' { (b'<', b'>') } else { (b'[', b']') };
-    let mut depth = 0;
-    let close = text.bytes().enumerate().skip(open).find_map(|(at, byte)| {
-        depth += i32::from(byte == opener) - i32::from(byte == closer);
-        (depth == 0).then_some(at)
-    })?;
-    trim(&text[close + 1..]).is_empty().then(|| (trim(&text[..open]), trim(&text[open + 1..close])))
-}
-
-/// The parts between the separators that stand in no bracket, without the blank ones.
-// port: src/extractors/shared/type-parser.ts#splitTopLevel@20ed5aff2df7
-fn split<'t>(text: &'t str, separators: &[char]) -> Vec<&'t str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut depth = 0;
-    for (at, sign) in text.char_indices() {
-        match sign {
-            '(' | '[' | '{' | '<' => depth += 1,
-            ')' | ']' | '}' | '>' => depth -= 1,
-            _ if depth == 0 && separators.contains(&sign) => {
-                parts.push(&text[start..at]);
-                start = at + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(&text[start..]);
-    parts.into_iter().map(trim).filter(|part| !part.is_empty()).collect()
 }
 
 // port: src/extractors/shared/type-parser.ts#bracketsBalanced@02af504f1b4c

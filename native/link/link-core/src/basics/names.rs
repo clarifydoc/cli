@@ -8,6 +8,7 @@ use link_api::{NumberMap, Run, Text};
 use link_shared::written::fronts;
 pub(crate) use link_shared::written::{after_last, before_last, last_step, without_spaces};
 use link_shared::{file_name, split_top_level, Split, Tail};
+pub use model::type_text::before_brackets;
 use model::{trim, Language, Str};
 use std::borrow::Cow;
 
@@ -39,12 +40,6 @@ pub(crate) fn path_parts(path: &str) -> impl Iterator<Item = &str> {
 /// whose other brackets end its name too take `before_brackets`.
 pub(crate) fn before_generics(written: &str) -> &str {
     written.find('<').map_or(written, |at| &written[..at])
-}
-
-/// A written supertype up to its first `<`, `[` or `(`: `Base` of `Base[T]` and of `Base(metaclass=M)`. Not trimmed. It is not
-/// `before_generics`, which leaves the marks of a list or a function type on the name.
-pub fn before_brackets(written: &str) -> &str {
-    written.find(['<', '[', '(']).map_or(written, |at| &written[..at])
 }
 
 /// `symbol.slice(0, symbol.lastIndexOf("."))`: of a symbol without a point, all but its last character.

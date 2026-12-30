@@ -3,9 +3,9 @@
 
 use std::borrow::Cow;
 
-use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
-use model::{trim, Writer};
+use model::type_text::bare_supertype_name;
+use model::Writer;
 
 use crate::type_names::type_names;
 
@@ -292,7 +292,7 @@ impl<'a> Facts<'a> {
             // port: src/core/typed-receivers.ts#declaredSupertypes@d3cc01fbd56d
             if !class.implements.is_empty() {
                 let held: LookupSet<&str> = own.iter().map(|relation| relation.to_entity).collect();
-                for name in class.implements.iter().filter(|name| !held.contains(bare(name))) {
+                for name in class.implements.iter().filter(|name| !held.contains(bare_supertype_name(name))) {
                     self.types(class, class.name.into(), "implements", name);
                 }
             }
@@ -326,13 +326,6 @@ impl<'a> Facts<'a> {
     pub(crate) fn of(&self, key: &str) -> Option<&str> {
         self.lists.iter().find(|list| list.0 == key).map(|list| &*list.1)
     }
-}
-
-/// The name at the end of a written one: `Club` of `League::Club<Player>`.
-// port: src/core/typed-receivers.ts#bareSupertypeName@40b8ea2153f6
-fn bare(written: &str) -> &str {
-    let name = trim(written.split(['<', '[', '(']).next().unwrap_or_default());
-    js_regex!(r"\\|::|\.").split(name, None).into_iter().flatten().rfind(|part| !part.is_empty()).unwrap_or_default()
 }
 
 /// The relations by the class whose fields they are, each in the order in which they come.
