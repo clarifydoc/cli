@@ -74,6 +74,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "file-syntax"
+version = "0.1.0"
+dependencies = [
+ "file-core",
+ "file-tree",
+ "js_regex",
+ "lookup",
+ "model",
+]
+
+[[package]]
 name = "file-tree"
 version = "0.1.0"
 dependencies = [
@@ -87,8 +98,12 @@ version = "0.1.0"
 dependencies = [
  "file-core",
  "file-module",
+ "file-syntax",
  "file-tree",
  "grammar-build",
+ "js_regex",
+ "lookup",
+ "model",
 ]
 
 [[package]]

@@ -57,6 +57,10 @@ impl<'t> Tree<'t> {
         }
     }
 
+    pub fn text(&self) -> &'t str {
+        self.text
+    }
+
     pub fn root(&self) -> Node<'_> {
         Node { tree: self, index: 0 }
     }
