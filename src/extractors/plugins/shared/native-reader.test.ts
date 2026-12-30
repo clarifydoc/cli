@@ -227,6 +227,23 @@ name = "tree-sitter"`);
     expect(at("11", "33")).toBe(at("11", "44"));
   });
 
+  it("counts the C sources a linked crate names, and the build sees them", async () => {
+    const { unhashedSources, sourcesHash } = await scripts();
+    const at = join(base, "with-c");
+    cpSync(join(base, "as-is"), at, { recursive: true });
+    const parser = join(at, "node_modules/kick-grammar/src/parser.c");
+    mkdirSync(dirname(parser), { recursive: true });
+    writeFileSync(parser, "int kick;\n");
+    const read = `${join(at, "native/target/release/match_reader.wasm")}: ${join(at, "native/match-core/../../node_modules/kick-grammar/src")}\n`;
+    expect(unhashedSources(at, "match-reader", read)).toEqual(["node_modules/kick-grammar/src/parser.c"]);
+    const manifest = join(at, "native/match-core/Cargo.toml");
+    writeFileSync(manifest, `${readFileSync(manifest, "utf8")}\n[package.metadata]\nc-sources = ["../../node_modules/kick-grammar/src"]\n`);
+    expect(unhashedSources(at, "match-reader", read)).toEqual([]);
+    const before = sourcesHash(at, "match-reader");
+    writeFileSync(parser, "int pass;\n");
+    expect(sourcesHash(at, "match-reader")).not.toBe(before);
+  });
+
   it("refuses a dependency that Cargo.lock lists no package for", () => {
     expect(() => hashOf((edit) => edit("native/Cargo.lock", ' "memchr",', ' "memchr 9.9.9",'))).toThrow(/no package memchr 9\.9\.9/);
   });

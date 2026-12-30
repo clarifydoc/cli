@@ -123,6 +123,15 @@ function crateFolders(folder, found = new Map()) {
 /** A file's bytes as text, with the line ends of a Unix checkout. */
 const textOf = (file) => readFileSync(file, "latin1").replaceAll("\r\n", "\n");
 
+/** The folders of C sources a crate's build script compiles, which it names in its manifest as `package.metadata.c-sources`. */
+function cSources(crate) {
+  const named = tomlValues(textOf(join(crate, "Cargo.toml"))).find((v) => v.path.join(".") === "package.metadata.c-sources");
+  return [...(named?.written ?? "").matchAll(/"([^"]*)"/g)].map((m) => join(crate, m[1]));
+}
+
+/** Every local file the crates in `folders` are built from. */
+const builtFrom = (folders) => [...folders, ...folders.flatMap(cSources)].flatMap(crateFiles);
+
 /** The packages module `name` links, from `Cargo.lock`, and the folders of the local ones. */
 function cratesOf(root, name) {
   const packages = lockedPackages(textOf(join(root, "native", "Cargo.lock")));
@@ -154,7 +163,7 @@ function reaches([table, key, ...rest], linked, words) {
 
 /**
  * The hash of what module `name` is built from: the files of its crate and of the local crates it depends on, the
- * packages `Cargo.lock` gives them, and what of the shared build files reaches them (the workspace manifest, the
+ * C sources those name, the packages `Cargo.lock` gives them, and what of the shared build files reaches them (the workspace manifest, the
  * compiler pin, the scripts that build it). A crate the module does not link, and what the shared files say of it, is left out,
  * so adding or changing one leaves the module current. What this cannot tell apart counts as an input: an optional
  * dependency of a linked package is in `Cargo.lock` as soon as any crate of the workspace turns it on.
@@ -165,7 +174,7 @@ export function sourcesHash(root, name) {
   // What cargo and rustup read too where it is there, by its old name as well.
   const settings = [join(native, "rust-toolchain"), ...[root, native].flatMap((folder) => ["config", "config.toml"].map((file) => join(folder, ".cargo", file)))];
   const scripts = [[...ENGINE_MODULES, ...TRIAL_MODULES].includes(name) ? "build-engine.mjs" : "build-native.mjs", "lib/build-module.mjs"].map((file) => join(root, "scripts", file));
-  const files = [...folders.flatMap(crateFiles), ...scripts, ...settings.filter((file) => existsSync(file))];
+  const files = [...builtFrom(folders), ...scripts, ...settings.filter((file) => existsSync(file))];
   const inputs = files.map((file) => [posixFrom(root, file), textOf(file)]);
   for (const p of linked) inputs.push([`package ${p.name} ${p.version}`, `${p.source} ${p.checksum} ${p.dependsOn.map((d) => `${d.name} ${d.version}`).sort().join(", ")}`]);
   const shared = (file, counts) => {
@@ -189,7 +198,7 @@ const filesUnder = (path) =>
  * What the build itself wrote is none of them. It lies in two folders of `target`, which can be the checkout itself.
  */
 export function unhashedSources(root, name, depInfo, target = join(root, "native", "target")) {
-  const hashed = new Set(cratesOf(root, name).folders.flatMap(crateFiles).map((file) => posixFrom(root, file)));
+  const hashed = new Set(builtFrom(cratesOf(root, name).folders).map((file) => posixFrom(root, file)));
   const read = depInfo.slice(depInfo.indexOf(": ") + 2).split("\n")[0].split(/(?<!\\) /).filter(Boolean);
   const built = [join(target, TARGET), join(target, "release", "build")];
   const files = read.flatMap((path) => filesUnder(path.replaceAll("\\ ", " "))).filter((file) => built.every((folder) => posixFrom(folder, file).startsWith("../")));

@@ -2,7 +2,7 @@
 /**
  * Compares the licence texts in native/licences/ with the crates that the crates of native/ link, as Cargo resolves
  * them for a WebAssembly module. The texts go into the package beside the modules (scripts/copy-grammars.mjs), so a
- * crate that comes in brings its own. What only a test, a build script or a macro needs is not linked and has none.
+ * crate that comes in brings its own, and so does the npm package a crate compiles C sources of. What only a test, a build script or a macro needs is not linked and has none.
  *
  *   node scripts/check-licences.mjs            fails on a text that is missing, differs or belongs to no linked crate
  *   node scripts/check-licences.mjs --write    writes them from the sources Cargo downloaded
@@ -11,7 +11,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { CLI_ROOT, filesEndingWith, isMain, posixFrom } from "./lib/files.mjs";
 import { TARGET, cargoPath } from "./native-readers.mjs";
 
@@ -25,15 +25,25 @@ function linkedPackages({ packages, resolve: { nodes }, workspace_members }) {
   const packageOf = new Map(packages.map((p) => [p.id, p]));
   const depsOf = new Map(nodes.map((n) => [n.id, n.deps]));
   const isMacro = (id) => packageOf.get(id).targets.some((t) => t.kind.includes("proc-macro"));
-  const linked = new Set(workspace_members);
+  // A crate of the workspace that only build scripts need is in no module, and nor is what it links.
+  const needs = (kind) => new Set(nodes.flatMap((n) => n.deps.filter((d) => d.dep_kinds.some((k) => k.kind === kind)).map((d) => d.pkg)));
+  const [built, used] = [needs("build"), needs(null)];
+  const linked = new Set(workspace_members.filter((id) => !built.has(id) || used.has(id)));
   for (const id of linked) for (const d of depsOf.get(id)) if (d.dep_kinds.some((k) => k.kind === null) && !isMacro(d.pkg)) linked.add(d.pkg);
   return [...linked].filter((id) => !workspace_members.includes(id)).map((id) => packageOf.get(id));
+}
+
+/** The npm packages whose C sources a crate of the workspace compiles (`c-sources` in its manifest). */
+function compiledPackages({ packages }) {
+  const folders = packages.flatMap((p) => (p.metadata?.["c-sources"] ?? []).map((folder) => posixFrom(dirname(p.manifest_path), resolve(dirname(p.manifest_path), folder))));
+  return [...new Set(folders.map((folder) => /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(folder)?.[1]).filter(Boolean))];
 }
 
 /** The texts the linked crates need: `{ name, crate, from }`, `from` null where no file is known to hold it. */
 function licenceTexts(metadata, modules) {
   const linked = linkedPackages(metadata);
-  return linked.flatMap(({ name, version, manifest_path }) => {
+  const compiled = compiledPackages(metadata).map((crate) => ({ crate, name: `${crate.replaceAll("/", "__")}.LICENSE`, from: join(modules, crate, "LICENSE") }));
+  const crates = linked.flatMap(({ name, version, manifest_path }) => {
     const crate = linked.filter((p) => p.name === name).length > 1 ? `${name}-${version}` : name;
     const folder = dirname(manifest_path);
     const files = filesEndingWith(folder, "").map((file) => posixFrom(folder, file)).filter((file) => LICENCE.test(file)).sort();
@@ -41,6 +51,7 @@ function licenceTexts(metadata, modules) {
     if (files.some((file) => !file.includes("/"))) return own;
     return [...own, { crate, name: `${crate}.LICENSE`, from: ELSEWHERE[name] ? join(modules, ELSEWHERE[name], "LICENSE") : null }];
   });
+  return [...crates, ...compiled];
 }
 
 const textOf = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
@@ -79,5 +90,5 @@ if (isMain(import.meta.url)) {
     console.error(`\nlicences: ${problems.length} problem(s); \`node scripts/check-licences.mjs --write\` takes the texts from the crates`);
     process.exit(1);
   }
-  console.log(`licences: a text for each of the ${linkedPackages(given[0]).length} linked crates`);
+  console.log(`licences: a text for each of the ${linkedPackages(given[0]).length} linked crates and ${compiledPackages(given[0]).length} compiled npm package(s)`);
 }

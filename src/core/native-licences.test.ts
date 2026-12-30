@@ -15,6 +15,8 @@ interface Crate {
   /** Its name, where two versions of it are linked and the key is another. */
   name?: string;
   version?: string;
+  /** The folders of C sources it compiles, seen from its own. */
+  cSources?: string[];
   /** From a folder of the machine, as a `[patch]` can say. */
   local?: boolean;
 }
@@ -32,7 +34,7 @@ function setUp(crates: Record<string, Crate>, kept: Record<string, string> = {})
   const dir = tempTree("licences-", files);
   mkdirSync(join(dir, "kept"), { recursive: true });
   const metadata = {
-    packages: Object.entries(crates).map(([id, { macro, own, name = id, version = "1.0.0", local }]) => ({ id, name, version, manifest_path: join(dir, "sources", id, "Cargo.toml"), source: own || local ? null : "registry", targets: [{ kind: [macro ? "proc-macro" : "lib"] }] })),
+    packages: Object.entries(crates).map(([id, { macro, own, name = id, version = "1.0.0", local, cSources }]) => ({ id, name, version, metadata: cSources ? { "c-sources": cSources } : null, manifest_path: join(dir, "sources", id, "Cargo.toml"), source: own || local ? null : "registry", targets: [{ kind: [macro ? "proc-macro" : "lib"] }] })),
     resolve: { nodes: Object.entries(crates).map(([id, { needs = {} }]) => ({ id, deps: Object.entries(needs).map(([pkg, kind]) => ({ pkg, dep_kinds: [{ kind }] })) })) },
     workspace_members: Object.keys(crates).filter((name) => crates[name].own),
   };
@@ -53,6 +55,18 @@ describe("check-licences", () => {
 
   it("wants none for what only a test, a build script or a macro needs", () => {
     expect(problems({ league: { own: true, needs: { referee: "dev", kickoff: "build", whistle: null } }, referee: {}, kickoff: {}, whistle: { macro: true, needs: { pitch: null } }, pitch: {} })).toEqual([]);
+  });
+
+  it("wants none for what a crate of the workspace links that only build scripts need", () => {
+    const crates: Record<string, Crate> = { league: { own: true, needs: { groundwork: "build" } }, groundwork: { own: true, needs: { roller: null } }, roller: { files: { LICENSE: "roller" } } };
+    expect(problems(crates)).toEqual([]);
+    expect(problems({ ...crates, stadium: { own: true, needs: { groundwork: null } } })).toEqual(["roller.LICENSE is missing, and roller is linked"]);
+  });
+
+  it("wants the text of an npm package whose C sources a crate compiles", () => {
+    const crates: Record<string, Crate> = { league: { own: true, cSources: ["../../modules/node_modules/kick-grammar/src"] } };
+    expect(problems(crates)).toEqual(["kick-grammar.LICENSE is missing, and kick-grammar is linked"]);
+    expect(problems(crates, { "kick-grammar.LICENSE": "2026" })).toEqual([]);
   });
 
   it("wants one for a crate that a test and the module both need", () => {
