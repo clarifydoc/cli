@@ -59,9 +59,14 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   functionsClasses: true,
   importsExports: true,
   dataSources: true,
-  calls: true,
+  "calls.callNodeTypes": true,
+  "calls.nestedScopeTypes": true,
+  "calls.resolveCallName": true,
   apiCallRoots: true,
-  complexity: true,
+  "complexity.branchNodes": true,
+  "complexity.logicalOps": true,
+  "complexity.nestingNodes": true,
+  "complexity.logicalOpNodes": true,
   // Only comments of lines that begin with `#`.
   docComments: (docs) => docs === HASH_DOCS,
   "regexSpec.functionPatterns": true,
@@ -96,6 +101,8 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   "regexSpec.classPatterns": (patterns) => (patterns as unknown[]).length === 0,
   "regexSpec.lineCommentPrefixes": (prefixes, spec) => String(prefixes) === "//" || spec.functionPatterns.length === 0,
 };
+/** What is said in parts, each of which the crate has to know: `calls.callNodeTypes`. */
+const IN_PARTS = new Set(["calls", "complexity"]);
 /** Says which files are the language's, how it is read, or what is made of all files together: nothing the reader could miss. */
 const NOT_OF_ONE_FILE = new Set([
   "regexSpec", "regexSpec.language", "regexSpec.extensions",
@@ -106,7 +113,10 @@ const NOT_OF_ONE_FILE = new Set([
 it.each(stated)("knows all that %s says of itself", (language) => {
   const said = new Map<string, unknown[]>();
   const say = (key: string, value: unknown) => said.set(key, [...(said.get(key) ?? []), value]);
-  for (const [key, value] of Object.entries({ ...manifestFor(language), ...pluginFor(language) })) if (value !== undefined) say(key, value);
+  for (const [key, value] of Object.entries({ ...manifestFor(language), ...pluginFor(language) })) {
+    if (IN_PARTS.has(key)) for (const [part, own] of Object.entries(value as object)) say(`${key}.${part}`, own);
+    else if (value !== undefined) say(key, value);
+  }
   const spec = regexSpecFor(language);
   for (const [key, value] of Object.entries(spec ?? {})) {
     if (value === undefined) continue;
