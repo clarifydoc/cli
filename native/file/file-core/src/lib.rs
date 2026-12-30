@@ -6,6 +6,7 @@ mod analysis;
 mod blocks;
 mod calls;
 mod code;
+pub mod docs;
 mod document;
 mod facts;
 mod flags;

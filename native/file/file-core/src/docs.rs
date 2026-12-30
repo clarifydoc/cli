@@ -1,0 +1,201 @@
+//! The first sentence of the comment that documents a function (`doc` of a record).
+//!
+//! What a language needs of it is here as far as one has asked: comments of whole lines. A block (`/** … */`), a docstring
+//! and what else `DocCommentSpec` has in TypeScript is not there yet.
+
+use js_regex::{js_regex, units};
+use model::{cut_text, trim};
+
+/// The shape of the comments that document something.
+pub struct DocComments {
+    /// What such a line begins with; the first that fits is taken for the whole comment.
+    pub line: &'static [&'static str],
+    /// Whether a line is a decorator or an attribute, which can stand between the comment and what it is about.
+    pub is_attribute: fn(&str) -> bool,
+}
+
+/// Comments of lines with `#`.
+// port: src/extractors/shared/doc-comment-specs.ts#HASH_DOCS@53ab9cacc9d3
+pub const HASH_DOCS: DocComments = DocComments { line: &["#'", "##", "#"], is_attribute: |line| js_regex!(r"^\s*@[\w.]+").test(line) };
+
+/// The longest one that is kept, in UTF-16 units.
+// port: src/core/doc-comments.ts#MAX_DOC_LENGTH@b0100d5a0146
+const MAX_DOC_LENGTH: usize = 200;
+/// The lines that an attribute can take.
+// port: src/core/doc-comments.ts#MAX_ATTRIBUTE_ROWS@dc4031cccc14
+const MAX_ATTRIBUTE_ROWS: usize = 15;
+
+/// The comments of a file.
+pub struct Docs<'t> {
+    lines: Vec<&'t str>,
+    of: &'static DocComments,
+}
+
+impl<'t> Docs<'t> {
+    /// The text is the one of the file as it is written.
+    pub fn new(text: &'t str, of: &'static DocComments) -> Self {
+        let mut lines: Vec<&str> = text.split('\n').collect();
+        // The last one has no end whose return it could be.
+        let ended = lines.len() - 1;
+        lines[..ended].iter_mut().for_each(|line| *line = line.strip_suffix('\r').unwrap_or(line));
+        Docs { lines, of }
+    }
+
+    /// What the comment above a line says, counted from 1.
+    // port: src/core/doc-comments.ts#attachDocComments@b6167f18c268
+    // port: src/core/doc-comments.ts#commentAbove@178fc69e60f6
+    pub fn above(&self, line: u32) -> Option<String> {
+        let mut rows = self.lines.get(..line as usize)?.split_last()?.1;
+        while let Some((last, above)) = rows.split_last() {
+            if (self.of.is_attribute)(last) {
+                rows = above;
+            } else if let Some(opener) = self.attribute_opening(rows) {
+                rows = &rows[..opener];
+            } else {
+                break;
+            }
+        }
+        let last = trim(rows.last()?);
+        let prefix = self.of.line.iter().find(|prefix| last.starts_with(**prefix))?;
+        let first = rows.iter().rposition(|row| !trim(row).starts_with(prefix)).map_or(0, |row| row + 1);
+        first_sentence(rows[first..].iter().map(|row| &trim(row)[prefix.len()..]))
+    }
+
+    /// The row of the attribute whose arguments end in the last one of these.
+    // port: src/core/doc-comments.ts#attributeOpening@25d193f7a342
+    fn attribute_opening(&self, rows: &[&str]) -> Option<usize> {
+        let end = rows.len() - 1;
+        let above = (end.saturating_sub(MAX_ATTRIBUTE_ROWS)..end).rev().take_while(|row| !trim(rows[*row]).is_empty());
+        let opener = above.into_iter().find(|row| (self.of.is_attribute)(rows[*row]))?;
+        let mut depth = 0;
+        let closed = (opener..=end).all(|row| {
+            depth += bracket_delta(rows[row]);
+            (depth > 0) == (row < end) && depth >= 0
+        });
+        closed.then_some(opener)
+    }
+}
+
+/// How many more brackets a row opens than it closes, without those in quotes.
+// port: src/core/doc-comments.ts#bracketDelta@4438785c4df9
+fn bracket_delta(row: &str) -> i32 {
+    let code = js_regex!(r#""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"#, "g").replace(row, "");
+    let count = |byte| match byte {
+        b'(' | b'[' | b'{' => 1,
+        b')' | b']' | b'}' => -1,
+        _ => 0,
+    };
+    code.bytes().map(count).sum()
+}
+
+/// The first sentence of a comment. Tags, licences, directives and code are none.
+// port: src/core/doc-comments.ts#clean@92eb72cea97d
+// port: src/core/doc-comments.ts#WRAPPER@34b5d80ccbdf
+// port: src/core/doc-comments.ts#TAG@de149b330fb2
+// port: src/core/doc-comments.ts#LICENCE@0e55947c15ac
+// port: src/core/doc-comments.ts#DIRECTIVE@bfac2b4778ab
+// port: src/core/doc-comments.ts#CODE_LINE@e0fa9cfadb24
+fn first_sentence<'r>(rows: impl Iterator<Item = &'r str>) -> Option<String> {
+    let mut said = String::new();
+    for row in rows {
+        let text = js_regex!(r"^\s*[*#!/]*\s?").replace(row, "");
+        let text = js_regex!(r"\s*\*+\/?\s*$").replace(&*text, "");
+        let text = js_regex!(r"<\/?summary>|\\brief\s*", "gi").replace(&*text, "");
+        let text = trim(&text);
+        if text.is_empty() {
+            if said.is_empty() {
+                continue;
+            }
+            break;
+        }
+        if js_regex!(r"^\.(?:SYNOPSIS|DESCRIPTION)$", "i").test(text) {
+            continue;
+        }
+        if js_regex!(r"^(?:@\w|:(?:param|returns?|raises?|type|rtype)\b|\\(?:param|return)\b|<(?:param|typeparam|returns?|remarks|exception|example)\b|(?:Args|Arguments|Returns|Raises|Parameters|Example|Examples):$)", "i").test(text) || js_regex!(r"^\.(?:PARAMETER|EXAMPLE|NOTES|LINK|INPUTS|OUTPUTS)\b", "i").test(text) {
+            break;
+        }
+        if !said.is_empty() {
+            said.push(' ');
+        }
+        said.push_str(text);
+    }
+    let mut text = in_one_line(&said);
+    if units(&text) < 3
+        || js_regex!(r"\b(?:copyright|licen[cs]ed?|spdx-license|all rights reserved)\b", "i").test(&*text)
+        || js_regex!(r"^(?:frozen_string_literal|typed:|(?:en)?coding[:=]|@generated|auto-?generated|do not edit|go:\w|\+build|eslint|prettier|istanbul|tslint|@ts-|ts-|noqa|type:\s*ignore|pylint|rubocop|region\b|endregion\b|#region|nolint|nosec|todo\b|fixme\b|hack\b|xxx\b|-\*-|<reference\b)", "i").test(&*text)
+        || js_regex!(r"(?:[;{}]\s*$)|^(?:import|export|const|let|var|return|if|for|while|def|fn|func|function|class|public|private)\b[^.]*[=({]").test(&*text)
+    {
+        return None;
+    }
+    // Taking a tag away can leave another one.
+    while text.contains('<') {
+        let without = js_regex!(r"<\/?[a-z]+[^>]*>", "gi").replace(&*text, "");
+        if without == text {
+            break;
+        }
+        text = without;
+    }
+    let text = in_one_line(&text);
+    if !js_regex!(r"[A-Za-z]{2}").test(&*text) {
+        return None;
+    }
+    let sentence = js_regex!(r"^(.{12,}?[.!?])(?=\s|$)").first_group(&*text).unwrap_or(&text);
+    if units(sentence) <= MAX_DOC_LENGTH {
+        return Some(sentence.to_string());
+    }
+    let cut = cut_text(sentence, MAX_DOC_LENGTH - 1);
+    let end = cut.rfind(' ').map_or(0, |space| units(&cut[..space])).max(MAX_DOC_LENGTH / 2);
+    Some([cut_text(cut, end), "\u{2026}"].concat())
+}
+
+fn in_one_line(text: &str) -> String {
+    trim(&js_regex!(r"\s+", "g").replace(text, " ")).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is said above the last line of a text.
+    fn said(text: &str) -> Option<String> {
+        Docs::new(text, &HASH_DOCS).above(text.split('\n').count() as u32)
+    }
+
+    #[test]
+    fn the_first_sentence_above_a_function_is_kept() {
+        assert_eq!(said("# Starts the match. And more.\nkickoff"), Some("Starts the match.".into()));
+        assert_eq!(said("x\n## Starts\r\n##   the match\r\nkickoff"), Some("Starts the match".into()));
+        assert_eq!(said("#\n#\n# Starts the match\n#\n# With a ball\nkickoff"), Some("Starts the match".into()));
+        assert_eq!(said("# Starts the match\n# @param ball\n# or not\nkickoff"), Some("Starts the match".into()));
+        assert_eq!(said("# .SYNOPSIS\n# Starts <b>the <i>match</b>\n# .NOTES\nkickoff"), Some("Starts the match".into()));
+        assert_eq!(said("# <summary>Starts the match</summary> **\nkickoff"), Some("Starts the match".into()));
+        assert_eq!(said("# Starts the match\n\nkickoff"), None);
+        assert_eq!(said("kickoff"), None);
+        assert_eq!(Docs::new("# Starts the match", &HASH_DOCS).above(2), None);
+    }
+
+    #[test]
+    fn what_is_no_prose_documents_nothing() {
+        for comment in ["# Copyright League", "# shellcheck\n#", "# TODO kick", "# if (ball) {", "# go", "# 1234", "# --- 1 ---", "#!/bin/sh"] {
+            let is_said = said(&format!("{comment}\nkickoff")).is_some();
+            assert_eq!(is_said, comment.contains("shellcheck") || comment.contains("bin"), "{comment}");
+        }
+    }
+
+    #[test]
+    fn an_attribute_stands_between() {
+        assert_eq!(said("# Starts the match\n@home\n@away({\n  goals: \")\",\n})\nkickoff"), Some("Starts the match".into()));
+        assert_eq!(said("# Starts the match\n@away(1)\n  goals)\nkickoff"), None);
+        assert_eq!(said("# Starts the match\n@away({\n\n})\nkickoff"), None);
+        let long = |rows| said(&format!("# Starts the match\n@away({}\n)\nkickoff", "\n1".repeat(rows)));
+        assert_eq!((long(14).is_some(), long(15).is_some()), (true, false));
+    }
+
+    #[test]
+    fn a_long_sentence_is_cut_at_a_word() {
+        let cut = |text: &str| said(&format!("# {text}\nkickoff")).unwrap();
+        assert_eq!(cut(&"goal ".repeat(60)), format!("{}goal\u{2026}", "goal ".repeat(38)));
+        assert_eq!(units(&cut(&"\u{e9}go".repeat(80))), 101);
+        assert_eq!(cut(&format!("{}. x", "\u{1f3c6}go".repeat(49))), format!("{}.", "\u{1f3c6}go".repeat(49)));
+    }
+}
