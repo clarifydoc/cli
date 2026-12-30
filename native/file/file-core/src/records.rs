@@ -230,10 +230,10 @@ impl TypeReference<'_> {
 /// The lists that every analysis has, where they stand in it.
 pub const LISTS: [&str; 9] = ["classes", "routes", "dataSources", "dataMutations", "subComponents", "interactiveElements", "templateTree", "events", "screens"];
 
-/// The lists that stand behind them where there is something in one. The texts of constants (`stringConstants`,
-/// `moduleValues`) are none of them: a credential has to be taken out of those first, which nothing here does.
+/// What stands behind them where there is something in it. The texts of constants (`stringConstants`) are none of them, and
+/// who gives `moduleValues` has taken every credential out of them first: nothing here does.
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
-pub const FURTHER_LISTS: [&str; 34] = [
+pub const FURTHER_LISTS: [&str; 36] = [
     "routeFacts",
     "uiComponents",
     "navigationHelpers",
@@ -255,6 +255,7 @@ pub const FURTHER_LISTS: [&str; 34] = [
     "projectGlobals",
     "implicitMembers",
     "openNamespaces",
+    "packageClause",
     "messageHandlers",
     "channelBindings",
     "entryPoints",
@@ -262,6 +263,7 @@ pub const FURTHER_LISTS: [&str; 34] = [
     "httpClientRebases",
     "pathArgCalls",
     "configKeyReads",
+    "moduleValues",
     "ambiguousModuleValues",
     "moduleBindings",
     "packageVariables",
@@ -308,6 +310,12 @@ impl<'a> Facts<'a> {
     pub fn list<R: Record>(&mut self, key: &'static str, records: &[R]) {
         assert!(key != "classes", "classes are given with `Facts::classes`");
         self.put(key, records);
+    }
+
+    /// Gives `key` its value where that is no list: JSON that is there already.
+    pub fn json(&mut self, key: &'static str, value: String) {
+        assert!(FURTHER_LISTS.contains(&key) && self.take(key).is_none(), "{key} has no place, or its value");
+        self.lists.push((key, value));
     }
 
     fn put<R: Record>(&mut self, key: &'static str, records: &[R]) {
@@ -382,11 +390,25 @@ impl<'a> Facts<'a> {
 
     /// Writes the lists where an analysis has them. Each is dropped once it stands there.
     pub fn write_lists(mut self, out: &mut Writer) {
-        for key in LISTS.into_iter().chain(FURTHER_LISTS) {
+        self.write_first_lists(out);
+        self.write_further_lists(out);
+    }
+
+    /// Writes the lists that every analysis has.
+    pub fn write_first_lists(&mut self, out: &mut Writer) {
+        for key in LISTS {
             match self.take(key) {
                 Some(list) => out.key(key).json(&list),
-                None if LISTS.contains(&key) => out.key(key).empty_list(),
-                None => {}
+                None => out.key(key).empty_list(),
+            }
+        }
+    }
+
+    /// Writes what stands behind them.
+    pub fn write_further_lists(mut self, out: &mut Writer) {
+        for key in FURTHER_LISTS {
+            if let Some(list) = self.take(key) {
+                out.key(key).json(&list);
             }
         }
         self.lists.into_iter().for_each(|(key, list)| out.key(key).json(&list));

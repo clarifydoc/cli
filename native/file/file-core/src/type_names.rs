@@ -64,7 +64,7 @@ fn collect<'t>(raw: &'t str, builtin: &[&str], place: Place, found: &mut Vec<Typ
 
 /// The type without what makes it a list, a reference or one that may be missing.
 // port: src/extractors/shared/type-parser.ts#stripDecoration@67c01a9c32ec
-fn undecorated(text: &str) -> &str {
+pub fn undecorated(text: &str) -> &str {
     let mut text = trim(text);
     while let Some(less) = without_one(text) {
         text = trim(less);

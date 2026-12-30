@@ -34,6 +34,11 @@ impl OfText {
         OfText { flags, issues }
     }
 
+    /// Whether a generator wrote the file.
+    pub fn is_generated(&self) -> bool {
+        self.flags.generated
+    }
+
     /// Writes the flags that are up.
     // port: src/core/file-flags.ts#stampFlags@f9db33a858c9
     pub fn write_flags(&self, out: &mut Writer) {

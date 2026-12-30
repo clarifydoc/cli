@@ -1,7 +1,7 @@
 //! The first sentence of the comment that documents a function (`doc` of a record).
 //!
-//! What a language needs of it is here as far as one has asked: comments of whole lines. A block (`/** … */`), a docstring
-//! and what else `DocCommentSpec` has in TypeScript is not there yet.
+//! What a language needs of it is here as far as one has asked: comments of whole lines, and blocks of them. A docstring and
+//! what else `DocCommentSpec` has in TypeScript is not there yet.
 
 use js_regex::{js_regex, units};
 use model::{cut_text, trim};
@@ -10,13 +10,24 @@ use model::{cut_text, trim};
 pub struct DocComments {
     /// What such a line begins with; the first that fits is taken for the whole comment.
     pub line: &'static [&'static str],
+    /// What a comment of several lines begins and ends with; the first that fits is taken.
+    pub block: &'static [(&'static str, &'static str)],
     /// Whether a line is a decorator or an attribute, which can stand between the comment and what it is about.
     pub is_attribute: fn(&str) -> bool,
 }
 
 /// Comments of lines with `#`.
 // port: src/extractors/shared/doc-comment-specs.ts#HASH_DOCS@53ab9cacc9d3
-pub const HASH_DOCS: DocComments = DocComments { line: &["#'", "##", "#"], is_attribute: |line| js_regex!(r"^\s*@[\w.]+").test(line) };
+pub const HASH_DOCS: DocComments = DocComments { line: &["#'", "##", "#"], block: &[], is_attribute: |line| js_regex!(r"^\s*@[\w.]+").test(line) };
+
+/// Comments with `//`, `/* … */` and what documents in them.
+// port: src/extractors/shared/doc-comment-specs.ts#C_STYLE_DOCS@6eb1930b7b24
+// port: src/extractors/shared/doc-comment-specs.ts#AT_OR_BRACKET@ca954bb36b91
+pub const C_STYLE_DOCS: DocComments = DocComments {
+    line: &["///", "//"],
+    block: &[("/**", "*/"), ("/*", "*/")],
+    is_attribute: |line| js_regex!(r"^\s*(?:@[\w.]+|\[[A-Za-z][^\]]*\]|#\[)").test(line),
+};
 
 /// The longest one that is kept, in UTF-16 units.
 // port: src/core/doc-comments.ts#MAX_DOC_LENGTH@b0100d5a0146
@@ -24,6 +35,8 @@ const MAX_DOC_LENGTH: usize = 200;
 /// The lines that an attribute can take.
 // port: src/core/doc-comments.ts#MAX_ATTRIBUTE_ROWS@dc4031cccc14
 const MAX_ATTRIBUTE_ROWS: usize = 15;
+/// The lines that a block can take.
+const MAX_BLOCK_ROWS: usize = 80;
 
 /// The comments of a file.
 pub struct Docs<'t> {
@@ -56,6 +69,14 @@ impl<'t> Docs<'t> {
             }
         }
         let last = trim(rows.last()?);
+        let ends = |close: &str| last.ends_with(close);
+        let blocks = self.of.block.iter().filter(|(_, close)| ends(close));
+        if let Some(said) = blocks.clone().find_map(|block| block_above(rows, *block)) {
+            return said;
+        }
+        if blocks.count() > 0 {
+            return None;
+        }
         let prefix = self.of.line.iter().find(|prefix| last.starts_with(**prefix))?;
         let first = rows.iter().rposition(|row| !trim(row).starts_with(prefix)).map_or(0, |row| row + 1);
         first_sentence(rows[first..].iter().map(|row| &trim(row)[prefix.len()..]))
@@ -74,6 +95,27 @@ impl<'t> Docs<'t> {
         });
         closed.then_some(opener)
     }
+}
+
+/// What the block that ends with the last row says: nothing where code stands before it. None: it is no such block.
+fn block_above(rows: &[&str], (open, close): (&str, &str)) -> Option<Option<String>> {
+    let end = rows.len() - 1;
+    let first = rows.len().saturating_sub(MAX_BLOCK_ROWS);
+    let (row, at) = (first..=end).rev().find_map(|row| {
+        let text = trim(rows[row]);
+        let at = text.find(open)?;
+        (row < end || at + open.len() + close.len() <= text.len()).then_some((row, at))
+    })?;
+    if at > 0 {
+        return Some(None);
+    }
+    let mut body = trim(rows[row])[open.len()..].to_string();
+    for row in &rows[row + 1..] {
+        body.push('\n');
+        body.push_str(trim(row));
+    }
+    body.truncate(body.rfind(close).unwrap_or(body.len()));
+    Some(first_sentence(body.split('\n').map(|line| js_regex!(r"^\s*\*(?!\))\s?").exec(line, 0).map_or(line, |found| &line[found.end()..]))))
 }
 
 /// How many more brackets a row opens than it closes, without those in quotes.
@@ -173,6 +215,27 @@ mod tests {
         assert_eq!(said("# Starts the match\n\nkickoff"), None);
         assert_eq!(said("kickoff"), None);
         assert_eq!(Docs::new("# Starts the match", &HASH_DOCS).above(2), None);
+    }
+
+    #[test]
+    fn a_block_documents_what_stands_below_it() {
+        let said = |text: &str| Docs::new(text, &C_STYLE_DOCS).above(text.split('\n').count() as u32);
+        let expected = Some("Starts the match".to_string());
+        for text in [
+            "/** Starts the match */\nkickoff",
+            "/*\n * Starts\n *   the match\n */\nkickoff",
+            "x\n/** Starts\nthe match\n\nWith a ball */\nkickoff",
+            "/// Starts the match\n[Home]\nkickoff",
+            "// Starts the match\n@home\nkickoff",
+            "/* x */\n// Starts the match\nkickoff",
+        ] {
+            assert_eq!(said(text), expected, "{text}");
+        }
+        for text in ["goal() /* Starts the match */\nkickoff", "Starts the match */\nkickoff", "/** Starts the match */ goal\nkickoff", "/*/\nkickoff"] {
+            assert_eq!(said(text), None, "{text}");
+        }
+        let long = |rows| said(&format!("/** Starts the match{}\n*/\nkickoff", "\n".repeat(rows))).is_some();
+        assert_eq!((long(78), long(79)), (true, false));
     }
 
     #[test]

@@ -19,8 +19,17 @@ pub fn is_keyword(name: &str) -> bool {
     let Some(small) = small.get_mut(..name.len()) else { return false };
     small.copy_from_slice(name.as_bytes());
     small.make_ascii_lowercase();
+    is_small_keyword(small)
+}
+
+/// The same for a language that writes each of its words in one way: another way is a name.
+pub fn is_keyword_as_written(name: &str) -> bool {
+    is_small_keyword(name.as_bytes())
+}
+
+fn is_small_keyword(name: &[u8]) -> bool {
     matches!(
-        &*small,
+        name,
         b"if"
             | b"else"
             | b"elseif"
@@ -58,7 +67,7 @@ pub fn is_keyword(name: &str) -> bool {
 
 /// Names that every library has: a call of one says nothing, unless its receiver is a type.
 // port: src/extractors/plugins/shared/regex-base.ts#CALL_NOISE@63b37241f0e1
-fn is_noise(leaf: &str) -> bool {
+pub fn is_noise(leaf: &str) -> bool {
     matches!(
         leaf,
         "len"
@@ -283,6 +292,11 @@ mod tests {
         let calls = calls.finish();
         assert_eq!(calls.iter().next().unwrap().column, 2);
         assert_eq!(names(&calls), ["kit", "club.if", "synchronizedly"]);
+    }
+
+    #[test]
+    fn a_keyword_of_a_strict_language_is_written_small() {
+        assert!(is_keyword("Defer") && is_keyword_as_written("defer") && !is_keyword_as_written("Defer") && !is_keyword_as_written("deferred"));
     }
 
     #[test]

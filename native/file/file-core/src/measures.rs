@@ -16,23 +16,26 @@ use crate::records::TypeReference;
 // port: src/core/control-flow-regex.ts#ternaryCount@312b3ef771d0
 // port: src/core/complexity-regex.ts#computeRegexComplexity@c87c793b9cea
 pub fn complexities(lines: &[Line], functions: &[Function], blanked: &mut Blanked) -> Vec<u32> {
-    let of = |function: &Function| {
-        let body = &lines[function.line as usize..(function.end_line as usize).clamp(function.line as usize, lines.len())];
-        1 + body.iter().map(|line| decisions(blanked.line_without_backticks(line))).sum::<u32>()
-    };
-    functions.iter().map(of).collect()
+    functions.iter().map(|function| complexity(lines, function.line, function.end_line, true, blanked)).collect()
+}
+
+/// The complexity of the function on these lines, from 1. `conditional` says whether `a ? b : c` decides something.
+pub fn complexity(lines: &[Line], line: u32, end_line: u32, conditional: bool, blanked: &mut Blanked) -> u32 {
+    let from = (line as usize).min(lines.len());
+    let body = &lines[from..(end_line as usize).clamp(from, lines.len())];
+    1 + body.iter().map(|line| decisions(blanked.line_without_backticks(line), conditional)).sum::<u32>()
 }
 
 /// The decisions of a line without strings and comments. `end if` closes one and is none.
-fn decisions(code: &str) -> u32 {
-    count(code, true).unwrap_or_else(|| {
+fn decisions(code: &str, conditional: bool) -> u32 {
+    count(code, true, conditional).unwrap_or_else(|| {
         let open = js_regex!(r"\bend\s+(?:if|do|select|while|for|case|match|loop|try|with)\b", "gi").replace(code, " ");
-        count(&open, false).unwrap_or(0)
+        count(&open, false, conditional).unwrap_or(0)
     })
 }
 
 /// The decisions in the code, or none where a word ends one and `ends` asks for that.
-fn count(code: &str, ends: bool) -> Option<u32> {
+fn count(code: &str, ends: bool, conditional: bool) -> Option<u32> {
     let mut found = 0;
     let bytes = code.as_bytes();
     let mut at = 0;
@@ -52,7 +55,7 @@ fn count(code: &str, ends: bool) -> Option<u32> {
                 found += 1;
                 at += 1;
             }
-            b'?' if code[..at].ends_with(is_space) && code[at + 1..].starts_with(is_space) => found += 1,
+            b'?' if conditional && code[..at].ends_with(is_space) && code[at + 1..].starts_with(is_space) => found += 1,
             _ => {}
         }
         at += 1;
@@ -148,7 +151,8 @@ mod tests {
             "select", "-", "loop", "(", "9",
         ];
         each_text(&PIECES, 8, |code| {
-            assert_eq!(decisions(code), plain(code), "{code:?}");
+            assert_eq!(decisions(code, true), plain(code), "{code:?}");
+            assert_eq!(decisions(code, false), plain(&code.replace('?', ".")), "{code:?}");
         });
     }
 
