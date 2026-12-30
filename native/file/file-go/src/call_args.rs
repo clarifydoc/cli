@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use file_program::{Function, Param};
 use js_regex::js_regex;
 use lookup::LookupMap;
-use model::{is_word, is_word_byte, split_top_level, trim, trim_start, Split};
+use model::{closing, is_word, is_word_byte, split_top_level, trim, trim_start, Hidden, Split, BRACKETS};
 
 use crate::syntax::cut_at_slashes;
 use crate::text::Text;
@@ -147,23 +147,7 @@ fn uses_word(line: &str, name: &str) -> bool {
 ///
 // port: src/extractors/plugins/go/call-args.ts#argText@3d6bf95208d1
 fn arguments(text: &str) -> Option<&str> {
-    let bytes = text.as_bytes();
-    let (mut depth, mut at) = (0, 0);
-    while let Some(byte) = bytes.get(at) {
-        match byte {
-            b'(' | b'{' | b'[' => depth += 1,
-            b')' | b'}' | b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(&text[1..at]);
-                }
-            }
-            b'"' | b'`' => at += 1 + bytes[at + 1..].iter().position(|other| other == byte)?,
-            _ => {}
-        }
-        at += 1;
-    }
-    None
+    closing(text, 0, Hidden::strings("\"`", ""), BRACKETS).map(|end| &text[1..end])
 }
 
 #[cfg(test)]

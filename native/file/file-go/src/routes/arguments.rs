@@ -1,43 +1,9 @@
 //! The arguments of a call, on its line and on the lines below.
 
 use js_regex::js_regex;
-use model::{trim, trim_end};
+use model::{outside, trim, trim_end, Hidden};
 
 use super::At;
-
-/// The signs of a text outside of its quotes. In each kind of quotes a backslash passes over the sign behind it.
-pub struct Unquoted<'x> {
-    bytes: &'x [u8],
-    at: usize,
-}
-
-pub fn unquoted(text: &str, from: usize) -> Unquoted<'_> {
-    Unquoted { bytes: text.as_bytes(), at: from }
-}
-
-impl Iterator for Unquoted<'_> {
-    type Item = (usize, u8);
-
-    fn next(&mut self) -> Option<(usize, u8)> {
-        loop {
-            let at = self.at;
-            let byte = *self.bytes.get(at)?;
-            self.at += 1;
-            if !matches!(byte, b'"' | b'`' | b'\'') {
-                return Some((at, byte));
-            }
-            // An ASCII sign is never a part of another character, so a backslash may pass over one byte of it.
-            while let Some(inner) = self.bytes.get(self.at) {
-                self.at += 1;
-                if *inner == b'\\' {
-                    self.at += 1;
-                } else if *inner == byte {
-                    break;
-                }
-            }
-        }
-    }
-}
 
 /// What a call is given.
 pub struct Arguments<'x> {
@@ -88,7 +54,7 @@ fn read(text: &str, from: usize, mut depth: i32) -> Arguments<'_> {
         }
     };
     let (mut end, mut closed) = (text.len(), false);
-    for (at, byte) in unquoted(text, from) {
+    for (at, byte) in outside(text, from, Hidden::ESCAPED) {
         match byte {
             b'(' | b'[' | b'{' => {
                 depth += 1;

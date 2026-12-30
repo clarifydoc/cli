@@ -7,18 +7,18 @@ use std::cell::OnceCell;
 use file_program::Forms;
 use js_regex::js_regex;
 use lookup::LookupMap;
-use model::trim;
+use model::{outside, trim};
 
 use crate::constants::constants;
 use crate::scope::{is_name, string_literal};
-use crate::syntax::outside;
+use crate::syntax::STRINGS;
 
 /// The arguments of a call, whose text begins behind its bracket. Where nothing closes it the last one is not among them.
 ///
 // port: src/extractors/plugins/go/mq-destinations.ts#callArgs@4719f3383826
 pub fn arguments(text: &str) -> Vec<&str> {
     let (mut all, mut depth, mut start) = (Vec::new(), 0, 0);
-    for (at, byte) in outside(text, 0) {
+    for (at, byte) in outside(text, 0, STRINGS) {
         match byte {
             b'(' | b'{' | b'[' => depth += 1,
             b')' | b'}' | b']' if depth == 0 => {

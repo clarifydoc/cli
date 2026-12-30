@@ -2,8 +2,9 @@
 
 use js_regex::js_regex;
 use lookup::LookupMap;
+use model::{outside, Hidden};
 
-use super::arguments::unquoted;
+use crate::functions::{braces, without_strings};
 use crate::text::Text;
 
 /// How many more braces a line opens than it closes, without those in its strings.
@@ -13,18 +14,14 @@ pub fn brace_delta(line: &str) -> i64 {
     if !line.contains(['{', '}']) {
         return 0;
     }
-    let count = |text: &str| text.bytes().map(|byte| i64::from(byte == b'{') - i64::from(byte == b'}')).sum();
-    if !line.contains(['"', '`', '\'']) {
-        return count(line);
-    }
-    count(&js_regex!(r#"(["'`])(?:\\.|(?!\1).)*\1"#, "g").replace(line, ""))
+    braces(&without_strings(line)).into()
 }
 
 /// Where a line closes the block that it stands in, with so many braces open in that one.
 ///
 // port: src/extractors/plugins/go/routes.ts#closeOf@8d353d9b0526
 pub fn closing_brace(line: &str, mut open: i64) -> Option<usize> {
-    for (at, byte) in unquoted(line, 0) {
+    for (at, byte) in outside(line, 0, Hidden::ESCAPED) {
         match byte {
             b'{' => open += 1,
             b'}' => {

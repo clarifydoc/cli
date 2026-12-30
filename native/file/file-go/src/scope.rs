@@ -6,10 +6,11 @@ use std::cell::OnceCell;
 use file_program::Origin;
 use js_regex::{js_regex, units, JsRegex, Text as Searched};
 use lookup::LookupMap;
-use model::{is_space, is_word_byte, split_top_level, trim, trim_end, trim_start, Split};
+use model::{closing, is_space, is_word_byte, split_top_level, trim, trim_end, trim_start, Split, BRACKETS};
 
 use crate::fields::{bound_from, tags};
 use crate::functions::GoFunction;
+use crate::syntax::{value_end, TEXTS};
 use crate::text::Text;
 
 /// The request values that a framework puts into the fields of a parameter, which is a struct that is written out.
@@ -64,40 +65,14 @@ pub type Found<'t> = (Origin<'t>, Option<Cow<'t, str>>);
 ///
 // port: src/extractors/plugins/go/arg-origins.ts#closeAt@6f2ff3ac0ef7
 pub fn close_at(text: &str, open: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let (mut depth, mut at) = (0, open);
-    while let Some(byte) = bytes.get(at) {
-        match byte {
-            b'"' | b'`' => at = string_end(bytes, at),
-            b'(' | b'{' | b'[' => depth += 1,
-            b')' | b'}' | b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(at);
-                }
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    None
-}
-
-/// Where the string ends that begins at a place.
-fn string_end(bytes: &[u8], open: usize) -> usize {
-    let quote = bytes[open];
-    let mut at = open + 1;
-    while at < bytes.len() && bytes[at] != quote {
-        at += if quote == b'"' && bytes[at] == b'\\' { 2 } else { 1 };
-    }
-    at
+    closing(text, open, TEXTS, BRACKETS)
 }
 
 /// The entries of a list between brackets.
 ///
 // port: src/extractors/plugins/go/arg-origins.ts#splitGoArgs@3028a2d66759
 pub fn split_args(text: &str) -> Vec<&str> {
-    split_top_level(text, Split { quotes: "\"`", escapes: "\"", trim: true, ..Split::default() })
+    split_top_level(text, Split { quotes: TEXTS.quotes, escapes: TEXTS.escapes, trim: true, ..Split::default() })
 }
 
 /// The text of a string literal.
@@ -561,24 +536,7 @@ impl<'a, 't> Scope<'a, 't> {
 ///
 // port: src/extractors/plugins/go/arg-origins.ts#exprAt@9ae36f32a867
 fn value_at(text: &str, from: usize) -> &str {
-    let bytes = text.as_bytes();
-    let (mut depth, mut at) = (0, from);
-    while let Some(byte) = bytes.get(at) {
-        match byte {
-            b'"' | b'`' => at = string_end(bytes, at),
-            b'(' | b'{' | b'[' => depth += 1,
-            b')' | b'}' | b']' => {
-                depth -= 1;
-                if depth < 0 {
-                    break;
-                }
-            }
-            b'\n' | b';' if depth == 0 => break,
-            _ => {}
-        }
-        at += 1;
-    }
-    trim(&text[from..at.min(text.len())])
+    trim(&text[from..value_end(text, from, TEXTS)])
 }
 
 fn bound<'t>(params: &str) -> Bound<'t> {

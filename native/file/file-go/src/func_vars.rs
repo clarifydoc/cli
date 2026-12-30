@@ -6,9 +6,10 @@ use file_core::inline_body;
 use file_program::Forms;
 use js_regex::{js_regex, JsRegex};
 use lookup::LookupMap;
+use model::{depth_of, Hidden};
 
 use crate::signature::literal_params;
-use crate::syntax::{body_at, depth_of, result_text};
+use crate::syntax::{body_at, result_text, value_end};
 
 /// A `func` that begins a function without a name: no type, no field and no member.
 // port: src/extractors/plugins/go/func-vars.ts#FUNC_LITERAL@a443fac035f6
@@ -67,14 +68,7 @@ fn func_var_at<'t>(text: &str, start: usize, line: &'t str) -> Option<&'t str> {
 
 // port: src/extractors/plugins/go/func-vars.ts#initializerEnd@39b9b0fa41af
 fn initializer_end(text: &str, from: usize) -> usize {
-    let mut depth = 0i32;
-    for (at, byte) in text.bytes().enumerate().skip(from) {
-        depth += depth_of(byte);
-        if depth < 0 || depth == 0 && matches!(byte, b'\n' | b';') {
-            return at;
-        }
-    }
-    text.len()
+    value_end(text, from, Hidden::strings("", ""))
 }
 
 /// Where the body begins on the line of a declaration: behind the `{` of the function that a variable holds.

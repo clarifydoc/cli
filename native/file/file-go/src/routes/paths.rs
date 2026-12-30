@@ -2,7 +2,7 @@
 
 use js_regex::{js_regex, JsRegex};
 use lookup::LookupMap;
-use model::trim;
+use model::{split_top_level, trim, Split, Tail};
 
 use file_core::is_http_verb;
 
@@ -108,22 +108,7 @@ impl<'t> Paths<'t> {
 
 /// What stands between the `+` of a text that are in no brackets and no quotes. A backslash is a sign like any other.
 fn summands(text: &str) -> Vec<&str> {
-    let (mut parts, mut start, mut depth, mut quote) = (Vec::new(), 0, 0i32, None);
-    for (at, byte) in text.bytes().enumerate() {
-        match byte {
-            _ if quote.is_some() => quote = quote.filter(|quote| *quote != byte),
-            b'"' | b'`' | b'\'' => quote = Some(byte),
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            b'+' if depth == 0 => {
-                parts.push(trim(&text[start..at]));
-                start = at + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(trim(&text[start..]));
-    parts
+    split_top_level(text, Split { separator: '+', brackets: "()", trim: true, tail: Tail::Keep, ..Split::default() })
 }
 
 /// The words that an argument names methods with, in capitals: strings and the constants of `net/http`.

@@ -34,6 +34,7 @@ mod js;
 mod keys;
 mod macros;
 mod ordered;
+mod outside;
 pub mod posix;
 mod rare;
 mod read;
@@ -63,6 +64,7 @@ pub use generated::{arenas::*, enums::*, file::*, linker::*, plugins::*, project
 pub use js::{array_index, begins_name, compare, cut_text, is_space, is_word, is_word_byte, number, spelled, trim, trim_end, trim_start, LINE_ENDS};
 pub use keys::{ForwardedKey, ModuleMembersKey, ScopedNameKey};
 pub use ordered::Ordered;
+pub use outside::{closing, depth_of, outside, Hidden, BRACKETS};
 #[doc(hidden)]
 pub use rare::{widest, Rare, RareFields, RareRow, Slot};
 pub use read::{Kind, Problem, Read, Reader};

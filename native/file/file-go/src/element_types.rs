@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use file_program::{Call, Function};
 use js_regex::{column, js_regex, Match};
 use lookup::{LookupMap, LookupSet};
-use model::{trim, trim_start};
+use model::{split_top_level, trim, trim_start, Split, Tail};
 
 use crate::initializer::{without_end, Constructors};
 use crate::syntax::{closing, is_type_keyword};
@@ -90,16 +90,7 @@ pub fn collection_built(value: &str) -> Option<&str> {
 ///
 // port: src/extractors/plugins/shared/text-scan.ts#splitTopLevelCommas@ac97dae92c4b
 fn first_argument(text: &str) -> &str {
-    let mut depth = 0i32;
-    let end = text.bytes().position(|byte| {
-        match byte {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth -= 1,
-            _ => {}
-        }
-        byte == b',' && depth == 0
-    });
-    &text[..end.unwrap_or(text.len())]
+    split_top_level(text, Split { quotes: "", tail: Tail::Keep, ..Split::default() })[0]
 }
 
 /// Where the brace of a literal stands that a type of a collection begins.

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use file_program::DataSource;
 use js_regex::{dynamic, escape, js_regex, JsRegex};
-use model::{cut_text, trim, trim_end, trim_start};
+use model::{closing, cut_text, depth_of, trim, trim_end, trim_start, Hidden};
 
 use crate::text::Text;
 
@@ -155,19 +155,7 @@ fn named_table(text: &str, mut open: usize) -> Option<&str> {
 ///
 // port: src/extractors/plugins/go/xorm.ts#closeParen@963ea960b802
 fn bracket_end(text: &str, open: usize) -> Option<usize> {
-    let (mut depth, mut at) = (0, open);
-    loop {
-        at += text.as_bytes()[at..].iter().position(|byte| matches!(byte, b'"' | b'`' | b'(' | b')'))?;
-        match text.as_bytes()[at] {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            quote => at += 1 + text.as_bytes()[at + 1..].iter().position(|byte| *byte == quote)?,
-        }
-        if depth == 0 {
-            return Some(at);
-        }
-        at += 1;
-    }
+    closing(text, open, Hidden::strings("\"`", ""), "()")
 }
 
 // port: src/extractors/plugins/go/xorm.ts#extractOrmChains@8d87c220165e
@@ -345,7 +333,7 @@ pub fn opened(text: &str) -> i32 {
         return 0;
     }
     let code = js_regex!(r#""(?:[^"\\]|\\.)*"|`[^`]*`"#, "g").replace(text, "\"\"");
-    code.bytes().map(|byte| i32::from(matches!(byte, b'(' | b'[' | b'{')) - i32::from(matches!(byte, b')' | b']' | b'}'))).sum()
+    code.bytes().map(depth_of).sum()
 }
 
 /// The chain that the call at a place of a line goes on, without its spaces, from the lines above as well.

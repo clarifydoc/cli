@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_program::Import;
 use js_regex::{js_regex, JsRegex, Match};
-use model::{is_space, trim_end};
+use model::{closing, is_space, trim_end, Hidden, BRACKETS};
 
 use crate::syntax::cut_at_slashes;
 use crate::text::Text;
@@ -116,27 +116,9 @@ fn is_script(path: &str) -> bool {
 // port: src/extractors/plugins/shared/process-spawns.ts#argText@e9afa4ef1529
 fn argument_text(text: &str, open: usize) -> &str {
     const LONGEST: usize = 2000;
-    let bytes = text.as_bytes();
-    let (mut depth, mut at) = (0i32, open);
-    while at < bytes.len() {
-        match bytes[at] {
-            quote @ (b'"' | b'\'' | b'`') => match text[at + 1..].find(quote as char) {
-                Some(end) => at += 1 + end,
-                None => break,
-            },
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    let is_near = at - open < LONGEST || js_regex::units(&text[open..at]) < LONGEST;
-                    return if is_near { &text[open + 1..at] } else { "" };
-                }
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    ""
+    let end = closing(text, open, Hidden::strings("\"'`", ""), BRACKETS);
+    let near = end.filter(|end| end - open < LONGEST || js_regex::units(&text[open..*end]) < LONGEST);
+    near.map_or("", |end| &text[open + 1..end])
 }
 
 #[cfg(test)]

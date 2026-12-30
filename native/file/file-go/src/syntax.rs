@@ -3,45 +3,17 @@
 use std::borrow::Cow;
 
 use js_regex::{js_regex, JsRegex};
-use model::{is_space, is_word_byte, trim, trim_end};
+use model::{depth_of, is_space, is_word_byte, outside, split_top_level, trim, trim_end, Hidden, Split, Tail, BRACKETS};
 
 /// A name of Go in a pattern: a letter that is not ASCII belongs to it too, one past U+FFFF as well.
 // port: src/extractors/plugins/go/syntax.ts#GO_NAME@4ee74029d97a
 pub const NAME: &str = r"[^\x00-@\[-^`{-\x7f][^\x00-/:-@\[-^`{-\x7f]*";
 
-/// The signs of a text from a place on that stand outside of its strings and characters.
-pub struct Outside<'x> {
-    bytes: &'x [u8],
-    at: usize,
-}
+/// The strings and characters of Go. Between backticks a backslash is a sign like any other.
+pub const STRINGS: Hidden = Hidden::strings("\"'`", "\"'");
 
-pub fn outside(text: &str, from: usize) -> Outside<'_> {
-    Outside { bytes: text.as_bytes(), at: from }
-}
-
-impl Iterator for Outside<'_> {
-    type Item = (usize, u8);
-
-    fn next(&mut self) -> Option<(usize, u8)> {
-        loop {
-            let at = self.at;
-            let byte = *self.bytes.get(at)?;
-            self.at += 1;
-            if !matches!(byte, b'"' | b'`' | b'\'') {
-                return Some((at, byte));
-            }
-            // An ASCII sign is never a part of another character, so a backslash may pass over one byte of it.
-            while let Some(inner) = self.bytes.get(self.at) {
-                self.at += 1;
-                match *inner {
-                    b'\\' if byte != b'`' => self.at += 1,
-                    inner if inner == byte => break,
-                    _ => {}
-                }
-            }
-        }
-    }
-}
+/// The strings alone: a `'` is a sign like any other.
+pub const TEXTS: Hidden = Hidden::strings("\"`", "\"");
 
 /// A line without its comment.
 ///
@@ -51,7 +23,7 @@ pub fn without_comment(line: &str) -> &str {
         return line;
     }
     let bytes = line.as_bytes();
-    let comment = outside(line, 0).find(|(at, byte)| *byte == b'/' && bytes.get(at + 1) == Some(&b'/'));
+    let comment = outside(line, 0, STRINGS).find(|(at, byte)| *byte == b'/' && bytes.get(at + 1) == Some(&b'/'));
     comment.map_or(line, |(at, _)| &line[..at])
 }
 
@@ -144,72 +116,39 @@ pub fn without_code_in_strings(line: &str) -> Cow<'_, str> {
 ///
 // port: src/extractors/plugins/go/syntax.ts#matchingClose@5dad10000339
 pub fn closing(text: &str, open: usize) -> Option<usize> {
-    let mut depth = 0i32;
-    for (at, byte) in outside(text, open) {
-        match byte {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(at);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-// port: src/extractors/plugins/go/syntax.ts#splitGoOutside@babd672b6ff2
-fn split_outside(text: &str, separator: u8) -> Vec<&str> {
-    let (mut parts, mut start, mut depth) = (Vec::new(), 0, 0i32);
-    for (at, byte) in outside(text, 0) {
-        match byte {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth -= 1,
-            _ if byte == separator && depth == 0 => {
-                parts.push(&text[start..at]);
-                start = at + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(&text[start..]);
-    parts
+    model::closing(text, open, STRINGS, BRACKETS)
 }
 
 /// The members of a type that stand on one line.
 ///
 // port: src/extractors/plugins/go/syntax.ts#splitGoStatements@084f5955060e
+// port: src/extractors/plugins/go/syntax.ts#splitGoOutside@babd672b6ff2
 pub fn statements(text: &str) -> Vec<&str> {
-    split_outside(text, b';')
+    split_top_level(text, Split { separator: ';', escapes: STRINGS.escapes, tail: Tail::Keep, ..Split::default() })
 }
 
 /// The entries of a list, without the white space around them. A comma at its end begins none.
 ///
 // port: src/extractors/plugins/go/syntax.ts#splitGoTopLevel@f0edb3020439
 pub fn entries(text: &str) -> Vec<&str> {
-    let mut parts: Vec<&str> = split_outside(text, b',').into_iter().map(trim).collect();
-    if parts.last().is_some_and(|last| last.is_empty()) {
-        parts.pop();
-    }
-    parts
+    split_top_level(text, Split { escapes: STRINGS.escapes, trim: true, ..Split::default() })
 }
 
 /// How many more brackets a line opens than it closes.
 ///
 // port: src/extractors/plugins/go/syntax.ts#bracketDelta@8c80f86c86e0
 pub fn bracket_delta(line: &str) -> i32 {
-    outside(line, 0).map(|(_, byte)| depth_of(byte)).sum()
+    outside(line, 0, STRINGS).map(|(_, byte)| depth_of(byte)).sum()
 }
 
-/// What a sign does to the depth of brackets.
-pub fn depth_of(byte: u8) -> i32 {
-    match byte {
-        b'(' | b'[' | b'{' => 1,
-        b')' | b']' | b'}' => -1,
-        _ => 0,
-    }
+/// Where the value ends that begins at a place: at a line feed or a `;` outside of brackets, or where the brackets around it do.
+pub fn value_end(text: &str, from: usize, by: Hidden) -> usize {
+    let mut depth = 0;
+    let ends = |&(_, byte): &(usize, u8)| {
+        depth += depth_of(byte);
+        depth < 0 || depth == 0 && matches!(byte, b'\n' | b';')
+    };
+    outside(text, from, by).find(ends).map_or(text.len(), |(at, _)| at)
 }
 
 /// The name of one type without its package and what it is made of. None: a list, a function, a type without a name.

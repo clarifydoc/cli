@@ -4,7 +4,7 @@
 //! what else `DocCommentSpec` has in TypeScript is not there yet.
 
 use js_regex::{js_regex, units};
-use model::{cut_text, trim};
+use model::{cut_text, depth_of, trim};
 
 /// The shape of the comments that document something.
 pub struct DocComments {
@@ -122,12 +122,7 @@ fn block_above(rows: &[&str], (open, close): (&str, &str)) -> Option<Option<Stri
 // port: src/core/doc-comments.ts#bracketDelta@4438785c4df9
 fn bracket_delta(row: &str) -> i32 {
     let code = js_regex!(r#""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"#, "g").replace(row, "");
-    let count = |byte| match byte {
-        b'(' | b'[' | b'{' => 1,
-        b')' | b']' | b'}' => -1,
-        _ => 0,
-    };
-    code.bytes().map(count).sum()
+    code.bytes().map(depth_of).sum()
 }
 
 /// The first sentence of a comment. Tags, licences, directives and code are none.

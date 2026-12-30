@@ -6,6 +6,7 @@ use file_core::undecorated;
 use file_program::{Generic, Param};
 use js_regex::js_regex;
 use lookup::LookupMap;
+use model::type_text::closing_bracket;
 
 use crate::initializer::listed;
 use crate::signature::{stated_result, Signature};
@@ -87,11 +88,7 @@ fn is_composed(of: &str) -> bool {
     if !of.starts_with("map[") {
         return false;
     }
-    let mut depth = 0i32;
-    let close = of.bytes().enumerate().skip(3).find_map(|(at, byte)| {
-        depth += i32::from(byte == b'[') - i32::from(byte == b']');
-        (depth == 0).then_some(at)
-    });
+    let close = closing_bracket(of, 3, (b'[', b']'));
     close.is_some_and(|close| close > 4 && close + 1 < of.len())
 }
 

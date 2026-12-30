@@ -36,9 +36,20 @@ pub fn opened(line: &str) -> i32 {
     if !line.contains(['{', '}']) {
         return 0;
     }
-    let has_strings = line.contains(['"', '\'', '`']);
-    let code = if has_strings { js_regex!(r#"(["'`])(?:\\.|(?!\1).)*\1"#, "g").replace(line, "").into() } else { Cow::Borrowed(line) };
-    cut_at_slashes(&code).bytes().map(|byte| i32::from(byte == b'{') - i32::from(byte == b'}')).sum()
+    braces(cut_at_slashes(&without_strings(line)))
+}
+
+/// A line without its strings and characters.
+pub fn without_strings(line: &str) -> Cow<'_, str> {
+    if !line.contains(['"', '\'', '`']) {
+        return line.into();
+    }
+    js_regex!(r#"(["'`])(?:\\.|(?!\1).)*\1"#, "g").replace(line, "").into()
+}
+
+/// How many more braces a text opens than it closes.
+pub fn braces(text: &str) -> i32 {
+    text.bytes().map(|byte| i32::from(byte == b'{') - i32::from(byte == b'}')).sum()
 }
 
 /// The functions that begin at the start of a line.

@@ -8,11 +8,17 @@ use std::borrow::Cow;
 use file_program::{CallList, Hole, Route, RouteFact};
 use js_regex::{js_regex, JsRegex};
 use lookup::LookupMap;
-use model::{split_top_level, trim, trim_start, Split, Writer};
+use model::{outside, split_top_level, trim, trim_start, Hidden, Split, Writer, BRACKETS};
 
 use crate::member_effects::BINARY_OP;
 use crate::routes::closure_calls;
+use crate::syntax::{STRINGS, TEXTS};
 use crate::text::Text;
+
+/// What hides signs here: a comment too.
+///
+// port: src/extractors/plugins/go/huma.ts#skipString@4d6299439947
+const CODE: Hidden = Hidden { line_comment: "//", ..STRINGS };
 
 /// The operations of a file, read from its lines without samples (`Text::served`), and where it serves an API.
 ///
@@ -293,23 +299,11 @@ fn read_off<'t>(name: &str, code: &'t str) -> Option<(&'t str, &'t str)> {
 ///
 // port: src/extractors/plugins/go/huma.ts#splitPlus@56e9bc4796f1
 fn summands(written: &str) -> Vec<&str> {
-    let bytes = written.as_bytes();
-    let (mut all, mut start, mut at) = (Vec::new(), 0, 0);
-    while let Some(byte) = bytes.get(at) {
-        match byte {
-            b'"' | b'`' => at = string_end(written, at),
-            b'(' | b'[' | b'{' => return vec![trim(written)],
-            b'+' => {
-                all.push(trim(&written[start..at]));
-                start = at + 1;
-            }
-            _ => {}
-        }
-        at += 1;
+    if outside(written, 0, TEXTS).any(|(_, byte)| matches!(byte, b'(' | b'[' | b'{')) {
+        return vec![trim(written)];
     }
-    all.push(trim(&written[start..]));
-    all.retain(|part| !part.is_empty());
-    all
+    let by = Split { separator: '+', brackets: "", quotes: TEXTS.quotes, escapes: TEXTS.escapes, trim: true, drop_blank: true, ..Split::default() };
+    split_top_level(written, by)
 }
 
 /// The method of an operation: a constant of `net/http` or a string.
@@ -375,49 +369,14 @@ fn arguments(text: &str, open: usize) -> Option<(Vec<&str>, usize)> {
 ///
 // port: src/extractors/plugins/go/huma.ts#matching@9eda1cf94458
 fn closing(text: &str, open: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let (mut depth, mut at) = (0, open);
-    while let Some(byte) = bytes.get(at) {
-        match byte {
-            b'"' | b'\'' | b'`' => at = string_end(text, at),
-            b'/' if bytes.get(at + 1) == Some(&b'/') => at += text[at..].find('\n')?,
-            b'(' | b'{' | b'[' => depth += 1,
-            b')' | b'}' | b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(at);
-                }
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    None
-}
-
-/// The quotes that end the string which begins at a place, or the end of the text. A backslash passes over the sign behind it,
-/// except in a raw string.
-///
-// port: src/extractors/plugins/go/huma.ts#skipString@4d6299439947
-fn string_end(text: &str, start: usize) -> usize {
-    let bytes = text.as_bytes();
-    let (quote, mut at) = (bytes[start], start + 1);
-    while let Some(byte) = bytes.get(at) {
-        if *byte == b'\\' && quote != b'`' {
-            at += 1;
-        } else if *byte == quote {
-            return at;
-        }
-        at += 1;
-    }
-    text.len()
+    model::closing(text, open, CODE, BRACKETS)
 }
 
 /// The parts of a list that are not blank, without the white space around them.
 ///
 // port: src/extractors/plugins/go/huma.ts#splitTop@10cbfee414e5
 fn list(body: &str) -> Vec<&str> {
-    split_top_level(body, Split { escapes: "\"'", line_comment: "//", trim: true, drop_blank: true, ..Split::default() })
+    split_top_level(body, Split { escapes: CODE.escapes, line_comment: CODE.line_comment, trim: true, drop_blank: true, ..Split::default() })
 }
 
 #[cfg(test)]

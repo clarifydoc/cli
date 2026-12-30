@@ -1,5 +1,7 @@
 //! A list as written, cut where no bracket is open and no string is being read (`src/extractors/shared/split-top-level.ts`).
 
+use crate::outside::{outside, turn_of, Hidden, BRACKETS};
+
 /// What becomes of the last piece where it is empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tail {
@@ -33,7 +35,7 @@ pub struct Split<'o> {
 /// What the TypeScript takes where a caller says nothing.
 impl Default for Split<'_> {
     fn default() -> Self {
-        Split { separator: ',', brackets: "()[]{}", quotes: "\"'`", escapes: "", trim: false, tail: Tail::Blank, drop_blank: false, line_comment: "" }
+        Split { separator: ',', brackets: BRACKETS, quotes: "\"'`", escapes: "", trim: false, tail: Tail::Blank, drop_blank: false, line_comment: "" }
     }
 }
 
@@ -42,27 +44,14 @@ impl Default for Split<'_> {
 // port: src/extractors/shared/split-top-level.ts#splitTopLevel@497b34274a70
 // port: src/extractors/shared/split-top-level.ts#bracketSets@291038c0a396
 pub fn split_top_level<'t>(text: &'t str, by: Split) -> Vec<&'t str> {
-    let (mut pieces, mut start, mut depth) = (Vec::new(), 0, 0i32);
-    let mut quote = None;
-    let mut chars = text.char_indices();
-    while let Some((at, c)) = chars.next() {
-        if let Some(open) = quote {
-            if c == '\\' && by.escapes.contains(open) {
-                chars.next();
-            } else if c == open {
-                quote = None;
-            }
-        } else if by.quotes.contains(c) {
-            quote = Some(c);
-        } else if !by.line_comment.is_empty() && text[at..].starts_with(by.line_comment) {
-            while chars.clone().next().is_some_and(|(_, next)| next != '\n') {
-                chars.next();
-            }
-        } else if let Some(bracket) = by.brackets.find(c) {
-            depth += if bracket % 2 == 0 { 1 } else { -1 };
-        } else if depth == 0 && c == by.separator {
+    let (mut pieces, mut start, mut depth) = (Vec::new(), 0, 0);
+    let hidden = Hidden { quotes: by.quotes, escapes: by.escapes, line_comment: by.line_comment };
+    for (at, byte) in outside(text, 0, hidden) {
+        let turn = turn_of(byte, by.brackets);
+        depth += turn;
+        if turn == 0 && depth == 0 && char::from(byte) == by.separator {
             pieces.push(&text[start..at]);
-            start = at + c.len_utf8();
+            start = at + 1;
         }
     }
     pieces.push(&text[start..]);

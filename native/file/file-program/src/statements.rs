@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use js_regex::js_regex;
-use model::trim;
+use model::{closing, depth_of, outside, trim, Hidden};
 
 /// Lines that belong together, without their comments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,35 +16,11 @@ pub struct Statement<'t> {
     pub row: usize,
 }
 
-/// The bytes of a text that stand in no string, each with its place. The quotes themselves are left out.
-fn in_code(text: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
-    let bytes = text.as_bytes();
-    let (mut at, mut quote) = (0, None);
-    std::iter::from_fn(move || {
-        while let Some(&byte) = bytes.get(at) {
-            at += 1;
-            match quote {
-                Some(_) if byte == b'\\' => at += 1,
-                Some(open) if byte == open => quote = None,
-                Some(_) => {}
-                None if matches!(byte, b'"' | b'\'' | b'`') => quote = Some(byte),
-                None => return Some((at - 1, byte)),
-            }
-        }
-        None
-    })
-}
-
 /// How many more brackets of any kind a line opens than it closes.
 ///
 // port: src/extractors/entities/base.ts#EntityExtractor.bracketDelta@d56c653b9715
-fn bracket_delta(line: &str) -> i64 {
-    let delta = |(_, byte)| match byte {
-        b'(' | b'[' | b'{' => 1,
-        b')' | b']' | b'}' => -1,
-        _ => 0,
-    };
-    in_code(line).map(delta).sum()
+fn bracket_delta(line: &str) -> i32 {
+    outside(line, 0, Hidden::ESCAPED).map(|(_, byte)| depth_of(byte)).sum()
 }
 
 /// A line without the comments that begin and end on it, up to where one of `line_comments` begins.
@@ -53,7 +29,7 @@ fn bracket_delta(line: &str) -> i64 {
 pub fn without_comments<'t>(line: &'t str, line_comments: &[&str]) -> Cow<'t, str> {
     let end_of = |text: &str| {
         let begins = |&(at, _): &(usize, u8)| line_comments.iter().any(|comment| text.as_bytes()[at..].starts_with(comment.as_bytes()));
-        in_code(text).find(begins).map_or(text.len(), |(at, _)| at)
+        outside(text, 0, Hidden::ESCAPED).find(begins).map_or(text.len(), |(at, _)| at)
     };
     if !line.contains("/*") {
         return line[..end_of(line)].into();
@@ -92,29 +68,12 @@ pub fn statements<'t>(lines: impl IntoIterator<Item = &'t str>, line_comments: &
     all
 }
 
-/// Where the bracket at `open` is closed.
+/// Where the bracket at `open` is closed. Brackets of the other kinds do not count.
 ///
 // port: src/extractors/entities/base.ts#EntityExtractor.matchBracket@d9a4913316f8
 pub fn matching_bracket(text: &str, open: usize) -> Option<usize> {
-    let opening = *text.as_bytes().get(open)?;
-    let closing = match opening {
-        b'(' => b')',
-        b'[' => b']',
-        b'{' => b'}',
-        _ => return None,
-    };
-    let mut depth = 0;
-    for (at, byte) in in_code(&text[open..]) {
-        if byte == opening {
-            depth += 1;
-        } else if byte == closing {
-            depth -= 1;
-            if depth == 0 {
-                return Some(open + at);
-            }
-        }
-    }
-    None
+    let kind = ["()", "[]", "{}"].into_iter().find(|kind| text.as_bytes().get(open) == kind.as_bytes().first())?;
+    closing(text, open, Hidden::ESCAPED, kind)
 }
 
 #[cfg(test)]

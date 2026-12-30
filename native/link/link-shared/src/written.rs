@@ -1,7 +1,7 @@
 //! How a type is written: names, arguments and the white space of JavaScript's patterns.
 
 use crate::{split_top_level, Split, Tail};
-use model::{is_space, trim, LINE_ENDS};
+use model::{closing, is_space, trim, Hidden, BRACKETS, LINE_ENDS};
 use std::borrow::Cow;
 
 pub use model::type_text::closing_bracket;
@@ -162,28 +162,7 @@ pub fn fronts(path: &str) -> impl Iterator<Item = &str> {
 /// Where the bracket at `open` ends, of `()`, `[]` and `{}` together. Text between two of the same of `quotes` is passed over.
 // port: src/extractors/plugins/shared/text-scan.ts#matchingBracket@c5eb58ac48ef
 pub fn matching_bracket(text: &str, open: usize, quotes: &str) -> Option<usize> {
-    let mut depth = 0i32;
-    let mut quote = None;
-    let mut escaped = false;
-    for (at, c) in text.bytes().enumerate().skip(open) {
-        if let Some(end) = quote {
-            quote = quote.filter(|_| escaped || c != end);
-            escaped = !escaped && c == b'\\';
-            continue;
-        }
-        match c {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(at);
-                }
-            }
-            _ if quotes.as_bytes().contains(&c) => quote = Some(c),
-            _ => {}
-        }
-    }
-    None
+    closing(text, open, Hidden::strings(quotes, quotes), BRACKETS)
 }
 
 /// `Task<Player>` is `Player` where `Task` is one of these types for a result that comes later; another type stays as it is
