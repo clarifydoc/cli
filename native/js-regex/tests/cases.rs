@@ -182,3 +182,10 @@ fn a_choice_can_have_very_many_arms() {
     let re = JsRegex::new(&format!("(?:(?:{})?,)*(;)", names.join("|")), "i").unwrap();
     assert_eq!(re.exec("car_7,,CAR_29999,;", 0).and_then(|m| m.span(1)), Some(17..18));
 }
+
+#[test]
+fn the_first_group_that_took_part_is_given() {
+    let re = JsRegex::new(r#""([^"]*)"|'([^']*)'|(\w+)"#, "").unwrap();
+    let first = |text| re.exec(text, 0).map(|found| (found.first_of(1..=3), found.first_of(1..=2)));
+    assert_eq!(["'club'", "club", "\"\""].map(first), [Some((Some("club"), Some("club"))), Some((Some("club"), None)), Some((Some(""), Some("")))]);
+}

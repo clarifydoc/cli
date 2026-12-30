@@ -4,13 +4,14 @@
 
 use std::borrow::Cow;
 
+use file_core::docs::in_one_line;
 use file_core::{File, Import, Runs, TestCase};
 use file_syntax::{Found, Prepared};
 use js_regex::{js_regex, units};
 use lookup::LookupMap;
 use model::trim;
 
-use crate::path::{group_of, scripts};
+use crate::path::{is_script, scripts};
 
 // port: src/extractors/plugins/bash/bats.ts#isBatsFile@af863f5b60d7
 pub fn is_bats(path: &str) -> bool {
@@ -18,12 +19,11 @@ pub fn is_bats(path: &str) -> bool {
 }
 
 // port: src/extractors/plugins/bash/bats.ts#batsSource@5d4adb6986f6
-pub fn prepare(file: &File) -> Option<Prepared> {
+pub fn prepare(file: &File) -> Result<Option<Prepared>, Vec<String>> {
     if !is_bats(file.path) {
-        return None;
+        return Ok(None);
     }
-    // What this needs is there: it has been asked for.
-    let mut tests = Tests { scripts: scripts(file).unwrap_or_default(), titles: LookupMap::new(), runs: Vec::new(), text_end: None };
+    let mut tests = Tests { scripts: scripts(file)?, titles: LookupMap::new(), runs: Vec::new(), text_end: None };
     let mut text = String::with_capacity(file.text.len() + file.text.len() / 8);
     for (row, line) in (1..).zip(file.text.split('\n')) {
         if row > 1 {
@@ -32,7 +32,7 @@ pub fn prepare(file: &File) -> Option<Prepared> {
         text.push_str(&tests.line(line, row));
     }
     let Tests { titles, runs, .. } = tests;
-    Some(Prepared { text, finish: Box::new(move |found| name_tests(found, titles, runs)) })
+    Ok(Some(Prepared { text, finish: Box::new(move |found| name_tests(found, titles, runs)) }))
 }
 
 struct Tests<'t> {
@@ -53,14 +53,14 @@ impl<'t> Tests<'t> {
             return line.into();
         }
         if line.contains("<<") {
-            self.text_end = js_regex!(r#"(?<!<)<<-?\s*(?:"([^"]+)"|'([^']+)'|\\?(\w+))"#).exec(line, 0).and_then(group_of);
+            self.text_end = js_regex!(r#"(?<!<)<<-?\s*(?:"([^"]+)"|'([^']+)'|\\?(\w+))"#).exec(line, 0).and_then(|end| end.first_of(1..=3));
         }
         if line.contains("@test") {
             if let Some(test) = js_regex!(r#"^(\s*)@test\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*\{(.*)$"#).exec(line, 0) {
                 let name = format!("__bats_test_{}", self.titles.len() + 1);
                 let part = |n| test.get(n).unwrap_or("");
                 let head = [part(1), &name, "() {", part(4)].concat();
-                self.titles.insert(name, title(test.get(2).unwrap_or(part(3))));
+                self.titles.insert(name, title(test.first_of(2..=3).unwrap_or("")));
                 return head.into();
             }
         }
@@ -81,8 +81,8 @@ impl<'t> Tests<'t> {
         self.on_path(line, row);
         if line.contains("load") {
             if let Some(load) = js_regex!(r#"^(\s*)load(?:\s+(?:"([^"$`\\]+)"|'([^'$`\\]+)'|([^\s"'$`\;|&<>()]+)))\s*(?:#.*)?$"#).exec(line, 0) {
-                let name = [2, 3, 4].into_iter().find_map(|n| load.get(n)).unwrap_or("");
-                let ending = if name.ends_with(".bash") || name.ends_with(".sh") { "" } else { ".bash" };
+                let name = load.first_of(2..=4).unwrap_or("");
+                let ending = if is_script(name) { "" } else { ".bash" };
                 return [load.get(1).unwrap_or(""), "source \"${BATS_TEST_DIRNAME}/", name, ending, "\""].concat().into();
             }
         }
@@ -106,8 +106,7 @@ fn runs(source: String, line: u32) -> Import<'static> {
 }
 
 fn title(written: &str) -> String {
-    let title = js_regex!(r"\\(.)", "g").replace(written, "$1");
-    trim(&js_regex!(r"\s+", "g").replace(&*title, " ")).to_string()
+    in_one_line(&js_regex!(r"\\(.)", "g").replace(written, "$1"))
 }
 
 /// A path as the imports of a script have it: `./` is the folder of the test, and one without is from where the test runs.

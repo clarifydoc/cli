@@ -125,6 +125,12 @@ export function readWithModule(name: string, file: RegexFile, bytes?: Uint8Array
   const reader = (module.kept ??= openReader(name));
   // Set again once the file is through: whatever is thrown before leaves the thread without an instance.
   module.kept = undefined;
+  const reading = readFileWith(reader, file, bytes);
+  if (reader.result().buffer.byteLength <= KEPT_MEMORY) module.kept = reader;
+  return reading;
+}
+
+function readFileWith(reader: Reader, file: RegexFile, bytes?: Uint8Array): RegexReading {
   const asked = file.readAs ?? file.language;
   const language = reader.languages.indexOf(asked);
   if (language < 0) throw new Error(`the module reads no ${asked}`);
@@ -133,12 +139,8 @@ export function readWithModule(name: string, file: RegexFile, bytes?: Uint8Array
   let status = readFile(others);
   // It asks for a path once, and then for those which what it got names.
   while (status === ASKS) status = readFile((others += answersTo(reader.text(), file.projectRoot)));
-  const keep = <R>(reading: R): R => {
-    if (reader.result().buffer.byteLength <= KEPT_MEMORY) module.kept = reader;
-    return reading;
-  };
-  if (status === REFUSED) return keep({ refused: reader.text() });
-  if (status === READ_AS) return keep({ readAs: reader.text() as Language });
+  if (status === REFUSED) return { refused: reader.text() };
+  if (status === READ_AS) return { readAs: reader.text() as Language };
   let analysis = JSON.parse(reader.text()) as FileAnalysis;
   let isWhole = true;
   if (manifestFor(asked)?.parsing === "tree-sitter") {
@@ -153,5 +155,5 @@ export function readWithModule(name: string, file: RegexFile, bytes?: Uint8Array
     isWhole = !analysis.imports.some((imported) => imported.rewritten);
   }
   const json = file.json && (isWhole && !file.json.pretty ? reader.result().slice() : encodeFileAnalysis(analysis, file.json));
-  return keep(json ? { analysis, json } : { analysis });
+  return json ? { analysis, json } : { analysis };
 }

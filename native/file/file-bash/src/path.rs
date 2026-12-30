@@ -2,23 +2,12 @@
 //! and `run club-park` then starts the script of that name. Only folders that are said from the test's own one are known.
 
 use file_core::File;
-use js_regex::{js_regex, Match};
+use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::posix;
 
-use crate::bats::is_bats;
-
 // port: src/extractors/plugins/bash/bats-path.ts#MAX_HELPERS@c68076496c60
 const MAX_HELPERS: usize = 8;
-
-/// The files and folders that the reading of a file needs: the helpers first, for they say which folders there are.
-pub fn needs(file: &File) -> Vec<String> {
-    if is_bats(file.path) {
-        scripts(file).err().unwrap_or_default()
-    } else {
-        Vec::new()
-    }
-}
 
 /// The scripts by their names, each with its path in the project, or what is to be known first. The first folder of the
 /// `PATH` wins, and a command that the test or a helper defines is none of a folder.
@@ -42,7 +31,7 @@ pub fn scripts<'t>(file: &File<'t>) -> Result<LookupMap<&'t str, &'t str>, Vec<S
     for folder in &folders {
         // The path of a folder ends so.
         let asked = [folder, "/"].concat();
-        let Some(found) = said(file, &asked) else {
+        let Some(found) = file.other(&asked) else {
             asks.push(asked);
             continue;
         };
@@ -59,14 +48,9 @@ pub fn scripts<'t>(file: &File<'t>) -> Result<LookupMap<&'t str, &'t str>, Vec<S
     }
 }
 
-/// The group of a match that is there, of several of which one is.
-pub fn group_of<'t>(found: Match<'t>) -> Option<&'t str> {
-    (1..=found.group_count()).find_map(|group| found.get(group))
-}
-
-/// What the project holds at a path: nothing is known yet, there is no such file, or its text.
-fn said<'t>(file: &File<'t>, path: &str) -> Option<Option<&'t str>> {
-    file.other_files.iter().find(|other| other.path == path).map(|other| other.text)
+/// Whether a path is that of a script by its ending.
+pub fn is_script(path: &str) -> bool {
+    path.ends_with(".sh") || path.ends_with(".bash")
 }
 
 /// The texts of the helpers that a test loads, which lie beside it.
@@ -77,15 +61,17 @@ fn helpers<'t>(file: &File<'t>, test_folder: &str) -> Result<Vec<&'t str>, Vec<S
         if texts.len() >= MAX_HELPERS {
             break;
         }
-        let Some(name) = js_regex!(r#"^[ \t]*load[ \t]+(?:"([^"$`\\]+)"|'([^'$`\\]+)'|([^\s"'$`\;|&<>()]+))[ \t]*(?:#.*)?$"#).exec(line, 0).and_then(group_of)
+        let Some(name) = js_regex!(r#"^[ \t]*load[ \t]+(?:"([^"$`\\]+)"|'([^'$`\\]+)'|([^\s"'$`\;|&<>()]+))[ \t]*(?:#.*)?$"#)
+            .exec(line, 0)
+            .and_then(|load| load.first_of(1..=3))
         else {
             continue;
         };
         let path = posix::join(test_folder, name);
-        let endings: &[&str] = if name.ends_with(".bash") || name.ends_with(".sh") { &[""] } else { &[".bash", ".sh"] };
+        let endings: &[&str] = if is_script(name) { &[""] } else { &[".bash", ".sh"] };
         for ending in endings {
             let path = [&path, *ending].concat();
-            match said(file, &path) {
+            match file.other(&path) {
                 Some(Some(text)) => {
                     texts.push(text);
                     break;
@@ -122,7 +108,11 @@ fn put_before(folders: &mut Vec<String>, text: &str, test_folder: &str, has_test
         if !line.contains("PATH=") {
             continue;
         }
-        let Some(value) = js_regex!(r#"^[ \t]*(?:export[ \t]+)?PATH=(?:"([^"\n]*)"|'([^'\n]*)'|([^\s;]+))"#).exec(line, 0).and_then(group_of) else { continue };
+        let Some(value) =
+            js_regex!(r#"^[ \t]*(?:export[ \t]+)?PATH=(?:"([^"\n]*)"|'([^'\n]*)'|([^\s;]+))"#).exec(line, 0).and_then(|path| path.first_of(1..=3))
+        else {
+            continue;
+        };
         let parts: Vec<&str> = value.split(':').collect();
         let Some(old) = parts.iter().position(|part| matches!(*part, "$PATH" | "${PATH" | "$PATH}" | "${PATH}")) else {
             folders.clear();
@@ -147,7 +137,9 @@ fn own_commands<'t>(texts: impl Iterator<Item = &'t str>) -> LookupSet<&'t str> 
             }
         }
         if line.contains("()") || line.contains("function") {
-            if let Some(name) = js_regex!(r"^[ \t]*(?:function[ \t]+([\w.+-]+)|([\w.+-]+)[ \t]*\(\))").exec(line, 0).and_then(group_of) {
+            if let Some(name) =
+                js_regex!(r"^[ \t]*(?:function[ \t]+([\w.+-]+)|([\w.+-]+)[ \t]*\(\))").exec(line, 0).and_then(|function| function.first_of(1..=2))
+            {
                 names.insert(name);
             }
         }

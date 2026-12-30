@@ -80,6 +80,12 @@ impl<'t> Match<'t> {
         self.span(group).map(|range| &self.text[range])
     }
 
+    /// The first of these groups that took part: `m[1] ?? m[2]`, for what can be written in one of several quotes.
+    // port: src/extractors/plugins/shared/sql-string-sources.ts#captured@4e3094971cc6
+    pub fn first_of(&self, groups: std::ops::RangeInclusive<usize>) -> Option<&'t str> {
+        groups.into_iter().find_map(|group| self.get(group))
+    }
+
     /// `m.indices[group]`, in bytes.
     pub fn span(&self, group: usize) -> Option<Range<usize>> {
         match group {

@@ -27,8 +27,8 @@
 //! where the module does not know it. The text stays the one on disk: what a language changes in it before it is read is
 //! the matter of its own crate. A language that is asked with an `owner` claims nothing.
 //!
-//! **Other files.** A module opens none. A language says in `Spec::other_files` which files it needs next to the one it
-//! reads. As long as one of them was not handed over, `read_file` gives their paths (status 2) in place of the JSON, each
+//! **Other files.** A module opens none. A language says while it reads which files it needs next to the one it reads
+//! (`Answer::Asks`). As long as one of them was not handed over, `read_file` gives their paths (status 2) in place of the JSON, each
 //! as a field `other`. The other side opens them, and it is the one that looks whether a path leaves the project. It calls
 //! again with the same input and, for each path, `other` with or without `holds`. A language can then ask for what those
 //! files name in turn. A path is asked for once, so it comes to an end. A path that ends in `/` is a folder: what it

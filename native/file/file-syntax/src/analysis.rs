@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use file_core::docs::{DocComments, Docs};
-use file_core::{is_test, type_references, write_record, DataSource, Facts, File, FrameworkHints, Function, OfText, Source, Spec, SETUP};
+use file_core::{is_test, type_references, write_record, Answer, DataSource, Facts, File, FrameworkHints, Function, OfText, Source, Spec, SETUP};
 use file_tree::{LanguageFn, Tree};
 use js_regex::{js_regex, units};
 use lookup::LookupSet;
@@ -17,8 +17,7 @@ use crate::found::Found;
 /// What a language with a grammar gives. Its [`Spec`] says the rest: `Spec::read` calls [`analysis`] with this.
 pub struct Syntax {
     pub grammar: LanguageFn,
-    /// What the language makes of a text before it is parsed. Nothing: it is parsed as it is.
-    pub prepare: Option<fn(&File) -> Option<Prepared>>,
+    pub prepare: Option<Prepare>,
     /// Walks the tree, once where that is possible, and gives what it finds.
     pub read: for<'t> fn(&'t Tree<'t>) -> Found<'t>,
     pub complexity: LazyLock<Complexity>,
@@ -27,6 +26,10 @@ pub struct Syntax {
     pub docs: Option<&'static DocComments>,
 }
 
+/// What a language makes of a text before it is parsed, nothing where it is parsed as it is, or the paths of the files that
+/// are needed for that.
+pub type Prepare = fn(&File) -> Result<Option<Prepared>, Vec<String>>;
+
 /// A text that a language has changed before it is parsed. The lines stay where they are.
 pub struct Prepared {
     pub text: String,
@@ -34,16 +37,17 @@ pub struct Prepared {
     pub finish: Box<dyn FnOnce(&mut Found)>,
 }
 
-/// Reads a file: its analysis as JSON, or why it has none.
+/// Reads a file: its analysis as JSON, or why there is none yet.
 // port: src/core/file-analyzer.ts#readWithGrammar@321086e5d36a
-pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Syntax) -> Result<String, String> {
-    let (prepared, finish) = syntax.prepare.and_then(|prepare| prepare(file)).map(|prepared| (prepared.text, prepared.finish)).unzip();
+pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Syntax) -> Result<String, Answer> {
+    let prepared = syntax.prepare.map_or(Ok(None), |prepare| prepare(file)).map_err(Answer::Asks)?;
+    let (prepared, finish) = prepared.map(|prepared| (prepared.text, prepared.finish)).unzip();
     let text = prepared.as_deref().unwrap_or(file.text);
     let tree = file_tree::read(syntax.grammar, text)?;
 
     let mut found = (syntax.read)(&tree);
     if let Some(why) = found.failed {
-        return Err(why.to_string());
+        return Err(why.to_string().into());
     }
     for import in &mut found.imports {
         if let Some((_, name)) = file.renamed.iter().find(|(written, _)| *written == import.source) {

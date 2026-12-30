@@ -148,7 +148,8 @@ fn first_sentence<'r>(rows: impl Iterator<Item = &'r str>) -> Option<String> {
     Some([cut_text(cut, end), "\u{2026}"].concat())
 }
 
-fn in_one_line(text: &str) -> String {
+/// The text with one space for each run of white space, and none around it.
+pub fn in_one_line(text: &str) -> String {
     trim(&js_regex!(r"\s+", "g").replace(text, " ")).to_string()
 }
 

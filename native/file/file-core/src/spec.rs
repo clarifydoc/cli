@@ -5,7 +5,7 @@ use std::cell::OnceCell;
 
 use js_regex::{JsRegex, Match};
 
-use crate::analysis::File;
+use crate::analysis::{Answer, File};
 use crate::calls::LineCalls;
 use crate::facts::{Function, Import};
 use crate::frameworks::FrameworkHints;
@@ -27,10 +27,10 @@ pub enum Claim {
 
 /// How a language declares, imports and calls. `//` begins a comment in all of them.
 pub struct Spec {
-    /// Reads the file in another way than by the patterns below, once the other files are there: its analysis as JSON, or why
-    /// it cannot be read here. The fields that say what a file or a path is hold there too.
+    /// Reads the file in another way than by the patterns below: its analysis as JSON, or another answer. Where it needs other
+    /// files of the project (`File::other`) that is `Answer::Asks`, and it is called again with them. The fields that say what a file or a path is hold there too.
     pub read: Option<ReadFile>,
-    /// Asked before anything of a file is read, and before other files are asked for. Nothing: every file with its ending is
+    /// Asked before anything of a file is read. Nothing: every file with its ending is
     /// one of its own.
     pub claim: Option<fn(&File) -> Claim>,
     pub functions: &'static [Pattern],
@@ -41,8 +41,6 @@ pub struct Spec {
     pub param: ParamParser,
     /// What is read of the functions once they are all there.
     pub after_functions: Option<AfterFunctions>,
-    /// The paths of the files that are needed next to this one, as far as those that are there (`File::other_files`) say.
-    pub other_files: Option<fn(&File) -> Vec<String>>,
     /// Whether what a file runs outside of its functions is read, as a function of its own.
     pub top_level_calls: bool,
     /// Whether the text is searched for what it should not hold.
@@ -99,7 +97,6 @@ impl Spec {
         end_line: |_, row| row + 1,
         param: |_| None,
         after_functions: None,
-        other_files: None,
         top_level_calls: false,
         searched: true,
         names_test: |_| false,
@@ -110,7 +107,7 @@ impl Spec {
     };
 }
 
-pub type ReadFile = fn(&File, &Spec, &FrameworkHints) -> Result<String, String>;
+pub type ReadFile = fn(&File, &Spec, &FrameworkHints) -> Result<String, Answer>;
 
 pub type AfterFunctions = for<'t> fn(&[Line<'t>], &mut [Function<'t>]);
 

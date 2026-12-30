@@ -36,7 +36,6 @@ pub const LANGUAGES: [Language; 1] = [("bash", &BASH)];
 
 const BASH: Spec = Spec {
     read: Some(|file, spec, hints| file_syntax::analysis(file, spec, hints, &SYNTAX)),
-    other_files: Some(path::needs),
     // port: src/extractors/plugins/bash/manifest.ts#bashManifest@a20a965e8f0a
     names_test: |path| js_regex!(r"(?:^|\/)tests?\/.*\.(?:sh|bash)$").test(path) || js_regex!(r"_test\.(?:sh|bash)$").test(path) || path.ends_with(".bats"),
     ..Spec::NONE

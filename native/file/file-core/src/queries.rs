@@ -158,7 +158,7 @@ fn closed(bytes: &[u8], at: usize) -> Option<usize> {
 fn accesses_of_one(text: &str) -> Vec<Access> {
     let statement =
         js_regex!(r#"\b(information_schema|pg_catalog|performance_schema|mysql|sys|master|msdb)\s*\.\s*(?:\x60([^\x60]+)\x60|"([^"]+)"|\[([^\]]+)\])"#, "gi")
-            .replace_with(text, |found| [found.get(1).unwrap_or_default(), ".", captured(found, 2, 3).unwrap_or_default()].concat());
+            .replace_with(text, |found| [found.get(1).unwrap_or_default(), ".", found.first_of(2..=4).unwrap_or_default()].concat());
     let statement = statement.as_str();
     if let Some(name) = procedure_call(statement) {
         return vec![Access { verb: EXEC, name: name.to_string(), routine: true, joined: false }];
@@ -184,7 +184,7 @@ fn accesses_of_one(text: &str) -> Vec<Access> {
         let write = js_regex!(r#"^(INSERT\s+OVERWRITE(?:\s+(?:TABLE|INTO)\b)?(?!\s+(?:LOCAL\s+)?DIRECTORY\b)|INSERT\s+(?:OR\s+\w+\s+)?(?:(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE)\s+)*INTO|UPDATE(?:\s+(?:LOW_PRIORITY|IGNORE)\b)*|DELETE\s+(?:(?:LOW_PRIORITY|QUICK|IGNORE)\s+)*FROM|REPLACE\s+(?:(?:LOW_PRIORITY|DELAYED)\s+)?INTO|MERGE\s+INTO|TRUNCATE\s+TABLE|ALTER\s+TABLE)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:(?:\[[^\]]+\]|"[^"]+"|\x60[^\x60]+\x60|[\p{L}\p{M}\p{N}_]+)\.(?=[\["\x60]))?(?:\[([^\]]+)\]|"([^"]+)"|\x60([^\x60]+)\x60|([\p{L}\p{M}\p{N}_.]+(?:\$[\p{L}\p{M}\p{N}_.$]*)?))"#, "iu")
             .exec(own, 0)
             .or_else(|| js_regex!(r#"^(CREATE\s+TABLE|DROP\s+TABLE)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:(?:\[[^\]]+\]|"[^"]+"|\x60[^\x60]+\x60|[\p{L}\p{M}\p{N}_]+)\.(?=[\["\x60]))?(?:\[([^\]]+)\]|"([^"]+)"|\x60([^\x60]+)\x60|([\p{L}\p{M}\p{N}_.]+(?:\$[\p{L}\p{M}\p{N}_.$]*)?))"#, "iu").exec(own, 0));
-        let mut written = write.as_ref().and_then(|write| captured(write, 2, 4));
+        let mut written = write.as_ref().and_then(|write| write.first_of(2..=5));
         let deleted = write.is_none().then(|| js_regex!(r"^DELETE\s+(?:TOP\s*\([^)]*\)\s*(?:PERCENT\s+)?)?(\w+)\s+FROM\b", "i").first_group(own)).flatten();
         if let Some(name) = deleted {
             // Only a name that a source has: `Delete item from cart` is no statement.
@@ -274,7 +274,7 @@ fn sources_of<'t>(sql: &'t str, verb: &str) -> Vec<Named<'t>> {
         if !in_scope || (starts_with(word, "USING") && !using) {
             continue;
         }
-        found.push(Named { name: captured(&source, 1, 4).unwrap_or_default(), routine, top });
+        found.push(Named { name: source.first_of(1..=4).unwrap_or_default(), routine, top });
         let behind = &sql[source.end()..];
         if !routine && starts_with(word, "JOIN") {
             if let Some(comma) = comma_after_on(behind) {
@@ -297,7 +297,7 @@ fn comma_sources<'t>(mut rest: &'t str, top: bool, found: &mut Vec<Named<'t>>) {
     );
     while let Some(source) = comma.exec(rest, 0) {
         let routine = source.get(5).is_some();
-        found.push(Named { name: captured(&source, 1, 4).unwrap_or_default(), routine, top });
+        found.push(Named { name: source.first_of(1..=4).unwrap_or_default(), routine, top });
         if routine {
             break;
         }
@@ -422,7 +422,7 @@ fn source_aliases(sql: &str) -> LookupMap<String, &str> {
         "giu"
     );
     for source in source.match_all(sql) {
-        let (Some(name), Some(alias)) = (captured(&source, 1, 4), source.get(5)) else { continue };
+        let (Some(name), Some(alias)) = (source.first_of(1..=4), source.get(5)) else { continue };
         if !js_regex!(r"^(?:WHERE|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|CROSS|NATURAL|ORDER|GROUP|ON|UNION|HAVING|LIMIT|FOR|INTO|SET|VALUES|PLAN|ROWS|FETCH|OFFSET|USING|WITH|WINDOW|EXCEPT|INTERSECT|RETURNING|STRAIGHT_JOIN|APPLY|AND|OR|WHEN|THEN|AS|FROM)$", "i").test(alias) {
             aliases.insert(alias.to_lowercase(), name);
         }
@@ -447,21 +447,21 @@ fn procedure_call(statement: &str) -> Option<&str> {
         "iu"
     );
     if let Some(call) = procedure.exec(statement, 0) {
-        return routine_name(captured(&call, 1, 4));
+        return routine_name(call.first_of(1..=4));
     }
     let call = js_regex!(
         r#"^\s*\{?\s*CALL\s+(?:(?:\[[^\]]+\]|"[^"]+"|\x60[^\x60]+\x60|[\p{L}\p{M}\p{N}_]+)\.(?=[\["\x60]))?(?:\[([^\]]+)\]|"([^"]+)"|\x60([^\x60]+)\x60|([\p{L}\p{M}\p{N}_.]+(?:\$[\p{L}\p{M}\p{N}_.$]*)?))\s*\("#,
         "iu"
     );
     if let Some(call) = call.exec(statement, 0) {
-        return routine_name(captured(&call, 1, 4));
+        return routine_name(call.first_of(1..=4));
     }
     let exec = js_regex!(
         r#"^\s*EXEC(?:UTE)?\s+(?!(?:IMMEDIATE|BLOCK|STATEMENT|AS|sp_executesql)\b)(?:@\w+\s*=\s*)?(?:(?:\[[^\]]+\]|"[^"]+"|\x60[^\x60]+\x60|[\p{L}\p{M}\p{N}_]+)\.(?=[\["\x60]))?(?:\[([^\]]+)\]|"([^"]+)"|\x60([^\x60]+)\x60|([\p{L}\p{M}\p{N}_.]+(?:\$[\p{L}\p{M}\p{N}_.$]*)?))"#,
         "iu"
     );
     let exec = exec.exec(statement, 0)?;
-    let name = captured(&exec, 1, 4)?;
+    let name = exec.first_of(1..=4)?;
     // Prose opens with `Execute` too: a routine is spelled as one or has arguments.
     let is_spelled = exec.as_str().contains('[') || name.contains(['.', '_', '$']) || js_regex!(r"^\s*[(@:?]").test(&statement[exec.end()..]);
     if is_spelled {
@@ -502,12 +502,6 @@ fn table_name<'t>(name: Option<&'t str>, given: &LookupSet<String>) -> Option<&'
 // port: src/extractors/plugins/shared/sql-string-sources.ts#ENTITY_SPELLING@81eb7d8f82fb
 fn is_no_table(name: &str) -> bool {
     !matches!(name, "Order" | "Group") && NOT_A_TABLE.contains(&&*name.to_uppercase())
-}
-
-/// The first of these groups that the match has: a name can be written in several ways.
-// port: src/extractors/plugins/shared/sql-string-sources.ts#captured@4e3094971cc6
-fn captured<'t>(found: &Match<'t>, first: usize, further: usize) -> Option<&'t str> {
-    (first..=first + further - 1).find_map(|group| found.get(group))
 }
 
 fn starts_with(text: &str, word: &str) -> bool {

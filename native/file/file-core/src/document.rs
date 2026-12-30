@@ -461,11 +461,11 @@ fn without_comment(value: &str) -> &str {
 /// What stands behind a `-` that begins an item of a list. The text has no white space before it.
 fn item(text: &str) -> Option<&str> {
     let after = text.strip_prefix('-')?;
-    ((after.is_empty() || after.starts_with(is_space)) && in_one_line(trim_start(after))).then_some(after)
+    ((after.is_empty() || after.starts_with(is_space)) && has_one_line(trim_start(after))).then_some(after)
 }
 
 /// Whether a `.` takes every sign of the text. A line of a file can hold two that end a line of a pattern.
-fn in_one_line(text: &str) -> bool {
+fn has_one_line(text: &str) -> bool {
     !text.contains(['\u{2028}', '\u{2029}'])
 }
 
@@ -499,13 +499,13 @@ fn quoted_key(text: &str, end: usize) -> Option<(&str, &str)> {
 
 /// `key: value` of a line, from the key on. The key can hold a colon with something behind it: `Kit::Size`.
 fn block_key(text: &str) -> Option<(&str, &str)> {
-    let quoted = quotes_end(text, in_one_line).and_then(|end| quoted_key(text, end)).filter(|(_, value)| in_one_line(value));
+    let quoted = quotes_end(text, has_one_line).and_then(|end| quoted_key(text, end)).filter(|(_, value)| has_one_line(value));
     quoted.or_else(|| {
         if text.starts_with(':') {
             return None;
         }
         let mut split = text.match_indices(':').filter_map(|(colon, _)| Some((trim_end(&text[..colon]), value_behind(text, colon)?)));
-        split.next().filter(|(_, value)| in_one_line(value))
+        split.next().filter(|(_, value)| has_one_line(value))
     })
 }
 
@@ -635,7 +635,7 @@ mod tests {
             assert_eq!(item(line.trimmed_start()).map(trim_start), of_item, "{text:?}");
             assert_eq!(line.first() == b'#', js_regex!(r"^\s*#").test(text), "{text:?}");
             let value = trim_start(text);
-            if in_one_line(value) {
+            if has_one_line(value) {
                 let end = js_regex!(r"\s+#.*$").exec(value, 0).map_or(value.len(), |found| found.start());
                 assert_eq!(without_comment(value), &value[..end], "{text:?}");
             }

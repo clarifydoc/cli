@@ -9,9 +9,10 @@ fn file<'a>(path: &'a str, text: &'a str, other_files: &'a [OtherFile<'a>]) -> F
     File { other_files, ..pieces::file("bash", path, text) }
 }
 
-/// The text that is parsed for a test that needs no other file.
+/// The text that is parsed for a test whose helpers are not there.
 fn prepared(text: &str) -> String {
-    prepare(&file("garage/club.bats", text, &[])).unwrap().text
+    let gone = ["garage/kit.bash", "garage/kit.sh", "garage/a/away.sh"].map(|path| OtherFile { path, text: None });
+    prepare(&file("garage/club.bats", text, &gone)).unwrap().unwrap().text
 }
 
 /// The analysis of a test, and what it has asked for, with these files in the project.
@@ -54,7 +55,7 @@ fn a_test_is_a_function_with_a_title() {
     assert!(json.contains("\"testCase\":{\"title\":\"setup\",\"path\":[],\"kind\":\"hook\"}}"), "{json}");
     assert!(json.contains("{\"name\":\"__bats_test_2\",\"params\":[]"), "{json}");
     assert!(json.contains("{\"functionName\":\"parks \\\"one\\\" club\""), "{json}");
-    assert!(prepare(&file("garage/club.sh", "@test \"a\" {", &[])).is_none());
+    assert!(prepare(&file("garage/club.sh", "@test \"a\" {", &[])).unwrap().is_none());
 }
 
 /// One that the grammar takes for no function is a command of the file.

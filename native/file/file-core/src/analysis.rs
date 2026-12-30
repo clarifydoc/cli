@@ -39,6 +39,13 @@ pub struct OtherFile<'a> {
     pub text: Option<&'a str>,
 }
 
+impl<'a> File<'a> {
+    /// What the project holds at a path: nothing is known yet, there is no such file, or its text.
+    pub fn other(&self, path: &str) -> Option<Option<&'a str>> {
+        self.other_files.iter().find(|other| other.path == path).map(|other| other.text)
+    }
+}
+
 /// What a reading comes to.
 #[derive(Debug, PartialEq)]
 pub enum Answer {
@@ -54,7 +61,14 @@ pub enum Answer {
     Failed(String),
 }
 
-/// Reads a file of a language: its analysis as JSON, once the other files it needs are there. A language to which another
+/// A reading that breaks off with a text has failed for that reason.
+impl From<String> for Answer {
+    fn from(why: String) -> Self {
+        Answer::Failed(why)
+    }
+}
+
+/// Reads a file of a language: its analysis as JSON, or what is to be done first. A language to which another
 /// has handed the file is not asked whether it is one of its own.
 pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
     if let (Some(claim), None) = (spec.claim, file.owner) {
@@ -66,19 +80,23 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
             Claim::ReadAs(language) => return Answer::ReadAs(language),
         }
     }
-    let mut asks: Vec<String> = spec.other_files.map(|of| of(file)).unwrap_or_default();
-    // Each once, however often the file names it: its whole text comes back.
-    let mut known: LookupSet<String> = file.other_files.iter().map(|other| other.path.to_string()).collect();
-    asks.retain(|path| known.insert(path.clone()));
-    if asks.is_empty() {
-        spec.read.unwrap_or(analysis)(file, spec, hints).map_or_else(Answer::Failed, Answer::Json)
-    } else {
-        Answer::Asks(asks)
+    match spec.read.unwrap_or(analysis)(file, spec, hints) {
+        Ok(json) => Answer::Json(json),
+        Err(Answer::Asks(mut paths)) => {
+            // Each once, however often the file names it: its whole text comes back.
+            let mut known: LookupSet<String> = file.other_files.iter().map(|other| other.path.to_string()).collect();
+            paths.retain(|path| known.insert(path.clone()));
+            if paths.is_empty() {
+                return Answer::Failed("it asks for nothing but what it was given".to_string());
+            }
+            Answer::Asks(paths)
+        }
+        Err(answer) => answer,
     }
 }
 
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
-fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, String> {
+fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, Answer> {
     // Which names are types is what the language whose file it is says.
     let owner = file.owner.unwrap_or(spec);
     let source = Source::new(file.text);
@@ -92,7 +110,7 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     if let Some(read) = spec.facts {
         read(&Reading::new(file.path, file.text, &lines, &functions), &mut facts);
         if let Some(why) = facts.failed.take() {
-            return Err(why);
+            return Err(why.into());
         }
     }
     let setup = spec.top_level_calls.then(|| setup(&lines, &functions, spec, &mut blanked)).flatten();
@@ -167,12 +185,16 @@ mod tests {
     use crate::security::{Rule, Search};
 
     /// A language whose files name others, `needs <path>` on a line of its own, and those others again.
-    const LEAGUE: Spec = Spec { other_files: Some(needed), ..Spec::NONE };
+    const LEAGUE: Spec = Spec { read: Some(league), ..Spec::NONE };
 
-    fn needed(file: &File) -> Vec<String> {
+    fn league(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, Answer> {
         let others = file.other_files.iter().filter_map(|other| other.text);
         let lines = std::iter::once(file.text).chain(others).flat_map(str::lines);
-        lines.filter_map(|line| line.strip_prefix("needs ")).map(str::to_string).collect()
+        let needed: Vec<&str> = lines.filter_map(|line| line.strip_prefix("needs ")).collect();
+        if needed.iter().all(|path| file.other(path).is_some()) && !file.text.ends_with("again") {
+            return analysis(file, spec, hints);
+        }
+        Err(Answer::Asks(needed.into_iter().map(str::to_string).collect()))
     }
 
     #[test]
@@ -187,6 +209,7 @@ mod tests {
         let player = OtherFile { path: "player", text: Some("") };
         assert!(matches!(ask(text, &[club(), gone(), player]), Answer::Json(json) if json.starts_with(r#"{"filePath":"cup""#)));
         assert!(matches!(ask("", &[]), Answer::Json(_)));
+        assert!(matches!(ask("needs gone\nagain", &[gone()]), Answer::Failed(_)));
     }
 
     #[test]

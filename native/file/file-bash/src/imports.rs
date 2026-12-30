@@ -10,6 +10,7 @@ use model::trim;
 
 use crate::commands::{operand_text, operands};
 use crate::kinds::Kinds;
+use crate::path::is_script;
 
 /// The imports, in the order of the text. Commands and assignments are given in that order.
 #[derive(Default)]
@@ -34,7 +35,6 @@ impl<'t> Imports<'t> {
         let name = node.child(kinds.name).map_or("", Node::text);
         let line = node.row() as u32 + 1;
         let first = || operands(node, kinds).next().map(|operand| operand_text(operand, kinds));
-        let is_script = |path: &str| path.ends_with(".sh") || path.ends_with(".bash");
         if let (true, Some(path)) = (matches!(name, "source" | "."), first()) {
             self.found.extend(self.path(path).map(|path| Import::new(path, line)));
             return;
@@ -53,23 +53,16 @@ impl<'t> Imports<'t> {
         let mut path = trim(raw);
         path = path.strip_prefix(['"', '\'']).unwrap_or(path);
         path = path.strip_suffix(['"', '\'']).unwrap_or(path);
-        let mut is_own = false;
-        // What stands behind the folder of the script; a point for that folder is to stand before it.
-        let mut behind = Cow::Borrowed(path);
-        if let Some(end) = own_folder(path) {
-            behind = [".", &path[end..]].concat().into();
-            is_own = true;
-        }
-        if let Some(variable) =
-            js_regex!(r"^\$\{?(\w+)\}?(?=\/)").exec(path, 0).filter(|found| !is_own && found.get(1).is_some_and(|name| self.own_folder.contains(name)))
-        {
-            behind = [".", &path[variable.end()..]].concat().into();
-            is_own = true;
-        }
+        let own = own_folder(path).or_else(|| {
+            let variable = js_regex!(r"^\$\{?(\w+)\}?(?=\/)").exec(path, 0)?;
+            self.own_folder.contains(variable.get(1)?).then(|| variable.end())
+        });
+        // What stands behind the folder of the script, with a point for that folder before it.
+        let behind = own.map_or(Cow::Borrowed(path), |end| [".", &path[end..]].concat().into());
         if js_regex!(r"[$`*?]").test(&*behind) || behind.starts_with(['/', '~']) || behind.is_empty() {
             return None;
         }
-        let from_here = behind.starts_with(if is_own { "./../" } else { "./" });
+        let from_here = behind.starts_with(if own.is_some() { "./../" } else { "./" });
         let path = match behind {
             path if !from_here => path,
             Cow::Borrowed(path) => path[2..].into(),
