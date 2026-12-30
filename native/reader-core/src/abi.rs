@@ -67,7 +67,7 @@ fn parse_with(src: &[u8], grammar: &Loaded) -> Option<Tree> {
         let mut p = p.borrow_mut();
         if p.is_none() {
             let mut parser = Parser::new();
-            parser.set_language(&grammar.language).ok()?;
+            parser.set_language(grammar.language).ok()?;
             *p = Some(parser);
         }
         p.as_mut()?.parse(rewritten.as_deref().unwrap_or(src), None)

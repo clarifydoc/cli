@@ -509,7 +509,7 @@ impl Iterator for Kids<'_> {
 
 /// The argument list of `fn _(){_(…);}`: the whole text is that one call, whose `(` is at `open`.
 fn arguments_of(root: Node, open: u32) -> Option<Node> {
-    let only = |n: Node<'_>| -> Option<usize> { (n.named_child_count() == 1).then_some(0) };
+    let only = |n: Node<'_>| -> Option<u32> { (n.named_child_count() == 1).then_some(0) };
     let function = root.named_child(only(root)?)?;
     let body = function.child_by_field_name("body")?;
     let statement = body.named_child(only(body)?)?;

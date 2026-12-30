@@ -45,7 +45,7 @@ pass-classes = { path = "pass/pass-classes" }
 pass-edges = { path = "pass/pass-edges" }
 pass-graph = { path = "pass/pass-graph" }
 reader_core = { path = "reader-core" }
-tree-sitter = "=0.25.10"
+tree-sitter = "=0.27.2"
 
 # What of native/ belongs to one language: its plugin folder in src/extractors/plugins/, and the crates, or files and
 # folders inside one, that hold its code. Everything else is core and names no language (scripts/check-rust-source.mjs).
