@@ -34,6 +34,24 @@ pub struct DataSource<'t> {
     pub client: Option<Cow<'t, str>>,
     pub where_fields: Vec<WhereField<'t>>,
     pub where_objects: Vec<WhereObject<'t>>,
+    /// The server that a request goes to, where the file says it.
+    pub base: Option<BaseRef<'t>>,
+}
+
+/// What the address of a server is known by (`CallBaseRef`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseRef<'t> {
+    pub kind: &'static str,
+    pub key: Cow<'t, str>,
+}
+
+impl BaseRef<'_> {
+    pub(crate) fn write_to(&self, out: &mut Writer) {
+        out.object(|out| {
+            out.key("kind").text(self.kind);
+            out.key("key").text(&self.key);
+        });
+    }
 }
 
 /// A field that a statement filters on, and where the value for it comes from.
@@ -108,6 +126,9 @@ impl Record for DataSource<'_> {
                 names(out, "except", &object.except);
             });
         });
+        if let Some(base) = &self.base {
+            base.write_to(out.key("baseRef"));
+        }
     }
 }
 

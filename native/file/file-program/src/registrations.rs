@@ -5,7 +5,8 @@ use std::borrow::Cow;
 use file_core::Record;
 use model::Writer;
 
-use crate::call::{flag, text};
+use crate::call::{flag, names, text};
+use crate::data::BaseRef;
 
 /// The type that stands for an interface (`DiBinding`).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -66,6 +67,13 @@ pub struct PathCall<'t> {
     /// The name of each argument that is no more than one.
     pub argument_names: Vec<Option<Cow<'t, str>>>,
     pub method: Option<Cow<'t, str>>,
+    /// The type of the value that it is made on, and the fields that lead from there to what has the method.
+    pub receiver_type: Option<Cow<'t, str>>,
+    pub receiver_fields: Vec<Cow<'t, str>>,
+    /// The server behind each argument that is a URL.
+    pub bases: Vec<Option<BaseRef<'t>>>,
+    /// The TypeScript writes the line before the method.
+    pub method_last: bool,
     /// From 1.
     pub line: u32,
 }
@@ -79,8 +87,57 @@ impl Record for PathCall<'_> {
         if self.argument_names.iter().any(Option::is_some) {
             list(out.key("argNames"), &self.argument_names);
         }
-        text(out, "method", self.method.as_deref());
+        if !self.method_last {
+            text(out, "method", self.method.as_deref());
+        }
         out.key("line").whole(self.line.into());
+        text(out, "receiverType", self.receiver_type.as_deref());
+        names(out, "receiverFields", &self.receiver_fields);
+        if self.method_last {
+            text(out, "method", self.method.as_deref());
+        }
+        if self.bases.iter().any(Option::is_some) {
+            out.key("argBaseRefs").list(&self.bases, |out, base| match base {
+                Some(base) => base.write_to(out),
+                None => {
+                    out.null();
+                }
+            });
+        }
+    }
+}
+
+/// A function that runs when a message comes (`FileAnalysis.messageHandlers`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MessageHandler<'t> {
+    pub message: Cow<'t, str>,
+    pub handler: Cow<'t, str>,
+    /// From 1.
+    pub line: u32,
+}
+
+impl Record for MessageHandler<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("message").text(&self.message);
+        out.key("handler").text(&self.handler);
+        out.key("line").whole(self.line.into());
+    }
+}
+
+/// A file that the compiler puts into the program (`FilePathRead`), by its path from the folder of the file that says so.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct EmbeddedFile<'t> {
+    pub path: Cow<'t, str>,
+    /// From 1.
+    pub line: u32,
+}
+
+impl Record for EmbeddedFile<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("parts").list([&self.path], |out, part| out.text(part));
+        out.key("line").whole(self.line.into());
+        out.key("anchor").text("file");
+        flag(out, "embedded", true);
     }
 }
 
@@ -130,5 +187,20 @@ mod tests {
         call.argument_names[1] = Some("club".into());
         (call.receiver, call.method) = (Some("league".into()), Some("GET".into()));
         assert_eq!(json(&call), r#"{"callee":"Fetch","receiver":"league","args":["/clubs",null],"argNames":[null,"club"],"method":"GET","line":1}"#);
+        let bases = vec![None, Some(BaseRef { kind: "own-server", key: "keeper.uri()".into() })];
+        call = PathCall { receiver: None, argument_names: Vec::new(), method_last: true, bases, ..call };
+        (call.receiver_type, call.receiver_fields) = (Some("Club".into()), vec!["league".into()]);
+        assert_eq!(
+            json(&call),
+            r#"{"callee":"Fetch","args":["/clubs",null],"line":1,"receiverType":"Club","receiverFields":["league"],"method":"GET","argBaseRefs":[null,{"kind":"own-server","key":"keeper.uri()"}]}"#
+        );
+    }
+
+    #[test]
+    fn a_file_names_what_it_takes_in() {
+        let handler = MessageHandler { message: "LeagueEvent::Kickoff".into(), handler: "kick_off".into(), line: 4 };
+        assert_eq!(json(&handler), r#"{"message":"LeagueEvent::Kickoff","handler":"kick_off","line":4}"#);
+        let file = EmbeddedFile { path: "../data/clubs.csv".into(), line: 2 };
+        assert_eq!(json(&file), r#"{"parts":["../data/clubs.csv"],"line":2,"anchor":"file","embedded":true}"#);
     }
 }

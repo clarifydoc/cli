@@ -65,6 +65,8 @@ pub struct Function<'t> {
     pub returns_text: Option<Cow<'t, str>>,
     /// The sentence that the comment above it says.
     pub doc: Option<String>,
+    /// The address that it builds: `/clubs/{id}` of its parameter `id`.
+    pub url_template: Option<String>,
 }
 
 /// Its type parameters, and what its parameters are written as.
@@ -273,5 +275,6 @@ impl Record for Function<'_> {
         names(out, "untypedLocals", &self.untyped_locals);
         text(out, "returnsString", self.returns_text.as_deref());
         text(out, "doc", self.doc.as_deref());
+        text(out, "urlTemplate", self.url_template.as_deref());
     }
 }

@@ -43,7 +43,7 @@ fn over_lines(lines: &[Line], last: usize, attribute: fn(&str) -> Option<&str>) 
         let joined = lines[first..=last].iter().map(|line| without_comment(line.text)).collect::<Vec<_>>().join(" ");
         let text = attribute(&joined).filter(|_| closes_at_end(&joined))?;
         let opened = js_regex!(r"([([])\s+", "g").replace(trim(text), "$1");
-        Some((first, js_regex!(r",?\s+([)\]])", "g").replace(&*opened, "$1").into()))
+        Some((first, js_regex!(r",?\s+([)\]])", "g").replace(&*opened, "$1")))
     })
 }
 

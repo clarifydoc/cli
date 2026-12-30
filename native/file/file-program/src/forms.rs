@@ -200,6 +200,12 @@ fn blanked(text: &str, lexicon: &Lexicon) -> (Vec<u8>, Vec<u8>) {
     (kept, code)
 }
 
+/// A text without its comments and without all strings, for one that is a part of a line. What goes is white space of the same
+/// length.
+pub fn code_of(text: &str, lexicon: &Lexicon) -> String {
+    String::from_utf8(blanked(text, lexicon).1).expect("whole characters are blanked")
+}
+
 /// Where the comment ends that begins at a place.
 fn comment_end(text: &str, at: usize, lexicon: &Lexicon) -> usize {
     let (open, close) = lexicon.block_comment;
