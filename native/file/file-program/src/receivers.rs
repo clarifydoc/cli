@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_core::is_type_shaped;
 use lookup::{LookupMap, LookupSet};
-use model::{is_space, is_word, receiver_type};
+use model::{is_word, receiver_type, without_space};
 
 use crate::call::Call;
 use crate::class::Class;
@@ -174,7 +174,7 @@ fn is_receiver_known(parts: &[&str], in_scope: impl Fn(&str) -> bool, value_path
 
 /// A part of a path without white space, and without the `?` or `!` behind it.
 fn bare(part: &str) -> Cow<'_, str> {
-    let part: Cow<str> = if part.contains(is_space) { part.chars().filter(|c| !is_space(*c)).collect::<String>().into() } else { part.into() };
+    let part = without_space(part);
     let len = part.strip_suffix('?').unwrap_or_else(|| part.trim_end_matches('!')).len();
     match part {
         Cow::Borrowed(part) => part[..len].into(),

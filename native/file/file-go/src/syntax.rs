@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use js_regex::{built, js_regex, JsRegex};
 use model::{depth_of, is_space, is_word_byte, outside, split_top_level, trim, trim_end, Hidden, Split, Tail, BRACKETS};
 
+pub use model::without_space;
+
 /// A name of Go in a pattern: a letter that is not ASCII belongs to it too, one past U+FFFF as well.
 // port: src/extractors/plugins/go/syntax.ts#GO_NAME@4ee74029d97a
 pub const NAME: &str = r"[^\x00-@\[-^`{-\x7f][^\x00-/:-@\[-^`{-\x7f]*";
@@ -261,15 +263,6 @@ pub fn body_at(code: &str, open: usize) -> Option<std::ops::Range<usize>> {
 pub fn container<'x>(written: &'x str) -> Option<Cow<'x, str>> {
     let of = without_space(written);
     js_regex!(r"^\*?(?:\[\d*\]|map\[|chan\b|<-chan\b)").test(&*of).then_some(of)
-}
-
-/// A text without its white space.
-pub fn without_space(text: &str) -> Cow<'_, str> {
-    if text.contains(is_space) {
-        text.chars().filter(|c| !is_space(*c)).collect::<String>().into()
-    } else {
-        text.into()
-    }
 }
 
 /// The method that a constant of `net/http` stands for.

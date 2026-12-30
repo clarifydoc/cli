@@ -1,5 +1,6 @@
 //! What JavaScript does with text and numbers where Rust's own functions do something else.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 /// A text that need not be there, as a template literal writes it: a key made from the first item of an empty list spells
@@ -14,6 +15,15 @@ pub const LINE_ENDS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 /// What `\s` of JavaScript takes: unlike Rust's white space U+FEFF is part of it and U+0085 is not.
 pub fn is_space(c: char) -> bool {
     c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
+/// A text without its white space.
+pub fn without_space(text: &str) -> Cow<'_, str> {
+    if text.contains(is_space) {
+        text.chars().filter(|c| !is_space(*c)).collect::<String>().into()
+    } else {
+        text.into()
+    }
 }
 
 /// `String.prototype.trim`.
@@ -143,6 +153,7 @@ mod tests {
             assert_eq!(trim(kept), kept);
         }
         assert_eq!(trim(spaces), "");
+        assert_eq!((without_space(&format!("Club{spaces}<{spaces}A>")), without_space("a\u{85}b")), ("Club<A>".into(), "a\u{85}b".into()));
         assert_eq!((trim_start("\u{feff} a b\u{a0}"), trim_end("\u{feff} a b\u{a0}")), ("a b\u{a0}", "\u{feff} a b"));
     }
 
