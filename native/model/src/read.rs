@@ -60,11 +60,20 @@ pub struct Reader<'a> {
     /// The text is of a recorded run (`recording.rs`): it holds the `memory` fields too, and every required field.
     #[doc(hidden)]
     pub recorded: bool,
+    /// The text is none that the engine wrote ([`foreign`](Self::foreign)).
+    foreign: bool,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str) -> Self {
-        Reader { text, at: 0, opened: false, depth: 0, recorded: false }
+        Reader { text, at: 0, opened: false, depth: 0, recorded: false, foreign: false }
+    }
+
+    /// A reader of a text that the engine did not write: an escape for half a character stands for U+FFFD, and whoever goes
+    /// into the lists and objects says how deep.
+    // port: src/core/cut-text.ts#parseJson@d4dcce06f163
+    pub fn foreign(text: &'a str) -> Self {
+        Reader { foreign: true, ..Reader::new(text) }
     }
 
     pub fn problem(&self, what: impl Into<String>) -> Problem {
@@ -127,7 +136,7 @@ impl<'a> Reader<'a> {
     /// Goes into a list or an object: the items are read while [`more`](Self::more) says there is one.
     pub fn open(&mut self, kind: Kind) -> Read<()> {
         self.want(kind)?;
-        if self.depth == DEPTH {
+        if self.depth == DEPTH && !self.foreign {
             return Err(self.problem(format!("more than {DEPTH} lists and objects in one another")));
         }
         self.at += 1;
@@ -306,9 +315,14 @@ impl<'a> Reader<'a> {
         Ok(&self.text[start..end])
     }
 
+    /// A number, which is infinite where it is past the largest.
+    pub fn any_number(&mut self) -> Read<f64> {
+        self.digits()?.parse().map_err(|_| self.problem("a number JSON does not have"))
+    }
+
     pub fn fraction(&mut self) -> Read<f64> {
         let start = self.at;
-        let value: f64 = self.digits()?.parse().map_err(|_| self.problem("a number JSON does not have"))?;
+        let value = self.any_number()?;
         if value.is_finite() {
             Ok(value)
         } else {
@@ -372,7 +386,8 @@ impl<'a> Reader<'a> {
                     _ => None,
                 };
                 let code = pair.map_or(unit, |low| 0x10000 + ((unit - 0xd800) << 10) + (low - 0xdc00));
-                let c = char::from_u32(code).ok_or_else(|| self.problem(format!("half a character (\\u{unit:04x}), which no text can hold")))?;
+                let whole = char::from_u32(code).or(self.foreign.then_some(char::REPLACEMENT_CHARACTER));
+                let c = whole.ok_or_else(|| self.problem(format!("half a character (\\u{unit:04x}), which no text can hold")))?;
                 self.at += if pair.is_some() { 12 } else { 6 };
                 return Ok(c);
             }
