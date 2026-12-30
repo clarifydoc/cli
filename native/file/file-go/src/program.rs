@@ -16,7 +16,7 @@ use crate::generics::declared_return;
 use crate::returned_text::returned_text;
 use crate::shadows::hide_types;
 use crate::signature::{grouped_params, signature, signature_named_at, stated_result};
-use crate::text::{told, Text};
+use crate::text::{Text, Told};
 use crate::{
     arg_origins, build_constraints, data_sources, declared_types, di_bindings, entities, func_vars, grpc_register, http_clients, huma, imports, method_values,
     module_values, package, path_arg_calls, request_access, responses, routes, scheduled_jobs, test_cases, test_suites, thrift_handlers, where_fields,
@@ -126,13 +126,14 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         if !routes.is_empty() {
             draft.members_mut().for_each(|function| method_values::drop_handlers(function, &routes));
         }
+        let mut told = Told::new(text);
         for route in &mut routes {
-            if let Some(path) = told(&route.path, text) {
+            if let Some(path) = told.of(&route.path) {
                 route.path = path.into();
             }
         }
         for fact in &mut told_facts {
-            if let Some(data) = told(&fact.data, text) {
+            if let Some(data) = told.of(&fact.data) {
                 fact.data = data;
             }
         }

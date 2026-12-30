@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 use file_core::{Blanked, Line};
 use file_program::{Code, Forms};
-use js_regex::js_regex;
+use lookup::LookupMap;
 
 use crate::syntax::{cut_at_slashes, without_code_in_strings, without_comment, without_literals};
 
@@ -66,19 +66,49 @@ pub fn with_spaces<'c>(blanked: &'c str, forms: &Forms) -> Cow<'c, str> {
     out.into()
 }
 
-/// A text that was read from the lines without samples, with one space for each sign that a blanked string has: what is told of
-/// the string to others. White space that the file has itself stays. None: it has nothing else.
-pub fn told(read: &str, text: &Text) -> Option<String> {
-    let (served, own) = (text.served.text, text.forms.text);
-    let is_blanked = |string: String| served.match_indices(&string).any(|(at, _)| !own.as_bytes()[at..].starts_with(string.as_bytes()));
-    let spaces = |run: &str| {
-        if !own.contains(run) || is_blanked(format!("\"{run}\"")) || is_blanked(format!("`{run}`")) {
+/// What is told of the strings of a file to others: a blanked one has a space for each of its signs there.
+pub struct Told<'f> {
+    text: &'f Text<'f>,
+    /// Whether white space that was read is that of a blanked string, and not of the file itself.
+    is_blanked: LookupMap<String, bool>,
+}
+
+impl<'f> Told<'f> {
+    pub fn new(text: &'f Text<'f>) -> Self {
+        Told { text, is_blanked: LookupMap::new() }
+    }
+
+    /// A text that was read from the lines without samples. None: nothing in it is to change.
+    pub fn of(&mut self, read: &str) -> Option<String> {
+        if !read.contains(WIDE) {
+            return None;
+        }
+        let is_white = |c: char| c == ' ' || WIDE.contains(&c);
+        let (mut out, mut rest) = (String::with_capacity(read.len()), read);
+        while let Some(at) = rest.find(is_white) {
+            let end = rest[at..].find(|c| !is_white(c)).map_or(rest.len(), |end| at + end);
+            out.push_str(&rest[..at]);
+            out.push_str(&self.spaces(&rest[at..end]));
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        Some(out)
+    }
+
+    fn spaces(&mut self, run: &str) -> String {
+        let is_blanked = self.is_blanked.get(run).copied().unwrap_or_else(|| {
+            let (served, own) = (self.text.served.text, self.text.forms.text);
+            let stands = |string: String| served.match_indices(&string).any(|(at, _)| !own.as_bytes()[at..].starts_with(string.as_bytes()));
+            let is_blanked = !own.contains(run) || stands(format!("\"{run}\"")) || stands(format!("`{run}`"));
+            self.is_blanked.insert(run.to_owned(), is_blanked);
+            is_blanked
+        });
+        if is_blanked {
             run.chars().map(|_| ' ').collect()
         } else {
             run.to_owned()
         }
-    };
-    read.contains(WIDE).then(|| js_regex!(r"[ \u00a0\u2000]+", "g").replace_with(read, |run| spaces(run.as_str())))
+    }
 }
 
 impl<'t> Text<'t> {
@@ -195,7 +225,7 @@ impl<'t> Body<'t> {
 
 #[cfg(test)]
 mod tests {
-    use super::{told, with_spaces};
+    use super::{with_spaces, Told};
     use crate::testkit::with_text;
 
     #[test]
@@ -220,9 +250,14 @@ mod tests {
     fn a_blanked_string_is_told_with_spaces() {
         with_text("a(\"漢 b.c(é🏆\")\nd(\"/\u{a0}x\") /* \u{a0} */ e(`\"é\"`)", |text| {
             let blanked = text.served.row(0).trim_start_matches("a(\"").trim_end_matches("\")");
-            assert_eq!(told(&["/x/", blanked, "/y"].concat(), text), Some("/x/         /y".into()));
-            assert_eq!(told(" \u{a0} ", text), Some("   ".into()));
-            assert_eq!((told("/\u{a0}x", text), told("/a b", text)), (Some("/\u{a0}x".into()), None));
+            let mut told = Told::new(text);
+            assert_eq!(told.of(&["/x/", blanked, "/y"].concat()), Some("/x/         /y".into()));
+            assert_eq!(told.of(" \u{a0} "), Some("   ".into()));
+            assert_eq!((told.of("/\u{a0}x"), told.of("/a b")), (Some("/\u{a0}x".into()), None));
+            // The text of the file is searched once for each run of white space.
+            let mut told = Told::new(text);
+            (0..3).for_each(|_| assert_eq!(told.of("/\u{a0}x"), Some("/\u{a0}x".into())));
+            assert_eq!(told.is_blanked.len(), 1);
         });
     }
 
