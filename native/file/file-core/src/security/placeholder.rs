@@ -37,19 +37,24 @@ pub(super) fn is_placeholder(text: &str) -> bool {
 
 /// Whether the quoted value is prose or a name with parts (`club.token`), and has no form of a credential.
 // port: src/core/security-scanner.ts#isKeyShapedValue@38b03ac51648
-// port: src/core/security-scanner.ts#NAMESPACED_NAME@fb4212547182
 pub(super) fn is_key_shaped(text: &str) -> bool {
     let Some((_, value)) = quoted(text) else { return false };
     let value = trim(value);
     if FORMATS.iter().any(|format| format().test(value)) || url_password(value).is_some() {
         return false;
     }
-    value.contains(is_space) || js_regex!(r"^[A-Za-z_][\w-]*(?:[/.:][A-Za-z_][\w-]*)+$").test(value)
+    value.contains(is_space) || is_namespaced(value)
+}
+
+/// A name with parts, which something is looked up by: `club.token`.
+// port: src/core/security-scanner.ts#NAMESPACED_NAME@fb4212547182
+pub(super) fn is_namespaced(value: &str) -> bool {
+    js_regex!(r"^[A-Za-z_][\w-]*(?:[/.:][A-Za-z_][\w-]*)+$").test(value)
 }
 
 /// The password of the first `scheme://user:password@` of a value.
 // port: src/core/security-scanner.ts#urlPassword@8bee0d548797
-fn url_password(value: &str) -> Option<&str> {
+pub(super) fn url_password(value: &str) -> Option<&str> {
     let mut from = 0;
     loop {
         let start = from + value[from..].find("://")? + 3;

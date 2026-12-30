@@ -42,7 +42,7 @@ pub use of_text::{is_test, OfText};
 pub use params::split_list;
 pub use records::{call_head, is_column, write_export, write_record, Class, DataSource, Facts, Field, Record, Relation, SaidBy, TypeReference};
 pub use routes::{Auth, Guard, RouteHead, RouteMeta, RouteParam};
-pub use security::{Finding, Reads, Rule, Search, Tainted};
+pub use security::{is_secret_constant, Finding, Reads, Rule, Search, Tainted};
 pub use source::Source;
 pub use spec::{CallPattern, Claim, ImportPattern, Pattern, ReadFile, Reading, Spec};
 pub use type_names::{type_names, undecorated, TypeName};

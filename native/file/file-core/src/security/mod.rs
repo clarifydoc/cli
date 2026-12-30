@@ -6,6 +6,7 @@
 //! besides (a text with its strings blanked, a second look at a match, a look at the whole file) is not here: no language
 //! that is read so far has any.
 
+mod constant;
 mod placeholder;
 mod private_key;
 mod rules;
@@ -22,6 +23,7 @@ use model::{cut_text, trim, trim_start, SecurityCategory, SecuritySeverity};
 use crate::flags::Flags;
 use crate::marks::{Mark, Marks};
 use crate::source::Source;
+pub use constant::is_secret_constant;
 pub use rules::{Reads, Rule, Search};
 
 /// A finding in a file; the file is the caller's to name.
