@@ -2,15 +2,15 @@
  * A language that refuses files and hands files on, in both engines: `kit`, which no release has. In Rust it is the
  * feature `trial` of native/file-reader, in TypeScript the plugin below.
  */
-import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RegexLangSpec } from "../extractors/plugins/shared/regex-base.js";
 import { registerBuiltinTypes } from "../extractors/shared/builtin-types.js";
 import type { Language } from "../types/analysis.js";
 import type { LanguagePluginManifest, LanguagePluginMeta, PreprocessOutcome } from "../types/language-plugin.js";
 import { takeEngineDifferences } from "./engine-switch.js";
-import { readerFile } from "./file-reader-testkit.js";
-import { hasNativeModule, nativeModule } from "./native-module.js";
+import { expectOfItsSources } from "./engine-testkit.js";
+import { NO_FLAGS, readerFile } from "./file-reader-testkit.js";
+import { hasNativeModule } from "./native-module.js";
 import { readPreparedFile } from "./regex-file.js";
 
 const KIT = "kit" as Language;
@@ -38,10 +38,6 @@ vi.mock("./native-module.js", async (original) => {
 });
 registerBuiltinTypes(KIT, new Set(["Boot"]));
 
-// Plain JavaScript that a script runs; a variable path keeps tsc out of it.
-const nativePath = "../../scripts/native-readers.mjs";
-const native = (await import(/* @vite-ignore */ nativePath)) as { sourcesHash(root: string, name: string): string; stampOf(module: WebAssembly.Module): string | null };
-
 describe("a language that looks at a file before it reads it", () => {
   beforeEach((context) => {
     context.skip(!hasNativeModule("file-reader"), "native/file-reader-trial.wasm is not built: node scripts/build-engine.mjs file-reader-trial");
@@ -54,8 +50,7 @@ describe("a language that looks at a file before it reads it", () => {
   const read = async (engine: string, source: string) => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
     const file = { ...readerFile("garage/away.kit", source, "compact"), language: KIT };
-    const flags = () => ({ minified: false, vendored: false, generated: false });
-    return readPreparedFile(file, null, { flags }, async () => ({}), (message) => { throw new Error(message); });
+    return readPreparedFile(file, null, NO_FLAGS, async () => ({}), (message) => { throw new Error(message); });
   };
   /** The outcome, with the bytes of the JSON as text. */
   const shown = (outcome: Awaited<ReturnType<typeof read>>) => ("refused" in outcome ? outcome : { ...outcome, json: new TextDecoder().decode(outcome.json) });
@@ -72,8 +67,8 @@ describe("a language that looks at a file before it reads it", () => {
     return ts.analysis;
   };
 
-  it("is built from the sources that stand here: node scripts/build-engine.mjs file-reader-trial", () => {
-    expect(native.stampOf(nativeModule("file-reader"))).toBe(native.sourcesHash(resolve(import.meta.dirname, "../.."), "file-reader-trial"));
+  it("is built from the sources that stand here: node scripts/build-engine.mjs file-reader-trial", async () => {
+    await expectOfItsSources("file-reader-trial");
   });
 
   it("reads its own", async () => {

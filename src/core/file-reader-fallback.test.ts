@@ -7,7 +7,7 @@ import { analyzeWorkingFiles } from "./changed-symbols.js";
 import { engineCheck, takeEngineDifferences } from "./engine-switch.js";
 import { pluginFor } from "../extractors/registry.js";
 import type { PreprocessOutcome } from "../types/language-plugin.js";
-import { readerFile } from "./file-reader-testkit.js";
+import { NO_FLAGS, readerFile } from "./file-reader-testkit.js";
 import { readPreparedFile, readRegexFile } from "./regex-file.js";
 
 /** A module that finds nothing in any file. `read` says its error, or its answer with a status of its own. */
@@ -145,8 +145,7 @@ describe("what a language makes of a file before it is read", () => {
   const outcome = async (engine: string, path = "bay.scss") => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
     const warnings: string[] = [];
-    const flags = () => ({ minified: false, vendored: false, generated: false });
-    const reading = await readPreparedFile(readerFile(path, SOURCE), null, { flags }, async () => ({}), (message) => void warnings.push(message));
+    const reading = await readPreparedFile(readerFile(path, SOURCE), null, NO_FLAGS, async () => ({}), (message) => void warnings.push(message));
     const read = "refused" in reading ? reading : { from: reading.analysis.filePath, by: reading.analysis.language, functions: reading.analysis.functions?.map((fn) => fn.name) };
     return { ...read, warnings, asked: preprocess.mock.calls.length };
   };

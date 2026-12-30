@@ -1,24 +1,12 @@
 //! What is read of schemas and of documents.
 
-use file_core::pieces::{each_text, json_of};
+use file_core::pieces::{each_text, json_of, list, values};
 use js_regex::js_regex;
 
 use crate::text::without_comment_lines;
 
 fn json(text: &str) -> String {
     json_of(&super::LANGUAGES, "graphql", text)
-}
-
-/// The values of a key in the order of the text.
-fn values(json: &str, key: &str) -> Vec<String> {
-    let key = format!("\"{key}\":");
-    json.match_indices(&key).map(|(at, _)| json[at + key.len()..].split([',', '}', ']']).next().unwrap().trim_matches('"').to_string()).collect()
-}
-
-/// A list of the analysis, as it stands there.
-fn list<'j>(json: &'j str, key: &str, next: &str) -> &'j str {
-    let from = json.find(&format!("\"{key}\":")).unwrap();
-    &json[from..from + json[from..].find(&format!(",\"{next}\":")).unwrap()]
 }
 
 #[test]

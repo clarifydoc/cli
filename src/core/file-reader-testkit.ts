@@ -84,3 +84,6 @@ export const readerFile = (path: string, source: string, json?: RegexFile["json"
   testDirectories: ["drills"],
   ...(json && { json }),
 });
+
+/** What is asked of a file before it is read, where it is a file as a person writes one. */
+export const NO_FLAGS = { flags: () => ({ minified: false, vendored: false, generated: false }) };

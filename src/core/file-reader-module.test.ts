@@ -1,14 +1,14 @@
 /** The file reader in Rust gives what the TypeScript gives, to the byte, and holds no more for having read many files. */
-import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manifestFor, pluginFor, regexSpecFor, REGISTERED_LANGUAGES } from "../extractors/registry.js";
 import type { RegexLangSpec } from "../extractors/plugins/shared/regex-base.js";
 import type { FileAnalysis } from "../types/analysis.js";
 import { ENGINE_UNITS, takeEngineDifferences } from "./engine-switch.js";
+import { expectOfItsSources } from "./engine-testkit.js";
 import { moduleLanguages } from "./file-reader-module.js";
 import { REFUSED_DOCUMENTS } from "./file-reader-documents-testkit.js";
 import { READER_CASES, readerFile } from "./file-reader-testkit.js";
-import { hasNativeModule, nativeModule } from "./native-module.js";
+import { hasNativeModule } from "./native-module.js";
 import { readRegexFile, readsInRust, type RegexAnalysis, type RegexFile } from "./regex-file.js";
 
 const { memories } = vi.hoisted(() => ({ memories: [] as WebAssembly.Memory[] }));
@@ -23,14 +23,6 @@ vi.mock("./native-module.js", async (original) => {
     },
   };
 });
-
-interface Native {
-  sourcesHash(root: string, name: string): string;
-  stampOf(module: WebAssembly.Module): string | null;
-}
-// Plain JavaScript that a script runs; a variable path keeps tsc out of it.
-const nativePath = "../../scripts/native-readers.mjs";
-const native = (await import(/* @vite-ignore */ nativePath)) as Native;
 
 const stated = REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust);
 
@@ -124,8 +116,8 @@ describe("the file reader in Rust", () => {
   };
   const text = ({ json }: RegexAnalysis): string => new TextDecoder().decode(json);
 
-  it("is built from the sources that stand here: node scripts/build-engine.mjs", () => {
-    expect(native.stampOf(nativeModule("file-reader"))).toBe(native.sourcesHash(resolve(import.meta.dirname, "../.."), "file-reader"));
+  it("is built from the sources that stand here: node scripts/build-engine.mjs", async () => {
+    await expectOfItsSources("file-reader");
   });
 
   it("reads the languages that say so, and no other", () => {

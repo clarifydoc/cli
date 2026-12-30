@@ -16,7 +16,7 @@ use crate::source::Source;
 use crate::spec::{imports, Claim, Reading, Spec};
 
 /// A file and what the project says of it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct File<'a> {
     pub text: &'a str,
     pub path: &'a str,
@@ -226,6 +226,7 @@ mod tests {
 
     use super::*;
     use crate::marks::{Mark, Word};
+    use crate::pieces::file;
     use crate::records::{Class, Field, Record, Relation, SaidBy};
     use crate::security::{Rule, Search};
 
@@ -240,13 +241,7 @@ mod tests {
 
     #[test]
     fn a_file_is_read_once_the_files_it_needs_are_there() {
-        let ask = |text, other_files: &[OtherFile]| {
-            read(
-                &File { text, path: "cup", language: "league", project: "root", test_directories: &[], other_files, owner: None },
-                &LEAGUE,
-                &FrameworkHints::default(),
-            )
-        };
+        let ask = |text, other_files: &[OtherFile]| read(&File { other_files, ..file("league", "cup", text) }, &LEAGUE, &FrameworkHints::default());
         let text = "needs club\nneeds gone\n";
         let asks = |paths: &[&str]| Answer::Asks(paths.iter().map(|path| path.to_string()).collect());
         assert_eq!(ask(text, &[]), asks(&["club", "gone"]));
@@ -268,9 +263,7 @@ mod tests {
                 _ => Claim::Refused(format!("{} is no cup", file.path)),
             }
         }
-        let read = |text, spec, owner| {
-            read(&File { text, path: "a", language: "cup", project: "root", test_directories: &[], other_files: &[], owner }, spec, &FrameworkHints::default())
-        };
+        let read = |text, spec, owner| read(&File { owner, ..file("cup", "a", text) }, spec, &FrameworkHints::default());
         // It is asked before other files are.
         assert_eq!(read("goal", &CUP, None), Answer::Refused("a is no cup".to_string()));
         assert_eq!(read("give club", &CUP, None), Answer::ReadAs("club".to_string()));
@@ -339,8 +332,7 @@ mod tests {
 
     /// The analysis of a file of that language.
     fn club(path: &str, text: &str) -> String {
-        let file = File { text, path, language: "club", project: "root", test_directories: &[], other_files: &[], owner: None };
-        let Answer::Json(json) = read(&file, &CLUB, &FrameworkHints::default()) else { panic!("it asks for no file") };
+        let Answer::Json(json) = read(&file("club", path, text), &CLUB, &FrameworkHints::default()) else { panic!("it asks for no file") };
         json
     }
 
@@ -372,7 +364,7 @@ mod tests {
         // Whether the file has routes, which is for the language that reads it to say, and whether it is searched as a test.
         let found = |path, spec, owner| {
             let text = format!("squad First\ngoal = {}", ["ASIA", "Q7ZK9WM3", "XV5T2BR8"].concat());
-            let file = File { text: &text, path, language: "cup", project: "root", test_directories: &[], other_files: &[], owner };
+            let file = File { owner, ..file("cup", path, &text) };
             let Answer::Json(json) = read(&file, spec, &FrameworkHints::default()) else { panic!("it is read") };
             (!json.contains(r#""routes":[]"#), !json.contains("Hardcode"))
         };
@@ -388,8 +380,7 @@ mod tests {
     #[test]
     fn a_language_says_that_it_cannot_read_a_file() {
         const CUP: Spec = Spec { facts: Some(|reading, facts| facts.fail(reading.text)), ..Spec::NONE };
-        let file = File { text: "too deep", path: "a.cup", language: "cup", project: "root", test_directories: &[], other_files: &[], owner: None };
-        assert_eq!(read(&file, &CUP, &FrameworkHints::default()), Answer::Failed("too deep".to_string()));
+        assert_eq!(read(&file("cup", "a.cup", "too deep"), &CUP, &FrameworkHints::default()), Answer::Failed("too deep".to_string()));
     }
 
     #[test]

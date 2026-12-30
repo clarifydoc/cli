@@ -182,12 +182,12 @@ fn is_schema(text: &str, path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use file_core::pieces::each_text;
+    use file_core::pieces::{each_text, file};
 
     use super::*;
 
     fn ask(text: &str, path: &str) -> Claim {
-        claim(&File { text, path, language: "openapi", project: "root", test_directories: &[], other_files: &[], owner: None })
+        claim(&file("openapi", path, text))
     }
 
     fn is_read(text: &str) -> bool {
@@ -331,8 +331,7 @@ mod tests {
             let mut some = 0;
             each_text(pieces, 6, |text| {
                 for path in ["kit.yml", "kit.json"] {
-                    let file = File { text, path, language: "openapi", project: "root", test_directories: &[], other_files: &[], owner: None };
-                    let read = described(text, path).is_some() || subscribes(&file);
+                    let read = described(text, path).is_some() || subscribes(&file("openapi", path, text));
                     some += usize::from(read);
                     assert!(!read || may_describe(text, path), "{text:?}");
                 }

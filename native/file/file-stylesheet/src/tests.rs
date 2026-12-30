@@ -1,15 +1,9 @@
 //! Each language with the forms that it writes, and what is read of them.
 
-use file_core::pieces::json_of;
+use file_core::pieces::{json_of, values};
 
 fn json(language: &str, text: &str) -> String {
     json_of(&super::LANGUAGES, language, text)
-}
-
-/// The values of a key in the order of the text.
-fn values(json: &str, key: &str) -> Vec<String> {
-    let key = format!("\"{key}\":");
-    json.match_indices(&key).map(|(at, _)| json[at + key.len()..].split([',', '}', ']']).next().unwrap().trim_matches('"').to_string()).collect()
 }
 
 fn calls(json: &str) -> Vec<String> {

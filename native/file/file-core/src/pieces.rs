@@ -3,14 +3,30 @@
 
 use crate::{read, Answer, File, FrameworkHints, Spec};
 
+/// A file of the project `root`.
+pub fn file<'a>(language: &'a str, path: &'a str, text: &'a str) -> File<'a> {
+    File { text, path, language, project: "root", ..File::default() }
+}
+
 /// The JSON of a file `kit` with this text, in one of the languages of a crate. Any other answer is an error.
 pub fn json_of(languages: &[(&str, &Spec)], language: &str, text: &str) -> String {
     let (language, spec) = languages.iter().find(|(name, _)| *name == language).expect("the crate reads the language");
-    let file = File { text, path: "kit", language, project: "root", test_directories: &[], other_files: &[], owner: None };
-    match read(&file, spec, &FrameworkHints::default()) {
+    match read(&file(language, "kit", text), spec, &FrameworkHints::default()) {
         Answer::Json(json) => json,
         other => panic!("{other:?}"),
     }
+}
+
+/// The values of a key in the order of the text.
+pub fn values(json: &str, key: &str) -> Vec<String> {
+    let key = format!("\"{key}\":");
+    json.match_indices(&key).map(|(at, _)| json[at + key.len()..].split([',', '}', ']']).next().unwrap().trim_matches('"').to_string()).collect()
+}
+
+/// A list of the analysis, as it stands there: up to the one with the name `next`.
+pub fn list<'j>(json: &'j str, key: &str, next: &str) -> &'j str {
+    let from = json.find(&format!("\"{key}\":")).unwrap();
+    &json[from..from + json[from..].find(&format!(",\"{next}\":")).unwrap()]
 }
 
 /// Hands over 200,000 texts of `len` pieces each, the same ones every time.

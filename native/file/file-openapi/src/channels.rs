@@ -293,7 +293,7 @@ fn once<'b, 'd: 'b>(brokers: impl Iterator<Item = &'b Option<Cow<'d, str>>>) -> 
 
 #[cfg(test)]
 mod tests {
-    use file_core::pieces::json_of;
+    use file_core::pieces::{json_of, list};
 
     use super::{address_of, broker_of, decoded, Malformed};
 
@@ -326,10 +326,9 @@ mod tests {
             "openapi",
             "asyncapi: 2.6.0\ninfo:\n  title: Match events\nservers:\n  league:\n    protocol: kafka\nchannels:\n  match.finished:\n    subscribe:\n      message:\n        name: MatchFinished\n  lineup.{club}:\n    publish:\n      message:\n        name: Lineup\n",
         );
-        let from = json.find("\"busContracts\":").unwrap();
         assert_eq!(
-            &json[from..],
-            r#""busContracts":[{"kind":"queue-publish","name":"AsyncAPI: send","target":"match.finished","calls":[],"line":9,"fromContract":true,"broker":"kafka","entity":"MatchFinished"},{"kind":"queue-consume","name":"AsyncAPI: receive","target":"lineup.*","calls":[],"line":13,"fromContract":true,"broker":"kafka","entity":"Lineup"}],"lineCount":15}"#
+            list(&json, "busContracts", "lineCount"),
+            r#""busContracts":[{"kind":"queue-publish","name":"AsyncAPI: send","target":"match.finished","calls":[],"line":9,"fromContract":true,"broker":"kafka","entity":"MatchFinished"},{"kind":"queue-consume","name":"AsyncAPI: receive","target":"lineup.*","calls":[],"line":13,"fromContract":true,"broker":"kafka","entity":"Lineup"}]"#
         );
     }
 }
