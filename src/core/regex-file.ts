@@ -16,6 +16,7 @@ import type { ParsedStructure, PreprocessOutcome } from "../types/language-plugi
 import { computeRegexComplexity } from "./complexity-regex.js";
 import { attachDocComments } from "./doc-comments.js";
 import { runUnit } from "./engine-switch.js";
+import { featureEnabled } from "./feature-flags.js";
 import { isReaderClosed, readWithModule } from "./file-reader-module.js";
 import { flagsOf, stampFlags, type FileFlags } from "./file-flags.js";
 import { fragmentClaim } from "./fragment-files.js";
@@ -77,15 +78,17 @@ export interface RegexParts {
 }
 
 /**
- * The module in Rust that can be asked for the file: its language names it, and the one that has handed it on names the
- * same, and no part of its reading is one that only TypeScript has. Those are a fragment that other files include and, for
- * a language read by patterns, a parser of it and its taint walk. A module that reads by a grammar has all of it.
+ * The module in Rust that can be asked for the file: its language names it (`readInRust`), and the one that has handed it
+ * on names the same. TypeScript alone reads a fragment that other files include, and a language of which this run has
+ * switched a part off: the module knows of no switch.
  */
 export function readerInRust(file: Pick<RegexFile, "language" | "relativePath" | "readAs">): string | undefined {
   const plugin = pluginFor(file.readAs ?? file.language);
   const module = plugin?.readInRust;
   if (!module || pluginFor(file.language)?.readInRust !== module || fragmentClaim(file.relativePath)) return undefined;
-  return plugin.parsing !== "tree-sitter" && (plugin.treeSitter || plugin.antlr || plugin.regexTaint) ? undefined : module;
+  const { treeSitter, antlr, regexTaint } = plugin;
+  const parts = [treeSitter && `tree-sitter:${treeSitter.grammar}`, antlr && `antlr:${antlr.grammar}`, regexTaint && "taint"];
+  return parts.every((part) => !part || featureEnabled(part)) ? module : undefined;
 }
 
 /** What the `preprocess` of the file's language makes of it. It is run once, however often the outcome is asked for. */
