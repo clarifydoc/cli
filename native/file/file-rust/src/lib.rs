@@ -6,7 +6,9 @@
 mod calls;
 mod classes;
 mod imports;
+mod initializer;
 mod inline_tests;
+mod locals;
 mod params;
 mod program;
 mod qualified_self;
@@ -14,6 +16,7 @@ mod source;
 mod struct_receivers;
 #[cfg(test)]
 mod testkit;
+mod text;
 mod type_aliases;
 
 use std::borrow::Cow;

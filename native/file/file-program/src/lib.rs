@@ -4,6 +4,7 @@
 //! A language gives a [`Language`] and a [`Program`]: how its lines are read, how a tree is had of the text where it has a grammar, and what only
 //! it knows of its types, routes and data. It names no language here.
 
+mod alias_flow;
 mod analysis;
 mod attributes;
 mod body;
@@ -40,6 +41,7 @@ mod tests;
 mod uses;
 mod verbs;
 
+pub use alias_flow::{AliasFlow, Flowed};
 pub use analysis::read;
 pub use attributes::attributes_above;
 pub use body::{inline_body_column, Body};

@@ -1,13 +1,15 @@
 //! One Rust file and what is read of it, in the order in which the TypeScript asks (`index.ts`, `rustSpec`).
 
 use file_core::{Facts, File};
-use file_program::{inline_body_column, Class, Declared, Draft, Function, Head, Import, LiteralRules, Made, Texts};
+use file_program::{inline_body_column, place_of_name, Body, Class, Code, Declared, Draft, Function, Head, Import, LiteralRules, Made, Texts};
 use js_regex::js_regex;
 
-use crate::{classes, imports, inline_tests, params, struct_receivers, type_aliases, Rust};
+use crate::{classes, imports, inline_tests, locals, params, struct_receivers, text, type_aliases, Rust};
 
 pub struct Program<'t> {
     texts: Texts<'t>,
+    /// The lines as bodies are read.
+    plain: Code<'t>,
 }
 
 /// `Club { … }` and `league::Club { … }` make a value of a type.
@@ -29,7 +31,7 @@ fn declared_name(line: &str) -> Option<(&str, usize)> {
 
 impl<'t> file_program::Program<'t> for Program<'t> {
     fn new(texts: Texts<'t>, _file: &File<'t>) -> Self {
-        Program { texts }
+        Program { texts, plain: text::plain(texts.forms) }
     }
 
     // port: src/extractors/plugins/rust/index.ts#rustSpec@68c6a266a9a1
@@ -53,6 +55,18 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     fn is_exported(&self, row: usize, _name: &str) -> bool {
         let line = self.texts.forms.raw[row].text;
         model::trim_start(line).starts_with("pub") || declared_name(line).is_none()
+    }
+
+    fn handler(&self, function: &mut Function<'t>) {
+        let forms = self.texts.forms;
+        let row = function.line as usize - 1;
+        let inline = forms.raw.get(row).and_then(|line| {
+            let at = place_of_name(line.text, &function.name)?;
+            inline_body_column(line.text, at + function.name.len())
+        });
+        let body = Body::of(forms, &self.plain, text::plain_line, (function.line, function.end_line), inline);
+        function.locals = locals::locals(forms, &body, &function.params);
+        function.locals_first = !function.locals.is_empty();
     }
 
     fn classes(&self, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
