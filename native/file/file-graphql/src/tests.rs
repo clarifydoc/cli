@@ -32,7 +32,7 @@ fn a_type_is_an_entity() {
         list(&json, "entityRelations", "lineCount"),
         r#""entityRelations":[{"fromEntity":"Club","fromField":"players","toEntity":"Player","cardinality":"one-to-many","orm":"graphql","confidence":"EXTRACTED"}]"#
     );
-    assert_eq!(values(&json, "sourceSymbol"), ["Club.players", "Club.coach", "Club.rival"]);
+    assert_eq!(values(&json, "sourceSymbol"), ["Club.players", "Club.name", "Club.coach", "Club.rival"]);
 }
 
 #[test]
