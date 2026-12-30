@@ -3,11 +3,11 @@
  * read, and what core adds to every file. No step of it waits for anything: what does (a preprocess, a parser's reading,
  * the taint walk) is over before it and handed in (`RegexParts`).
  *
- * {@link readRegexFile} is the seam of the unit `files` (engine-switch.ts): a file that needs none of those parts goes from
- * its text to its JSON in one call, which native/file-reader can answer for the languages that say so (`readInRust`).
+ * {@link readRegexFile} is the one way through here. A file that needs none of those parts, of a language that says so
+ * (`readInRust`), is an input of the unit `files` (engine-switch.ts), which native/file-reader can answer too.
  */
 import { splitLines, countLines } from "../extractors/shared/source-lines.js";
-import { manifestFor, inferFileFrameworks, pluginFor, regexSpecFor, preprocessApplies } from "../extractors/registry.js";
+import { manifestFor, inferFileFrameworks, pluginFor, regexSpecFor } from "../extractors/registry.js";
 import type { CallInfo, ComplexityInfo, FileAnalysis, Language, SecurityIssue, TaintFacts } from "../types/analysis.js";
 import type { ParsedStructure } from "../types/language-plugin.js";
 import { computeRegexComplexity } from "./complexity-regex.js";
@@ -17,7 +17,7 @@ import { readWithModule } from "./file-reader-module.js";
 import { flagsOf, stampFlags, type FileFlags } from "./file-flags.js";
 import { fragmentClaim } from "./fragment-files.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
-import { serializeFileAnalysis } from "./output-writer.js";
+import { encodeFileAnalysis } from "./output-writer.js";
 import { extractWithRegex } from "./regex-extractor.js";
 import { dropSecretConstants, scanSecurity } from "./security-scanner.js";
 import { mergeTaint } from "./taint-findings.js";
@@ -57,32 +57,39 @@ export interface RegexParts {
   read?: { parsed?: ParsedStructure; frontEnd: NonNullable<FileAnalysis["frontEnd"]> } | null;
   /** What the taint walk found. */
   taint?: { issues: SecurityIssue[]; facts: TaintFacts } | null;
+  /** What its text as a whole says of it, where the caller asks for that too. */
+  flags?: () => FileFlags;
 }
 
-/** Whether the file goes from its text to its JSON in one call: its language says so, and nothing comes before its patterns. */
-export function readsInOneCall(language: Language, relativePath: string): boolean {
-  const plugin = pluginFor(language);
-  if (plugin?.readInRust !== true || plugin.parsing !== "regex") return false;
-  const before = plugin.customParse || plugin.treeSitter || plugin.antlr || plugin.regexTaint;
-  return !before && !preprocessApplies(language, relativePath) && !fragmentClaim(relativePath);
+/**
+ * Whether the module in Rust can be asked for the file: its language says so, and no part of its reading is one that only
+ * TypeScript has. Those are what a preprocess made of the file, a parser of the language, its taint walk, and a fragment
+ * that other files include.
+ */
+export function readsInRust(file: Pick<RegexFile, "language" | "relativePath">, parts: RegexParts = {}): boolean {
+  const plugin = pluginFor(file.language);
+  if (plugin?.readInRust !== true) return false;
+  const preprocessed = parts.sourceText !== undefined || parts.postExtract !== undefined;
+  return !(preprocessed || plugin.treeSitter || plugin.antlr || plugin.regexTaint || fragmentClaim(file.relativePath));
 }
 
-/** Reads such a file (`readsInOneCall`) with the implementation `CLARIFYDOC_ENGINE` picks. */
-export function readRegexFile(file: RegexFile, warn: (message: string) => void = console.warn): RegexReading {
+/** Reads a file, with the implementation `CLARIFYDOC_ENGINE` picks where there are two (`readsInRust`). */
+export function readRegexFile(file: RegexFile, parts: RegexParts = {}, warn: (message: string) => void = console.warn): RegexReading {
+  const ts = (given: RegexFile): RegexReading => readInTypeScript(given, parts);
+  if (!readsInRust(file, parts)) return ts(file);
   const path = visibleName(file.relativePath);
-  return runUnit("files", file, { ts: readInTypeScript, rust: readWithModule }, (why) => warn(`  The file reader in Rust failed on ${path}, so TypeScript reads it: ${why}`), path);
+  return runUnit("files", file, { ts, rust: readWithModule }, (why) => warn(`  The file reader in Rust failed on ${path}, so TypeScript reads it: ${why}`), path);
 }
 
-function readInTypeScript(file: RegexFile): RegexReading {
-  const { source, language, json } = file;
-  const analysis = withProjectTestDirectories(file.testDirectories, () => analyzeRegexFile(file, flagsOf(source, language)));
-  if (!json) return { analysis };
+function readInTypeScript(file: RegexFile, parts: RegexParts): RegexReading {
+  const analysis = withProjectTestDirectories(file.testDirectories, () => analyzeRegexFile(file, parts));
+  if (!file.json) return { analysis };
   dropSecretConstants(analysis);
-  return { analysis, json: new TextEncoder().encode(serializeFileAnalysis(analysis, { outputDir: "", pretty: json === "indented" })) };
+  return { analysis, json: encodeFileAnalysis(analysis, { pretty: file.json === "indented" }) };
 }
 
 /** The analysis of a file, from its text and what was found out about it before. */
-export function analyzeRegexFile(file: RegexFile, flags: FileFlags, parts: RegexParts = {}): FileAnalysis {
+function analyzeRegexFile(file: RegexFile, parts: RegexParts): FileAnalysis {
   const { source: rawSource, relativePath } = file;
   const { sourceText = rawSource, language = file.language, read, taint } = parts;
   const lines = splitLines(sourceText);
@@ -101,7 +108,7 @@ export function analyzeRegexFile(file: RegexFile, flags: FileFlags, parts: Regex
   analysis.frameworks = inferFileFrameworks(analysis.imports, relativePath);
   analysis.projectId = file.projectId;
   analysis.lineCount = countLines(rawSource);
-  stampFlags(analysis, flags);
+  stampFlags(analysis, parts.flags?.() ?? flagsOf(rawSource, file.language));
   rewriteModuleSources(analysis.imports, analysis.language, file);
   attachDocComments(analysis, rawSource, manifestFor(analysis.language)?.docComments);
   let issues = scanSecurity(rawSource, relativePath, file.language);

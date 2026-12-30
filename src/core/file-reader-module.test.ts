@@ -7,7 +7,7 @@ import { ENGINE_UNITS, takeEngineDifferences } from "./engine-switch.js";
 import { moduleLanguages } from "./file-reader-module.js";
 import { READER_CASES, readerFile } from "./file-reader-testkit.js";
 import { hasNativeModule, nativeModule } from "./native-module.js";
-import { readRegexFile, readsInOneCall, type RegexFile, type RegexReading } from "./regex-file.js";
+import { readRegexFile, readsInRust, type RegexFile, type RegexReading } from "./regex-file.js";
 
 const { memories } = vi.hoisted(() => ({ memories: [] as WebAssembly.Memory[] }));
 vi.mock("./native-module.js", async (original) => {
@@ -34,9 +34,15 @@ const stated = REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.
 
 it("a language says that Rust reads it only where nothing but its patterns does", () => {
   expect(stated.length).toBeGreaterThan(0);
-  for (const language of stated) expect(readsInOneCall(language, `kit.${language}`), language).toBe(true);
-  expect(readsInOneCall("typescript", "kit.ts")).toBe(false);
-  expect(readsInOneCall("ruby", "kit.rb")).toBe(false);
+  for (const language of stated) expect(readsInRust({ language, relativePath: `kit.${language}` }), language).toBe(true);
+  expect(readsInRust({ language: "ruby", relativePath: "kit.rb" })).toBe(false);
+});
+
+it("what a preprocess made of a file is TypeScript's to read", () => {
+  const file = readerFile("kit.scss", "a");
+  expect(readsInRust(file, { flags: () => ({ minified: false, vendored: false, generated: false }), read: null, taint: null })).toBe(true);
+  expect(readsInRust(file, { sourceText: "a", language: "scss" })).toBe(false);
+  expect(readsInRust(file, { postExtract: () => {} })).toBe(false);
 });
 
 /** Of one file, honoured in Rust. A key that is honoured only for some values has a check of its value. */
@@ -96,7 +102,7 @@ describe("the file reader in Rust", () => {
 
   const read = (engine: string, file: RegexFile): RegexReading => {
     vi.stubEnv("CLARIFYDOC_ENGINE", engine);
-    return readRegexFile(file, (message) => { throw new Error(message); });
+    return readRegexFile(file, {}, (message) => { throw new Error(message); });
   };
   const text = ({ json }: RegexReading): string => new TextDecoder().decode(json);
 

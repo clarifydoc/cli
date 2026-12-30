@@ -40,7 +40,7 @@ afterEach(() => {
 const read = (path: string, engine = "rust") => {
   const warnings: string[] = [];
   vi.stubEnv("CLARIFYDOC_ENGINE", engine);
-  const { analysis } = readRegexFile(readerFile(path, "@mixin park($car) { }\n"), (message) => warnings.push(message));
+  const { analysis } = readRegexFile(readerFile(path, "@mixin park($car) { }\n"), {}, (message) => warnings.push(message));
   return { from: analysis.filePath, functions: analysis.functions?.map((fn) => fn.name), warnings };
 };
 const league = mkdtempSync(join(tmpdir(), "clarifydoc-pit-"));

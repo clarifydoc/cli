@@ -6,7 +6,7 @@ import { readSourceText, readSourceTextSync } from "./read-text-file.js";
 import { isMainThread } from "worker_threads";
 import { countLines } from "../extractors/shared/source-lines.js";
 import type { DiscoveredFile } from "./file-discovery.js";
-import { serializeFileAnalysis, writeFileAnalysis, type OutputOptions } from "./output-writer.js";
+import { encodeFileAnalysis, writeFileAnalysis, type OutputOptions } from "./output-writer.js";
 import { getGrammarParser, parseSource, readableTree } from "../parsers/parser-manager.js";
 import { normalizeSource } from "../parsers/normalize-source.js";
 import { extractImports, extractExports } from "../extractors/imports-exports/index.js";
@@ -27,7 +27,7 @@ import { computeComplexity } from "./complexity-analyzer.js";
 import { attachDocComments } from "./doc-comments.js";
 import { scanSecurity, isMinifiedSource, dropSecretConstants } from "./security-scanner.js";
 import { mergeTaint } from "./taint-findings.js";
-import { flagsOf, stampFlags } from "./file-flags.js";
+import { flagsOf, stampFlags, type FileFlags } from "./file-flags.js";
 import { extractTypeReferences } from "./type-reference-extractor.js";
 import { enrichFileDataSources } from "./import-index.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
@@ -172,7 +172,7 @@ export async function readWithParser(
   language: Language,
   source: string,
   filePath: string,
-  generated = false,
+  generated: () => boolean = () => false,
   buildMacros?: BuildMacros,
   variant?: string,
   absolutePath?: string,
@@ -186,7 +186,7 @@ export async function readWithParser(
   ].filter((c): c is NonNullable<typeof c> => c !== null && (!c.frontEnd.extensions || c.frontEnd.extensions.some((ext) => filePath.endsWith(ext))));
   if (choices.length === 0) return null;
   const first = choices[0]!;
-  if (generated) return { frontEnd: { parser: first.parser, grammar: first.frontEnd.grammar, fallback: "generated" } };
+  if (generated()) return { frontEnd: { parser: first.parser, grammar: first.frontEnd.grammar, fallback: "generated" } };
   if (source.length > FRONT_END_MAX_CHARS) return { frontEnd: { parser: first.parser, grammar: first.frontEnd.grammar, fallback: "too-large" } };
   const named = variant ? { variant } : {};
   let refused: { frontEnd: NonNullable<FileAnalysis["frontEnd"]>; reads?: string[] } | null = null;
@@ -329,7 +329,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       await writeFileAnalysis(a, outputOpts);
       return {};
     }
-    return { json: new TextEncoder().encode(serializeFileAnalysis(a, outputOpts)) };
+    return { json: encodeFileAnalysis(a, outputOpts) };
   };
 
   const from: ImportingFile = { relativePath: file.relativePath, absolutePath: file.absolutePath, projectRoot, tsconfigAliases };
@@ -361,16 +361,10 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       ? (isMainThread ? await readSourceText(file.absolutePath) : readSourceTextSync(file.absolutePath))
       : isMainThread ? await readFile(file.absolutePath, encoding) : readFileSync(file.absolutePath, encoding);
     const rawSource = task.sourceHead !== undefined && fullSource.length > task.sourceHead ? fullSource.slice(0, Math.max(fullSource.lastIndexOf("\n", task.sourceHead), 0)) : fullSource;
-    // A file that nothing but its patterns reads goes from its text to its JSON in one call.
-    if (filePlugin?.readInRust && rawSource.length <= GENERATED_MAX_CHARS) {
-      const { readRegexFile, readsInOneCall } = await regexFile();
-      if (readsInOneCall(file.language, file.relativePath)) {
-        const { analysis, json } = readRegexFile({ source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite ? { json: outputOpts.pretty ? "indented" : "compact" } : {}) });
-        return { analysis, rawSource: null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...(json ? { json } : await store(analysis)) };
-      }
-    }
-    const flags = flagsOf(rawSource, file.language);
-    if (flags.generated && rawSource.length > GENERATED_MAX_CHARS) {
+    let known: FileFlags | undefined;
+    // Worked out when a step asks: a reader in Rust finds them itself.
+    const flags = (): FileFlags => (known ??= flagsOf(rawSource, file.language));
+    if (rawSource.length > GENERATED_MAX_CHARS && flags().generated) {
       const skip = `generated, ${(rawSource.length / 1e6).toFixed(1)} MB`;
       if (verbose) console.log(`    Skipping ${visibleName(file.relativePath)}: ${skip}`);
       // Its head still names what it loads: read as a file of its own, never stored.
@@ -388,7 +382,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       analysis.frameworks = inferFileFrameworks(analysis.imports, file.relativePath);
       analysis.projectId = projectId;
       analysis.lineCount = countLines(rawSource);
-      stampFlags(analysis, flags);
+      stampFlags(analysis, flags());
       rewriteModuleSources(analysis.imports, analysis.language, from);
       const customTypeRefs = extractTypeReferences(analysis, file.language);
       if (customTypeRefs.length > 0) analysis.typeReferences = customTypeRefs;
@@ -409,15 +403,14 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       // A file handed to another language's reader (a WSDL saved as `.xml`): that plugin may not be loaded yet.
       if (pre?.language && pre.language !== file.language) await ensureLanguagesLoaded([pre.language]);
       const regexLanguage = pre?.language ?? file.language;
-      const read = await readWithParser(regexLanguage, regexSource, file.relativePath, flags.generated, task.buildMacros, pre?.language ? undefined : task.reading, file.absolutePath, task.includeDirs);
-      const taint = await regexTaintOf(regexLanguage, regexSource, file.relativePath, () => flags.generated || flags.minified || isTestFile(file.relativePath, regexLanguage));
-      const { analyzeRegexFile } = await regexFile();
-      const analysis = analyzeRegexFile(
-        { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from },
-        flags,
-        { ...(pre ?? {}), language: regexLanguage, sourceText: regexSource, read, taint },
+      const read = await readWithParser(regexLanguage, regexSource, file.relativePath, () => flags().generated, task.buildMacros, pre?.language ? undefined : task.reading, file.absolutePath, task.includeDirs);
+      const taint = await regexTaintOf(regexLanguage, regexSource, file.relativePath, () => flags().generated || flags().minified || isTestFile(file.relativePath, regexLanguage));
+      const { readRegexFile } = await regexFile();
+      const { analysis, json } = readRegexFile(
+        { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: outputOpts.pretty ? "indented" as const : "compact" as const }) },
+        { ...pre, flags, read, taint },
       );
-      const stored = await store(analysis);
+      const stored = json ? { json } : await store(analysis);
       // Keep raw source for regex-path UI files that back a screen (HTML pages,
       // Blazor .razor) so buildScreen can recover the page caption + navigation.
       const isUiSource =
@@ -447,7 +440,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       // line count are judged on the text that is read.
       if (pre.codeOnly) {
         lineSource = sourceText;
-        flags.minified = isMinifiedSource(sourceText);
+        flags().minified = isMinifiedSource(sourceText);
       }
       // The effective language can differ from the file's (Vue SFC → its
       // <script> block); make sure ITS plugin is loaded too.
@@ -470,7 +463,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       analysis.frameworks = inferFileFrameworks(analysis.imports, file.relativePath);
       analysis.projectId = projectId;
       analysis.lineCount = countLines(rawSource);
-      stampFlags(analysis, flags);
+      stampFlags(analysis, flags());
       rewriteModuleSources(analysis.imports, analysis.language, from);
       attachDocComments(analysis, rawSource, manifestFor(analysis.language)?.docComments);
       const fileSecurityIssues = scanSecurity(rawSource, file.relativePath, file.language);
@@ -485,7 +478,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     analysis.lineCount = countLines(lineSource);
     const parseErrors = parseErrorsOf(tree, sourceText.length);
     if (parseErrors) analysis.parseErrors = parseErrors;
-    stampFlags(analysis, flags);
+    stampFlags(analysis, flags());
 
     // Language-specific AST hooks (looked up for the effective language —
     // for .vue files that's the <script> block's language).

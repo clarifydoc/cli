@@ -135,6 +135,11 @@ export function serializeFileAnalysis(analysis: FileAnalysis, options: OutputOpt
   return options.pretty ? JSON.stringify(analysis, null, 2) : JSON.stringify(analysis);
 }
 
+/** That text as the bytes its output file holds. */
+export function encodeFileAnalysis(analysis: FileAnalysis, options: Pick<OutputOptions, "pretty">): Uint8Array {
+  return new TextEncoder().encode(serializeFileAnalysis(analysis, { outputDir: "", ...options }));
+}
+
 import { insideCharacter } from "./cut-text.js";
 import { atomicWrite, atomicWriteSync } from "./atomic-write.js";
 

@@ -2,7 +2,7 @@ import { FRAMEWORK_IMPORT_HINTS } from "../extractors/registry.js";
 import type { FileAnalysis } from "../types/analysis.js";
 import { rewriteModuleSources } from "./module-sources.js";
 import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls } from "./native-module.js";
-import { serializeFileAnalysis } from "./output-writer.js";
+import { encodeFileAnalysis } from "./output-writer.js";
 import type { RegexFile, RegexReading } from "./regex-file.js";
 
 /** The crate's `VERSION` (`native/file-reader/src/lib.rs`): what the two sides hand each other. */
@@ -67,7 +67,7 @@ export function readWithModule(file: RegexFile): RegexReading {
   const analysis = JSON.parse(reader.text()) as FileAnalysis;
   rewriteModuleSources(analysis.imports, analysis.language, file);
   const asRead = file.json === "compact" && !analysis.imports.some((imported) => imported.rewritten);
-  const json = asRead ? read.slice() : file.json && new TextEncoder().encode(serializeFileAnalysis(analysis, { outputDir: "", pretty: file.json === "indented" }));
+  const json = asRead ? read.slice() : file.json && encodeFileAnalysis(analysis, { pretty: file.json === "indented" });
 
   if (read.buffer.byteLength <= KEPT_MEMORY) kept = reader;
   return json ? { analysis, json } : { analysis };
