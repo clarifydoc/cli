@@ -345,3 +345,20 @@ fn a_large_text_takes_no_longer_than_its_length() {
         assert!(begin.elapsed() < Duration::from_secs(20), "{}", text.trim_end());
     }
 }
+
+/// A finding of a kind on a line, from 1.
+fn on(line: usize, category: SecurityCategory, message: &'static str) -> Finding {
+    Finding { category, severity: SecuritySeverity::High, message: message.into(), line, snippet: String::new(), cwe: None, flow: Vec::new() }
+}
+
+#[test]
+fn a_followed_value_replaces_the_finding_of_a_pattern() {
+    use SecurityCategory::{SqlInjection, Ssrf};
+    let lines = ["db.Query(club)", "db.Query(club) // nosec", "db.Query(club)", "// clarifydoc-ignore-next-line", "http.Get(club)"];
+    let mut found: Vec<_> = (1..=3).map(|line| on(line, SqlInjection, "pattern")).collect();
+    found.push(on(1, Ssrf, "pattern"));
+    let followed = vec![on(1, SqlInjection, "flow"), on(2, SqlInjection, "flow"), on(5, Ssrf, "flow")];
+    merge(&mut found, Tainted { findings: followed, cleared: vec![(3, SqlInjection)] }, &lines);
+    // The second is silenced by its line and the last by the line above; the third stands behind a check.
+    assert_eq!(found, [on(1, Ssrf, "pattern"), on(1, SqlInjection, "flow")]);
+}

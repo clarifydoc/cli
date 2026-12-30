@@ -11,10 +11,12 @@ use crate::entities::merge;
 use crate::forms::{Blankings, Forms};
 use crate::functions::{of_lines, of_tree, setup, structure};
 use crate::import::Import;
+use crate::metrics;
 use crate::parsed::{decode, Tree};
 use crate::program::{Draft, Language, Program};
 use crate::receivers;
 use crate::references;
+use crate::taint::Taint;
 
 /// The longest text that is parsed, in UTF-16 units.
 // port: src/core/file-analyzer.ts#FRONT_END_MAX_CHARS@ef6622b047fa
@@ -31,23 +33,36 @@ enum Parsed {
 // port: src/core/file-analyzer.ts#readWithParser@9d3b81afc95c
 pub fn read<L: Language>(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, Answer> {
     let source = Source::new(file.text);
-    let of_text = OfText::new(&source, None, file, spec);
+    let mut of_text = OfText::new(&source, None, file, spec);
+    let text = normalized(file.text);
     let parsed = if of_text.is_generated() {
         Parsed::No("generated")
     } else if units(file.text) > LONGEST_PARSED {
         Parsed::No("too-large")
     } else {
-        Parsed::Tree(L::parse(&normalized(file.text)).ok_or("the tree could not be made".to_string())?)
+        Parsed::Tree(L::parse(&text).ok_or("the tree could not be made".to_string())?)
     };
     let (tree, fallback) = match &parsed {
         // A part of the text is no code: such a file is read by another grammar.
         Parsed::Tree(json) => (Some(decode(json).map_err(|problem| problem.to_string())?.ok_or(Answer::Unclaimed)?), None),
         Parsed::No(why) => (None, Some(*why)),
     };
+    let taint = (tree.is_some() && !of_text.is_minified() && !is_test(file, spec)).then(|| L::taint(&text)).flatten();
+    let taint = taint.map(|mut taint| {
+        let lines: Vec<&str> = file.text.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).collect();
+        of_text.add_tainted(std::mem::take(&mut taint.tainted), &lines);
+        taint
+    });
     let lines = source.lines();
     let blankings = Blankings::new(lines.iter().map(|line| &**line), &L::LEXICON, L::call_code);
     let forms = blankings.forms();
-    Ok(analysis::<L>(file, spec, hints, &forms, &of_text, tree, fallback))
+    Ok(analysis::<L>(file, spec, hints, &forms, OfFile { of_text: &of_text, taint }, tree, fallback))
+}
+
+/// What is known of a file before its lines are read.
+struct OfFile<'a, 't> {
+    of_text: &'a OfText,
+    taint: Option<Taint<'t>>,
 }
 
 /// The text without a mark of its byte order, and with `\n` at the end of each line.
@@ -69,7 +84,7 @@ fn analysis<'t, L: Language>(
     spec: &Spec,
     hints: &FrameworkHints,
     forms: &'t Forms<'t>,
-    of_text: &OfText,
+    OfFile { of_text, taint }: OfFile,
     tree: Option<Tree<'t>>,
     fallback: Option<&str>,
 ) -> String {
@@ -147,6 +162,10 @@ fn analysis<'t, L: Language>(
     program.flags(&mut out);
     of_text.write_lines(&mut out);
     of_text.write_flags(&mut out);
+    // Behind `vendored`: a file with one of the other two flags has none.
+    if let Some(taint) = taint {
+        taint.write(&mut out);
+    }
     of_text.write_issues(&mut out, file.path);
     references::write(&mut out, &draft, &relations, file.builtin_types, file.path);
     write_complexities::<L>(&mut out, forms, &draft);
@@ -178,6 +197,10 @@ fn write_complexities<L: Language>(out: &mut Writer, forms: &Forms, draft: &Draf
             out.key("complexity").whole(complexity(&forms.raw, function.line, function.end_line, L::CONDITIONALS, &mut blanked).into());
             out.key("line").whole(function.line.into());
             out.key("endLine").whole(function.end_line.into());
+            if let Some(measured) = metrics::of(forms, function.line, function.end_line) {
+                out.key("cognitive").whole(measured.cognitive.into());
+                out.key("nestingDepth").whole(measured.nesting_depth.into());
+            }
             out.key("paramCount").whole(function.params.len() as i64);
             out.key("approximate").boolean(true);
         });

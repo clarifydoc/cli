@@ -113,7 +113,8 @@ mod tests {
 
     #[test]
     fn each_says_what_it_sets_up() {
-        let binding = Binding { service: "Keeper".into(), implementation: "Club".into(), line: 2, via: "bind", qualifier: Some("home".into()), keyed_only: true };
+        let binding =
+            Binding { service: "Keeper".into(), implementation: "Club".into(), line: 2, via: "bind", qualifier: Some("home".into()), keyed_only: true };
         assert_eq!(json(&binding), r#"{"service":"Keeper","implementation":"Club","line":2,"via":"bind","qualifier":"home","keyedOnly":true}"#);
         let base = ClientBase { client: "league".into(), scope: "file", kind: "env", key: "LEAGUE_URL".into(), line: 5 };
         assert_eq!(json(&base), r#"{"client":"league","scope":"file","base":{"kind":"env","key":"LEAGUE_URL"},"line":5}"#);
@@ -123,7 +124,8 @@ mod tests {
 
     #[test]
     fn a_call_names_its_arguments_where_one_is_a_name() {
-        let mut call = PathCall { callee: "Fetch".into(), arguments: vec![Some("/clubs".into()), None], argument_names: vec![None, None], line: 1, ..PathCall::default() };
+        let mut call =
+            PathCall { callee: "Fetch".into(), arguments: vec![Some("/clubs".into()), None], argument_names: vec![None, None], line: 1, ..PathCall::default() };
         assert_eq!(json(&call), r#"{"callee":"Fetch","args":["/clubs",null],"line":1}"#);
         call.argument_names[1] = Some("club".into());
         (call.receiver, call.method) = (Some("league".into()), Some("GET".into()));

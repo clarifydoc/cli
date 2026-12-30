@@ -1,0 +1,9 @@
+[package]
+name = "file-taint"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+file-program = { workspace = true }
+tree-sitter = { workspace = true }

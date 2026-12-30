@@ -10,6 +10,7 @@ file-openapi = { path = "file/file-openapi" }
 file-program = { path = "file/file-program" }
 file-stylesheet = { path = "file/file-stylesheet" }
 file-syntax = { path = "file/file-syntax" }
+file-taint = { path = "file/file-taint" }
 file-tree = { path = "file/file-tree" }
 grammar-build = { path = "grammar-build" }
 js_regex = { path = "js-regex" }

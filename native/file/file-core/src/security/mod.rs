@@ -34,6 +34,31 @@ pub struct Finding {
     pub line: usize,
     pub snippet: String,
     pub cwe: Option<&'static str>,
+    /// The lines that a value from a request goes over on its way there, and what happens on each. Of a pattern: none.
+    pub flow: Vec<(u32, String)>,
+}
+
+/// What is known of the values that come from a request: the calls that they reach, and those that a check stands before.
+#[derive(Debug, Default)]
+pub struct Tainted {
+    pub findings: Vec<Finding>,
+    /// The line and the kind of each call that such a check clears.
+    pub cleared: Vec<(usize, SecurityCategory)>,
+}
+
+/// Puts the findings of a flow in the place of those of a pattern that they cover. A finding that a comment silences does
+/// not come back as that of the pattern.
+// port: src/core/taint-findings.ts#mergeTaint@4a5a72363443
+pub fn merge(findings: &mut Vec<Finding>, tainted: Tainted, lines: &[&str]) {
+    let Tainted { findings: followed, cleared } = tainted;
+    let is_covered = |one: &Finding| {
+        let of = (one.line, one.category);
+        cleared.contains(&of) || followed.iter().any(|next| (next.line, next.category) == of)
+    };
+    findings.retain(|one| !is_covered(one));
+    let line = |row: Option<usize>| row.and_then(|row| lines.get(row)).copied().unwrap_or_default();
+    let is_silenced = |one: &Finding| suppression::is_suppressed(one.category, line(one.line.checked_sub(1)), line(one.line.checked_sub(2)));
+    findings.extend(followed.into_iter().filter(|one| !is_silenced(one)));
 }
 
 /// So much of a line is quoted, in UTF-16 units.
@@ -118,6 +143,7 @@ fn judge(source: &Source, rule: &Rule, row: usize, column: usize, found: &str) -
         line: row + 1,
         snippet: snippet::of(line, secret),
         cwe: rule.cwe.or_else(|| rules::weakness(rule.category)),
+        flow: Vec::new(),
     })
 }
 
@@ -150,5 +176,6 @@ fn notes(source: &Source, marks: &Marks) -> Option<Finding> {
         line: first + 1,
         snippet: cut_text(trim(source.all_lines()[first]), SNIPPET).to_string(),
         cwe: None,
+        flow: Vec::new(),
     })
 }

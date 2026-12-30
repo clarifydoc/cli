@@ -5,7 +5,7 @@ use model::{is_test_path, Value, Writer};
 use crate::analysis::File;
 use crate::flags::{self, Flags};
 use crate::marks::Marks;
-use crate::security::{scan, Finding};
+use crate::security::{merge, scan, Finding, Tainted};
 use crate::source::Source;
 use crate::spec::Spec;
 
@@ -39,6 +39,16 @@ impl OfText {
         self.flags.generated
     }
 
+    /// Whether it was written to be small, and not to be read.
+    pub fn is_minified(&self) -> bool {
+        self.flags.minified
+    }
+
+    /// Takes what is known of the values of a request into its findings. `lines` are those of its text.
+    pub fn add_tainted(&mut self, tainted: Tainted, lines: &[&str]) {
+        merge(&mut self.issues, tainted, lines);
+    }
+
     /// Writes the flags that are up.
     // port: src/core/file-flags.ts#stampFlags@f9db33a858c9
     pub fn write_flags(&self, out: &mut Writer) {
@@ -65,6 +75,12 @@ impl OfText {
                 if let Some(cwe) = issue.cwe {
                     out.key("cwe").text(cwe);
                 }
+                out.some_list("flow", &issue.flow, |out, (line, note)| {
+                    out.object(|out| {
+                        out.key("line").whole((*line).into());
+                        out.key("note").text(note);
+                    });
+                });
             });
         });
     }

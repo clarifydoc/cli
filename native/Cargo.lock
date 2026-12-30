@@ -95,6 +95,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "file-taint"
+version = "0.1.0"
+dependencies = [
+ "file-program",
+ "tree-sitter",
+]
+
+[[package]]
 name = "file-tree"
 version = "0.1.0"
 dependencies = [
@@ -130,6 +138,7 @@ dependencies = [
  "file-core",
  "file-module",
  "file-program",
+ "file-taint",
  "file-walk",
  "js_regex",
  "lookup",

@@ -6,7 +6,6 @@ use file_core::{is_column, Record};
 use lookup::{LookupMap, LookupSet};
 use model::Writer;
 
-use crate::call::{flag, text};
 use crate::class::Class;
 
 /// What a file says of its tables.
@@ -182,10 +181,24 @@ mod tests {
 
     #[test]
     fn a_relation_says_what_is_unknown() {
-        let mut relation = Relation { cardinality: "many-to-one", foreign_key: Said::Unknown, optional: Some(false), orm: "mapper", confidence: "EXTRACTED", ..Relation::default() };
+        let mut relation = Relation {
+            cardinality: "many-to-one",
+            foreign_key: Said::Unknown,
+            optional: Some(false),
+            orm: "mapper",
+            confidence: "EXTRACTED",
+            ..Relation::default()
+        };
         let head = r#"{"fromEntity":"","fromField":"","toEntity":"","cardinality":"many-to-one","#;
         assert_eq!(json(&relation), [head, r#""foreignKey":null,"optional":false,"orm":"mapper","confidence":"EXTRACTED"}"#].concat());
-        relation = Relation { inverse_field: Said::Name("Club".into()), foreign_key: Said::Nothing, join_table: Said::Name("squads".into()), optional: None, confidence_first: true, ..relation };
+        relation = Relation {
+            inverse_field: Said::Name("Club".into()),
+            foreign_key: Said::Nothing,
+            join_table: Said::Name("squads".into()),
+            optional: None,
+            confidence_first: true,
+            ..relation
+        };
         assert_eq!(json(&relation), [head, r#""inverseField":"Club","joinTable":"squads","confidence":"EXTRACTED","orm":"mapper"}"#].concat());
     }
 }

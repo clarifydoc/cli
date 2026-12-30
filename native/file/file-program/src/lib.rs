@@ -15,6 +15,7 @@ mod function;
 mod functions;
 mod import;
 mod made;
+mod metrics;
 mod parsed;
 #[cfg(test)]
 mod pieces;
@@ -24,6 +25,8 @@ mod recorder;
 mod references;
 mod registrations;
 mod route;
+pub mod sql_strings;
+mod taint;
 mod uses;
 
 pub use analysis::read;
@@ -42,4 +45,5 @@ pub use receivers::receiver_type_name;
 pub use recorder::{calls_in, calls_of_lines, record, ChainPatterns, FoundCall, Recorder};
 pub use registrations::{Binding, ClientBase, Job, PathCall};
 pub use route::{Hole, Place, Route, RouteFact};
+pub use taint::{Sink, Steps, Taint, TaintedArgument, TaintedCall, TaintedFunction};
 pub use uses::Uses;

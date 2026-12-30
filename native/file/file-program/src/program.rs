@@ -10,6 +10,7 @@ use crate::entities::Entities;
 use crate::forms::{Forms, Lexicon};
 use crate::function::{Function, Param};
 use crate::import::Import;
+use crate::taint::Taint;
 
 /// A language of programs.
 pub trait Language {
@@ -30,6 +31,11 @@ pub trait Language {
 
     /// The functions, calls and flow of a text in the JSON of `native/reader-core`. None: there is no tree.
     fn parse(text: &str) -> Option<String>;
+
+    /// Where the values of requests go in a text, with `\n` at the end of each line, that has a tree and is no test's.
+    fn taint(_text: &str) -> Option<Taint<'_>> {
+        None
+    }
 
     /// Blanks what reads like a call in a line and is none.
     fn call_code(line: &mut [u8]);
