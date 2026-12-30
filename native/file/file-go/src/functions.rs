@@ -8,7 +8,6 @@ use js_regex::js_regex;
 use crate::signature::{grouped_params, signature};
 
 pub struct GoFunction<'t> {
-    #[cfg_attr(not(test), expect(dead_code, reason = "what a path given to a function reads"))]
     pub name: Cow<'t, str>,
     /// It has a receiver, so no name alone calls it.
     pub is_method: bool,
@@ -23,7 +22,6 @@ pub struct GoFunction<'t> {
 
 impl GoFunction<'_> {
     /// It is handed a test: its requests are those of one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "what a path given to a function reads"))]
     pub fn helps_a_test(&self) -> bool {
         js_regex!(r"\btesting\.(?:T|TB|B)\b").test(&*self.param_text)
     }
