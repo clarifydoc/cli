@@ -5,5 +5,12 @@ edition = "2021"
 publish = false
 
 [dependencies]
+file-core = { workspace = true }
 file-program = { workspace = true }
+js_regex = { workspace = true }
+lookup = { workspace = true }
+model = { workspace = true }
 tree-sitter = { workspace = true }
+
+[dev-dependencies]
+file-core = { workspace = true, features = ["testing"] }

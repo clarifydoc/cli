@@ -98,7 +98,11 @@ dependencies = [
 name = "file-taint"
 version = "0.1.0"
 dependencies = [
+ "file-core",
  "file-program",
+ "js_regex",
+ "lookup",
+ "model",
  "tree-sitter",
 ]
 

@@ -1,13 +1,91 @@
 //! Where the values of a request go in the tree of a file: `src/extractors/plugins/shared/handler-taint.ts`, the same walk for
-//! each language that has one. Not written yet: nothing is found.
+//! each language that has one.
+//!
+//! A handler is followed statement after statement ([`walk`]). A name that is given a value of the request has it until it is
+//! given another one or a condition checks it ([`guards`]). What the handler hands to a function of the file is followed there.
+//! What the grammar of a language calls its parts, and which calls clean a value or must not have one, is its [`TaintSpec`].
 
-use file_program::Taint;
+mod guards;
+mod names;
+mod part;
+mod spec;
+mod walk;
+
+use std::borrow::Cow;
+
+use file_core::Tainted;
+use file_program::{Sink, Taint, TaintedFunction};
+use js_regex::js_regex;
+use lookup::LookupMap;
 use tree_sitter::Tree;
 
-/// What a language says of its handlers, of what they read of a request and of the calls that must not have it (`TaintSpec`).
-pub struct TaintSpec {}
+pub use names::bound_names;
+pub use part::Part;
+pub use spec::{Assignment, Call, Danger, Pattern, TaintSpec, Worth};
+use walk::{Facts, File, Way};
 
 /// Follows the values of requests through the functions of a tree. `text` is what the tree was made of.
-pub fn followed<'t>(_tree: &Tree, _text: &'t str, _spec: &TaintSpec) -> Taint<'t> {
-    Taint::default()
+///
+// port: src/extractors/plugins/shared/handler-taint.ts#handlerTaint@36e01a37499e
+pub fn followed(tree: &Tree, text: &str, spec: &dyn TaintSpec) -> Taint<'static> {
+    let mut functions = Vec::new();
+    let mut by_name: LookupMap<&str, Vec<Part>> = LookupMap::new();
+    Part::new(tree.root_node(), text).each_named(&mut |part| {
+        if spec.functions().contains(&part.kind()) {
+            functions.push(part);
+            if let Some(name) = spec.function_name(part).filter(|name| !name.is_empty()) {
+                by_name.entry(name).or_default().push(part);
+            }
+        }
+    });
+    let mut file = File::new(spec, by_name);
+    let mut findings = Vec::new();
+    let mut seen = Vec::new();
+    for function in &functions {
+        let Some(given) = spec.handler(*function) else { continue };
+        for reached in file.reached(*function, given.into_iter().map(|name| (name, None)).collect(), 0) {
+            let place = (reached.line, reached.category);
+            if !seen.contains(&place) {
+                seen.push(place);
+                findings.push(reached.finding());
+            }
+        }
+    }
+    let Facts { cleared, calls } = file.facts.take().unwrap_or_default();
+    let others = functions.into_iter().filter(|function| spec.handler(*function).is_none());
+    let functions = others.filter_map(|function| summary(&mut file, function)).collect();
+    Taint { tainted: Tainted { findings, cleared }, functions, calls }
+}
+
+/// Which parameters of a function that is no handler reach a dangerous call, for those who call it in other files. None: none
+/// does.
+///
+// port: src/extractors/plugins/shared/handler-taint.ts#summarize@64502ff943fb
+fn summary<'a>(file: &mut File<'a>, function: Part<'a>) -> Option<TaintedFunction<'static>> {
+    let name = file.spec.function_name(function).filter(|name| !name.is_empty())?;
+    let all = file.spec.parameters(function);
+    let given = all.iter().filter(|name| !js_regex!(r"^(?:self|cls|this)$").test(**name));
+    let given: Vec<_> = given.map(|name| (name.to_string(), Some(Way::from(function.line(), format!("parameter {name}"))))).collect();
+    if given.is_empty() {
+        return None;
+    }
+    // What a method is called on is no argument.
+    let has_receiver = all.first().is_some_and(|first| js_regex!(r"^(?:self|cls)$").test(*first));
+    let mut sinks = Vec::new();
+    for reached in file.reached(function, given, 1) {
+        let [(_, first), .., (_, last)] = &reached.flow[..] else { continue };
+        let Some(parameter) = js_regex!(r"^parameter (\S+)").first_group(first.as_str()) else { continue };
+        let Some(param) = all.iter().position(|name| *name == parameter).and_then(|at| at.checked_sub(usize::from(has_receiver))) else { continue };
+        let callee = js_regex!(r"of (\S+)\(\)").first_group(last.as_str()).unwrap_or_default().to_string();
+        sinks.push(Sink {
+            param: param as u32,
+            line: reached.line,
+            category: reached.category,
+            cwe: reached.cwe,
+            what: reached.what,
+            callee: Cow::Owned(callee),
+            path: reached.flow[1..].to_vec(),
+        });
+    }
+    (!sinks.is_empty()).then(|| TaintedFunction { name: Cow::Owned(name.to_string()), line: function.line(), sinks })
 }
