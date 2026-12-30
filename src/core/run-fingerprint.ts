@@ -11,8 +11,9 @@ import { submoduleChanges } from "./git-submodules.js";
  * Compose files, deployment manifests, config values and git history feed
  * the summary without a per-file manifest entry, so "no file reparsed" alone
  * cannot say a run would produce the same output; this, equal to the last
- * run's, can. Null outside a git repository (or when git fails): such a
- * project is never judged up to date.
+ * run's, can. Null outside a git repository (or when git fails), and for a
+ * folder the repository around it ignores, whose changes git never shows:
+ * such a project is never judged up to date.
  */
 
 function git(root: string, args: string[]): Promise<string | null> {
@@ -42,13 +43,15 @@ export async function runFingerprints(projectRoot: string, inputs: { options: un
   const head = await git(projectRoot, ["rev-parse", "HEAD"]);
   if (head === null) return null;
   const notProse = PROSE.map((ext) => `:(exclude,glob,icase)**/*.${ext}`);
-  const [diff, codeDiff, tree, untracked, submodules] = await Promise.all([
+  const [diff, codeDiff, tree, untracked, submodules, ignored] = await Promise.all([
     git(projectRoot, ["diff", "HEAD", "--no-color", ...GIT_SAFE_DIFF, "--binary", "--relative"]),
     git(projectRoot, ["diff", "HEAD", "--no-color", ...GIT_SAFE_DIFF, "--binary", "--relative", "--", ".", ...notProse]),
     git(projectRoot, ["ls-tree", "-r", "-z", "HEAD"]),
     git(projectRoot, ["ls-files", "--others", "--exclude-standard", "-z"]),
     submoduleChanges(projectRoot),
+    git(projectRoot, ["check-ignore", "."]),
   ]);
+  if (ignored !== null) return null;
   if (diff === null || codeDiff === null || tree === null || untracked === null) return null;
   const full = createHash("sha256");
   const code = createHash("sha256");

@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync } from "child_process";
-import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from "fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
-import { join, resolve } from "path";
+import { dirname, join, resolve } from "path";
 import { analyze } from "./analyzer.js";
 
 const hasGit = (() => {
@@ -59,5 +59,32 @@ describe.skipIf(!hasGit)("up-to-date early exit", () => {
     await writeFile(join(root, "notes.md"), "x\n");
     expect((await run()).upToDate).toBeUndefined();
     expect((await run()).upToDate).toBe(true);
+  }, 120_000);
+
+  it("never says so of a folder the repository around it ignores, where git shows no change", async () => {
+    const around = join(dir, "around");
+    const garage = join(around, "data", "garage");
+    const write = async (path: string, text: string) => {
+      await mkdir(dirname(join(garage, path)), { recursive: true });
+      await writeFile(join(garage, path), text);
+    };
+    const aliasTo = (folder: string) => write("tsconfig.json", JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@parking/*": [`${folder}/*`] } } }));
+    await aliasTo("src");
+    for (const folder of ["src", "lib"]) await write(`${folder}/parking.ts`, "export function park(car: string) {\n  return car;\n}\n");
+    await write("app/main.ts", 'import { park } from "@parking/parking";\n\nexport function arrive() {\n  return park("car");\n}\n');
+    await writeFile(join(around, ".gitignore"), "data/\n");
+    const gitAround = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd: around, stdio: "ignore" });
+    gitAround("init", "-q");
+    gitAround("add", ".gitignore");
+    gitAround("commit", "-qm", "init");
+
+    const garageOut = join(dir, "out", "garage");
+    const runGarage = () => analyze({ projectRoot: garage, outputDir: garageOut, incremental: true, lsp: false, gitHistory: false });
+    const importOf = async () => (JSON.parse(await readFile(join(garageOut, "app/main.ts.json"), "utf8")) as { imports: Array<{ source: string }> }).imports[0]!.source;
+    await runGarage();
+    expect(await importOf()).toBe("src/parking");
+    await aliasTo("lib");
+    expect((await runGarage()).upToDate).toBeUndefined();
+    expect(await importOf()).toBe("lib/parking");
   }, 120_000);
 });
