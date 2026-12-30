@@ -309,7 +309,7 @@ impl<'a> Facts<'a> {
 
     /// Gives `key` its value where that is no list of records.
     pub fn value(&mut self, key: &'static str, write: impl FnOnce(&mut Writer)) {
-        assert!(FURTHER_LISTS.contains(&key) && self.take(key).is_none(), "{key} has no place, or its value");
+        assert!((self.is_after || FURTHER_LISTS.contains(&key)) && self.take(key).is_none(), "{key} has no place, or its value");
         let mut out = Writer::default();
         write(&mut out);
         self.lists.push((key, out.finish()));
@@ -394,6 +394,7 @@ impl<'a> Facts<'a> {
         self.write_list("classes", out);
         self.write_first_lists(out);
         self.write_further_lists(out);
+        self.write_own_lists(out);
     }
 
     /// Writes the lists behind the classes that every analysis has.
@@ -411,12 +412,16 @@ impl<'a> Facts<'a> {
     }
 
     /// Writes what stands behind them.
-    pub fn write_further_lists(mut self, out: &mut Writer) {
+    pub fn write_further_lists(&mut self, out: &mut Writer) {
         for key in FURTHER_LISTS {
             if let Some(list) = self.take(key) {
                 out.key(key).json(&list);
             }
         }
+    }
+
+    /// Writes those that no other language has. They are given after the others ([`Facts::after`]).
+    pub fn write_own_lists(self, out: &mut Writer) {
         self.lists.into_iter().for_each(|(key, list)| out.key(key).json(&list));
     }
 

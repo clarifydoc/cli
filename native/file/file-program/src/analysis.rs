@@ -138,6 +138,7 @@ fn analysis<'t, L: Language>(
     if L::FOLLOWS_IMPORTS {
         follow_imports(&mut draft, &imports);
     }
+    facts.after();
     program.settle(&mut draft, &imports, &mut facts);
     for import in &mut imports {
         if let Some((_, name)) = file.renamed.iter().find(|(written, _)| *written == import.source) {
@@ -178,6 +179,7 @@ fn analysis<'t, L: Language>(
             out.key("fallback").text(why);
         }
     });
+    facts.write_own_lists(&mut out);
     program.flags(&mut out);
     of_text.write_lines(&mut out);
     of_text.write_flags(&mut out);

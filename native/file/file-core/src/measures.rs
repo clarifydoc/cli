@@ -120,13 +120,14 @@ where
     found
 }
 
-/// `Kit` of `Kit.map`.
+/// `Kit` of `Kit.map` and of `Kit::map`.
 ///
 // port: src/core/type-reference-extractor.ts#DOT_CALL@8c2a6aca30b8
+// port: src/core/type-reference-extractor.ts#COLON_CALL@5b83a0c11097
 fn named_type(call: &str) -> Option<&str> {
-    let (head, member) = call.split_once('.')?;
-    let named = head.starts_with(|c: char| c.is_ascii_uppercase()) && head.bytes().all(is_word_byte);
-    (named && member.starts_with(begins_name)).then_some(head)
+    let (head, behind) = call.split_at(call.bytes().position(|byte| !is_word_byte(byte))?);
+    let member = behind.strip_prefix('.').or_else(|| behind.strip_prefix("::"))?;
+    (head.starts_with(|c: char| c.is_ascii_uppercase()) && member.starts_with(begins_name)).then_some(head)
 }
 
 #[cfg(test)]
@@ -158,10 +159,11 @@ mod tests {
 
     #[test]
     fn a_type_is_named_where_the_pattern_finds_one() {
-        const PIECES: [&str; 9] = ["K", "it", ".", ".", "_", "9", "-", "é", "T"];
-        let pattern = js_regex!(r"^([A-Z][A-Za-z0-9_]*)\.[A-Za-z_]");
+        const PIECES: [&str; 11] = ["K", "it", ".", ".", "::", ":", "_", "9", "-", "é", "T"];
+        let dotted = js_regex!(r"^([A-Z][A-Za-z0-9_]*)\.[A-Za-z_]");
+        let of_path = js_regex!(r"^((?:[A-Z][A-Za-z0-9_]*)(?:::[A-Z][A-Za-z0-9_]*)*?)::[A-Za-z_]");
         each_text(&PIECES, 5, |code| {
-            assert_eq!(named_type(code), pattern.exec(code, 0).and_then(|found| found.get(1)), "{code:?}");
+            assert_eq!(named_type(code), dotted.first_group(code).or_else(|| of_path.first_group(code)), "{code:?}");
         });
     }
 
@@ -169,6 +171,7 @@ mod tests {
     fn a_type_is_named_before_a_point() {
         assert_eq!(named_type("Kit.map"), Some("Kit"));
         assert_eq!(named_type("KIT._map"), Some("KIT"));
+        assert_eq!(named_type("Kit::Colour::of"), Some("Kit"));
         for call in ["kit.map", "Kit", "Ki-t.map", "Kit.-map"] {
             assert_eq!(named_type(call), None, "{call}");
         }
