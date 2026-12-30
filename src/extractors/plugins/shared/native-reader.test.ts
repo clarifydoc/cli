@@ -251,7 +251,7 @@ name = "tree-sitter"`);
   it("counts the sources of another crate that a crate takes in", async () => {
     const { sourcesHash } = await scripts();
     const at = join(base, "taken-in");
-    cpSync(join(base, "as-is"), at, { recursive: true });
+    cpSync(join(base, "as-is"), at, { recursive: true, dereference: true });
     const taken = join(at, "native/bench-reader/src/lib.rs");
     mkdirSync(dirname(taken), { recursive: true });
     writeFileSync(taken, "pub fn warm_up() {}\n");
@@ -271,7 +271,7 @@ name = "tree-sitter"`);
     const { holdsC } = await scripts();
     expect(holdsC(join(base, "as-is"), "match-reader")).toBe(true);
     const at = join(base, "without-c");
-    cpSync(join(base, "as-is"), at, { recursive: true });
+    cpSync(join(base, "as-is"), at, { recursive: true, dereference: true });
     const lock = join(at, "native/Cargo.lock");
     writeFileSync(lock, readFileSync(lock, "utf8").replace('dependencies = [\n "tree-sitter",\n]\n', ""));
     expect(holdsC(at, "match-reader")).toBe(false);
