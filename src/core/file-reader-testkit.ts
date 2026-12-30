@@ -63,6 +63,7 @@ export const READER_CASES: Record<string, string> = {
     "queryClub { no }", "xquery { no }", "query # {", "{ behind }", `query ${"a".repeat(393)}{ near }`, `query ${"a".repeat(394)}{ far }`, "}} mutation M { a1: b2 _c 3d é9e }", "query Twice { a } query Again { b", "  c }", "query Open { d { e }", " f ",
   ].join("\n"),
   "garage/comments.graphql": "\n\n  # one\n\t\n# two\r\r# three\u2028# four\n# five # six\ntype Club {# seven\n  a: Int # eight\n\n\n  # nine: Int\n  b: Int\n}\n\"\"\"\n# in\n\"\"\" type Kit { c: Int }\n\"\"\"\"\n# open\ntype Lap { d: Int }\n#",
+  "garage/columns.graphql": "type Club {\n  hidden: Kit\n  visible: [Kit!]!\n  table: Int\n  fillable(first: Int): String @auth\n  withCount: Int\n  tables: Int\n}\ninput Kit {\n  attributes: Club\n  colour: String!\n}\ntype Query {\n  hidden: Club\n}\n",
   "garage/secret.graphql": "# TODO: tidy the pitch\ntype Club {\n  api_key: String = 'Zx81kPq0vLw3TnB7'\n}\n",
   "garage/long.graphql": `type Club {\n${"  a: Int\n".repeat(3000)}}\n${"query { a }\n".repeat(500)}type Lap { ${"b: [Club!]! ".repeat(9000)}}\n`,
   "garage/empty.graphql": "",

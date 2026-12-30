@@ -105,6 +105,7 @@ describe("the patterns and words of what Rust reads of a file", () => {
     expect(words("file-core/src/calls.rs", "fn is_noise(", "\n}\n")).toEqual(sorted(CALL_NOISE));
     expect(words("file-stylesheet/src/builtins.rs", "pub fn is_module(", "\n}\n")).toEqual(sorted(quoted(constant(SHEET, "SASS_MODULES"))));
     expect(words("file-stylesheet/src/builtins.rs", "const NAMES:", "\n];")).toEqual(sorted(quoted(constant(SHEET, "BUILTIN_FUNCTIONS"))));
+    expect(words("file-core/src/records.rs", "const SETTINGS:", "];")).toEqual(sorted(quoted(constant("../extractors/entities/index.ts", "ORM_NON_COLUMN_FIELDS"))));
     for (const [path, name, original] of [
       ["schema.rs", "BUILTIN", "BUILTIN_SCALARS"],
       ["schema.rs", "ROOTS", "ROOT_TYPES"],

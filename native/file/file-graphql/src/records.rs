@@ -1,12 +1,18 @@
 //! What is written of the types of a schema.
 
-use file_core::{Class, Record, RouteMeta, RouteParam};
+use file_core::{is_column, Class, Record, RouteMeta, RouteParam};
 use model::{Kind, Writer};
 
 use crate::schema::{Field, SchemaType};
 
 /// A type that holds data.
 pub struct Entity<'t>(pub &'t SchemaType);
+
+impl<'t> Entity<'t> {
+    fn columns(&self) -> impl Iterator<Item = &'t Field> {
+        self.0.fields.iter().filter(|field| is_column(&field.name))
+    }
+}
 
 // port: src/extractors/plugins/shared/graphql-sdl.ts#extractGraphqlEntities@ccaf6b2551b9
 impl Record for Entity<'_> {
@@ -17,7 +23,7 @@ impl Record for Entity<'_> {
         out.key("decorators").list([(); 0], |_, ()| ());
         out.key("markers").list(["entity", "graphql"], |out, marker| out.text(marker));
         out.key("methods").list([(); 0], |_, ()| ());
-        out.key("properties").list(&self.0.fields, |out, field| {
+        out.key("properties").list(self.columns(), |out, field| {
             out.open(Kind::Object);
             out.key("name").text(&field.name);
             out.key("type").text(&field.kind);
@@ -45,7 +51,7 @@ impl Class for Entity<'_> {
     }
 
     fn fields(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.fields.iter().map(|field| (&*field.name, &*field.kind))
+        self.columns().map(|field| (&*field.name, &*field.kind))
     }
 }
 

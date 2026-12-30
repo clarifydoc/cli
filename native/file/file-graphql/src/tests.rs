@@ -36,6 +36,15 @@ fn a_type_is_an_entity() {
 }
 
 #[test]
+fn a_name_that_a_mapper_takes_for_a_setting_is_no_column() {
+    let json = json("type Club {\n  hidden: Player\n  table: Int\n  tables: Int\n}\ntype Player { id: ID }\ntype Query {\n  visible: Club\n}");
+    assert_eq!(values(&json, "sourceSymbol"), ["Club.hidden", "Club.tables"]);
+    assert_eq!(values(&json, "fromField"), ["hidden"]);
+    assert_eq!(values(&json, "handler"), ["visible"]);
+    assert!(!json.contains(r#"{"name":"hidden""#) && !json.contains(r#"{"name":"table""#) && json.contains(r#"{"name":"tables""#), "{json}");
+}
+
+#[test]
 fn a_field_of_a_root_type_is_a_route() {
     let json = json("extend type Query @auth {\n  club(\n    id: ID!\n    of: [Foot!] = [LEFT]\n  ): Club @hasRole(role:  COACH)\n  clubs(id: ID!, of: Foot = LEFT): [Club] @deprecated(reason: \"old\")\n  kits: [Kit] @public\n}\n");
     assert_eq!(

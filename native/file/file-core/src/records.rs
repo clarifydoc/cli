@@ -24,6 +24,20 @@ pub trait Class: Record {
     fn fields(&self) -> impl Iterator<Item = (&str, &str)>;
 }
 
+/// Whether an entity can keep its data in a field of this name: it is none of those that tell a mapper what to do. The entity
+/// of a language ([`Class`]) leaves the others out, in what it writes and in what it says of its fields.
+// port: src/extractors/entities/index.ts#pruneRelationColumns@082c98d9ca85
+pub fn is_column(name: &str) -> bool {
+    #[rustfmt::skip]
+    const SETTINGS: [&str; 22] = [
+        "fillable", "guarded", "casts", "hidden", "visible", "appends", "dates",
+        "table", "primaryKey", "keyType", "incrementing", "timestamps", "connection",
+        "with", "withCount", "touches", "dispatchesEvents", "observables", "perPage",
+        "attributes", "dateFormat", "rememberTokenName",
+    ];
+    !SETTINGS.contains(&name)
+}
+
 /// A field of a class that stands for others: a record of the list `entityRelations`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Relation<'t> {
