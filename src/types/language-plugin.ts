@@ -3372,7 +3372,8 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
   adopt?(rawSource: string, relativePath: string): PreprocessOutcome | null;
   /**
    * A fingerprint of what `preprocess` reads besides the file (a dbt project file and its schema YAMLs), or
-   * undefined when none applies: an incremental run reuses a cached analysis only while it is unchanged.
+   * undefined when none applies: an incremental run reuses a cached analysis only while it is unchanged. It is asked
+   * for every file of every incremental run, so what is shared by many files has to be remembered by the plugin.
    */
   preprocessStamp?(absolutePath: string, projectRoot: string): string | undefined;
 

@@ -240,28 +240,37 @@ function stampOf(map: AliasMap | Map<string, WorkspacePackage>, projectRoot: str
  * A fingerprint of the configuration `analyzeFile` rewrites a file's imports
  * with — the nearest tsconfig/jsconfig and bundler aliases (its `paths`,
  * `baseUrl`, `extends` and `references`), the repository's workspace packages,
- * and the nearest package.json's dependencies and `imports` — or undefined when
- * none applies. The rewritten sources are stored in the cached analysis, so an
- * incremental run reuses a file only while this is unchanged: an edited alias
- * map moves the imports of files whose own bytes did not change.
+ * the nearest package.json's dependencies and `imports`, and what the plugin
+ * reads beside the file (`preprocessStamp`) — or undefined when none applies.
+ * The rewritten sources are stored in the cached analysis, so an incremental
+ * run reuses a file only while this is unchanged: an edited alias map moves
+ * the imports of files whose own bytes did not change.
  */
 export function importRewriteStamp(file: Pick<DiscoveredFile, "absolutePath" | "relativePath" | "language">, projectRoot: string, tsconfigAliases: AliasMap): string | undefined {
-  // Every input is per directory and per kind of file: sibling files share one stamp.
+  const folder = folderRewriteStamp(file, projectRoot, tsconfigAliases);
+  // What a plugin reads beside a file can differ between the files of a folder: a test loads a helper that the script
+  // next to it does not. So it is asked per file, never remembered with the folder.
+  const own = pluginFor(file.language)?.preprocessStamp?.(file.absolutePath, projectRoot);
+  return own ? shortHash(`${folder ?? ""}\0x${own}`) : folder;
+}
+
+/** The part of `importRewriteStamp` that is per directory and per kind of file: sibling files share it. */
+function folderRewriteStamp(file: Pick<DiscoveredFile, "absolutePath" | "relativePath" | "language">, projectRoot: string, tsconfigAliases: AliasMap): string | undefined {
   const isJs = file.language === "typescript" || file.language === "javascript";
   const isScript = extensionFamily(file.relativePath) === "script";
   let byDir = stampMemo.get(tsconfigAliases);
   if (!byDir) stampMemo.set(tsconfigAliases, (byDir = new Map()));
   const key = `${dirname(file.absolutePath)}\0${isJs ? 1 : 0}${isScript ? 1 : 0}\0${file.language}\0${projectRoot}`;
   if (byDir.has(key)) return byDir.get(key);
-  const stamp = computeImportRewriteStamp(file, isJs, isScript, projectRoot, tsconfigAliases);
+  const stamp = computeFolderRewriteStamp(file, isJs, isScript, projectRoot, tsconfigAliases);
   byDir.set(key, stamp);
   return stamp;
 }
 
-/** `importRewriteStamp` by directory, per root alias map (one per run: the analyzer clears the config caches first). */
+/** `folderRewriteStamp` by directory, per root alias map (one per run: the analyzer clears the config caches first). */
 const stampMemo = new WeakMap<AliasMap, Map<string, string | undefined>>();
 
-function computeImportRewriteStamp(file: Pick<DiscoveredFile, "absolutePath" | "language">, isJs: boolean, isScript: boolean, projectRoot: string, tsconfigAliases: AliasMap): string | undefined {
+function computeFolderRewriteStamp(file: Pick<DiscoveredFile, "absolutePath" | "language">, isJs: boolean, isScript: boolean, projectRoot: string, tsconfigAliases: AliasMap): string | undefined {
   const nearest = loadTsconfigAliasesForDir(dirname(file.absolutePath));
   const aliases = nearest.size > 0 ? nearest : tsconfigAliases;
   const parts: string[] = [];
@@ -276,11 +285,10 @@ function computeImportRewriteStamp(file: Pick<DiscoveredFile, "absolutePath" | "
     const imports = packageImportsStamp(file.absolutePath);
     if (imports) parts.push(`p${imports}`);
   }
-  // What the plugin's own preprocess reads beside the file (a dbt project's files).
-  const own = pluginFor(file.language)?.preprocessStamp?.(file.absolutePath, projectRoot);
-  if (own) parts.push(`x${own}`);
-  return parts.length ? createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 16) : undefined;
+  return parts.length ? shortHash(parts.join("\0")) : undefined;
 }
+
+const shortHash = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 /**
  * A regex language's taint findings (`meta.regexTaint`): the file parsed with the plugin's tree-sitter grammar and
