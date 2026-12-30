@@ -14,8 +14,10 @@ mod flow;
 mod forms;
 mod function;
 mod functions;
+mod http_status;
 mod import;
 mod made;
+mod messages;
 mod metrics;
 mod parsed;
 #[cfg(test)]
@@ -31,6 +33,7 @@ mod taint;
 #[cfg(test)]
 mod tests;
 mod uses;
+mod verbs;
 
 pub use analysis::read;
 pub use call::{ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, Origin};
@@ -41,8 +44,10 @@ pub use entities::{Entities, Relation, Said};
 pub use flow::{Cell, Flow};
 pub use forms::{blank_group_word, blank_word, blanked_text, Blankings, Forms, Lexicon, Quoted};
 pub use function::{FieldUse, Function, Generic, Local, Param, RequestAccess, Response, Test};
+pub use http_status::status_code;
 pub use import::Import;
 pub use made::{LiteralRules, Made};
+pub use messages::dapr;
 pub use parsed::{decode, Span, Tree};
 pub use program::{Declared, Draft, Head, Language, Program};
 pub use receivers::receiver_type_name;
@@ -51,3 +56,4 @@ pub use registrations::{Binding, ClientBase, Job, PathCall};
 pub use route::{Hole, Place, Route, RouteFact};
 pub use taint::{Sink, Steps, Taint, TaintedArgument, TaintedCall, TaintedFunction};
 pub use uses::Uses;
+pub use verbs::DbVerbs;
