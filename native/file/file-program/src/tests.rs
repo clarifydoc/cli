@@ -2,6 +2,7 @@
 //! line can hold the tree of the file, as `// tree {…}`.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use file_core::docs::{DocComments, C_STYLE_DOCS};
@@ -9,7 +10,9 @@ use file_core::{Answer, Facts, File, FrameworkHints, Spec};
 use js_regex::{js_regex, JsRegex};
 use model::Writer;
 
-use crate::{read, Blocks, Class, Declared, Draft, Forms, Function, Head, Import, Language, Lexicon, Param, Program, Quoted, Texts};
+use crate::{
+    read, Blocks, CallLine, Class, Declared, Draft, Forms, FoundCall, Function, Head, Import, Language, Lexicon, Param, Program, Quoted, Receiver, Texts,
+};
 
 pub(crate) struct Pitch;
 
@@ -18,8 +21,9 @@ pub(crate) struct Reading<'t> {
     forms: &'t Forms<'t>,
 }
 
-static CHAINS: LazyLock<[JsRegex; 3]> =
-    LazyLock::new(|| [1, 2, 3].map(|steps| JsRegex::new(&format!(r"(?<![\w.])(\w+){}\s*\(", r"\([^()]*\)\.(\w+)".repeat(steps)), "g").expect("a pattern")));
+static CHAINS: LazyLock<[JsRegex; 3]> = LazyLock::new(|| {
+    [1, 2, 3].map(|steps| JsRegex::new(&format!(r"(?<![\w.])(\w+){}\s*\(", r"\s*\((?:[^()]|\([^()]*\))*\)\.(\w+)".repeat(steps)), "g").expect("a pattern"))
+});
 
 /// `@[home]`, alone on its line but for a comment.
 fn attribute(line: &str) -> Option<&str> {
@@ -62,6 +66,29 @@ impl Language for Pitch {
 
     fn chains() -> [&'static JsRegex; 3] {
         CHAINS.each_ref()
+    }
+
+    fn chain_head(written: &str) -> Cow<'_, str> {
+        written.strip_prefix("the_").unwrap_or(written).into()
+    }
+
+    /// `league::Club::kick(` is a call of a type, `league::kick(` one of a module, and `::kick(` alone is no call.
+    fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut dyn FnMut(Range<usize>, FoundCall<'t>)) {
+        for found in js_regex!(r"\b((?:\w+::)*)(\w+)::(\w+)\(", "g").match_all(line.code) {
+            let part = |group| found.span(group).map_or("", |span| &line.text[span]);
+            let (owner, leaf) = (part(2), part(3));
+            let call = if owner.starts_with(|c: char| c.is_ascii_uppercase()) {
+                let receiver = Receiver { of: Some([part(1), owner].concat().into()), ..Receiver::default() };
+                FoundCall { name: [owner, ".", leaf].concat().into(), leaf: leaf.into(), receiver: Some(receiver.into()), ..FoundCall::default() }
+            } else {
+                FoundCall { name: [owner, "::", leaf].concat().into(), leaf: leaf.into(), keeps_noise: true, ..FoundCall::default() }
+            };
+            add(found.range(), call);
+        }
+    }
+
+    fn claims_leaf(code: &str, at: usize) -> bool {
+        code[..at].ends_with("::")
     }
 
     fn reference(name: &str) -> std::rc::Rc<JsRegex> {

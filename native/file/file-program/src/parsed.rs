@@ -5,8 +5,9 @@ use std::borrow::Cow;
 
 use model::{Kind, Read, Reader};
 
+use crate::call::Handed;
 use crate::flow::{Cell, Flow};
-use crate::recorder::FoundCall;
+use crate::recorder::{FoundCall, Nearest, Receiver};
 
 /// What the tree says of a file.
 #[derive(Debug, Default)]
@@ -87,10 +88,52 @@ fn call<'t>(r: &mut Reader<'t>) -> Read<FoundCall<'t>> {
             "column" => call.column = whole(r)?,
             "fallbackName" => call.fallback_name = Some(r.text()?),
             "receiverCut" => call.receiver_cut = r.boolean()?,
+            "keepNoise" => call.keeps_noise = r.boolean()?,
+            "receiverType" => receiver(&mut call).of = Some(r.text()?),
+            "fallbackReceiverType" => receiver(&mut call).fallback_of = Some(r.text()?),
+            "fallbackTrait" => receiver(&mut call).fallback_trait = Some(r.text()?),
+            "nearer" => receiver(&mut call).nearest = Some(nearest(r)?),
             _ => return Err(r.problem("no key of a call")),
         }
     }
     Ok(call)
+}
+
+fn receiver<'a, 't>(call: &'a mut FoundCall<'t>) -> &'a mut Receiver<'t> {
+    call.receiver.get_or_insert_default()
+}
+
+fn nearest<'t>(r: &mut Reader<'t>) -> Read<Nearest<'t>> {
+    let mut nearest = Nearest::default();
+    r.open(Kind::Object)?;
+    while r.more(Kind::Object)? {
+        let source = &mut nearest.source;
+        match &*r.key()? {
+            "type" => nearest.of = Some(r.text()?),
+            "from" => source.from = Some(r.text()?),
+            "handed" => source.handed = Some(handed(r)?),
+            "element" => source.is_element = r.boolean()?,
+            "iterator" => source.is_dereferenced = r.text()? == "dereferenced",
+            "awaited" => source.is_awaited = r.boolean()?,
+            "member" => source.is_member = r.boolean()?,
+            _ => return Err(r.problem("no key of a binding")),
+        }
+    }
+    Ok(nearest)
+}
+
+fn handed(r: &mut Reader) -> Read<Handed> {
+    let mut handed = Handed::default();
+    r.open(Kind::Object)?;
+    while r.more(Kind::Object)? {
+        match &*r.key()? {
+            "line" => handed.line = whole(r)?,
+            "arg" => handed.argument = whole(r)?,
+            "param" => handed.param = whole(r)?,
+            _ => return Err(r.problem("no key of a parameter")),
+        }
+    }
+    Ok(handed)
 }
 
 fn cell<'t>(r: &mut Reader<'t>) -> Read<Cell<'t>> {
@@ -135,4 +178,24 @@ fn flow<'t>(r: &mut Reader<'t>) -> Read<Flow<'t>> {
         ("invoke", None, None, Some(cell), Some(call), None) => Flow::Invoke { cell, call, line },
         _ => return Err(r.problem("no flow")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_said_of_a_receiver_is_read() {
+        let call = r#"{"name":"a.b","leafName":"b","line":1,"column":2,"receiverType":"A","keepNoise":true,"fallbackTrait":"T","fallbackName":"C.b","fallbackReceiverType":"C","nearer":{"type":"D","from":"e()","handed":{"line":1,"arg":2,"param":3},"element":true,"iterator":"dereferenced","awaited":true,"member":true}}"#;
+        let json = format!(r#"{{"f":[{{"n":"kick","l":1,"el":2,"c":[{call}]}}]}}"#);
+        let tree = decode(&json).unwrap().unwrap();
+        let call = &tree.functions[0].calls[0];
+        let receiver = call.receiver.as_deref().unwrap();
+        let nearest = receiver.nearest.as_ref().unwrap();
+        assert_eq!((receiver.of.as_deref(), receiver.fallback_of.as_deref(), receiver.fallback_trait.as_deref()), (Some("A"), Some("C"), Some("T")));
+        assert_eq!((nearest.of.as_deref(), nearest.source.from.as_deref()), (Some("D"), Some("e()")));
+        assert_eq!(nearest.source.handed, Some(Handed { line: 1, argument: 2, param: 3 }));
+        assert!(call.keeps_noise && nearest.source.is_element && nearest.source.is_dereferenced && nearest.source.is_awaited && nearest.source.is_member);
+        assert!(decode(r#"{"e":1}"#).unwrap().is_none());
+    }
 }

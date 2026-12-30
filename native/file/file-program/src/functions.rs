@@ -115,7 +115,7 @@ pub fn of_lines<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>) ->
         let end = forms.block_end(row);
         let body = program.body_column(row, declared.at + declared.name.len());
         let mut function = of_head::<L>(forms, program, row, Some(declared.at), declared.name.into(), end as u32);
-        function.calls = calls_in(forms, L::chains, body.map(|from| (row, from)), row + 1..end);
+        function.calls = calls_in::<L>(forms, body.map(|from| (row, from)), row + 1..end);
         program.handler(&mut function);
         functions.push(function);
     }
@@ -185,7 +185,7 @@ pub fn setup<'t, L: Language>(forms: &Forms<'t>, draft: &Draft<'t>, outside: Opt
         let end = (end as usize).min(lines.len());
         lines[(line as usize - 1).min(end)..end].fill(Line::new(""));
     }
-    let calls = outside.map_or_else(|| calls_of_lines(&lines, L::chains), record);
+    let calls = outside.map_or_else(|| calls_of_lines::<L>(&lines), record);
     let runs = !calls.is_empty() || data.iter().any(|line| lines.get(*line as usize - 1).is_some_and(|line| !line.is_blank()));
     runs.then(|| Function::setup(calls))
 }

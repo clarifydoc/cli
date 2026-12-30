@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use file_core::Record;
 use model::Writer;
 
+use crate::recorder::{Nearest, Receiver};
+
 /// A call. What only few of them have lies in `more`.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Call<'t> {
@@ -27,11 +29,17 @@ pub struct CallFacts<'t> {
     /// The name is handed on, and not called here.
     pub is_passed: bool,
     pub fallback_name: Option<Cow<'t, str>>,
+    /// The type that `fallback_name` is a member of.
+    pub fallback_of: Option<Cow<'t, str>>,
+    /// The trait or interface that has the member where the type has none.
+    pub fallback_trait: Option<Cow<'t, str>>,
     /// What it may be was told after the type of its receiver, and stands behind it.
     pub falls_back_late: bool,
     /// The function calls a value of its own.
     pub bound_locally: bool,
     pub receiver_type: Option<Cow<'t, str>>,
+    /// The path before the name says the type of the receiver.
+    pub is_type_written: bool,
     pub arguments: Vec<Cow<'t, str>>,
     pub receiver_is_element: bool,
     /// A name that every library has, which can be one of the project.
@@ -39,6 +47,31 @@ pub struct CallFacts<'t> {
     pub argument_sources: Vec<ArgumentSource<'t>>,
     /// A nearer binding holds the receiver's name, and nothing says of what type.
     pub receiver_untyped: bool,
+    /// Where the value comes from that this binding holds.
+    pub receiver_from: Option<ReceiverSource<'t>>,
+}
+
+/// Where the value of a receiver comes from (`CallInfo.receiverFrom`).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+pub struct ReceiverSource<'t> {
+    /// The path or the call that gives it.
+    pub from: Option<Cow<'t, str>>,
+    /// Its type, where the name of the call cannot have it.
+    pub of: Option<Cow<'t, str>>,
+    pub handed: Option<Handed>,
+    pub is_element: bool,
+    /// It is what an iterator gives with one reference less.
+    pub is_dereferenced: bool,
+    pub is_awaited: bool,
+    pub is_member: bool,
+}
+
+/// The parameter of a closure, by the call that the closure is handed to.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Handed {
+    pub line: u32,
+    pub argument: u32,
+    pub param: u32,
 }
 
 /// Where an argument comes from (`CallInfo.argOrigins`).
@@ -74,6 +107,27 @@ pub struct ArgumentSource<'t> {
     pub builds: Option<Cow<'t, str>>,
 }
 
+impl<'t> CallFacts<'t> {
+    /// Takes over what is said of the receiver of a call whose name has some parts.
+    ///
+    // port: src/extractors/shared/call-graph.ts#stateNearerReceiver@6c4ee475c579
+    pub(crate) fn say_receiver(&mut self, said: Receiver<'t>, name_parts: usize) {
+        self.is_type_written = said.of.is_some();
+        self.receiver_type = said.of;
+        self.fallback_of = said.fallback_of;
+        self.fallback_trait = said.fallback_trait;
+        let Some(Nearest { of, source }) = said.nearest else { return };
+        self.receiver_untyped = true;
+        // A type with a point goes the way of a declared one: a module or a package can stand before it.
+        let is_plain = of.as_deref().is_some_and(|of| !of.is_empty() && !of.contains('.'));
+        if is_plain && !source.is_element && !source.is_awaited && name_parts == 2 {
+            self.receiver_type = of;
+        } else if of.is_some() || source.from.is_some() {
+            self.receiver_from = Some(ReceiverSource { of, ..source });
+        }
+    }
+}
+
 impl<'t> Call<'t> {
     pub fn new(name: impl Into<Cow<'t, str>>, line: u32, column: u32) -> Self {
         Call { name: name.into(), line, column, ..Call::default() }
@@ -84,14 +138,18 @@ impl<'t> Call<'t> {
             constructs: false,
             is_passed: false,
             fallback_name: None,
+            fallback_of: None,
+            fallback_trait: None,
             falls_back_late: false,
             bound_locally: false,
             receiver_type: None,
+            is_type_written: false,
             arguments: Vec::new(),
             receiver_is_element: false,
             noise_named: false,
             argument_sources: Vec::new(),
             receiver_untyped: false,
+            receiver_from: None,
         };
         self.more.as_deref().unwrap_or(NONE)
     }
@@ -156,6 +214,24 @@ impl Origin<'_> {
     }
 }
 
+impl ReceiverSource<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("from").text(self.from.as_deref().unwrap_or(""));
+        text(out, "type", self.of.as_deref());
+        if let Some(Handed { line, argument, param }) = self.handed {
+            out.key("handed").object(|out| {
+                out.key("line").whole(line.into());
+                out.key("arg").whole(argument.into());
+                out.key("param").whole(param.into());
+            });
+        }
+        flag(out, "element", self.is_element);
+        text(out, "iterator", self.is_dereferenced.then_some("dereferenced"));
+        flag(out, "awaited", self.is_awaited);
+        flag(out, "member", self.is_member);
+    }
+}
+
 impl Record for Call<'_> {
     fn write(&self, out: &mut Writer) {
         let more = self.facts();
@@ -171,11 +247,23 @@ impl Record for Call<'_> {
             out.key("passed").text("argument");
         }
         let (early, late) = if more.falls_back_late { (None, more.fallback_name.as_deref()) } else { (more.fallback_name.as_deref(), None) };
+        let (written, told) = if more.is_type_written { (more.receiver_type.as_deref(), None) } else { (None, more.receiver_type.as_deref()) };
+        text(out, "receiverType", written);
+        if more.is_type_written {
+            flag(out, "receiverCut", self.receiver_cut);
+        }
         text(out, "fallbackName", early);
-        flag(out, "receiverCut", self.receiver_cut);
+        text(out, "fallbackReceiverType", more.fallback_of.as_deref());
+        text(out, "fallbackTrait", more.fallback_trait.as_deref());
+        if !more.is_type_written {
+            flag(out, "receiverCut", self.receiver_cut);
+        }
         flag(out, "receiverUntyped", more.receiver_untyped);
         flag(out, "boundLocally", more.bound_locally);
-        text(out, "receiverType", more.receiver_type.as_deref());
+        text(out, "receiverType", told);
+        if let Some(source) = &more.receiver_from {
+            out.key("receiverFrom").object(|out| source.write(out));
+        }
         text(out, "fallbackName", late);
         names(out, "args", &more.arguments);
         flag(out, "receiverIsElement", more.receiver_is_element);
@@ -319,5 +407,26 @@ mod tests {
         assert!(json(&call).ends_with(r#","fallbackName":"kit.wash","receiverType":"Kit"}"#));
         call.facts_mut().falls_back_late = true;
         assert!(json(&call).ends_with(r#","receiverType":"Kit","fallbackName":"kit.wash"}"#));
+    }
+
+    #[test]
+    fn what_a_path_says_of_a_receiver_stands_first() {
+        let mut call = Call::new("Ranked.rank", 2, 4);
+        let said = Receiver { of: Some("Ranked".into()), fallback_of: Some("Club".into()), fallback_trait: Some("Ranked".into()), nearest: None };
+        call.facts_mut().say_receiver(said, 2);
+        call.facts_mut().fallback_name = Some("Club.rank".into());
+        assert!(
+            json(&call).ends_with(r#""column":4,"receiverType":"Ranked","fallbackName":"Club.rank","fallbackReceiverType":"Club","fallbackTrait":"Ranked"}"#)
+        );
+    }
+
+    #[test]
+    fn where_a_receiver_comes_from_is_written() {
+        let mut call = Call::new("club.kick", 2, 4);
+        let source =
+            ReceiverSource { is_element: true, is_dereferenced: true, handed: Some(Handed { line: 1, argument: 0, param: 2 }), ..ReceiverSource::default() };
+        call.facts_mut().say_receiver(Receiver { nearest: Some(Nearest { of: Some("Club".into()), source }), ..Receiver::default() }, 2);
+        let told = r#""receiverFrom":{"from":"","type":"Club","handed":{"line":1,"arg":0,"param":2},"element":true,"iterator":"dereferenced"}}"#;
+        assert!(json(&call).ends_with(told), "{}", json(&call));
     }
 }

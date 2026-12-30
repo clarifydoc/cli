@@ -1,6 +1,7 @@
 //! What a language with functions, types and calls gives of itself.
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::rc::Rc;
 
 use file_core::docs::DocComments;
@@ -14,6 +15,7 @@ use crate::forms::{Forms, Lexicon};
 use crate::function::{Function, Param};
 use crate::import::Import;
 use crate::metrics::Blocks;
+use crate::recorder::{CallLine, FoundCall};
 use crate::taint::Taint;
 
 /// A language of programs.
@@ -55,8 +57,23 @@ pub trait Language {
     /// Blanks what reads like a call in a line and is none.
     fn call_code(line: &mut [u8]);
 
-    /// The patterns of a member of what one, two and three calls give. The groups are the names of the chain.
+    /// The patterns of a member of what one, two and three calls give. The groups are the names of the chain from its head on:
+    /// one more than it has calls.
     fn chains() -> [&'static JsRegex; 3];
+
+    /// The head of such a chain by the name that the calls of it have.
+    fn chain_head(written: &str) -> Cow<'_, str> {
+        Cow::Borrowed(written)
+    }
+
+    /// Reads the calls of a line that only this language writes, before all others, and gives each with the part of the line
+    /// that it is.
+    fn own_calls<'t>(_line: CallLine<'t, '_>, _add: &mut dyn FnMut(Range<usize>, FoundCall<'t>)) {}
+
+    /// Whether the name before a bracket is read by `own_calls`, also where that finds no call in it.
+    fn claims_leaf(_code: &str, _at: usize) -> bool {
+        false
+    }
 
     /// The pattern of a parameter that is declared by reference: a value stored in it is one that the caller sees.
     /// `name` is escaped already.

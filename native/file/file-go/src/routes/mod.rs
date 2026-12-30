@@ -11,7 +11,7 @@ mod values;
 
 use std::ops::Range;
 
-use file_program::{calls_in, CallList, Language, Route, RouteFact};
+use file_program::{calls_in, CallList, Route, RouteFact};
 use js_regex::js_regex;
 use lookup::LookupSet;
 
@@ -63,7 +63,7 @@ pub fn function_values<'t>(text: &Text<'t>) -> Option<RouteFact<'t>> {
 /// The calls of a function that is written where a route is registered. Its body begins at a place, in bytes, of a line and
 /// goes on over the lines behind it; all are counted from 0.
 pub fn closure_calls<'t>(text: &Text<'t>, begin: (usize, usize), rows: Range<usize>) -> CallList<'t> {
-    calls_in(text.forms, Go::chains, Some(begin), rows)
+    calls_in::<Go>(text.forms, Some(begin), rows)
 }
 
 /// A line of a file, and what is made of it.

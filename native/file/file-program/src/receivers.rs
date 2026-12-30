@@ -134,7 +134,7 @@ impl<'t, L: Language> InFile<'t, '_, L> {
 
     fn is_on_a_type(&self, call: &Call<'t>, in_scope: impl Fn(&str) -> bool, methods: &Names<'t>) -> bool {
         if call.facts().receiver_untyped {
-            return call.receiver_type().is_some();
+            return call.receiver_type().is_some() || call.facts().receiver_from.is_some();
         }
         let parts: Vec<&str> = call.name.split('.').collect();
         is_receiver_known(&parts, &in_scope, L::VALUE_PATHS)
