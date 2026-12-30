@@ -82,6 +82,10 @@ impl<K: Copy + Eq + Hash, V, S: BuildHasher> Ordered<K, V, S> {
         }
     }
 
+    pub fn into_rows(self) -> Vec<(K, V)> {
+        self.rows
+    }
+
     pub fn rows(&self) -> &[(K, V)] {
         &self.rows
     }

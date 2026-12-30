@@ -6,6 +6,7 @@ import type { RegexLangSpec } from "../extractors/plugins/shared/regex-base.js";
 import type { FileAnalysis } from "../types/analysis.js";
 import { ENGINE_UNITS, takeEngineDifferences } from "./engine-switch.js";
 import { moduleLanguages } from "./file-reader-module.js";
+import { REFUSED_DOCUMENTS } from "./file-reader-documents-testkit.js";
 import { READER_CASES, readerFile } from "./file-reader-testkit.js";
 import { hasNativeModule, nativeModule } from "./native-module.js";
 import { readRegexFile, readsInRust, type RegexAnalysis, type RegexFile } from "./regex-file.js";
@@ -169,6 +170,23 @@ describe("the file reader in Rust", () => {
     encoded.mockRestore();
   });
 
+  it.each(Object.entries(REFUSED_DOCUMENTS))("refuses or hands on %s as the TypeScript does", (path, source) => {
+    const of = (engine: string): unknown => {
+      vi.stubEnv("CLARIFYDOC_ENGINE", engine);
+      return readRegexFile(readerFile(path, source), {}, (message) => { throw new Error(message); });
+    };
+    expect(of("rust")).toEqual(of("ts"));
+    expect("refused" in (of("both") as object)).toBe(path !== "garage/subscription.yaml");
+  });
+
+  it("leaves a file that it cannot read to the TypeScript, which says what is wrong with it", () => {
+    const malformed = 'asyncapi: 2.0.0\nchannels: { a: { publish: { message: { $ref: "#/%zz" } } } }\n';
+    const said: string[] = [];
+    vi.stubEnv("CLARIFYDOC_ENGINE", "rust");
+    expect(() => readRegexFile(readerFile("garage/malformed.yaml", malformed), {}, (message) => said.push(message))).toThrow(URIError);
+    expect(said.join()).toContain("malformed");
+  });
+
   it("finds something of each kind in these cases", () => {
     const all: FileAnalysis[] = Object.entries(READER_CASES).map(([path, source]) => read("rust", readerFile(path, source)).analysis);
     const some = (what: (a: FileAnalysis) => unknown): void => expect(all.some(what)).toBe(true);
@@ -185,6 +203,11 @@ describe("the file reader in Rust", () => {
     some((a) => a.classes.length && a.exports.length && a.entityRelations?.length);
     some((a) => a.routes.some((r) => r.auth && r.params && r.middleware.length > 1));
     some((a) => a.dataSources.length > 1);
+    some((a) => a.routes.some((r) => r.contract && r.versions && r.deprecatedVersions) && a.routes.some((r) => r.filters));
+    some((a) => a.routes.some((r) => r.params?.some((p) => p.ref)) && a.classes.some((c) => c.extends && c.implements.length > 1) && a.classes.some((c) => c.properties.some((p) => p.ref)));
+    some((a) => a.classes.some((c) => c.properties.some((p) => p.isReadonly)) && a.typeReferences?.some((t) => t.usageKind === "implements"));
+    some((a) => a.busContracts?.some((row) => row.topicSyntax && row.entity) && a.classes.length > a.exports.length && a.entityRelations?.length);
+    some((a) => a.exports[0]?.name === "Coach" && a.classes[0]?.name === "Club");
     // A schema of a test declares entities and no route.
     expect(all.filter((a) => a.filePath === "drills/kit.graphql").map((a) => [a.routes.length, a.classes.length])).toEqual([[0, 1]]);
     // A declared test folder is told from the others.

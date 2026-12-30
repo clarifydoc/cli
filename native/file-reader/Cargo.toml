@@ -16,4 +16,5 @@ trial = []
 [dependencies]
 file-core = { workspace = true }
 file-graphql = { workspace = true }
+file-openapi = { workspace = true }
 file-stylesheet = { workspace = true }

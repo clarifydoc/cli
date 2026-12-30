@@ -5,6 +5,7 @@ members = ["lookup", "reader-core", "go-reader", "rust-reader", "js-regex", "mod
 [workspace.dependencies]
 file-core = { path = "file/file-core" }
 file-graphql = { path = "file/file-graphql" }
+file-openapi = { path = "file/file-openapi" }
 file-stylesheet = { path = "file/file-stylesheet" }
 js_regex = { path = "js-regex" }
 link-api = { path = "link/link-api" }
@@ -72,6 +73,7 @@ lua = ["link/link-import-keys/src/lua.rs"]
 mojo = ["link/link-import-keys/src/mojo.rs"]
 nim = ["link/link-import-keys/src/nim.rs"]
 ocaml = ["link/link-import-keys/src/ocaml.rs"]
+openapi = ["file/file-openapi"]
 pascal = ["link/link-pascal"]
 perl = ["link/link-import-keys/src/perl.rs"]
 php = ["link/link-php"]

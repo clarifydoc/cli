@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getLanguageForFile } from "../parsers/language-map.js";
+import { DOCUMENT_CASES } from "./file-reader-documents-testkit.js";
 import type { RegexFile } from "./regex-file.js";
 
 /**
@@ -68,6 +69,7 @@ export const READER_CASES: Record<string, string> = {
   "garage/long.graphql": `type Club {\n${"  a: Int\n".repeat(3000)}}\n${"query { a }\n".repeat(500)}type Lap { ${"b: [Club!]! ".repeat(9000)}}\n`,
   "garage/empty.graphql": "",
   "drills/kit.graphql": "type Query { club: Club }\ntype Query {\n  club: Club\n}\ntype Club {\n  id: ID\n}\n",
+  ...DOCUMENT_CASES,
 };
 
 /** A file as the unit takes it, of a project that calls `a/pitch` `@pitch` and has declared `drills` test code. */

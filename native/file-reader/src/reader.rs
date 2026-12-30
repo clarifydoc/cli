@@ -7,7 +7,7 @@ use crate::Done;
 
 /// The languages by the number a file is asked for with.
 pub fn languages() -> impl Iterator<Item = (&'static str, &'static Spec)> {
-    let languages = file_stylesheet::LANGUAGES.into_iter().chain(file_graphql::LANGUAGES);
+    let languages = file_stylesheet::LANGUAGES.into_iter().chain(file_graphql::LANGUAGES).chain(file_openapi::LANGUAGES);
     #[cfg(feature = "trial")]
     let languages = languages.chain(crate::trial::LANGUAGES);
     languages

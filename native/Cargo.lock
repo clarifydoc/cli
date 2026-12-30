@@ -47,6 +47,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "file-openapi"
+version = "0.1.0"
+dependencies = [
+ "file-core",
+ "js_regex",
+ "lookup",
+ "model",
+]
+
+[[package]]
 name = "file-stylesheet"
 version = "0.1.0"
 dependencies = [
@@ -62,6 +72,7 @@ version = "0.1.0"
 dependencies = [
  "file-core",
  "file-graphql",
+ "file-openapi",
  "file-stylesheet",
 ]
 

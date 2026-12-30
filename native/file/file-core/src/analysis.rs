@@ -410,13 +410,16 @@ mod tests {
         let to = |from_field, to_entity| Relation { from_entity: "Home", from_field, to_entity, many: false, orm: "club", said_by: SaidBy::Schema };
         let names = |facts: &mut Facts| {
             let json = std::mem::take(&mut facts.type_references).finish();
-            let names =
-                js_regex!(r#""(?:typeName|usageKind|sourceSymbol)":"([^"]*)""#, "g").match_all(&*json).filter_map(|found| found.get(1).map(str::to_string));
-            names.collect::<Vec<_>>().join(" ")
+            let of = |reference: &str| {
+                ["typeName", "usageKind", "sourceSymbol"]
+                    .map(|key| reference.split(&format!(r#""{key}":""#)).nth(1).unwrap().split('"').next().unwrap().to_string())
+                    .join(" ")
+            };
+            json.split("},").map(of).collect::<Vec<_>>().join(", ")
         };
         let mut facts = Facts::new("a.club", false, &["Text"]);
         facts.classes(vec![squad("Home", &[("hidden", "Text"), ("kit", "Kit")])], &[to("coach", "Coach")]);
-        assert_eq!(names(&mut facts), "Side extends Home Fan implements Home Club implements Home Coach field Home.coach Kit field Home.kit");
+        assert_eq!(names(&mut facts), "Side extends Home, Fan implements Home, Club implements Home, Coach field Home.coach, Kit field Home.kit");
         // A reading that comes behind keeps the exports of the one before it and every field.
         let mut facts = Facts::new("a.club", false, &["Text"]);
         let entity = Class { markers: &["entity"], ..squad("Home", &[("hidden", "Kit")]) };
