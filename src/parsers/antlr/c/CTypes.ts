@@ -38,7 +38,12 @@ const AFTER_NAME: ReadonlySet<number> = new Set([CLexer.Semi, CLexer.Comma, CLex
 /** What may follow a cast `(T)`: an operand, or `{` for a compound literal. */
 const OPERAND: ReadonlySet<number> = new Set([
   CLexer.Identifier, CLexer.IntegerConstant, CLexer.FloatingConstant, CLexer.CharacterConstant, CLexer.StringLiteral,
-  CLexer.And, CLexer.Star, CLexer.Not, CLexer.Tilde, CLexer.Minus, CLexer.LeftBrace,
+  CLexer.And, CLexer.Star, CLexer.Not, CLexer.Tilde, CLexer.Minus, CLexer.LeftBrace, CLexer.Sizeof,
+]);
+
+/** What may follow a cast and no call: `(CLUB)(LEAGUE)team` casts twice, `(kick)(ball) & 1` calls. */
+const OPERAND_ONLY: ReadonlySet<number> = new Set([
+  CLexer.Identifier, CLexer.IntegerConstant, CLexer.FloatingConstant, CLexer.CharacterConstant, CLexer.StringLiteral, CLexer.Sizeof,
 ]);
 
 /** What the first pass knows of a file's tokens, indexed by `Token.tokenIndex`. */
@@ -289,7 +294,10 @@ export function readTypes(stream: CommonTokenStream): CTokenFacts {
     }
     if (type(k) === CLexer.Dot || type(k) === CLexer.Arrow) indexedMembers.add(names[i]!);
   }
+  let braces = 0;
   for (let i = 0; i < tokens.length; i++) {
+    if (type(i) === CLexer.LeftBrace) braces++;
+    else if (type(i) === CLexer.RightBrace) braces--;
     if (!isId(i) || tag(i)) continue;
     const name = names[i]!;
     if (name.endsWith("_t") && !indexedMembers.has(name)) types.add(name);
@@ -358,6 +366,19 @@ export function readTypes(stream: CommonTokenStream): CTokenFacts {
       }
       if (isId(from) && (type(from + 1) === CLexer.RightParen || type(from + 1) === CLexer.Star)) types.add(names[from]!);
     }
+    // `BOOL (*pfn)(int);`, `CLUB (**table)[];`, `CLUB (*bench[2])(int);` at file scope, where nothing is called.
+    if (braces === 0 && boundary(i) && type(i + 1) === CLexer.LeftParen && type(i + 2) === CLexer.Star) {
+      let j = i + 2;
+      while (type(j) === CLexer.Star) j++;
+      const isName = isId(j);
+      while (type(j + 1) === CLexer.LeftBracket) {
+        while (j < tokens.length && type(j + 1) !== CLexer.RightBracket) j++;
+        j++;
+      }
+      if (isName && type(j + 1) === CLexer.RightParen && (type(j + 2) === CLexer.LeftParen || type(j + 2) === CLexer.LeftBracket)) types.add(name);
+    }
+    // `LINEUP HOME;`: two all-caps names and nothing else are a type and a variable, not two macros.
+    if (macroName(i) && macroName(i + 1) && type(i + 2) === CLexer.Semi && prev !== CLexer.LeftParen && prev !== CLexer.Comma && boundary(i)) types.add(name);
     // `club *c,` / `(car_wash_t* req)` / `leagueDb *db =` / `GarageType *garageType(` at a declaration's start.
     if (type(i + 1) === CLexer.Star && boundary(i)) {
       let j = i + 1;
@@ -385,6 +406,21 @@ export function readTypes(stream: CommonTokenStream): CTokenFacts {
     if (prev === CLexer.LeftParen && type(i + 1) === CLexer.RightParen && OPERAND.has(type(i + 2)) && before !== -1
       && before !== CLexer.Identifier && before !== CLexer.RightParen && before !== CLexer.RightBracket && !NOT_BEFORE_CAST.has(before)
       && !(before === CLexer.LeftParen && type(i - 3) === CLexer.Attribute)) types.add(name);
+    // `(CLUB)(LEAGUE *)team`, `return (CLUB)team;`: one cast or more, by the operand after the last.
+    if (prev === CLexer.LeftParen && type(i + 1) === CLexer.RightParen && before !== -1 && before !== CLexer.Identifier
+      && before !== CLexer.RightParen && before !== CLexer.RightBracket && (before === CLexer.Return || !NOT_BEFORE_CAST.has(before))) {
+      const cast = [name];
+      let j = i + 2;
+      while (type(j) === CLexer.LeftParen && isId(j + 1)) {
+        cast.push(names[j + 1]!);
+        j += 2;
+        while (type(j) === CLexer.Star) j++;
+        if (type(j) !== CLexer.RightParen) break;
+        j++;
+      }
+      // `&` takes an address after two casts and masks a call's result: only all-caps names decide it.
+      if (type(j - 1) === CLexer.RightParen && (OPERAND_ONLY.has(type(j)) || (type(j) === CLexer.And && cast.every(isMacro)))) for (const c of cast) types.add(c);
+    }
   }
   // `typedef … name;` / `typedef … (*name)(…);` — the name each typedef declares.
   for (let i = 0; i < tokens.length; i++) {

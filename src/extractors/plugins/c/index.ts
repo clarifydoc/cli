@@ -20,6 +20,7 @@ import { extractCFamilyTypeAliases } from "../shared/c-family-aliases.js";
 import { extractCFamilyMacros } from "../shared/c-family-macros.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { cMemberEffects } from "./member-effects.js";
+import { oldStyleParams } from "./old-style-params.js";
 
 function stripCType(raw: string): string {
   return stripTypeModifiers(raw, "c");
@@ -85,6 +86,7 @@ export const cSpec: RegexLangSpec = {
   callSourceLines: C_CODE.callSourceLines,
 
   parseParam: parseCParam,
+  extractParams: (lines, i, name) => oldStyleParams(lines, i, name, parseCParam),
   parseReturnType: parseCReturnType,
 
   /** Struct fields: `Type name;` or `Type *name;` or `Type name[N];`. */

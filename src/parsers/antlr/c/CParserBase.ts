@@ -102,16 +102,37 @@ export abstract class CParserBase extends Parser {
    * declaration starts with one). A name's `(…)` that the file-scope macro predicate takes is that macro when what
    * follows is no more than another macro call, a specifier or the end: a definition has no body there, and a
    * declaration led by the macro as an attribute reads the same tokens, which prediction settles for the first
-   * alternative.
+   * alternative. What ends as a plain declaration is one: prediction could take `CLUB home;` before an old-style
+   * definition for a definition of `CLUB` whose parameters are declared by `home;` and all that follows.
    */
   private settleExternal(decisions: CDecisions): number {
     const { alts } = decisions.externalDeclaration;
     const first = this.lt(1);
     if (first.type === CLexer.MacroName) return this.lt(2).type === CLexer.LeftParen ? alts.macroFunction! : 0;
-    if (first.type !== CLexer.Identifier || this.lt(2).type !== CLexer.LeftParen) return 0;
-    const after = this.afterClosing(this.lt(2));
+    const after = this.lt(2).type === CLexer.LeftParen ? this.afterClosing(this.lt(2)) : null;
+    // `CLUB home;`, `CLUB (*pick)(int);`: a type, not the name of a macro or function.
+    const typeFirst = this.lt(2).type !== CLexer.LeftParen || (this.lt(3).type === CLexer.Star && after?.type === CLexer.LeftParen);
+    if (typeFirst) return this.endsAsDeclaration() ? alts.declaration! : 0;
+    if (first.type !== CLexer.Identifier) return 0;
     if (after && after.type !== CLexer.Semi && !SPECIFIER_KEYWORDS.has(after.type) && !(this.macroName(after) && this.following(after)?.type === CLexer.LeftParen)) return 0;
     return this.IsTopLevelMacro() ? alts.topLevelMacro! : 0;
+  }
+
+  /**
+   * Whether the tokens ahead reach a `;` or `=` with no body and no old-style parameters before it: `CLUB home, *away;`,
+   * `CLUB pick();`. In `CLUB pick(n) int n; {` a declaration follows the `)`.
+   */
+  private endsAsDeclaration(): boolean {
+    for (let i = 1; ; i++) {
+      const token = this.lt(i);
+      if (token.type === CLexer.Semi) return i > 1;
+      if (token.type === CLexer.Assign) return true;
+      if (token.type === CLexer.LeftBrace || token.type === Token.EOF) return false;
+      if (token.type !== CLexer.LeftParen) continue;
+      let after = this.afterClosing(token);
+      while (after?.type === CLexer.LeftParen) after = this.afterClosing(after);
+      return after?.type === CLexer.Semi || after?.type === CLexer.Assign;
+    }
   }
 
   /** A specifier is another only where the loop's predicate says so; where it does not, the list ends. */

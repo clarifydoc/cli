@@ -113,6 +113,10 @@ per target at its `// Insert here @header` marker.
   member macro, `__builtin_available(…)`, MSVC `__try`/`__except`/`__finally`/`__leave`, and invocations at file scope
   followed by more of them, a declaration (a `(` before any `{` — a K&R definition reaches its body first) or the end.
 
+- **C: plain declarations and old-style definitions.** At file scope a declaration whose type is a name the file does not
+  define (`CLUB home;`, `CLUB (*pick)(int);`, `CLUB (*bench[2])(int) = …`) is settled from its tokens: it reaches its `;`
+  or `=` with no body on the way. An old-style definition after it (`int pick(n) int n; { … }`) is then read as one.
+
   Without the preprocessor 0–11% of the files of six real C repositories still fail and keep the patterns' reading.
   The reader runs at 0.8–2.9 MB/s.
 
