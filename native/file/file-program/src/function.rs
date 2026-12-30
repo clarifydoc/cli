@@ -21,6 +21,9 @@ pub struct Function<'t> {
     pub params: Vec<Param<'t>>,
     pub return_type: Option<Cow<'t, str>>,
     pub is_exported: bool,
+    pub is_async: bool,
+    /// The attributes above it.
+    pub decorators: Vec<Cow<'t, str>>,
     pub calls: CallList<'t>,
     /// From 1, both of them.
     pub line: u32,
@@ -193,9 +196,9 @@ impl Record for Function<'_> {
         if self.declared_first {
             text(out, "declaredReturnType", self.declared_return.as_deref());
         }
-        out.key("isAsync").boolean(false);
+        out.key("isAsync").boolean(self.is_async);
         out.key("isExported").boolean(self.is_exported);
-        out.key("decorators").empty_list();
+        text_list(out.key("decorators"), &self.decorators);
         out.key("calls").list(&self.calls.list, write_record);
         out.key("line").whole(self.line.into());
         out.key("endLine").whole(self.end_line.into());

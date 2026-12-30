@@ -31,6 +31,8 @@ pub struct Class<'t> {
     pub name: Cow<'t, str>,
     pub extends: Option<Cow<'t, str>>,
     pub implements: Vec<Cow<'t, str>>,
+    /// The attributes above it.
+    pub decorators: Vec<Cow<'t, str>>,
     pub methods: Vec<Function<'t>>,
     pub fields: Vec<Field<'t>>,
     pub is_exported: bool,
@@ -106,7 +108,7 @@ impl Record for Class<'_> {
         }
         out.key("extends").text_or_null(self.extends.as_deref());
         text_list(out.key("implements"), &self.implements);
-        out.key("decorators").empty_list();
+        text_list(out.key("decorators"), &self.decorators);
         let markers_first = is_entity || self.markers_first;
         if markers_first {
             names(out, "markers", &self.markers);

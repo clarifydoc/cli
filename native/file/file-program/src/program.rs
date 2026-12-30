@@ -32,6 +32,8 @@ pub trait Language {
     const CONDITIONALS: bool;
     /// What runs outside of the functions of a file is a function of its own (`topLevelCalls`).
     const SETUP: bool = true;
+    /// What an attribute says that is alone on a line above a declaration (`RegexLangSpec.attributeLine`). None: the language has none.
+    const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = None;
     /// How the statements of a body are read of its lines.
     const BLOCKS: Blocks;
     /// What is read of one of its files.
@@ -73,6 +75,7 @@ pub struct Declared<'t> {
 pub struct Head<'t> {
     pub params: Vec<Param<'t>>,
     pub return_type: Option<Cow<'t, str>>,
+    pub is_async: bool,
 }
 
 /// The text of one file and its lines.

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use file_core::docs::{DocComments, C_STYLE_DOCS};
 use file_core::{Answer, Facts, File, FrameworkHints, Spec};
-use js_regex::JsRegex;
+use js_regex::{js_regex, JsRegex};
 use model::Writer;
 
 use crate::{read, Blocks, Class, Declared, Draft, Forms, Function, Head, Import, Language, Lexicon, Param, Program, Quoted, Texts};
@@ -20,6 +20,11 @@ pub(crate) struct Reading<'t> {
 
 static CHAINS: LazyLock<[JsRegex; 3]> =
     LazyLock::new(|| [1, 2, 3].map(|steps| JsRegex::new(&format!(r"(?<![\w.])(\w+){}\s*\(", r"\([^()]*\)\.(\w+)".repeat(steps)), "g").expect("a pattern")));
+
+/// `@[home]`, alone on its line but for a comment.
+fn attribute(line: &str) -> Option<&str> {
+    js_regex!(r"^\s*@\[(.*)\]\s*(?:\/\/[^\]]*)?$").exec(line, 0)?.get(1)
+}
 
 impl Language for Pitch {
     const GRAMMAR: &'static str = "pitch";
@@ -36,6 +41,7 @@ impl Language for Pitch {
     const IMPORTS_BIND_NAMES: bool = false;
     const CONDITIONALS: bool = false;
     const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", multiline_strings: false };
+    const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = Some(attribute);
     type Reading<'t> = Reading<'t>;
 
     /// What stands between two `~` is not read.
@@ -90,7 +96,7 @@ impl<'t> Program<'t> for Reading<'t> {
             let (name, of) = text.trim().split_once(' ').map_or((text.trim(), None), |(name, of)| (name, Some(of.into())));
             Param { name: name.trim_start_matches('&').into(), of }
         };
-        Head { params: params.split(',').filter(|text| !text.is_empty()).map(param).collect(), return_type: None }
+        Head { params: params.split(',').filter(|text| !text.is_empty()).map(param).collect(), return_type: None, ..Head::default() }
     }
 
     fn is_exported(&self, _: usize, name: &str) -> bool {

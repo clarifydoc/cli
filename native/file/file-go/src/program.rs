@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::{undecorated, Facts, File};
-use file_program::{Class, Declared, Draft, Entities, Function, Head, Import, Language, LiteralRules, Made, Texts};
+use file_program::{Class, Declared, Draft, Entities, Function, Head, Import, LiteralRules, Made, Texts};
 use js_regex::js_regex;
 use lookup::LookupMap;
 use model::Writer;
@@ -91,7 +91,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         let signature = signature_named_at(&self.text, row, at);
         let result = signature.as_ref().and_then(|signature| stated_result(&signature.results)).filter(|of| !of.is_empty());
         let return_type = result.map(|of| Cow::Owned(undecorated(of).to_string()));
-        Head { params, return_type }
+        Head { params, return_type, ..Head::default() }
     }
 
     fn is_exported(&self, row: usize, name: &str) -> bool {
