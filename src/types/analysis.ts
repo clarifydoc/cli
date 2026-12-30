@@ -2366,7 +2366,8 @@ export interface FunctionInfo {
   typeParameterNames?: string[];
   /**
    * The return type as written, when `returnType` keeps less of it (Go strips `[]*Club` to `Club`): the declared
-   * collection or pointer the linker reads an element of. Absent when `returnType` already says it all.
+   * collection or pointer the linker reads an element of. Also a result that is a type parameter (`T`), which is no class
+   * of that name whatever `returnType` reads as. Absent when `returnType` already says it all.
    */
   declaredReturnType?: string;
   /**

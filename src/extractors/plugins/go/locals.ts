@@ -11,9 +11,9 @@ type LocalTypes = NonNullable<FunctionInfo["localTypes"]>;
  * [`*PgRepo`], `NewRepo` → [`*PgRepo`, `error`]. A local initialised from one
  * (`r := NewPgRepo()`, `r, err := NewRepo()`) takes the result at its
  * position. A constructor declared in another file is not visible per file,
- * and its local stays untyped.
+ * and its local stays untyped. A result that is a type parameter is null: each call has its own.
  */
-export type GoConstructors = ReadonlyMap<string, readonly string[]>;
+export type GoConstructors = ReadonlyMap<string, ReadonlyArray<string | null>>;
 
 /** What a body's reading is given beyond the parameters, and hands back for the passes that follow it. */
 export interface GoBodyReading {

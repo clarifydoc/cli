@@ -9,7 +9,7 @@ import { applyEffects } from "../shared/member-effects-kit.js";
 import { goMemberEffects } from "./member-effects.js";
 import { goLiteralParams, typeLiteralParamCalls } from "./literal-params.js";
 import { boundFromTags } from "./bound-tags.js";
-import { goGenericSignature, goTypeParameterNames } from "./generic-signature.js";
+import { goDeclaredReturn, goGenericSignature, goTypeParameterNames, typeParameterOf } from "./generic-signature.js";
 import { libraryGenericResults } from "./library-generics.js";
 import { withHeadPathNames } from "./head-paths.js";
 import { bracketDelta, codeOfLine, goContainerResult, splitGoStatements, stripGoComment } from "./syntax.js";
@@ -447,7 +447,7 @@ function scanTypeDeclarations(lines: string[], parseParam: ParamParser): ClassIn
       let complete = true;
       for (const seg of segments) {
         const spec = /^([A-Za-z_]\w*)\s*\(/.exec(seg.text);
-        if (spec) cls.methods.push(methodSpec(spec[1]!, seg, parseParam));
+        if (spec) cls.methods.push(methodSpec(spec[1]!, seg, parseParam, m[2] ?? ""));
         else if (/^[A-Za-z_][\w.]*$/.test(seg.text.trim())) (cls.embeds ??= []).push(seg.text.trim().split(".").pop()!); // embedded interface
         else complete = false; // type-set term
       }
@@ -507,11 +507,12 @@ function bodySegments(lines: string[], declIdx: number, open: number, endLine: n
   return out;
 }
 
-function methodSpec(name: string, seg: Segment, parseParam: ParamParser): FunctionInfo {
+/** An interface's method; `typeParams` is the interface's type parameter list. */
+function methodSpec(name: string, seg: Segment, parseParam: ParamParser, typeParams: string): FunctionInfo {
   const lists = goMethodSpecLists(seg.text);
   const params = groupedParams(lists.params, parseParam);
   const ret = goStatedResult(lists.results);
-  const declared = goContainerResult(ret);
+  const declared = goDeclaredReturn(lists.results, typeParams);
   return {
     name,
     params,
@@ -573,10 +574,12 @@ export function parseGoFields(member: string): PropertyInfo[] {
  * what `r := NewPgRepo()` initialises a local with.
  */
 function sameFileConstructors(lines: string[], fns: FunctionInfo[]): GoConstructors {
-  const out = new Map<string, string[]>();
+  const out = new Map<string, Array<string | null>>();
   for (const fn of fns) {
     const signature = goSignature(lines, fn.line - 1, fn.name);
-    if (signature && !signature.method && signature.name === fn.name && signature.results.length > 0) out.set(fn.name, signature.results);
+    if (!signature || signature.method || signature.name !== fn.name || signature.results.length === 0) continue;
+    // A result that is a type parameter is one type per call, which the linker binds from the call's arguments.
+    out.set(fn.name, signature.results.map((r) => (typeParameterOf(r, signature.typeParams) ? null : r)));
   }
   return out;
 }

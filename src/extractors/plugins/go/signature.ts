@@ -12,6 +12,8 @@ export interface GoSignature {
   name: string;
   /** Declared on a receiver (`func (s *Squad) Add(…)`). */
   method: boolean;
+  /** What the receiver names of its type's parameters (`Car` of `func (s *Squad[Car]) Add(…)`), empty for none. */
+  receiverParams: string;
   /** The type parameter list between its brackets, empty for a function without one. */
   typeParams: string;
   /** One entry per parameter as written (`a`, `b *Club`, `ch <-chan []byte`), a line break inside one read as a blank. */
@@ -20,8 +22,8 @@ export interface GoSignature {
   paramText: string;
   /** The result types as written, one per result. */
   results: string[];
-  /** The 0-based line the parameter list closes on. */
-  closeLine: number;
+  /** The 0-based line the signature ends on: that of the body's `{`, where there is one. */
+  endLine: number;
 }
 
 /** A line that starts a declaration of its own: a list still open there is broken code, never read on. */
@@ -79,13 +81,11 @@ const entries = (list: string): string[] => splitGoTopLevel(list).filter((e) => 
 const onOneLine = (text: string): string => (text.includes("\n") ? text.replace(/\s*\n\s*/g, " ") : text);
 
 /** What follows a name: the lists of the signature whose parameters open at `open`; null where they never close. */
-function listsAt(text: string, open: number, line: number): Pick<GoSignature, "params" | "paramText" | "results" | "closeLine"> | null {
+function listsAt(text: string, open: number): Pick<GoSignature, "params" | "paramText" | "results"> | null {
   const close = matchingClose(text, open);
   if (close < 0) return null;
   const paramText = text.slice(open + 1, close);
-  let closeLine = line;
-  for (let at = text.indexOf("\n"); at >= 0 && at < close; at = text.indexOf("\n", at + 1)) closeLine++;
-  return { params: entries(paramText), paramText, results: goResultTypes(text.slice(close + 1)).map(onOneLine), closeLine };
+  return { params: entries(paramText), paramText, results: goResultTypes(text.slice(close + 1)).map(onOneLine) };
 }
 
 const FUNC = /^\s*func\s+(?=[^\s[{])/;
@@ -105,13 +105,27 @@ export function goSignature(lines: readonly string[], i: number, name?: string):
   return second ? signatureFrom(lines, i, second.index) : first;
 }
 
+/** What stands before the name of a `func`, from the keyword on. */
+const BEFORE_NAME = /\bfunc\s+(?:\([^()]*\)\s*)?$/;
+
+/** `goSignature` of the declaration whose name starts at `nameColumn` of `lines[i]`; of the line's first where no `func` stands before it. */
+export function goSignatureNamedAt(lines: readonly string[], i: number, nameColumn: number): GoSignature | null {
+  const start = nameColumn < 0 ? -1 : (lines[i] ?? "").slice(0, nameColumn).search(BEFORE_NAME);
+  return start > 0 ? signatureFrom(lines, i, start) : goSignature(lines, i);
+}
+
 function signatureFrom(lines: readonly string[], i: number, column: number): GoSignature | null {
   const text = declarationText(lines, i, column);
   let at = FUNC.exec(text)?.[0].length ?? -1;
   if (at < 0) return null;
   const method = text[at] === "(";
-  if (method) at = matchingClose(text, at) + 1;
-  if (at <= 0) return null;
+  let receiverParams = "";
+  if (method) {
+    const open = at;
+    at = matchingClose(text, at) + 1;
+    if (at <= 0) return null;
+    receiverParams = /\[([^\]]*)\]/.exec(text.slice(open, at))?.[1] ?? "";
+  }
   NAME.lastIndex = at;
   const name = NAME.exec(text)?.[1];
   if (!name) return null;
@@ -125,22 +139,22 @@ function signatureFrom(lines: readonly string[], i: number, column: number): GoS
     while (/\s/.test(text[at] ?? "")) at++;
   }
   if (text[at] !== "(") return null;
-  const lists = listsAt(text, at, i);
-  return lists && { name, method, typeParams, ...lists };
+  const lists = listsAt(text, at);
+  return lists && { name, method, receiverParams, typeParams, ...lists, endLine: i + text.split("\n").length - 1 };
 }
 
 /** The parameters, as written, of the function literal whose `func` stands at `column` of `lines[i]`. */
 export function goLiteralParamList(lines: readonly string[], i: number, column: number): string[] {
   const text = declarationText(lines, i, column);
   const open = text.indexOf("(");
-  return (open < 0 ? null : listsAt(text, open, i))?.params ?? [];
+  return (open < 0 ? null : listsAt(text, open))?.params ?? [];
 }
 
 /** The lists of an interface's method, `spec` its text from the name on (`Find(id int) (*Club, error)`). */
 export function goMethodSpecLists(spec: string): { params: string[]; results: string[] } {
   const text = declarationText([spec], 0, 0);
   const open = text.indexOf("(");
-  return (open < 0 ? null : listsAt(text, open, 0)) ?? { params: [], results: [] };
+  return (open < 0 ? null : listsAt(text, open)) ?? { params: [], results: [] };
 }
 
 /** The result a function's return type states: the first that is not `error`, as written. */

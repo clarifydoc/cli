@@ -26,8 +26,9 @@ import { extractGoCollectionTypes } from "./collection-types.js";
 import { extractGoTypeAliases } from "./type-aliases.js";
 import { thriftHandlerFacts } from "../shared/thrift-handlers.js";
 import { grpcRegisterFacts } from "../shared/grpc-register.js";
-import { blankCodeInStrings, goContainerResult } from "./syntax.js";
-import { goSignature, goStatedResult, groupedParams, parseGoParam } from "./signature.js";
+import { goDeclaredReturn } from "./generic-signature.js";
+import { blankCodeInStrings } from "./syntax.js";
+import { goSignature, goSignatureNamedAt, goStatedResult, groupedParams, parseGoParam } from "./signature.js";
 import { extractGoImports } from "./imports.js";
 import { extractGoResponses } from "./responses.js";
 import { spawnImports } from "../shared/process-spawns.js";
@@ -77,20 +78,21 @@ function dropRouteHandlerValues(routes: readonly RouteInfo[], fns: readonly Func
 const isFuncLine = (line: string | undefined): boolean => /^\s*func\b/.test(line ?? "");
 
 /** The first result that is not `error`, its bare type, so the data-model graph sees the meaningful return. */
-function goReturnType(line: string, _nameColumn?: number, lines: readonly string[] = [line], i = 0): string | null {
-  const result = goStatedResult(goSignature(lines, i)?.results ?? []);
+function goReturnType(line: string, nameColumn = -1, lines: readonly string[] = [line], i = 0): string | null {
+  const result = goStatedResult(goSignatureNamedAt(lines, i, nameColumn)?.results ?? []);
   return result ? stripTypeModifiers(result, "go") : null;
 }
 
 /**
  * The declared result as written (`[]*Club`, `map[string]*Club`, `chan *Club`), where the stripped return type keeps
  * only the element: a slice, a map and a channel have no methods of their own, so a call chained onto such a result
- * links nothing.
+ * links nothing. A type parameter has none either: only a call says which type it stands for.
  */
 function withGoDeclaredReturns(lines: string[], fns: FunctionInfo[]): FunctionInfo[] {
   for (const fn of fns) {
     if (fn.name === "<setup>" || fn.line < 1) continue;
-    const declared = goContainerResult(goStatedResult(goSignature(lines, fn.line - 1)?.results ?? []));
+    const signature = goSignature(lines, fn.line - 1, fn.name);
+    const declared = signature && goDeclaredReturn(signature.results, signature.typeParams || signature.receiverParams);
     if (declared) fn.declaredReturnType = declared;
   }
   return fns;

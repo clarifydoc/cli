@@ -13,7 +13,7 @@ export interface GoTypeEnv {
   /** Package-level variables of this file → their type as written (stated, or an initializer's). */
   packageVars: ReadonlyMap<string, string>;
   /** Same-file functions → their result types. */
-  results: ReadonlyMap<string, readonly string[]>;
+  results: ReadonlyMap<string, ReadonlyArray<string | null>>;
 }
 
 /** Builtin and predeclared type names: an element of one of them has no member a call can land on. */
@@ -118,7 +118,7 @@ export function goExprType(expr: string, env: GoTypeEnv, typeOfName: (name: stri
   if (call) {
     if (matchingClose(text, call[0].length - 1) !== text.length - 1) return null;
     const results = env.results.get(call[1]!);
-    return results && results.length === 1 ? results[0]! : null;
+    return results && results.length === 1 ? results[0] ?? null : null;
   }
   text = text.replace(/^\(\s*(.*?)\s*\)$/, "$1");
   const chain = /^[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*$/.test(text) ? text.split(".").map((s) => s.trim()) : null;

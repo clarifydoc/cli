@@ -65,8 +65,8 @@ export function goFunctions(lines: readonly string[]): GoFunction[] {
     // As `FunctionInfo.params` has them, a blank `_` in its place: an argument's origin names a parameter by its position.
     const params = groupedParams(signature.params, parseGoParam).map((p) => p.name);
     let depth = 0;
-    for (let k = i; k <= signature.closeLine; k++) depth += braceDelta(lines[k]!);
-    let k = signature.closeLine;
+    for (let k = i; k <= signature.endLine; k++) depth += braceDelta(lines[k]!);
+    let k = signature.endLine;
     while (depth > 0 && k + 1 < lines.length) depth += braceDelta(lines[++k]!);
     out.push({ name: signature.name, method: signature.method, params, paramText: signature.paramText, start: i, end: k, testHelper: /\btesting\.(?:T|TB|B)\b/.test(signature.paramText) });
     i = k;
