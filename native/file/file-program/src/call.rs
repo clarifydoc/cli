@@ -160,6 +160,7 @@ impl Record for Call<'_> {
         }
         text(out, "fallbackName", more.fallback_name.as_deref());
         flag(out, "receiverCut", self.receiver_cut);
+        flag(out, "receiverUntyped", more.receiver_untyped);
         flag(out, "boundLocally", more.bound_locally);
         text(out, "receiverType", more.receiver_type.as_deref());
         names(out, "args", &more.arguments);
@@ -183,7 +184,6 @@ impl Record for Call<'_> {
                 text(out, "transform", argument.transform.as_deref());
             });
         });
-        flag(out, "receiverUntyped", more.receiver_untyped);
     }
 }
 
@@ -286,5 +286,20 @@ impl<'t> CallList<'t> {
         let found = self.held.remove(at);
         self.list.insert(found.index.min(self.list.len()), found.call);
         self.held[at..].iter_mut().for_each(|held| held.index += 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pieces::json;
+
+    #[test]
+    fn a_receiver_that_nothing_names_is_said_before_its_type() {
+        let mut call = Call::new("club.kick", 2, 4);
+        let facts = call.facts_mut();
+        (facts.receiver_untyped, facts.receiver_type, facts.arguments) = (true, Some("*Club".into()), vec!["ball".into()]);
+        let start = r#"{"name":"club.kick","kind":"internal","target":null,"line":2,"column":4"#;
+        assert_eq!(json(&call), format!(r#"{start},"receiverUntyped":true,"receiverType":"*Club","args":["ball"]}}"#));
     }
 }

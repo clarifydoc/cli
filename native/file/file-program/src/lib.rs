@@ -27,6 +27,8 @@ mod registrations;
 mod route;
 pub mod sql_strings;
 mod taint;
+#[cfg(test)]
+mod tests;
 mod uses;
 
 pub use analysis::read;
