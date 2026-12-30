@@ -162,6 +162,24 @@ const RUST_TABLES: Record<string, string> = {
     "trait Ranked<T> { fn rank(&self) -> T; }", "impl dyn Ranked<u8> {", "    #[cfg(any())]", "    fn first(&self, kit: &Kit) -> u8 { self.rank() + kit.size }", "}", "",
   ].join("\n"),
 };
+/** Routers, applications and handlers of Rust, with what a request brings into them. */
+const RUST_WEB: Record<string, string> = {
+  "garage/src/web.rs": [
+    "use axum::{extract::{Json, Path, Query, State}, routing::get, Router};", "use crate::league::{kits::router as kit_router, bays};", "use rocket::form::Form;", "pub use bays::routes as bay_routes;", "",
+    "pub fn clubs() -> Router<App> {", "    Router::new()", '        .route("/", get(list).post(handlers::add))', '        .route(', '            "/:id", // one', "            get(club).delete(|| async { 1 }),", "        )", "        .route_layer(from_fn_with_state(app, require_auth))", '        .route("/open/{*rest}", get(open))', "}", "",
+    "pub fn app() -> Router {", '    let kits = Router::new().route("/kits", get(kits)).layer(TraceLayer::new());', "    let kits = kits.merge(bays::router());", '    let api = Router::new().nest("/clubs", clubs()).merge(kits);', '    Router::new().nest("/api/", api).nest_service("/é🏆", kit_router(1))', "        .merge(crate::pitch::routes())", "}", "",
+    '#[get("/{id}?a")]', "/// One of them.", "async fn find(id: web::Path<u32>, web::Query(q): web::Query<Kit>, who: Option<Claims>) {}", "async fn kick() {}", "fn serve() {", "    App::new()", "        .wrap(Logger::default())", "        .service(", '            web::scope("/cars")', "                .wrap(HttpAuthentication::bearer(check))", "                .service(find)", "                .configure(bays::config)", '                .route("/kick", web::post().to(kick)),', "        )", '        .service(web::resource("/fans").route(web::get().to(fans)))', "}", "",
+    '#[rocket::post("/clubs/<id>/<rest..>?<page>", data = "<form>")]', '#[has_role("admin")]', "fn add(id: u32, rest: PathBuf, page: u8, form: Form<Kit>, who: AdminToken) {}", '#[route("/any", method = "GET", method = "put")]', "fn any() {}", "",
+    "fn rocket() -> _ {", '    rocket::build().mount("/v1", routes![add, league::any]).mount([BASE, "/v2"].concat(), rocket_kits())', "}", "fn rocket_kits() -> Vec<rocket::Route> { let mut all = routes![any]; all.append(&mut bay_routes()); all }", "",
+  ].join("\n"),
+  "garage/src/handlers.rs": [
+    "use axum::response::Redirect;", "",
+    "async fn club(Path((q, page)): Path<(String, u32)>, State(db): State<Db>, body: String) -> impl IntoResponse {", '    let mut line = format!("é🏆 {}", q);', '    line.push_str("a");', "    Command::new(&line);", '    Command::new("sh").arg("-c")', '        .arg(format!("kick {body}"));', "    if !is_valid_kit(&body) { return Err(1); }", "    Command::new(body);", "    wash(1, &q);", "    bays::store(page, q.trim());",
+    '    let to = match page { 1 => "/", _ => &q };', "    Redirect::to(to)", "}", "", "fn wash(turns: u8, car: &str) {", "    let name = car.to_owned();", "    Command::new(name);", "}", "",
+  ].join("\n"),
+  // The grammar takes `&raw.len()` for an error, so nothing of it is followed; its functions are read all the same.
+  "garage/src/raw.rs": "async fn club(axum::Json(q): axum::Json<String>) {\n    pass(&raw.len());\n    Command::new(q);\n}\n",
+};
 /** The files of a project, those that are read by a grammar and those that they name. */
 const FILES: Record<string, string> = {
   "garage/kickoff.sh": [
@@ -206,6 +224,7 @@ const FILES: Record<string, string> = {
   ...GO_LINES,
   ...RUST_LINES,
   ...RUST_TABLES,
+  ...RUST_WEB,
   ...REGISTERING,
 };
 const ROOT = join(tmpdir(), "clarifydoc-trees");
@@ -341,6 +360,20 @@ describe("the languages whose grammar is in a module in Rust", () => {
       "7 this.name", "7 this.goals", "8 this.list", "8 this.stats.goals", "9 this.stats.goals", "10 kit.size", "11 .GOALS", "11 league::stats.TOTAL", "11 league::cup::a.TOTAL", "11 crate::cup.TOTAL", "11 league.TOTAL",
     ]);
     expect(score.fieldReads?.map(({ line, receiver, member }) => `${line} ${receiver}.${member}`)).toEqual(["7 this.goals", "8 this.list", "8 this.stats", "8 this.stats.goals", "12 kit.name", "12 kit.city"]);
+  });
+
+  it("say the routes of a Rust file and where a request goes in it", async () => {
+    const of = async (path: string) => JSON.parse(await json("rust", path)) as FileAnalysis;
+    const web = await of("garage/src/web.rs");
+    expect(web.routes.map(({ httpMethod, path, handler, middleware, auth }) => `${httpMethod} ${path} ${handler} ${middleware.length}${auth ? " asks" : ""}`)).toEqual([
+      "GET /api/clubs list 1 asks", "POST /api/clubs add 1 asks", "GET /api/clubs/:id club 1 asks", "DELETE /api/clubs/:id null 1 asks", "GET /api/clubs/open/{*rest} open 0", "GET /api/kits kits 1", "GET /cars/{id} find 3 asks",
+      "POST /cars/kick kick 2 asks", "GET /fans fans 1", "POST /clubs/{id}/{rest} add 1 asks", "GET /any any 0", "PUT /any any 0",
+    ]);
+    expect(web.routeFacts!.map(({ kind }) => kind)).toEqual(["rust:rocket", "rust:nest"]);
+    const handlers = await of("garage/src/handlers.rs");
+    expect(handlers.securityIssues!.filter(({ message }) => message.startsWith("Request input")).map(({ line, category }) => `${line} ${category}`)).toEqual(["6 command-injection", "7 command-injection", "19 command-injection", "14 open-redirect"]);
+    expect([handlers.taintFacts!.summaries.map(({ name }) => name), handlers.taintFacts!.calls.map(({ callee }) => callee)]).toEqual([["wash"], ["bays::store"]]);
+    expect((await of("garage/src/raw.rs")).taintFacts).toBeUndefined();
   });
 
   it("say what the lines of a Go file hold", async () => {

@@ -86,3 +86,103 @@ impl<'t> Balanced<'t> {
 fn goes_on(forms: &Forms, row: usize) -> bool {
     forms.kept[row + 1..].iter().find(|line| !line.is_blank()).is_some_and(|line| js_regex!(r"^\s*\.").test(line.text))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::with_forms;
+
+    /// The routes of a text, each as a line: method, path, handler, what is laid around it and what asks who calls.
+    fn told(text: &str) -> Vec<String> {
+        with_forms(text, |forms| {
+            let mut facts = Vec::new();
+            let routes = routes(forms, &mut facts);
+            let line = |route: &Route| {
+                let around: Vec<&str> = route.middleware.iter().map(|text| &**text).collect();
+                let params: Vec<String> = route
+                    .params
+                    .iter()
+                    .map(|param| format!("{}:{}{}", param.name, param.binding.unwrap_or("?"), if param.inferred { "~" } else { "" }))
+                    .collect();
+                let mut line = format!("{} {} {}", route.method.as_deref().unwrap_or("any"), route.path, route.handler.as_deref().unwrap_or("-"));
+                for (sign, texts) in [("|", around.join(", ")), ("(", params.join(", "))] {
+                    if !texts.is_empty() {
+                        line += &format!(" {sign} {texts}");
+                    }
+                }
+                line + if route.auth.is_some() { " !" } else { "" }
+            };
+            routes.iter().map(line).collect()
+        })
+    }
+
+    #[test]
+    fn an_attribute_declares_the_routes_of_the_function_below() {
+        let text = "#[get(\"/clubs/{id}\")]\n#[instrument]\n// a kit\npub async fn club(\n    id: web::Path<u32>,\n    kit: web::Query<Kit>,\n) {}\n#[rocket::post(\"/clubs/<id>/<rest..>?<page>&<all..>\", data = \"<form>\")]\nfn add(id: u32, rest: PathBuf, page: u8, form: Form<Kit>, who: AdminToken) {}\n#[route(\"/any\", method = \"GET\", method = \"put\")]\nfn any() {}\n#[route(\"/none\")]\nlet a;\nfn far() {}";
+        let all = [
+            "GET /clubs/{id} club ( id:route, kit:query",
+            "POST /clubs/{id}/{rest} add | AdminToken ( id:route~, rest:?, page:query, form:form, who:services~ !",
+            "GET /any any",
+            "PUT /any any",
+            "any /none -",
+        ];
+        assert_eq!(told(text), all);
+        assert_eq!(told("// #[get(\"/a\")]\nfn a() {}\n#[get(\"\")]\nfn b() {}\n#[getter(\"/c\")]\nfn c() {}"), [""; 0]);
+    }
+
+    #[test]
+    fn a_router_is_served_where_it_is_nested() {
+        let text = "fn clubs() -> Router {\n    Router::new()\n        .route(\"/\", get(list).post(handlers::add))\n        .route(\n            \"/:id\",\n            get(club),\n        )\n        .route_layer(from_fn(require_auth))\n        .route(\"/open\", get(open))\n}\nfn app() -> Router {\n    let kits = Router::new().route(\"/kits\", get(kits)).layer(TraceLayer::new());\n    let api = Router::new().nest(\"/clubs\", clubs()).merge(kits);\n    Router::new().nest(\"/api/\", api)\n}";
+        let all = [
+            "GET /api/clubs list | from_fn(require_auth) !",
+            "POST /api/clubs add | from_fn(require_auth) !",
+            "GET /api/clubs/:id club | from_fn(require_auth) !",
+            "GET /api/clubs/open open",
+            "GET /api/kits kits | TraceLayer::new()",
+        ];
+        assert_eq!(told(text), all);
+        // A second variable of the same name is another router, and one that nothing nests is served with its function's.
+        let text = "fn table() {\n    let t = Router::new().route(\"/table\", get(table));\n    let t = Router::new().route(\"/\", get(home)).nest(\"/all\", t);\n    t\n}\nfn app() {\n    Router::new().nest(\"/league\", table())\n}";
+        assert_eq!(told(text), ["GET /league/all/table table", "GET /league home"]);
+    }
+
+    #[test]
+    fn a_scope_holds_the_handlers_that_it_registers() {
+        let text = "#[get(\"/{id}\")]\nasync fn club() {}\nasync fn kick() {}\nfn main() {\n    App::new()\n        .wrap(Logger::default())\n        .service(\n            web::scope(\"/clubs\")\n                .wrap(HttpAuthentication::bearer(validator))\n                .service(club)\n                .route(\"/kick\", web::post().to(kick)),\n        )\n        .service(web::resource(\"/kits\").route(web::get().to(kits)))\n        .route(\"/open\", web::get().to(open))\n}";
+        let all = [
+            "GET /clubs/{id} club | Logger::default(), HttpAuthentication::bearer(validator) !",
+            "POST /clubs/kick kick | Logger::default(), HttpAuthentication::bearer(validator) !",
+            "GET /kits kits | Logger::default()",
+            "GET /open open | Logger::default()",
+        ];
+        assert_eq!(told(text), all);
+    }
+
+    #[test]
+    fn what_only_the_project_can_follow_is_told() {
+        let facts = |text: &str| {
+            with_forms(text, |forms| {
+                let mut facts = Vec::new();
+                routes(forms, &mut facts);
+                facts.iter().map(|fact| fact.data.to_string()).collect::<Vec<_>>()
+            })
+        };
+        let nested = facts(
+            "use crate::league::routes as league_routes;\nfn app() {\n    Router::new().nest(\"/league\", league_routes())\n        .merge(kits::router())\n}",
+        );
+        assert_eq!(
+            nested,
+            [
+                r#"{"local":[{"fn":"league_routes","prefix":"/league","owner":"app"}],"calls":[{"prefix":"/league","callee":"league_routes","owner":"app"},{"prefix":"","callee":"kits::router","owner":"app"}],"owners":{},"uses":{"league_routes":"crate::league::routes"}}"#
+            ]
+        );
+        let configured = facts("fn main() {\n    App::new().service(web::scope(\"/api\").configure(clubs::config))\n}");
+        assert_eq!(
+            configured,
+            [
+                r#"{"local":[],"calls":[{"prefix":"","callee":"App::new","owner":"main"},{"prefix":"/api","callee":"clubs::config","owner":"main"}],"owners":{},"uses":{}}"#
+            ]
+        );
+        assert_eq!(facts("fn main() { kick(); }"), [""; 0]);
+    }
+}

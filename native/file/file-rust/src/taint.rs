@@ -458,3 +458,140 @@ impl TaintSpec for RustTaint<'_> {
         &self.dangers
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The findings and the parameters that reach a call, each as a line, in a text that names axum.
+    fn told(text: &str) -> Vec<String> {
+        let text = format!("use axum::Json;\n{text}\n");
+        let Some(taint) = taint(&text) else { return vec!["none".into()] };
+        let findings = taint.tainted.findings.iter().map(|found| format!("{} {}", found.line, found.message));
+        let functions = taint.functions.iter();
+        let sinks =
+            functions.flat_map(|function| function.sinks.iter().map(|sink| format!("{} {}: {} to {}", sink.line, function.name, sink.param, sink.callee)));
+        findings.chain(sinks).collect()
+    }
+
+    /// The lines behind the first one of a handler with these parameters on which a value of the request reaches a call.
+    fn reached(parameters: &str, statements: &str) -> Vec<u32> {
+        lines(&format!(
+            "async fn show({parameters}) {{\n{statements}\n}}\nstruct Club {{\nname: String,\nage: u32,\ncoach: Option<Coach>,\n}}\nstruct Coach(String);"
+        ))
+    }
+
+    fn lines(text: &str) -> Vec<u32> {
+        told(text).iter().filter(|told| told.contains("unsanitized")).map(|told| told.split(' ').next().unwrap().parse::<u32>().unwrap() - 2).collect()
+    }
+
+    #[test]
+    fn a_parameter_is_filled_by_what_its_type_can_hold() {
+        let filled = |parameters: &str, value: &str| !reached(parameters, &format!("File::open({value});")).is_empty();
+        for (parameters, value) in [
+            ("Path(kit): Path<String>", "kit"),
+            ("kit: web::Path<&'static str>", "kit"),
+            ("Query(q): Query<Club>", "&q.name"),
+            ("Path((id, kit)): Path<(u32, String)>", "kit"),
+            ("Json(all): Json<HashMap<String, Vec<String>>>", "all"),
+            ("Json(all): Json<Arc<Option<Value>>>", "all"),
+            ("Json((a, b)): Json<(u8, Club)>", "b.name"),
+            ("State(db): State<Db>, body: String", "body"),
+        ] {
+            assert!(filled(parameters, value), "{parameters}");
+        }
+        for (parameters, value) in [
+            ("Path(kit): Path<u32>", "kit"),
+            ("Query(q): Query<Club>", "q.age"),
+            ("Query(q): Query<Club>", "q.coach"),
+            ("Path((id, kit)): Path<(u32, String)>", "id"),
+            ("Query(q): Query<Elsewhere>", "q"),
+            ("Json(all): Json<HashMap<String, u8>>", "all"),
+            ("Json(kit): Json<Cow<'static, str>>", "kit"),
+            ("body: String, State(db): State<Db>", "body"),
+            ("db: Db, body: String", "body"),
+            ("State(db): State<Db>, body: &String", "body"),
+            ("State(name): State<String>", "name"),
+        ] {
+            assert!(!filled(parameters, value), "{parameters}");
+        }
+        // The body alone is one of a handler only where that says what it answers with.
+        assert_eq!(lines("async fn show(body: String) -> impl IntoResponse {\nFile::open(body);\n}"), [1]);
+        assert_eq!(lines("fn show(State(a): State<Db>, body: String) -> impl IntoResponse {\nFile::open(body);\n}"), []);
+    }
+
+    #[test]
+    fn a_route_attribute_names_what_is_filled() {
+        let filled = |attributes: &str, parameters: &str| lines(&format!("{attributes}\nfn show({parameters}) {{ File::open(kit); }}")).len();
+        assert_eq!(filled("#[get(\"/kits/<kit>\")]\n// a kit\n#[instrument]", "kit: &str"), 1);
+        assert_eq!(filled("#[rocket::get(\"/kits?<kit..>\")]", "kit: String"), 1);
+        assert_eq!(filled("#[get(\"/kits/<kit..>\")]", "kit: PathBuf"), 0);
+        assert_eq!(filled("#[get(\"/kits/<kit>\")]", "kit: u32"), 0);
+        assert_eq!(filled("#[get(\"/kits/<id>\")]", "kit: String"), 0);
+        assert_eq!(filled("#[getter(\"/kits/<kit>\")]", "kit: String"), 0);
+        assert_eq!(filled("#[get(\"/kits/<kit>\")]\nstruct Kit;", "kit: String"), 0);
+    }
+
+    #[test]
+    fn a_request_is_read_by_its_methods() {
+        assert_eq!(reached("req: HttpRequest", "let q = req.query_string();\nFile::open(q);\nFile::open(req.kit());\nFile::open(kit.req.path());"), [2]);
+        assert_eq!(lines("fn show(kit: &str) {\nFile::open(req.path());\n}"), []);
+    }
+
+    #[test]
+    fn a_value_goes_from_name_to_name() {
+        let all = |statements: &str| reached("Path(q): Path<String>", statements);
+        assert_eq!(all("let sql = format!(\"select '{}'\", q);\nsqlx::query(&sql);\nlet sql = \"\";\nsqlx::query(sql);"), [2]);
+        assert_eq!(all("let sql = format!(\"select '{q}' {{kit}}\");\nsqlx::query(&sql);\nsqlx::query(&format!(\"{{q}}\"));"), [2]);
+        assert_eq!(all("let mut sql = String::new();\nsql.push_str(&q);\nsql += \"a\";\nsqlx::query(&sql);\nsql = 1;\nsqlx::query(&sql);"), [4]);
+        assert_eq!(all("let mut kit_builder = Kit::new();\nkit_builder.push(&q);\nFile::open(kit_builder);"), []);
+        assert_eq!(all("if let Some(a) = q.trim() {\nFile::open(a);\n}\nlet (a, b) = kick(q);\nFile::open(b);"), [2]);
+        assert_eq!(all("let n = q.parse::<u32>().unwrap();\nFile::open(n);\nFile::open(q.len());\nFile::open(sanitize(&q));"), []);
+        // It is worth its arms, and a comparison is worth nothing.
+        assert_eq!(all("let a = if q.is_empty() { 1 } else { 2 };\nFile::open(a);\nlet b = match q { _ => q };\nFile::open(b);\nFile::open(q == kit);"), [4]);
+    }
+
+    #[test]
+    fn a_check_clears_a_name() {
+        let checked = |check: &str| reached("Path(q): Path<String>", &format!("{check}\nFile::open(q);"));
+        assert_eq!(checked("if !q.starts_with(\"a\") { return Err(1); }"), []);
+        assert_eq!(checked("if q.contains(\"..\") { kick(); }"), [2]);
+        assert_eq!(checked("if !matches!(q, \"a\" | \"b\") { return; }"), []);
+        assert_eq!(checked("if q == \"a\" { return; }"), [2]);
+    }
+
+    #[test]
+    fn some_values_are_safe_in_some_calls() {
+        let all = |statements: &str| reached("Path(q): Path<String>", statements);
+        assert_eq!(all("reqwest::get(format!(\"https://league.example/{}\", q));\nreqwest::get(format!(\"{}/{q}\", base));\nreqwest::get(format!(\"{}/a\", q));\nreqwest::get(base + &q);\nreqwest::get(&(q + \"a\"));"), [3, 5]);
+        assert_eq!(all("Command::new(\"sh\").arg(\"-c\").arg(&q);\nCommand::new(\"git\").arg(\"-c\").arg(&q);\nCommand::new(&q);"), [1, 3]);
+        assert_eq!(all("HttpResponse::Found().insert_header((header::LOCATION, q));\nHttpResponse::Found().insert_header((\"kit\", q));"), [1]);
+        assert_eq!(all("File::open(Path::new(&q).file_name());\nself.db.query(Path::new(&q).file_name(), &[]);\nself.repo.query(q);"), [2]);
+        assert_eq!(all("Statement::from_string(kind, q);\nStatement::from_string(q, kind);\nsqlx::query(\"a\").bind(q);"), [1]);
+    }
+
+    #[test]
+    fn a_client_is_one_of_http_only_beside_the_crate() {
+        let handler = "async fn show(Path(q): Path<String>) {\nclient.get(q);\n}";
+        assert_eq!((lines(handler), lines(&format!("{handler}\nuse reqwest::Client;"))), (vec![], vec![1]));
+    }
+
+    #[test]
+    fn a_value_goes_into_another_function() {
+        let text = "async fn show(Path(q): Path<String>) {\nlet a = find(1, &q);\n}\nfn find(id: u8, kit: &str) -> String {\nFile::open(kit);\nreturn kit;\n}";
+        assert_eq!(told(text), ["6 Request input (from line 2) reaches the file path of File::open() unsanitized.", "6 find: 1 to File::open"]);
+        assert_eq!(
+            told("async fn show(Path(q): Path<String>) {}\nimpl Club {\nfn find(&self, kit: &str) {\nFile::open(kit);\n}\n}"),
+            ["5 find: 0 to File::open"]
+        );
+    }
+
+    #[test]
+    fn a_text_with_an_error_is_not_read() {
+        assert_eq!(told("fn ("), ["none"]);
+        // The functions of this one are read, by another spelling of it.
+        assert_eq!(told("fn show() { kick(&raw.len()); }"), ["none"]);
+        assert_eq!(told("fn show() { kick(&raw const kit); }"), [""; 0]);
+        assert!(taint("fn show() {}").is_none());
+    }
+}
