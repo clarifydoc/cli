@@ -9,7 +9,7 @@ use js_regex::{column, dynamic, js_regex, Match};
 use lookup::LookupSet;
 use model::{trim, trim_end, trim_start};
 
-use crate::functions::GoFunction;
+use crate::functions::{function_at, GoFunction};
 use crate::http_clients::registered;
 use crate::mq_destinations::{arguments_at, Constants, Destinations};
 use crate::path_arg_calls::{is_served, requests};
@@ -253,10 +253,8 @@ impl<'t> Reader<'_, 't> {
         let rest = &line[found.end()..];
         let name = named(rest);
         let given = |name: &str| {
-            let makes = |function: &GoFunction| {
-                (in_process || !function.helps_a_test()) && function.start <= row && row <= function.end && function.params.iter().any(|param| param == name)
-            };
-            self.functions.iter().any(makes).then(|| ["${", name, "}"].concat())
+            let makes = |function: &&GoFunction| (in_process || !function.helps_a_test()) && function.params.iter().any(|param| param == name);
+            function_at(self.functions, row).filter(makes).map(|_| ["${", name, "}"].concat())
         };
         let target = found.get(4).map(Cow::Borrowed).or_else(|| joined(rest).map(Cow::Owned)).or_else(|| {
             let name = name?;
@@ -570,7 +568,7 @@ mod tests {
                 more.iter().filter_map(|(key, value)| Some((key, (*value)?))).for_each(|(key, value)| told.extend([" ", key, " ", value]));
                 told
             };
-            sources(text, &functions(text.forms)).iter().map(told).collect()
+            sources(text, &functions(text)).iter().map(told).collect()
         })
     }
 

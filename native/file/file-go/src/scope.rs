@@ -570,7 +570,7 @@ mod tests {
     /// What the values `ask` are on the last line of the first function.
     fn origins(source: &'static str, ask: &[&'static str]) -> Vec<String> {
         with_text(source, |text| {
-            let all = functions(text.forms);
+            let all = functions(text);
             let scope = Scope::new(text, &all[0]);
             let tell = |value: &&'static str| {
                 scope.origin(value, all[0].end).map_or("-".into(), |(origin, by)| {
@@ -653,7 +653,7 @@ mod tests {
         // A loop brings a change back, and a function literal has parameters of its own.
         let looped = "func Kick(id, n int) {\n\tgo func(n int) { n++ }(1)\n\tfor {\n\t\tuse(id)\n\t\tid++ }\n}";
         with_text(looped, |text| {
-            let all = functions(text.forms);
+            let all = functions(text);
             let scope = Scope::new(text, &all[0]);
             assert_eq!([2, 3, 4].map(|row| scope.is_changed("id", Some(row), None)), [true, true, true]);
             assert_eq!([1, 5].map(|row| scope.is_changed("id", Some(row), None)), [false, true]);
@@ -671,7 +671,7 @@ mod tests {
     fn a_name_has_values() {
         let source = "func Kick() {\n\tvar a Club = Club{\n\t\tID: 1,\n\t}\n\ta = b; c := (a = d)\n\ta.B, a.C = 1, 2\n\ta.D++\n\ta == e\n}";
         with_text(source, |text| {
-            let all = functions(text.forms);
+            let all = functions(text);
             let scope = Scope::new(text, &all[0]);
             assert_eq!(scope.values_before("a", 8), ["Club{\n\t\tID: 1,\n\t}", "b", "d"]);
             assert_eq!((scope.values_before("a", 4).len(), scope.written_fields("a", 8), scope.written_fields("a", 6)), (1, vec!["B", "D"], vec!["B"]));

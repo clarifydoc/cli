@@ -115,7 +115,7 @@ mod tests {
     fn a_condition_compares_columns() {
         let source = "func Kick(cond builder.Cond) {\n\tall := []builder.Cond{builder.Eq{\"`a`.id\": x, \"b\": f(y, z)}}\n\tall = append(all, builder.In(\"c\", ids))\n\tuse(all)\n}";
         with_text(source, |text| {
-            let all = functions(text.forms);
+            let all = functions(text);
             let scope = Scope::new(text, &all[0]);
             let read =
                 |value| condition(value, &scope, 3).map(|pairs| pairs.iter().map(|pair| [&pair.field, "=", pair.value].concat()).collect::<Vec<_>>().join(" "));

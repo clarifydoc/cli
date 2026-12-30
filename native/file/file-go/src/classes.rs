@@ -110,7 +110,7 @@ fn written_types<'t>(params: &[Cow<'t, str>]) -> LookupMap<Cow<'t, str>, Cow<'t,
 fn constructors<'t>(text: &Text<'t>, functions: &[Function<'t>]) -> Constructors<'t> {
     let mut all = Constructors::new();
     for function in functions {
-        let signature = signature(text.forms, function.line as usize - 1, Some(&function.name));
+        let signature = signature(text, function.line as usize - 1, Some(&function.name));
         let Some(signature) = signature.filter(|signature| !signature.is_method && signature.name == function.name && !signature.results.is_empty()) else {
             continue;
         };
@@ -173,7 +173,7 @@ impl<'e, 't> Around<'e, 't> {
         }
         let receiver = head.map(|head| head.receiver);
         let receiver_name = receiver.and_then(|receiver| receiver.name);
-        let signature = signature(text.forms, row, Some(&function.name));
+        let signature = signature(text, row, Some(&function.name));
         let name_end = line.find(&*function.name).map_or(function.name.len() - 1, |at| at + function.name.len());
         let inline = body_column(line, line.floor_char_boundary(name_end));
         let body = text.body(function.line, function.end_line, inline);
@@ -190,7 +190,7 @@ impl<'e, 't> Around<'e, 't> {
                 literal_lines.insert(name, literals.type_calls(&body.raw, function, name));
             }
         }
-        function.generic = generic(signature.as_ref(), &function.params, &scope.given.written);
+        function.generic = generic(signature.as_deref(), &function.params, &scope.given.written);
         function.locals = scope.locals(&body);
         self.type_outer_names(function, &scope, &literal_lines);
         for (name, of) in literals.typed() {
@@ -250,7 +250,7 @@ mod tests {
         with_text(source, |text| {
             let of = |(name, line, end_line): &(&'static str, u32, u32)| {
                 let mut function = Function::new(*name, *line, *end_line);
-                let signature = signature(text.forms, *line as usize - 1, Some(name));
+                let signature = signature(text, *line as usize - 1, Some(name));
                 function.params = signature.map_or_else(Vec::new, |signature| grouped_params(&signature.params));
                 calls.iter().filter(|(_, at)| (*line..=*end_line).contains(at)).for_each(|(name, line)| function.calls.push(Call::new(*name, *line, 0)));
                 function

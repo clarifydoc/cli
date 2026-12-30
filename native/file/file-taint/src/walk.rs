@@ -35,6 +35,13 @@ impl Way {
     pub fn from(line: u32, note: String) -> Self {
         Way { line, path: vec![(line, note)], is_file_name: false, has_host: false }
     }
+
+    /// That of a parameter which the request gives.
+    pub fn of_parameter(function: Part, name: &str) -> Self {
+        let body = function.field("body").unwrap_or(function);
+        let line = parameter(function, body, name).unwrap_or(function).line();
+        Way::from(line, format!("request parameter {name}"))
+    }
 }
 
 /// The path with one more step, which goes into the last one where that has the same line.
@@ -93,8 +100,8 @@ pub(crate) struct File<'a> {
     pub by_name: LookupMap<&'a str, Vec<Part<'a>>>,
     /// By the function and what it is given.
     summaries: LookupMap<(usize, Given), Rc<Summary>>,
-    /// What the callers in other files have to know. None: it is not asked for.
-    pub facts: Option<Facts>,
+    /// What the callers in other files have to know: of handlers alone.
+    pub facts: Facts,
 }
 
 #[derive(Default)]
@@ -106,29 +113,19 @@ pub(crate) struct Facts {
 
 impl<'a> File<'a> {
     pub fn new(spec: &'a dyn TaintSpec, by_name: LookupMap<&'a str, Vec<Part<'a>>>) -> Self {
-        File { spec, by_name, summaries: LookupMap::new(), facts: Some(Facts::default()) }
+        File { spec, by_name, summaries: LookupMap::new(), facts: Facts::default() }
     }
 
-    /// The dangerous calls that a value of a request reaches from a function. `given` are its parameters that have one, with
-    /// the way there. None: the request gives it.
-    pub fn reached(&mut self, function: Part<'a>, given: Vec<(String, Option<Way>)>, depth: u32) -> Vec<Reached> {
-        self.follow(function, given, depth, false).reached
+    /// The dangerous calls that a value of a request reaches from a function. `ways` are those to its parameters that have one.
+    pub fn reached(&mut self, function: Part<'a>, ways: Ways, depth: u32) -> Vec<Reached> {
+        self.follow(function, ways, depth, false).reached
     }
 
     // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@aec572ed022d
-    fn follow(&mut self, function: Part<'a>, given: Vec<(String, Option<Way>)>, depth: u32, is_result_asked: bool) -> Summary {
-        let body = function.field("body").unwrap_or(function);
-        let mut ways = Ways::default();
-        for (name, way) in given {
-            let way = way.unwrap_or_else(|| {
-                let line = parameter(function, body, &name).unwrap_or(function).line();
-                Way::from(line, format!("request parameter {name}"))
-            });
-            ways.set(name, way);
-        }
+    fn follow(&mut self, function: Part<'a>, ways: Ways, depth: u32, is_result_asked: bool) -> Summary {
         let (spec, summary) = (self.spec, Summary::default());
         let mut follower = Follower { file: self, spec, function, depth, is_result_asked, summary, ways, row: 0, checked: Vec::new(), cleared: Vec::new() };
-        follower.walk(body);
+        follower.walk(function.field("body").unwrap_or(function));
         follower.summary
     }
 }
@@ -146,7 +143,15 @@ fn parameter<'a>(part: Part<'a>, body: Part, name: &str) -> Option<Part<'a>> {
 
 /// The names that have a value of a request, in the order they got one.
 #[derive(Default)]
-struct Ways(Vec<(String, Way)>);
+pub(crate) struct Ways(Vec<(String, Way)>);
+
+impl FromIterator<(String, Way)> for Ways {
+    fn from_iter<I: IntoIterator<Item = (String, Way)>>(all: I) -> Self {
+        let mut ways = Ways::default();
+        all.into_iter().for_each(|(name, way)| ways.set(name, way));
+        ways
+    }
+}
 
 impl Ways {
     fn set(&mut self, name: String, way: Way) {
@@ -154,6 +159,10 @@ impl Ways {
             Some((_, known)) => *known = way,
             None => self.0.push((name, way)),
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     fn take(&mut self, name: &str) -> Option<Way> {
@@ -353,7 +362,7 @@ impl<'a> Follower<'_, 'a> {
                 into.set(parameter.to_string(), way);
             }
         }
-        if into.0.is_empty() {
+        if into.is_empty() {
             return None;
         }
         let mut given: Given = into.0.iter().map(|(name, way)| (name.clone(), way.is_file_name)).collect();
@@ -364,8 +373,7 @@ impl<'a> Follower<'_, 'a> {
         }
         // A function that calls itself sees nothing there.
         self.file.summaries.insert(key.clone(), Rc::default());
-        let given = into.0.into_iter().map(|(name, way)| (name, Some(way))).collect();
-        let summary = Rc::new(self.file.follow(target.function, given, self.depth + 1, true));
+        let summary = Rc::new(self.file.follow(target.function, into, self.depth + 1, true));
         self.file.summaries.insert(key, summary.clone());
         Some(summary)
     }
@@ -546,8 +554,8 @@ impl<'a> Follower<'_, 'a> {
             }
             let Some(way) = self.way_to(argument) else {
                 let is_cleared = self.cleared.iter().any(|name| mentions(argument.text(), name));
-                if let (Some(facts), 0, true) = (&mut self.file.facts, self.depth, is_cleared) {
-                    facts.cleared.push((node.line() as usize, danger.category));
+                if self.depth == 0 && is_cleared {
+                    self.file.facts.cleared.push((node.line() as usize, danger.category));
                 }
                 continue;
             };
@@ -580,8 +588,7 @@ impl<'a> Follower<'_, 'a> {
             self.summary.reached.extend(summary.reached.iter().cloned());
             return;
         }
-        let is_asked = self.depth == 0 && self.file.facts.is_some();
-        if !is_asked || self.target(call).is_some() || self.spec.propagator().test(&*call.callee) || self.spec.sanitizer().test(node.text()) {
+        if self.depth > 0 || self.target(call).is_some() || self.spec.propagator().test(&*call.callee) || self.spec.sanitizer().test(node.text()) {
             return;
         }
         let mut arguments = Vec::new();
@@ -594,8 +601,8 @@ impl<'a> Follower<'_, 'a> {
                 arguments.push(TaintedArgument { index: index as u32, from: way.line, path: way.path });
             }
         }
-        if let (Some(facts), false) = (&mut self.file.facts, arguments.is_empty()) {
-            facts.calls.push(TaintedCall { line: node.line(), column: Some(node.column()), callee: Cow::Owned(call.callee.clone()), arguments });
+        if !arguments.is_empty() {
+            self.file.facts.calls.push(TaintedCall { line: node.line(), column: Some(node.column()), callee: Cow::Owned(call.callee.clone()), arguments });
         }
     }
 }

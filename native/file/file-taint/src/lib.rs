@@ -22,7 +22,7 @@ use tree_sitter::Tree;
 pub use names::bound_names;
 pub use part::Part;
 pub use spec::{Assignment, Call, Danger, Pattern, TaintSpec, Worth};
-use walk::{Facts, File, Way};
+use walk::{Facts, File, Way, Ways};
 
 /// Follows the values of requests through the functions of a tree. `text` is what the tree was made of.
 ///
@@ -41,9 +41,17 @@ pub fn followed(tree: &Tree, text: &str, spec: &dyn TaintSpec) -> Taint<'static>
     let mut file = File::new(spec, by_name);
     let mut findings = Vec::new();
     let mut seen = Vec::new();
-    for function in &functions {
-        let Some(given) = spec.handler(*function) else { continue };
-        for reached in file.reached(*function, given.into_iter().map(|name| (name, None)).collect(), 0) {
+    let mut others = Vec::new();
+    for function in functions {
+        let Some(given) = spec.handler(function) else {
+            others.push(function);
+            continue;
+        };
+        let given = given.into_iter().map(|name| {
+            let way = Way::of_parameter(function, &name);
+            (name, way)
+        });
+        for reached in file.reached(function, given.collect(), 0) {
             let place = (reached.line, reached.category);
             if !seen.contains(&place) {
                 seen.push(place);
@@ -51,9 +59,8 @@ pub fn followed(tree: &Tree, text: &str, spec: &dyn TaintSpec) -> Taint<'static>
             }
         }
     }
-    let Facts { cleared, calls } = file.facts.take().unwrap_or_default();
-    let others = functions.into_iter().filter(|function| spec.handler(*function).is_none());
-    let functions = others.filter_map(|function| summary(&mut file, function)).collect();
+    let Facts { cleared, calls } = std::mem::take(&mut file.facts);
+    let functions = others.into_iter().filter_map(|function| summary(&mut file, function)).collect();
     Taint { tainted: Tainted { findings, cleared }, functions, calls }
 }
 
@@ -65,7 +72,7 @@ fn summary<'a>(file: &mut File<'a>, function: Part<'a>) -> Option<TaintedFunctio
     let name = file.spec.function_name(function).filter(|name| !name.is_empty())?;
     let all = file.spec.parameters(function);
     let given = all.iter().filter(|name| !js_regex!(r"^(?:self|cls|this)$").test(**name));
-    let given: Vec<_> = given.map(|name| (name.to_string(), Some(Way::from(function.line(), format!("parameter {name}"))))).collect();
+    let given: Ways = given.map(|name| (name.to_string(), Way::from(function.line(), format!("parameter {name}")))).collect();
     if given.is_empty() {
         return None;
     }

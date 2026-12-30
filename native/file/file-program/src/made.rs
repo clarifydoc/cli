@@ -13,8 +13,6 @@ use crate::{Call, Forms, Function};
 pub struct LiteralRules {
     /// Stands between the names of a path to a type.
     pub separator: &'static str,
-    /// Begins a comment that ends with its line.
-    pub line_comment: &'static str,
     /// A type has a capital letter.
     pub is_capital: bool,
     /// The words that a value stands behind.
@@ -26,17 +24,18 @@ pub struct LiteralRules {
 /// is a place of the line.
 pub struct Made<'f, 't> {
     forms: &'f Forms<'t>,
+    line_comment: &'static str,
     rules: LiteralRules,
     lines: Vec<OnceCell<Cow<'t, str>>>,
 }
 
 impl<'f, 't> Made<'f, 't> {
-    pub fn new(forms: &'f Forms<'t>, rules: LiteralRules) -> Self {
-        Made { forms, rules, lines: vec![OnceCell::new(); forms.count()] }
+    pub fn new(forms: &'f Forms<'t>, line_comment: &'static str, rules: LiteralRules) -> Self {
+        Made { forms, line_comment, rules, lines: vec![OnceCell::new(); forms.count()] }
     }
 
     fn line(&self, row: usize) -> &str {
-        self.lines[row].get_or_init(|| blanked(self.forms.raw[row].text, self.rules.line_comment))
+        self.lines[row].get_or_init(|| blanked(self.forms.raw[row].text, self.line_comment))
     }
 
     /// Adds a call for each literal of a function's body. What stands before its first brace names types and makes none.
@@ -190,15 +189,14 @@ mod tests {
     use super::*;
     use crate::{Blankings, Lexicon};
 
-    const RULES: LiteralRules =
-        LiteralRules { separator: ".", line_comment: "//", is_capital: false, lead_words: &["return", "case"], not_types: &["struct", "map"] };
+    const RULES: LiteralRules = LiteralRules { separator: ".", is_capital: false, lead_words: &["return", "case"], not_types: &["struct", "map"] };
 
     fn made(source: &str, rules: LiteralRules) -> Vec<(String, u32, u32)> {
         let lexicon = Lexicon { line_comment: "//", block_comment: ("/*", "*/"), strings: &[] };
         let all = Blankings::new(source.split('\n'), &lexicon, |_| ());
         let forms = all.forms();
         let mut function = Function::new("kick", 1, forms.count() as u32);
-        Made::new(&forms, rules).add_calls(&mut function);
+        Made::new(&forms, lexicon.line_comment, rules).add_calls(&mut function);
         function.calls.iter().inspect(|call| assert!(call.facts().constructs)).map(|call| (call.name.to_string(), call.line, call.column)).collect()
     }
 

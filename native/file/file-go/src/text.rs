@@ -6,6 +6,7 @@ use file_core::{Blanked, Line};
 use file_program::{Body, Code, Forms};
 use lookup::LookupMap;
 
+use crate::signature::{first_of, Signature};
 use crate::syntax::{cut_at_slashes, without_code_in_strings, without_comment, without_literals};
 
 /// The lines of a file, by their places from 0. One behind the last is empty.
@@ -22,6 +23,8 @@ pub struct Text<'t> {
     pub cut: Code<'t>,
     /// Without comments, strings of several lines and the code that a string holds: what routes are read from.
     pub served: Code<'t>,
+    /// The first signature of each line that has one: several who read a file ask for it.
+    pub signatures: LookupMap<usize, Signature<'t>>,
 }
 
 /// What a character outside ASCII is blanked with (`blanked_text`). The TypeScript blanks with spaces alone.
@@ -119,7 +122,11 @@ impl<'t> Text<'t> {
         let cut: Vec<_> = forms.raw.iter().map(|line| cut_at_slashes(line.text)).collect();
         let served: Vec<_> = forms.kept.iter().map(|line| without_code_in_strings(line.text)).collect();
         let [code, blanked, cut, served] = [code.join("\n"), blanked, cut.join("\n"), served.join("\n")].map(|text| Code::of(forms.hold(0, text)));
-        Text { forms, plain, code, blanked, cut, served }
+        let mut signatures = LookupMap::new();
+        for (row, first) in (0..forms.count()).filter_map(|row| Some((row, first_of(forms, row)?))) {
+            signatures.insert(row, first);
+        }
+        Text { forms, plain, code, blanked, cut, served, signatures }
     }
 
     pub fn count(&self) -> usize {

@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::{undecorated, Facts, File};
-use file_program::{Class, Declared, Draft, Entities, Forms, Function, Head, Import, LiteralRules, Made};
+use file_program::{Class, Declared, Draft, Entities, Forms, Function, Head, Import, Language, LiteralRules, Made};
 use js_regex::js_regex;
 use lookup::LookupMap;
 use model::Writer;
@@ -19,7 +19,7 @@ use crate::signature::{grouped_params, signature, signature_named_at, stated_res
 use crate::text::{Text, Told};
 use crate::{
     arg_origins, build_constraints, data_sources, declared_types, di_bindings, entities, func_vars, grpc_register, http_clients, huma, imports, method_values,
-    module_values, package, path_arg_calls, request_access, responses, routes, scheduled_jobs, test_cases, test_suites, thrift_handlers, where_fields,
+    module_values, package, path_arg_calls, request_access, responses, routes, scheduled_jobs, test_cases, test_suites, thrift_handlers, where_fields, Go,
 };
 
 pub struct Program<'t> {
@@ -36,7 +36,6 @@ pub struct Program<'t> {
 // port: src/extractors/plugins/go/index.ts#GO_LITERALS@00bd84708039
 const LITERALS: LiteralRules = LiteralRules {
     separator: ".",
-    line_comment: "//",
     is_capital: false,
     lead_words: &["return", "case"],
     not_types: &["struct", "interface", "map", "func", "chan", "var", "type", "if", "for", "switch", "else", "select", "go", "defer", "range"],
@@ -51,7 +50,8 @@ fn is_func_line(line: &str) -> bool {
 
 impl<'t> file_program::Program<'t> for Program<'t> {
     fn new(forms: &'t Forms<'t>, file: &File<'t>) -> Self {
-        Program { text: Text::new(forms), func_vars: func_vars::func_vars(forms), functions: functions(forms), source: file.text, path: file.path }
+        let text = Text::new(forms);
+        Program { func_vars: func_vars::func_vars(forms), functions: functions(&text), text, source: file.text, path: file.path }
     }
 
     // port: src/extractors/plugins/go/index.ts#goSpec@f565d7a8b4b0
@@ -75,11 +75,11 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     ///
     // port: src/extractors/plugins/go/index.ts#goReturnType@ef47d7dcf070
     fn head(&self, row: usize, name: &str, at: Option<usize>) -> Head<'t> {
-        let forms = self.text.forms;
-        let of_line = is_func_line(self.text.raw(row)).then(|| signature(forms, row, Some(name))).flatten();
+        let of_line = is_func_line(self.text.raw(row)).then(|| signature(&self.text, row, Some(name))).flatten();
         let params = of_line.map_or_else(Vec::new, |signature| grouped_params(&signature.params));
-        let results = signature_named_at(forms, row, at).map_or_else(Vec::new, |signature| signature.results);
-        let return_type = stated_result(&results).filter(|of| !of.is_empty()).map(|of| Cow::Owned(undecorated(of).to_string()));
+        let signature = signature_named_at(&self.text, row, at);
+        let result = signature.as_ref().and_then(|signature| stated_result(&signature.results)).filter(|of| !of.is_empty());
+        let return_type = result.map(|of| Cow::Owned(undecorated(of).to_string()));
         Head { params, return_type }
     }
 
@@ -145,13 +145,13 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     // port: src/extractors/plugins/go/index.ts#withGoDeclaredReturns@90b700b28e5d
     fn finish(&self, draft: &mut Draft<'t>) {
         let text = &self.text;
-        let made = Made::new(text.forms, LITERALS);
+        let made = Made::new(text.forms, Go::LEXICON.line_comment, LITERALS);
         let of_literals = CallArgs::new(text);
         let complete = |function: &mut Function<'t>| {
             made.add_calls(function);
-            if let Some(signature) = (function.line as usize).checked_sub(1).and_then(|row| signature(text.forms, row, Some(&function.name))) {
-                let placeholders = if signature.type_params.is_empty() { signature.receiver_params } else { signature.type_params };
-                if let Some(of) = declared_return(&signature.results, &placeholders) {
+            if let Some(signature) = (function.line as usize).checked_sub(1).and_then(|row| signature(text, row, Some(&function.name))) {
+                let placeholders = if signature.type_params.is_empty() { &signature.receiver_params } else { &signature.type_params };
+                if let Some(of) = declared_return(&signature.results, placeholders) {
                     function.declared_return = Some(of);
                 }
             }

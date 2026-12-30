@@ -100,6 +100,15 @@ impl<'t> Call<'t> {
         self.more.get_or_insert_default()
     }
 
+    /// The same call at another place, where nothing says yet of what type its receiver is.
+    pub fn at(&self, line: u32, column: u32) -> Self {
+        let mut call = Call { line, column, ..self.clone() };
+        if let Some(facts) = &mut call.more {
+            facts.receiver_type = None;
+        }
+        call
+    }
+
     /// The last part of its name.
     pub fn leaf(&self) -> &str {
         self.name.rsplit('.').next().unwrap_or_default()
@@ -267,14 +276,6 @@ impl<'t> CallList<'t> {
         self.list = all;
     }
 
-    /// One held call that `is` says stands in the list from now on; the others stay held, each at its place.
-    // port: src/extractors/shared/call-graph.ts#restoreHeldCall@af87b00d9854
-    pub fn restore_one(&mut self, is: impl Fn(&Call<'t>) -> bool) -> bool {
-        let Some(at) = self.held.iter().position(|held| is(&held.call)) else { return false };
-        self.put_back(at);
-        true
-    }
-
     /// Puts back each held call that `change` says yes of.
     pub fn restore_changed(&mut self, mut change: impl FnMut(&mut Call<'t>) -> bool) {
         let mut at = 0;
@@ -287,6 +288,8 @@ impl<'t> CallList<'t> {
         }
     }
 
+    /// A held call stands in the list from now on; the others stay held, each at its place.
+    // port: src/extractors/shared/call-graph.ts#restoreHeldCall@af87b00d9854
     fn put_back(&mut self, at: usize) {
         let found = self.held.remove(at);
         self.list.insert(found.index.min(self.list.len()), found.call);

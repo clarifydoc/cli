@@ -150,9 +150,7 @@ impl<'t> Literals<'t> {
             for site in sites {
                 if !seen.contains(&site.of) {
                     seen.push(site.of.clone());
-                    let mut call = function.calls[own[0]].clone();
-                    (call.line, call.column) = (site.line, site.column);
-                    call.facts_mut().receiver_type = None;
+                    let mut call = function.calls[own[0]].at(site.line, site.column);
                     call.facts_mut().receiver_untyped = false;
                     state(&mut call, site.of.as_ref());
                     function.calls.push(call);

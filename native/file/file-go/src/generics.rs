@@ -136,17 +136,17 @@ pub fn library_results(text: &Text) -> LookupMap<String, usize> {
 mod tests {
     use super::*;
     use crate::signature::signature;
-    use crate::testkit::{with_forms, with_text};
+    use crate::testkit::with_text;
 
     #[test]
     fn a_type_parameter_stands_for_what_it_is_made_of() {
         let read = |source: &str, of: &str| {
-            with_forms(source, |forms| {
-                let signature = signature(forms, 0, None);
+            with_text(source, |text| {
+                let signature = signature(text, 0, None);
                 let params = [Param { name: "a".into(), of: None }, Param { name: "b".into(), of: None }];
                 let mut written = LookupMap::new();
                 written.insert("a".into(), Cow::Owned(of.to_string()));
-                generic(signature.as_ref(), &params, &written).map(|generic| format!("{:?} {:?}", generic.type_params, generic.params))
+                generic(signature.as_deref(), &params, &written).map(|generic| format!("{:?} {:?}", generic.type_params, generic.params))
             })
         };
         assert_eq!(read("func Pick[S, R ~[]Car, Car any](a S) Car {", "S").as_deref(), Some(r#"["S", "R", "Car"] [Some("[]Car"), None]"#));

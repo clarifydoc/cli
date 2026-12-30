@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::{type_names, type_references, TypeReference};
-use lookup::LookupSet;
+use lookup::{LookupMap, LookupSet};
 use model::type_text::bare_supertype_name;
 use model::Writer;
 
@@ -22,9 +22,11 @@ pub fn write(out: &mut Writer, draft: &Draft, relations: &[Relation], builtin_ty
     let mut writer = References { out, builtin_types, path, is_open: false };
     let is_generic = |class: &&Class| !class.type_parameters.is_empty();
     let generic: Vec<&Class> = draft.classes.iter().filter(is_generic).collect();
+    let mut by_entity: LookupMap<&str, Vec<&Relation>> = LookupMap::new();
+    relations.iter().for_each(|relation| by_entity.entry(&*relation.from_entity).or_default().push(relation));
     for class in &draft.classes {
         let outer = generic.iter().filter(|outer| encloses(outer, class)).map(|outer| &*outer.type_parameters);
-        writer.class(class, relations, outer.collect());
+        writer.class(class, by_entity.get(&*class.name).map_or(&[], Vec::as_slice), outer.collect());
         for method in &class.methods {
             writer.calls(method, &[&class.name, ".", &method.name].concat(), Some(&class.name));
         }
@@ -51,21 +53,20 @@ struct References<'o, 'a> {
 
 impl References<'_, '_> {
     // port: src/core/type-reference-extractor.ts#emitClassRefs@025b8f70b1f1
-    fn class(&mut self, class: &Class, relations: &[Relation], outer: Placeholders) {
+    fn class(&mut self, class: &Class, relations: &[&Relation], outer: Placeholders) {
         let mut unknown = outer;
         unknown.push(&class.type_parameters);
-        let own = || relations.iter().filter(|relation| relation.from_entity == class.name);
         let field = |name: &str| [&class.name, ".", name].concat();
         let mut named = |of: &str, usage, symbol: &str| self.types(of, usage, class.line, symbol, Some(&class.name), &unknown);
         if let Some(of) = class.extends.as_deref() {
             named(of, "extends", &class.name);
         }
         // port: src/core/typed-receivers.ts#declaredSupertypes@d3cc01fbd56d
-        let held: LookupSet<&str> = own().map(|relation| &*relation.to_entity).collect();
+        let held: LookupSet<&str> = relations.iter().map(|relation| &*relation.to_entity).collect();
         for of in class.implements.iter().filter(|of| !held.contains(bare_supertype_name(of))) {
             named(of, "implements", &class.name);
         }
-        for relation in own() {
+        for relation in relations {
             named(&relation.to_entity, "field", &field(&relation.from_field));
         }
         for (name, of) in class.fields.iter().filter_map(|field| Some((&field.name, field.of.as_deref()?))) {

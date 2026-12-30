@@ -5,7 +5,7 @@ use js_regex::{dynamic, js_regex, Match};
 use model::{trim, trim_end};
 
 use crate::conditions::{compared, condition, pairs_of, Pair};
-use crate::functions::GoFunction;
+use crate::functions::{function_at, GoFunction};
 use crate::scope::{close_at, is_name, split_args, string_literal, Scope};
 use crate::text::Text;
 use crate::xorm::opened;
@@ -21,7 +21,7 @@ pub fn add<'t>(text: &Text<'t>, functions: &[GoFunction<'t>], sources: &mut [Dat
             continue;
         }
         let row = source.line as usize - 1;
-        let Some(function) = functions.iter().find(|function| function.start <= row && row <= function.end) else { continue };
+        let Some(function) = function_at(functions, row) else { continue };
         let scope = match last.take() {
             Some(scope) if scope.function.start == function.start => last.insert(scope),
             _ => last.insert(Scope::new(text, function)),
@@ -210,7 +210,7 @@ mod tests {
         with_text(&lines.join("\n"), |text| {
             let row = (0..text.count()).find(|row| text.raw(*row).ends_with("// here")).unwrap();
             let mut sources = [DataSource { kind: "database", name: name.into(), line: row as u32 + 1, ..DataSource::default() }];
-            add(text, &functions(text.forms), &mut sources);
+            add(text, &functions(text), &mut sources);
             let of = |origin: &Origin| [origin.name.as_deref().unwrap_or(origin.kind), origin.member.as_deref().unwrap_or_default()].join(".");
             let fields =
                 sources[0].where_fields.iter().map(|field| format!("{}{}={}", field.field, field.field_of.as_deref().unwrap_or_default(), of(&field.origin)));

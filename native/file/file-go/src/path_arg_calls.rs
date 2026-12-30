@@ -8,7 +8,7 @@ use file_program::{DataSource, PathCall};
 use js_regex::{column, dynamic, js_regex};
 use lookup::{LookupMap, LookupSet};
 
-use crate::functions::GoFunction;
+use crate::functions::{function_at, GoFunction};
 use crate::imports::imports;
 use crate::module_values::terms;
 use crate::mq_destinations::{arguments, arguments_at};
@@ -55,8 +55,7 @@ fn method(argument: &str) -> Option<Cow<'_, str>> {
 // port: src/extractors/plugins/go/path-arg-calls.ts#servedInProcess@368604d618f3
 pub fn is_served(text: &Text, row: usize, functions: &[GoFunction]) -> bool {
     let name = js_regex!(r"\b([A-Za-z_]\w*)\s*(?:,\s*[A-Za-z_]\w*\s*)?:?=\s*(?:http|httptest)\.NewRequest").first_group(text.raw(row));
-    let function = functions.iter().find(|function| function.start <= row && row <= function.end);
-    let Some((name, function)) = name.zip(function) else { return false };
+    let Some((name, function)) = name.zip(function_at(functions, row)) else { return false };
     let mut serves = None;
     (row + 1..=function.end).map(|row| text.raw(row)).filter(|line| line.contains(".ServeHTTP")).any(|line| {
         serves
@@ -170,7 +169,7 @@ fn named_calls<'t>(text: &Text<'t>, functions: &[GoFunction<'t>], calls: &[PathC
     let mut parts: LookupMap<&str, Vec<usize>> = LookupMap::new();
     for call in calls {
         let row = call.line as usize - 1;
-        let Some(function) = functions.iter().find(|function| !function.is_method && function.start <= row && row <= function.end) else { continue };
+        let Some(function) = function_at(functions, row).filter(|function| !function.is_method) else { continue };
         for argument in call.arguments.iter().flatten() {
             for hole in js_regex!(r"\$\{([A-Za-z_]\w*)\}", "g").match_all(&**argument) {
                 if let Some(place) = function.params.iter().position(|param| Some(&**param) == hole.get(1)) {
@@ -291,7 +290,7 @@ mod tests {
             "\tKick(ctx, x, \"pre-match\")",
             "}",
         ];
-        let told = with_text(&source.join("\n"), |text| calls(text, &functions(text.forms)).iter().map(record).collect::<Vec<_>>());
+        let told = with_text(&source.join("\n"), |text| calls(text, &functions(text)).iter().map(record).collect::<Vec<_>>());
         let expected = [
             r#"{"callee":"use","args":[null,"${league.Base}/clubs/","POST"],"argNames":["ctx",null,null],"method":"POST","line":4}"#,
             r#"{"callee":"Get","receiver":"league","args":[null],"argNames":["clubURL"],"line":5}"#,
@@ -316,7 +315,7 @@ mod tests {
             "}",
         ];
         let tell = |of: &DataSource| format!("{} {} {:?} {:?}", of.line, of.name, of.target.as_deref().unwrap_or("-"), of.column);
-        let told = with_text(&source.join("\n"), |text| requests(text, &functions(text.forms)).iter().map(tell).collect::<Vec<_>>());
+        let told = with_text(&source.join("\n"), |text| requests(text, &functions(text)).iter().map(tell).collect::<Vec<_>>());
         let expected = ["1 http.Request \"${clubURL}\" Some(43)", "3 http.NewRequest \"${to}\" Some(13)", "7 httptest.NewRequest \"${to}\" Some(8)"];
         assert_eq!(told, expected);
     }

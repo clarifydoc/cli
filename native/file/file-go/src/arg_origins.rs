@@ -7,7 +7,7 @@ use js_regex::{built, js_regex, JsRegex};
 use model::{is_word_byte, trim};
 
 use crate::conditions::{condition, pairs_of};
-use crate::functions::GoFunction;
+use crate::functions::{function_at, GoFunction};
 use crate::scope::{close_at, is_name, split_args, string_literal, Found, Scope};
 use crate::text::Text;
 
@@ -106,19 +106,13 @@ fn source<'t>(argument: &'t str, params: &[Param], scope: &Scope<'_, 't>, row: u
     })
 }
 
-/// The function that holds a line.
-fn around<'a, 't>(functions: &'a [GoFunction<'t>], row: usize) -> Option<&'a GoFunction<'t>> {
-    let last = functions.partition_point(|function| function.start <= row).checked_sub(1)?;
-    functions.get(last).filter(|function| row <= function.end)
-}
-
 /// Tells of each call of a function where its arguments come from.
 ///
 // port: src/extractors/plugins/go/arg-origins.ts#addArgOrigins@1c487990a7b2
 // port: src/extractors/plugins/go/arg-origins.ts#withGoArgOrigins@da24a60ab373
 // port: src/extractors/plugins/go/arg-origins.ts#withGoArgOriginsInClasses@8cada62f272b
 pub fn add<'t>(function: &mut Function<'t>, text: &Text<'t>, functions: &[GoFunction<'t>]) {
-    let Some(lines) = around(functions, (function.line as usize).wrapping_sub(1)) else { return };
+    let Some(lines) = function_at(functions, (function.line as usize).wrapping_sub(1)) else { return };
     let Function { calls, params, .. } = function;
     let apis: Vec<&str> = params.iter().filter(|param| param.of.as_deref().is_some_and(|of| trim(of) == "huma.API")).map(|param| &*param.name).collect();
     let mut scope = None;
@@ -244,8 +238,8 @@ mod tests {
     /// The JSON of what the calls of the first function are told, behind their places.
     fn told(source: &str, calls: &[(&'static str, u32)]) -> Vec<String> {
         with_text(source, |text| {
-            let all = functions(text.forms);
-            let signature = crate::signature::signature(text.forms, 0, None).unwrap();
+            let all = functions(text);
+            let signature = crate::signature::signature(text, 0, None).unwrap();
             let mut function = Function::new("Kick", 1, text.count() as u32);
             function.params = crate::signature::grouped_params(&signature.params);
             function.calls.list = calls.iter().map(|(name, line)| Call::new(*name, *line, 0)).collect();

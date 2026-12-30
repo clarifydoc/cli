@@ -25,15 +25,22 @@ pub fn of_tree<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, spa
 fn of_span<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, span: Span<'t>) -> Function<'t> {
     let row = (span.line as usize).saturating_sub(1);
     let line = forms.raw.get(row).map_or("", |line| line.text);
-    let head = program.head(row, &span.name, place_of_name(line, &span.name));
-    let mut function = Function::new(span.name, span.line, span.end_line);
-    function.is_exported = program.is_exported(row, &function.name);
-    function.params = head.params;
-    function.return_type = head.return_type;
+    let at = place_of_name(line, &span.name);
+    let mut function = of_head::<L>(program, row, at, span.name, span.end_line);
     function.calls = with_passed(record(span.calls), span.passed);
     function.flow = span.flow;
     mark_references::<L>(forms, &mut function);
     program.handler(&mut function);
+    function
+}
+
+/// A function with what its declaration says. `at` is the place of its name in the line.
+fn of_head<'t, L: Language>(program: &L::Reading<'t>, row: usize, at: Option<usize>, name: Cow<'t, str>, end_line: u32) -> Function<'t> {
+    let head = program.head(row, &name, at);
+    let mut function = Function::new(name, row as u32 + 1, end_line);
+    function.is_exported = program.is_exported(row, &function.name);
+    function.params = head.params;
+    function.return_type = head.return_type;
     function
 }
 
@@ -104,11 +111,7 @@ pub fn of_lines<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>) ->
         let Some(declared) = program.declared(row) else { continue };
         let end = forms.block_end(row);
         let body = program.body_column(row, declared.at + declared.name.len());
-        let head = program.head(row, declared.name, Some(declared.at));
-        let mut function = Function::new(declared.name, row as u32 + 1, end as u32);
-        function.is_exported = program.is_exported(row, declared.name);
-        function.params = head.params;
-        function.return_type = head.return_type;
+        let mut function = of_head::<L>(program, row, Some(declared.at), declared.name.into(), end as u32);
         function.calls = calls_in(forms, L::chains, body.map(|from| (row, from)), row + 1..end);
         program.handler(&mut function);
         functions.push(function);

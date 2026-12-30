@@ -164,9 +164,7 @@ pub fn type_shadowed<'t>(
             let of = seen.at(*line);
             if !known.contains(&of) {
                 known.push(of.clone());
-                let mut more = call.clone();
-                (more.line, more.column) = (*line, column(text.code(*line as usize - 1), *at) as u32);
-                more.facts_mut().receiver_type = None;
+                let mut more = call.at(*line, column(text.code(*line as usize - 1), *at) as u32);
                 more.facts_mut().bound_locally = false;
                 seen.give(&mut more, of);
                 added.push(more);
@@ -266,8 +264,7 @@ pub fn type_switches<'t>(function: &mut Function<'t>, text: &Text<'t>) {
                     (clause.from..=clause.to).find_map(|line| member_calls(text.code(line as usize - 1), name).find(is_member).map(|(at, _)| (line, at)));
                 if let Some((line, at)) = site {
                     known.push(clause.of);
-                    let mut more = call.clone();
-                    (more.line, more.column) = (line, column(text.code(line as usize - 1), at) as u32);
+                    let mut more = call.at(line, column(text.code(line as usize - 1), at) as u32);
                     more.facts_mut().receiver_type = Some(clause.of.into());
                     more.facts_mut().bound_locally = false;
                     added.push(more);

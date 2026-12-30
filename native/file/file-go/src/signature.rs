@@ -8,6 +8,7 @@ use js_regex::{built, dynamic, escape, js_regex, JsRegex};
 use model::{is_space, trim, trim_start};
 
 use crate::syntax::{closing, entries, names_entry, opens_type, result_types, NAME};
+use crate::text::Text;
 
 /// What a declaration says of its function, as it is written.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -214,6 +215,7 @@ fn read(text: &str) -> Option<Signature<'_>> {
     })
 }
 
+/// The signature whose `func` stands at a place of a line, or in a line behind it.
 fn signature_from<'t>(forms: &Forms<'t>, row: usize, column: usize) -> Option<Signature<'t>> {
     match declaration(&forms.text[forms.start_of(row) + column..]) {
         Cow::Borrowed(text) => read(text),
@@ -221,14 +223,20 @@ fn signature_from<'t>(forms: &Forms<'t>, row: usize, column: usize) -> Option<Si
     }
 }
 
+/// The signature of the function that a line begins with.
+pub fn first_of<'t>(forms: &Forms<'t>, row: usize) -> Option<Signature<'t>> {
+    behind_func(forms.raw[row].text)?;
+    signature_from(forms, row, 0)
+}
+
 /// The signature that a line declares: the one of `name` where the line has two. None: it declares no function, or the list
 /// of its parameters never ends.
 ///
 // port: src/extractors/plugins/go/signature.ts#goSignature@200dc71054e5
-pub fn signature<'t>(forms: &Forms<'t>, row: usize, name: Option<&str>) -> Option<Signature<'t>> {
-    let line = forms.raw.get(row)?.text;
+pub fn signature<'a, 't>(text: &'a Text<'t>, row: usize, name: Option<&str>) -> Option<Cow<'a, Signature<'t>>> {
+    let line = text.raw(row);
     behind_func(line)?;
-    let first = signature_from(forms, row, 0);
+    let first = text.signatures.get(&row).map(Cow::Borrowed);
     let Some(name) = name.filter(|name| first.as_ref().is_none_or(|first| first.name != *name)) else { return first };
     let is_alone = line.find("func").is_none_or(|at| !line[at + 4..].contains("func"));
     if is_alone {
@@ -236,7 +244,7 @@ pub fn signature<'t>(forms: &Forms<'t>, row: usize, name: Option<&str>) -> Optio
     }
     let second = dynamic(&format!(r"\bfunc\s+(?:\([^()]*\)\s*)?{}\s*[[(]", escape(name)), "").ok()?;
     match second.exec(line, 0) {
-        Some(found) => signature_from(forms, row, found.start()),
+        Some(found) => signature_from(text.forms, row, found.start()).map(Cow::Owned),
         None => first,
     }
 }
@@ -245,12 +253,12 @@ pub fn signature<'t>(forms: &Forms<'t>, row: usize, name: Option<&str>) -> Optio
 ///
 // port: src/extractors/plugins/go/signature.ts#goSignatureNamedAt@85554dac334d
 // port: src/extractors/plugins/go/signature.ts#BEFORE_NAME@6c4a686d6b3b
-pub fn signature_named_at<'t>(forms: &Forms<'t>, row: usize, name_at: Option<usize>) -> Option<Signature<'t>> {
-    let line = forms.raw.get(row).map_or("", |line| line.text);
+pub fn signature_named_at<'a, 't>(text: &'a Text<'t>, row: usize, name_at: Option<usize>) -> Option<Cow<'a, Signature<'t>>> {
+    let line = text.raw(row);
     let start = name_at.and_then(|at| js_regex!(r"\bfunc\s+(?:\([^()]*\)\s*)?$").exec(&line[..at], 0)).map(|found| found.start());
     match start {
-        Some(start) if start > 0 => signature_from(forms, row, start),
-        _ => signature(forms, row, None),
+        Some(start) if start > 0 => signature_from(text.forms, row, start).map(Cow::Owned),
+        _ => signature(text, row, None),
     }
 }
 
@@ -341,10 +349,10 @@ pub fn grouped_params<'x>(written: &[Cow<'x, str>]) -> Vec<Param<'x>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::with_forms;
+    use crate::testkit::with_text;
 
     fn told(text: &str, name: Option<&str>) -> String {
-        with_forms(text, |forms| match signature(forms, 0, name) {
+        with_text(text, |text| match signature(text, 0, name) {
             Some(of) => format!(
                 "{}{}[{}|{}]({}) ({}) +{}",
                 of.name,
@@ -385,9 +393,9 @@ mod tests {
         let line = "func Kick() {}; func (c Club) Pass(a int) string {}";
         assert_eq!(told(line, Some("Pass")), "Pass*[|](a int) (string) +0");
         assert_eq!(told(line, Some("Goal")), "Kick[|]() () +0");
-        with_forms(line, |forms| {
-            assert_eq!(signature_named_at(forms, 0, line.find("Pass")).unwrap().name, "Pass");
-            assert_eq!(signature_named_at(forms, 0, None).unwrap().name, "Kick");
+        with_text(line, |text| {
+            assert_eq!(signature_named_at(text, 0, line.find("Pass")).unwrap().name, "Pass");
+            assert_eq!(signature_named_at(text, 0, None).unwrap().name, "Kick");
         });
     }
 
