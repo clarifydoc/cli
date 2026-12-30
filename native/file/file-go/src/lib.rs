@@ -147,8 +147,8 @@ impl Language for Go {
         ]
     }
 
-    fn reference(name: &str) -> String {
-        [r"\b", name, r"(?:\s*,\s*\w+)*\s+\*"].concat()
+    fn reference(name: &str) -> std::rc::Rc<JsRegex> {
+        js_regex::dynamic(&[r"\b", name, r"(?:\s*,\s*\w+)*\s+\*"].concat(), "").expect("the pattern is one")
     }
 }
 

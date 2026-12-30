@@ -2,17 +2,12 @@
 
 use std::borrow::Cow;
 
-use js_regex::{dynamic, js_regex, JsRegex};
+use js_regex::{js_regex, JsRegex};
 use model::{is_space, is_word_byte, trim, trim_end};
 
 /// A name of Go in a pattern: a letter that is not ASCII belongs to it too, one past U+FFFF as well.
 // port: src/extractors/plugins/go/syntax.ts#GO_NAME@4ee74029d97a
 pub const NAME: &str = r"[^\x00-@\[-^`{-\x7f][^\x00-/:-@\[-^`{-\x7f]*";
-
-/// The pattern that is made of names of Go.
-pub fn of_names(source: &str) -> std::rc::Rc<JsRegex> {
-    dynamic(&source.replace("NAME", NAME), "s").expect("a pattern of names is one")
-}
 
 /// The signs of a text from a place on that stand outside of its strings and characters.
 pub struct Outside<'x> {
@@ -235,7 +230,9 @@ pub fn is_type_keyword(word: &str) -> bool {
 // port: src/extractors/plugins/go/syntax.ts#NAMED_ENTRY@197c6f029503
 pub fn names_entry(entry: &str) -> bool {
     // Without white space there is no name with a type behind it.
-    entry.contains(is_space) && of_names(r"^NAME\s+\S").test(entry) && !js_regex!(r"^(?:chan|func|map|struct|interface)\b").test(entry)
+    entry.contains(is_space)
+        && built!(JsRegex::new(&[r"^", NAME, r"\s+\S"].concat(), "s")).test(entry)
+        && !js_regex!(r"^(?:chan|func|map|struct|interface)\b").test(entry)
 }
 
 /// The types that a signature gives, one for each result. `text` is what stands behind the parameters, up to the body.
@@ -256,7 +253,7 @@ pub fn result_types(text: &str) -> Vec<&str> {
         return parts;
     }
     // A name alone has the type that is said behind it.
-    let named = of_names(r"^NAME\s+(.+)$");
+    let named = built!(JsRegex::new(&[r"^", NAME, r"\s+(.+)$"].concat(), "s"));
     let mut of = "";
     let mut types: Vec<&str> = parts
         .iter()

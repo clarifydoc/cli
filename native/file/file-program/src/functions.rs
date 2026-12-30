@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::Line;
-use js_regex::{dynamic, escape, js_regex};
+use js_regex::{escape, js_regex};
 use lookup::{LookupMap, LookupSet};
 
 use crate::call::{Call, CallList};
@@ -82,7 +82,7 @@ fn mark_references<L: Language>(forms: &Forms, function: &mut Function) {
     let text = &text[text.find(&*function.name).unwrap_or(0)..];
     let text = js_regex!(r"\{(?!\s*\})").exec(text, 0).map_or(text, |body| &text[..body.start()]);
     for name in stored {
-        let reference = dynamic(&L::reference(&escape(&name)), "").expect("the pattern of a language is one");
+        let reference = L::reference(&escape(&name));
         if !reference.test(text) {
             continue;
         }

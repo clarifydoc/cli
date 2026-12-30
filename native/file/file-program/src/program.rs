@@ -1,5 +1,7 @@
 //! What a language with functions, types and calls gives of itself.
 
+use std::rc::Rc;
+
 use file_core::docs::DocComments;
 use file_core::{Facts, File};
 use js_regex::JsRegex;
@@ -44,7 +46,8 @@ pub trait Language {
     fn chains() -> [&'static JsRegex; 3];
 
     /// The pattern of a parameter that is declared by reference: a value stored in it is one that the caller sees.
-    fn reference(name: &str) -> String;
+    /// `name` is escaped already.
+    fn reference(name: &str) -> Rc<JsRegex>;
 }
 
 /// A function that the lines declare.

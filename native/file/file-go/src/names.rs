@@ -1,6 +1,6 @@
 //! Where a line uses a name.
 
-use js_regex::js_regex;
+use js_regex::{js_regex, JsRegex};
 use model::{is_word_byte, trim_start};
 
 /// The places where a text has a name that begins there and is no member: `(?<![\w.])name(?!\w)`.
@@ -32,7 +32,7 @@ pub fn member_calls<'x>(text: &'x str, name: &'x str) -> impl Iterator<Item = (u
 pub fn is_declared_at(text: &str, at: usize, name: &str) -> bool {
     let rest = &text[at + name.len()..];
     let is_next = trim_start(rest).starts_with([',', ':']);
-    is_next && built!(r"^(?:\s*,\s*[A-Za-z_]\w*)*\s*:=", "").test(rest) || {
+    is_next && built!(JsRegex::new(r"^(?:\s*,\s*[A-Za-z_]\w*)*\s*:=", "")).test(rest) || {
         let before = model::trim_end(&text[..at]);
         before.len() < at && before.strip_suffix("var").is_some_and(|before| !before.bytes().next_back().is_some_and(is_word_byte))
     }

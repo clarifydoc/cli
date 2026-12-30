@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_program::{ArgumentOrigin, ArgumentSource, Call, Function, Origin, Param};
-use js_regex::js_regex;
+use js_regex::{js_regex, JsRegex};
 use model::{is_word_byte, trim};
 
 use crate::conditions::{condition, pairs_of};
@@ -40,7 +40,7 @@ fn is_scalar(of: Option<&str>) -> bool {
 
 /// The place of the `(` that calls a name which ends at a place, type arguments between them: `load[Club](`.
 fn opened(text: &str, end: usize) -> Option<usize> {
-    built!(r"\s*(?:\[[^\]\n]*\]\s*)?\(", "y").exec(text, end).map(|found| found.end() - 1)
+    built!(JsRegex::new(r"\s*(?:\[[^\]\n]*\]\s*)?\(", "y")).exec(text, end).map(|found| found.end() - 1)
 }
 
 /// The arguments of the call of a name on a line, which may go on for some lines.

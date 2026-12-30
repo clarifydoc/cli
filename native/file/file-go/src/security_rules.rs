@@ -3,7 +3,7 @@
 use std::sync::LazyLock;
 
 use file_core::{Mark, Rule, Search, Word};
-use js_regex::js_regex;
+use js_regex::{js_regex, JsRegex};
 use model::{SecurityCategory, SecuritySeverity};
 
 const NO_CHECK: Mark = Mark::own(0);
@@ -48,15 +48,12 @@ pub fn search() -> &'static Search {
                 SecurityCategory::WeakCrypto,
                 SecuritySeverity::Medium,
                 || {
-                    built!(
-                        [
+                    built!(JsRegex::new(&[
                             r"\b(?:md5|sha1)\.(?:New|Sum)\s*\((?=.*",
                             "(?:(?<![a-z])(?:[Pp]ass(?:word|wd|phrase)?|[Pp]wd|[Ss]ecret|[Tt]oken|[Ss]ign(?:ature|ed|ing)?|[Ss]alt|[Cc]redential|[Aa]uth(?!or))|PASSWORD|SECRET|TOKEN)",
                             r")|\bdes\.New(?:TripleDES)?Cipher\s*\(|\brc4\.NewCipher\s*\(",
                         ]
-                        .concat(),
-                        ""
-                    )
+                        .concat(), ""))
                 },
                 "Broken or weak cryptography (MD5/SHA-1, DES/RC4). Use SHA-256+ and AES-GCM.",
             )

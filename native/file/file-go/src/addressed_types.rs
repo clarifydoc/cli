@@ -76,28 +76,28 @@ fn code_line(line: &str, in_comment: &mut bool, in_raw: &mut bool) -> String {
     code
 }
 
-/// A pattern that the TypeScript makes of pieces, with `NAME` for the piece of a name.
-macro_rules! of_pieces {
-    ($name:ident, $source:expr) => {
-        static $name: LazyLock<JsRegex> = LazyLock::new(|| JsRegex::new(&$source.replace("NAME", r"[A-Za-z_]\w*"), "g").expect("the pattern is one"));
-    };
-}
+/// The piece of a name in the patterns of this file.
+const NAME: &str = r"[A-Za-z_]\w*";
+
 // port: src/extractors/plugins/go/addressed-types.ts#LOCAL_COMPOSITE_RE@c5269025d380
-of_pieces!(LOCAL_COMPOSITE, r"(NAME)\s*:?=\s*(?:\w+\.)?(NAME)\s*\{");
+static LOCAL_COMPOSITE: LazyLock<JsRegex> =
+    LazyLock::new(|| JsRegex::new(&[r"(", NAME, r")\s*:?=\s*(?:\w+\.)?(", NAME, r")\s*\{"].concat(), "g").expect("the pattern is one"));
 // port: src/extractors/plugins/go/addressed-types.ts#LOCAL_PARAM_RE@731d06e8a919
-of_pieces!(LOCAL_PARAM, r"(?:\bvar\s+|[(,]\s*)(NAME)\s+(?:\w+\.)?([A-Z]\w*)\b");
+static LOCAL_PARAM: LazyLock<JsRegex> =
+    LazyLock::new(|| JsRegex::new(&[r"(?:\bvar\s+|[(,]\s*)(", NAME, r")\s+(?:\w+\.)?([A-Z]\w*)\b"].concat(), "g").expect("the pattern is one"));
 // port: src/extractors/plugins/go/addressed-types.ts#VALUE_DECLARED_RE@55b887184f4f
-of_pieces!(VALUE_DECLARED, r"(?:\[\w*\]|\bmap\[[^\]]*\]|\bNAME\s)\s*(?:\w+\.)?([A-Z]\w*)\b");
+static VALUE_DECLARED: LazyLock<JsRegex> =
+    LazyLock::new(|| JsRegex::new(&[r"(?:\[\w*\]|\bmap\[[^\]]*\]|\b", NAME, r"\s)\s*(?:\w+\.)?([A-Z]\w*)\b"].concat(), "g").expect("the pattern is one"));
 // port: src/extractors/plugins/go/addressed-types.ts#STAR_RE@c60ec5ff0eb8
-of_pieces!(STAR, r"\*\s*(?:\w+\.)*(NAME)");
+static STAR: LazyLock<JsRegex> = LazyLock::new(|| JsRegex::new(&[r"\*\s*(?:\w+\.)*(", NAME, r")"].concat(), "g").expect("the pattern is one"));
 // port: src/extractors/plugins/go/addressed-types.ts#PAREN_STAR_RE@b48655bfe250
-of_pieces!(PAREN_STAR, r"\)\s*\*\s*(?:\w+\.)*(NAME)");
+static PAREN_STAR: LazyLock<JsRegex> = LazyLock::new(|| JsRegex::new(&[r"\)\s*\*\s*(?:\w+\.)*(", NAME, r")"].concat(), "g").expect("the pattern is one"));
 // port: src/extractors/plugins/go/addressed-types.ts#AMP_LITERAL_RE@df60207adf4f
-of_pieces!(AMP_LITERAL, r"&\s*(?:\w+\.)*(NAME)\s*[{\[]");
+static AMP_LITERAL: LazyLock<JsRegex> = LazyLock::new(|| JsRegex::new(&[r"&\s*(?:\w+\.)*(", NAME, r")\s*[{\[]"].concat(), "g").expect("the pattern is one"));
 // port: src/extractors/plugins/go/addressed-types.ts#NEW_RE@6c0e1f7b8d9a
-of_pieces!(NEW, r"\bnew\s*\(\s*(?:\w+\.)*(NAME)");
+static NEW: LazyLock<JsRegex> = LazyLock::new(|| JsRegex::new(&[r"\bnew\s*\(\s*(?:\w+\.)*(", NAME, r")"].concat(), "g").expect("the pattern is one"));
 // port: src/extractors/plugins/go/addressed-types.ts#AMP_VALUE_RE@8c2f079b1ffb
-of_pieces!(AMP_VALUE, r"&\s*(NAME)\b(?!\s*[{(])");
+static AMP_VALUE: LazyLock<JsRegex> = LazyLock::new(|| JsRegex::new(&[r"&\s*(", NAME, r")\b(?!\s*[{(])"].concat(), "g").expect("the pattern is one"));
 
 /// The first group of each place where a pattern is found.
 fn names<'l>(pattern: &'static JsRegex, line: &'l str) -> impl Iterator<Item = &'l str> {

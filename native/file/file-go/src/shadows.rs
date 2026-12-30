@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use file_program::{Call, Function};
-use js_regex::{column, js_regex};
+use js_regex::{column, js_regex, JsRegex};
 use lookup::{LookupMap, LookupSet};
 use model::{is_word_byte, trim, Ordered};
 
@@ -21,7 +21,7 @@ pub type LiteralLines<'t> = LookupMap<&'t str, LookupSet<u32>>;
 // port: src/extractors/plugins/go/classes.ts#statedDeclarationType@afbfd9b4ba06
 fn stated_type<'t>(code: &'t str, name: &str, constructors: &Constructors<'t>) -> Option<Cow<'t, str>> {
     if code.contains("var") {
-        let stated = built!(r"\bvar\s+([A-Za-z_]\w*)\s+([*\[\]\w.]+)\s*(?:=|$)", "g").match_all(code).find(|found| found.get(1) == Some(name));
+        let stated = built!(JsRegex::new(r"\bvar\s+([A-Za-z_]\w*)\s+([*\[\]\w.]+)\s*(?:=|$)", "g")).match_all(code).find(|found| found.get(1) == Some(name));
         if let Some(of) = stated.and_then(|found| found.get(2)) {
             return Some(of.into());
         }
@@ -29,7 +29,7 @@ fn stated_type<'t>(code: &'t str, name: &str, constructors: &Constructors<'t>) -
     if !code.contains(":=") {
         return None;
     }
-    let lists = built!(r"(?:^|[\s(;])([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=", "g").match_all(code);
+    let lists = built!(JsRegex::new(r"(?:^|[\s(;])([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=", "g")).match_all(code);
     let (names, value) = lists
         .filter_map(|found| Some((names_of(found.get(1)?), &code[found.end()..])))
         .find(|(names, value)| names.contains(&name) && !value.is_empty() && !value.starts_with(';'))?;
@@ -90,7 +90,7 @@ fn element_in_head(text: &Text, line: u32, name: &str) -> Option<String> {
     let head = (row..(row + 3).min(text.count())).map(|row| text.raw(row)).collect::<Vec<_>>().join(" ");
     let is_begin = |at: &usize| *at == 0 || !is_word_byte(head.as_bytes()[at - 1]);
     let mut places = head.match_indices(name).map(|(at, _)| at).filter(is_begin);
-    places.find_map(|at| built!(r"^\s+\[\]\*?([A-Za-z_][\w.]*)", "").first_group(&head[at + name.len()..]).map(str::to_string))
+    places.find_map(|at| built!(JsRegex::new(r"^\s+\[\]\*?([A-Za-z_][\w.]*)", "")).first_group(&head[at + name.len()..]).map(str::to_string))
 }
 
 fn blocks<'t>(function: &Function<'t>, text: &Text<'t>, name: &str, constructors: &Constructors<'t>) -> Vec<Block<'t>> {
@@ -199,8 +199,11 @@ pub fn type_block_names<'t>(
     for row in function.body_rows(text.count()) {
         let code = text.code(row);
         let short = if code.contains(":=") { short_declared(code) } else { Vec::new() };
-        let long =
-            if code.contains("var") { built!(r"\bvar\s+([A-Za-z_]\w*)", "g").match_all(code).filter_map(|found| found.get(1)).collect() } else { Vec::new() };
+        let long = if code.contains("var") {
+            built!(JsRegex::new(r"\bvar\s+([A-Za-z_]\w*)", "g")).match_all(code).filter_map(|found| found.get(1)).collect()
+        } else {
+            Vec::new()
+        };
         for name in short.into_iter().chain(long) {
             let lines = lines.entry(name).or_default();
             if lines.last().is_none_or(|last| !std::ptr::eq(*last, code)) {

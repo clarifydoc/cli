@@ -4,10 +4,10 @@ use std::borrow::Cow;
 
 use file_core::undecorated;
 use file_program::{Forms, Param};
-use js_regex::{dynamic, escape, js_regex};
+use js_regex::{dynamic, escape, js_regex, JsRegex};
 use model::{is_space, trim, trim_start};
 
-use crate::syntax::{closing, entries, names_entry, of_names, opens_type, result_types};
+use crate::syntax::{closing, entries, names_entry, opens_type, result_types, NAME};
 
 /// What a declaration says of its function, as it is written.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -188,7 +188,7 @@ fn read(text: &str) -> Option<Signature<'_>> {
         at = closing(text, at)? + 1;
         receiver_params = js_regex!(r"\[([^\]]*)\]").first_group(&text[open..at]).unwrap_or_default();
     }
-    let found = of_names(r"^\s*(NAME)\s*").exec(&text[at..], 0)?;
+    let found = built!(JsRegex::new(&[r"^\s*(", NAME, r")\s*"].concat(), "s")).exec(&text[at..], 0)?;
     let name = found.get(1)?;
     at += found.end();
     let mut type_params = "";
@@ -326,7 +326,7 @@ pub fn grouped_params<'x>(written: &[Cow<'x, str>]) -> Vec<Param<'x>> {
     if params.len() != written.len() || !written.iter().any(|entry| names_entry(entry)) {
         return params;
     }
-    let bare = of_names("^NAME$");
+    let bare = built!(JsRegex::new(&[r"^", NAME, r"$"].concat(), "s"));
     let mut of = None;
     for (param, entry) in params.iter_mut().zip(written).rev() {
         if bare.test(trim(entry)) {

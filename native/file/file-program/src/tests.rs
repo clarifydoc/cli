@@ -41,8 +41,8 @@ impl Language for Pitch {
         CHAINS.each_ref()
     }
 
-    fn reference(name: &str) -> String {
-        format!(r"&{name}\b")
+    fn reference(name: &str) -> std::rc::Rc<JsRegex> {
+        js_regex::dynamic(&format!(r"&{name}\b"), "").expect("the pattern is one")
     }
 }
 

@@ -1,6 +1,7 @@
 //! What a function stores in and reads of the fields of its receiver and its typed names, and of the package's variables.
 
 use file_program::{Function, Uses};
+use js_regex::JsRegex;
 use lookup::{LookupMap, LookupSet};
 use model::Ordered;
 use std::borrow::Cow;
@@ -29,7 +30,7 @@ pub struct Known<'e, 't> {
 /// The names that an assignment stores in, without the place in a collection: `a`, `club.goals`.
 fn targets(statement: &str) -> impl Iterator<Item = &str> {
     // port: src/extractors/plugins/go/member-effects.ts#ASSIGN_RE@5aaad3f24177
-    let assignment = built!([r"^\s*(", TARGET, r"(?:\s*,\s*", TARGET, r")*)\s*(?:", BINARY_OP, r"?=(?!=)|\+\+|--)"].concat(), "");
+    let assignment = built!(JsRegex::new(&[r"^\s*(", TARGET, r"(?:\s*,\s*", TARGET, r")*)\s*(?:", BINARY_OP, r"?=(?!=)|\+\+|--)"].concat(), ""));
     let all = assignment.first_group(statement).map_or_else(Vec::new, entries);
     all.into_iter().filter(|target| !target.starts_with('*')).map(|target| {
         let Some(inner) = target.strip_suffix(']') else { return target };

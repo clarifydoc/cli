@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::Record;
-use js_regex::js_regex;
+use js_regex::{js_regex, JsRegex};
 use model::Ordered;
 use model::{trim, trim_start, Writer};
 
@@ -75,10 +75,10 @@ pub fn variables<'t>(lines: impl Iterator<Item = &'t str>, is_indented: bool) ->
         if !line.starts_with("var") {
             continue;
         }
-        if built!(r"^var\s*\(\s*$", "").test(line) {
+        if built!(JsRegex::new(r"^var\s*\(\s*$", "")).test(line) {
             (in_block, depth) = (true, 0);
         } else {
-            let found = built!(r"^var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)(?=\s|$|=)", "").first_group(line);
+            let found = built!(JsRegex::new(r"^var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)(?=\s|$|=)", "")).first_group(line);
             found.into_iter().for_each(|names| add(names, row));
         }
     }

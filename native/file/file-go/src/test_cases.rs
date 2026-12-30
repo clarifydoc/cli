@@ -1,7 +1,7 @@
 //! The functions that `go test` runs, and the methods of a suite that its runner does.
 
 use file_program::{Call, Class, Function, Test};
-use js_regex::{column, js_regex};
+use js_regex::{column, js_regex, JsRegex};
 use lookup::LookupSet;
 
 use crate::names::uses;
@@ -69,7 +69,9 @@ fn add_subtests<'t>(function: &mut Function<'t>, text: &Text<'t>) {
             if at < from || !line[behind..].starts_with(".Run(") {
                 continue;
             }
-            let Some(run) = built!(r#"\.Run\(\s*(?:"(?:[^"\\]|\\.)*"|[^,()]+)\s*,\s*([A-Za-z_]\w*)\s*\)"#, "y").exec(line, behind) else { continue };
+            let Some(run) = built!(JsRegex::new(r#"\.Run\(\s*(?:"(?:[^"\\]|\\.)*"|[^,()]+)\s*,\s*([A-Za-z_]\w*)\s*\)"#, "y")).exec(line, behind) else {
+                continue;
+            };
             from = run.end();
             let name = run.get(1).unwrap_or_default();
             if known.is_empty() {

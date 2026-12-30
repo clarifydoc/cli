@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_program::Origin;
-use js_regex::{js_regex, units};
+use js_regex::{js_regex, units, JsRegex};
 use lookup::LookupMap;
 use model::{is_space, is_word_byte, split_top_level, trim, trim_end, trim_start, Split};
 
@@ -166,7 +166,7 @@ fn blanked(text: &str) -> String {
             }
             b'`' => bytes[at + 1..].iter().position(|byte| *byte == b'`').map(|end| at + 1 + end),
             // A character of two UTF-16 units is none to the TypeScript.
-            b'\'' => built!(r"'(?:[^'\\\n]|\\[^\n][^'\n]{0,9})'", "y")
+            b'\'' => built!(JsRegex::new(r"'(?:[^'\\\n]|\\[^\n][^'\n]{0,9})'", "y"))
                 .exec(text, at)
                 .map(|found| found.end() - 1)
                 .filter(|end| bytes[at + 1] == b'\\' || units(&text[at + 1..*end]) == 1),
@@ -212,13 +212,15 @@ fn write_begins(code: &str, at: usize) -> Option<usize> {
 ///
 // port: src/extractors/plugins/go/arg-origins.ts#writes@55206b63f68f
 fn gives(code: &str, at: usize) -> bool {
-    trim_start(&code[at..]).starts_with([',', ':', '=']) && built!(r"\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))", "y").exec(code, at).is_some()
+    trim_start(&code[at..]).starts_with([',', ':', '=']) && built!(JsRegex::new(r"\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))", "y")).exec(code, at).is_some()
 }
 
 /// Where the operator ends that writes a field, which stands behind its name: `, b.Name = `, `++`, `+= `.
 fn field_written(code: &str, at: usize) -> Option<usize> {
     // port: src/extractors/plugins/go/assign-op.ts#ASSIGN_OP@8d800cba8539
-    built!([r"\s*(?:,\s*[\w_.]+\s*)*(?:", crate::member_effects::BINARY_OP, r"?:?=(?!=)|\+\+|--)"].concat(), "y").exec(code, at).map(|found| found.end())
+    built!(JsRegex::new(&[r"\s*(?:,\s*[\w_.]+\s*)*(?:", crate::member_effects::BINARY_OP, r"?:?=(?!=)|\+\+|--)"].concat(), "y"))
+        .exec(code, at)
+        .map(|found| found.end())
 }
 
 /// The parameters and the bodies of the function literals in a code.
@@ -298,7 +300,7 @@ impl<'a, 't> Scope<'a, 't> {
                 self.places.entry(name).or_default().push(at);
                 let next = trim_start(&self.code[end..]);
                 let is_changed = next.starts_with(['<', '>', '&', '+', '-', '*', '/', '%', '|', '^'])
-                    && built!([r"(?:", crate::member_effects::BINARY_OP, r"=|\+\+|--)"].concat(), "y").exec(next, 0).is_some();
+                    && built!(JsRegex::new(&[r"(?:", crate::member_effects::BINARY_OP, r"=|\+\+|--)"].concat(), "y")).exec(next, 0).is_some();
                 if is_changed {
                     changes.push((name, at));
                 }
@@ -344,7 +346,7 @@ impl<'a, 't> Scope<'a, 't> {
             if begins_at(code, *at).is_none_or(|begin| begin < from) || !gives(code, end) {
                 continue;
             }
-            let Some(value) = built!(r"\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))\s*([^\n;]+)", "y").exec(code, end) else { continue };
+            let Some(value) = built!(JsRegex::new(r"\s*(?:,\s*[\w_]+\s*)*(?::=|=(?!=))\s*([^\n;]+)", "y")).exec(code, end) else { continue };
             from = value.end();
             all.count += 1;
             if all.row.is_none() {
@@ -363,7 +365,7 @@ impl<'a, 't> Scope<'a, 't> {
             if word == 0 || begin < from {
                 continue;
             }
-            if let Some(found) = built!(r"\s*(?::=|=(?!=))", "y").exec(code, at + name.len()) {
+            if let Some(found) = built!(JsRegex::new(r"\s*(?::=|=(?!=))", "y")).exec(code, at + name.len()) {
                 from = found.end();
                 all.count += 1;
                 all.row = all.row.or_else(|| Some(self.row_of(begin)));
@@ -441,10 +443,10 @@ impl<'a, 't> Scope<'a, 't> {
             // `var club Club = `, or the name alone.
             let before = trim_end(&code[..*at]);
             let of_var = before.strip_suffix("var").filter(|before| before.len() + 3 < *at && begins_at(code, before.len()).is_some_and(|begin| begin >= from));
-            let stated = of_var.and_then(|_| built!(r"\s+[^=\n;]*?(?::=|=(?!=))\s*", "y").exec(code, end));
+            let stated = of_var.and_then(|_| built!(JsRegex::new(r"\s+[^=\n;]*?(?::=|=(?!=))\s*", "y")).exec(code, end));
             let found = stated.or_else(|| {
                 begins_at(code, *at).filter(|begin| *begin >= from)?;
-                built!(r"\s*(?::=|=(?!=))\s*", "y").exec(code, end)
+                built!(JsRegex::new(r"\s*(?::=|=(?!=))\s*", "y")).exec(code, end)
             });
             if let Some(found) = found {
                 from = found.end();
