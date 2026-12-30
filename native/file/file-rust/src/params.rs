@@ -19,6 +19,16 @@ pub fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<Param<'t>
     }
 }
 
+/// The same of the lines without comments, each with its name and its type.
+pub fn params_without_comments<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<(&'t str, &'t str)> {
+    let list = match param_list(&forms.kept[row..], name) {
+        Some(Cow::Borrowed(list)) => list,
+        Some(Cow::Owned(list)) => forms.hold(row, list),
+        None => return Vec::new(),
+    };
+    split_list(list).into_iter().filter_map(named).collect()
+}
+
 /// The same of a declaration that is a part of a line.
 pub fn params_in<'t>(text: &'t str, name: &str) -> Vec<Param<'t>> {
     match param_list(&[Line::new(text)], name) {
@@ -34,6 +44,10 @@ fn of_list(list: &str) -> Vec<Param<'_>> {
 /// `name: Type`, or a pattern in place of the name: `Json(club): Json<Club>`. The name of a pattern is the first one in it
 /// that can be a variable. `self` is no parameter.
 pub fn param(text: &str) -> Option<Param<'_>> {
+    named(text).map(|(name, of)| Param { name: name.into(), of: Some(of.into()) })
+}
+
+fn named(text: &str) -> Option<(&str, &str)> {
     let text = trim(text);
     if js_regex!(r"^&?(?:mut\s+)?self\s*:").test(text) {
         return None;
@@ -47,7 +61,7 @@ pub fn param(text: &str) -> Option<Param<'_>> {
     } else {
         js_regex!(r"[a-zA-Z_]\w*", "g").match_all(pattern).map(|found| found.as_str()).find(|name| is_binding(name))?
     };
-    (!of.is_empty()).then(|| Param { name: name.into(), of: Some(undecorated(of).into()) })
+    (!of.is_empty()).then(|| (name, undecorated(of)))
 }
 
 fn is_binding(name: &str) -> bool {
