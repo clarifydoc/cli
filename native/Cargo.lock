@@ -64,6 +64,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "file-program"
+version = "0.1.0"
+dependencies = [
+ "file-core",
+ "js_regex",
+ "lookup",
+ "model",
+]
+
+[[package]]
 name = "file-stylesheet"
 version = "0.1.0"
 dependencies = [
@@ -90,6 +100,13 @@ version = "0.1.0"
 dependencies = [
  "tree-sitter",
  "tree-sitter-language",
+]
+
+[[package]]
+name = "file-walk"
+version = "0.1.0"
+dependencies = [
+ "reader_core",
 ]
 
 [[package]]

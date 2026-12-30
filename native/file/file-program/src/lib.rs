@@ -1,0 +1,31 @@
+//! What is read of a file in a language with functions, types and calls: the part of `extractWithRegex`
+//! (`src/core/regex-extractor.ts`) that is the same for each, with records that hold all that such a language says of them.
+//!
+//! A language gives a [`Language`] and a [`Program`]: how its lines are read, how a tree is had of the text where it has a grammar, and what only
+//! it knows of its types, routes and data. It names no language here.
+
+mod analysis;
+mod call;
+mod class;
+mod flow;
+mod forms;
+mod function;
+mod functions;
+mod import;
+mod parsed;
+mod program;
+mod receivers;
+mod recorder;
+mod references;
+
+pub use analysis::read;
+pub use call::{ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, Origin};
+pub use class::{Class, ClassKind, Field, Layout};
+pub use flow::{Cell, Flow};
+pub use forms::{blank_group_word, blank_word, Blankings, Forms, Lexicon, Quoted};
+pub use function::{FieldUse, Function, Generic, Local, Param, RequestAccess, Response, Test};
+pub use import::Import;
+pub use parsed::{decode, Span, Tree};
+pub use program::{Declared, Draft, Head, Language, Program};
+pub use receivers::receiver_type_name;
+pub use recorder::{calls_in, calls_of_lines, record, ChainPatterns, FoundCall, Recorder};

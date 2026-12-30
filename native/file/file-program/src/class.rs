@@ -1,0 +1,114 @@
+//! A type and its members, and how it stands in the analysis.
+
+use std::borrow::Cow;
+
+use file_core::{write_record, Record};
+use model::Writer;
+
+use crate::call::{flag, names, text, text_list};
+use crate::function::Function;
+
+/// What a type is, where the TypeScript says it (`ClassInfo.kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClassKind {
+    Interface,
+    /// A name for a type that is written beside it.
+    Type,
+}
+
+/// The place of what only some classes have: the TypeScript makes the record in several ways, and each has its own order.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    #[default]
+    KindLast,
+    KindBeforeTheLine,
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Class<'t> {
+    pub name: Cow<'t, str>,
+    pub extends: Option<Cow<'t, str>>,
+    pub implements: Vec<Cow<'t, str>>,
+    pub methods: Vec<Function<'t>>,
+    pub fields: Vec<Field<'t>>,
+    pub is_exported: bool,
+    /// Only its members lie in its lines, and no function does.
+    pub member_span_only: bool,
+    /// From 1, both of them.
+    pub line: u32,
+    pub end_line: u32,
+    pub kind: Option<ClassKind>,
+    pub layout: Layout,
+    pub type_parameters: Vec<Cow<'t, str>>,
+    pub embeds: Vec<Cow<'t, str>>,
+    pub structural: bool,
+    pub defined_over: Option<Cow<'t, str>>,
+    pub markers: Vec<Cow<'t, str>>,
+    /// The markers were there before the members were.
+    pub markers_first: bool,
+    pub table: Option<Cow<'t, str>>,
+    pub doc: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Field<'t> {
+    pub name: Cow<'t, str>,
+    pub of: Option<Cow<'t, str>>,
+    pub is_public: bool,
+    pub decorators: Vec<Cow<'t, str>>,
+    pub markers: Vec<Cow<'t, str>>,
+    /// The part of a request that the framework puts there: what it is, and by what name.
+    pub bound_from: Option<(&'static str, Cow<'t, str>)>,
+}
+
+impl Record for Field<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("name").text(&self.name);
+        out.key("type").text_or_null(self.of.as_deref());
+        out.key("visibility").text(if self.is_public { "public" } else { "private" });
+        out.key("isStatic").boolean(false);
+        out.key("isReadonly").boolean(false);
+        names(out, "decorators", &self.decorators);
+        names(out, "markers", &self.markers);
+        if let Some((kind, name)) = &self.bound_from {
+            out.key("boundFrom").object(|out| {
+                out.key("kind").text(kind);
+                out.key("name").text(name);
+            });
+        }
+    }
+}
+
+impl Record for Class<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("name").text(&self.name);
+        out.key("extends").text_or_null(self.extends.as_deref());
+        text_list(out.key("implements"), &self.implements);
+        out.key("decorators").empty_list();
+        if self.markers_first {
+            names(out, "markers", &self.markers);
+        }
+        out.key("methods").list(&self.methods, write_record);
+        out.key("properties").list(&self.fields, write_record);
+        out.key("isExported").boolean(self.is_exported);
+        flag(out, "memberSpanOnly", self.member_span_only);
+        let kind = self.kind.map(|kind| if kind == ClassKind::Interface { "interface" } else { "type" });
+        if self.layout == Layout::KindBeforeTheLine {
+            text(out, "kind", kind);
+        }
+        out.key("line").whole(self.line.into());
+        out.key("endLine").whole(self.end_line.into());
+        if self.layout == Layout::KindLast {
+            text(out, "kind", kind);
+        }
+        names(out, "typeParameterNames", &self.type_parameters);
+        names(out, "embeds", &self.embeds);
+        flag(out, "structural", self.structural);
+        text(out, "definedOver", self.defined_over.as_deref());
+        if !self.markers_first {
+            names(out, "markers", &self.markers);
+        }
+        text(out, "tableName", self.table.as_deref());
+        text(out, "doc", self.doc.as_deref());
+    }
+}

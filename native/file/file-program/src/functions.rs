@@ -1,0 +1,182 @@
+//! The functions of a file, from its tree or from its lines, and what the file runs outside of them.
+
+use std::borrow::Cow;
+
+use file_core::Line;
+use js_regex::{dynamic, escape, js_regex};
+use lookup::{LookupMap, LookupSet};
+
+use crate::call::{Call, CallList};
+use crate::class::Class;
+use crate::flow::Flow;
+use crate::forms::Forms;
+use crate::function::Function;
+use crate::parsed::Span;
+use crate::program::{Draft, Language, Program};
+use crate::recorder::{calls_in, calls_of_lines, record, FoundCall};
+
+/// The functions that a tree gives, each with what its declaration says.
+///
+// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsFromParse@829dc213b116
+pub fn of_tree<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, spans: Vec<Span<'t>>) -> Vec<Function<'t>> {
+    spans.into_iter().map(|span| of_span::<L>(forms, program, span)).collect()
+}
+
+fn of_span<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, span: Span<'t>) -> Function<'t> {
+    let row = (span.line as usize).saturating_sub(1);
+    let line = forms.raw.get(row).map_or("", |line| line.text);
+    let head = program.head(row, &span.name, place_of_name(line, &span.name));
+    let mut function = Function::new(span.name, span.line, span.end_line);
+    function.is_exported = program.is_exported(row, &function.name);
+    function.params = head.params;
+    function.return_type = head.return_type;
+    function.calls = with_passed(record(span.calls), span.passed);
+    function.flow = span.flow;
+    mark_references::<L>(forms, &mut function);
+    program.handler(&mut function);
+    function
+}
+
+/// The place of a function's name in the line that declares it.
+fn place_of_name(line: &str, name: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(at) = line[from..].find(name).map(|at| from + at) {
+        let behind = model::trim_start(&line[at + name.len()..]);
+        if !line[..at].ends_with(|c| model::is_word(c) || c == '$') && behind.starts_with(['<', '(', '[']) {
+            return Some(at);
+        }
+        from = at + line[at..].chars().next().map_or(1, char::len_utf8);
+    }
+    line.find(name)
+}
+
+/// The calls with each member that is handed on and not called.
+///
+// port: src/extractors/plugins/go/tree-sitter.ts#withPassedValues@2b67aecd08b1
+fn with_passed<'t>(mut calls: CallList<'t>, passed: Vec<FoundCall<'t>>) -> CallList<'t> {
+    let mut known: LookupSet<Cow<str>> = if passed.is_empty() { LookupSet::new() } else { calls.iter().map(|call| call.name.clone()).collect() };
+    for value in passed {
+        if known.insert(value.name.clone()) {
+            let mut call = Call::new(value.name, value.line, value.column);
+            call.facts_mut().is_passed = true;
+            calls.push(call);
+        }
+    }
+    calls
+}
+
+/// Marks what is stored in a parameter that is declared by reference.
+///
+// port: src/extractors/plugins/shared/value-flow-live.ts#markStores@a18ce030bee1
+// port: src/extractors/plugins/shared/value-flow-live.ts#referenceParams@d51a4bf4e82e
+// port: src/extractors/plugins/shared/regex-base.ts#signatureText@a31eaf3cff75
+fn mark_references<L: Language>(forms: &Forms, function: &mut Function) {
+    let is_stored = |flow: &mut Vec<Flow>, name: &str| flow.iter_mut().filter_map(Flow::stored_in).any(|cell| cell.member.is_none() && cell.name == name);
+    let is_word = |name: &str| !name.is_empty() && name.bytes().all(model::is_word_byte);
+    let stored: Vec<Cow<str>> =
+        function.params.iter().map(|param| param.name.clone()).filter(|name| is_word(name) && is_stored(&mut function.flow, name)).collect();
+    if stored.is_empty() {
+        return;
+    }
+    let text = forms.rows(forms.text, function.line as usize - 1, function.end_line as usize);
+    let text = &text[text.find(&*function.name).unwrap_or(0)..];
+    let text = js_regex!(r"\{(?!\s*\})").exec(text, 0).map_or(text, |body| &text[..body.start()]);
+    for name in stored {
+        let reference = dynamic(&L::reference(&escape(&name)), "").expect("the pattern of a language is one");
+        if !reference.test(text) {
+            continue;
+        }
+        for cell in function.flow.iter_mut().filter_map(Flow::stored_in) {
+            cell.into |= cell.member.is_none() && cell.name == name;
+        }
+    }
+}
+
+/// The functions that the lines declare, each with the calls of its body.
+///
+// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@4dc15f55043a
+pub fn of_lines<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>) -> Vec<Function<'t>> {
+    let mut functions = Vec::new();
+    for (row, line) in forms.raw.iter().enumerate() {
+        if line.is_comment() {
+            continue;
+        }
+        let Some(declared) = program.declared(row) else { continue };
+        let end = forms.block_end(row);
+        let body = program.body_column(row, declared.at + declared.name.len());
+        let head = program.head(row, declared.name, Some(declared.at));
+        let mut function = Function::new(declared.name, row as u32 + 1, end as u32);
+        function.is_exported = program.is_exported(row, declared.name);
+        function.params = head.params;
+        function.return_type = head.return_type;
+        function.calls = calls_in(forms, L::chains, body.map(|from| (row, from)), row + 1..end);
+        program.handler(&mut function);
+        functions.push(function);
+    }
+    functions
+}
+
+/// The types of a file, with the functions that are methods in them.
+///
+// port: src/core/regex-extractor.ts#readStructure@78649d55faec
+pub fn structure<'t, P: Program<'t>>(program: &P, draft: &mut Draft<'t>) {
+    let before: Vec<(u32, Cow<str>)> = draft.functions.iter().map(|function| (function.line, function.name.clone())).collect();
+    let extents: Vec<(u32, u32)> = draft.functions.iter().map(|function| (function.line, function.end_line)).collect();
+    draft.classes = program.classes(&mut draft.functions);
+    if draft.classes.is_empty() {
+        return;
+    }
+    if draft.is_parsed {
+        adopt(draft, &extents);
+    }
+    // A function on the line of a method is that method, unless several stand there.
+    let mut methods: LookupMap<u32, LookupSet<&str>> = LookupMap::new();
+    for method in draft.classes.iter().flat_map(|class| &class.methods) {
+        methods.entry(method.line).or_default().insert(&method.name);
+    }
+    let mut on_line: LookupMap<u32, Vec<&str>> = LookupMap::new();
+    before.iter().for_each(|(line, name)| on_line.entry(*line).or_default().push(name));
+    draft.functions.retain(|function| {
+        let Some(names) = methods.get(&function.line) else { return true };
+        let all = on_line.get(&function.line).map_or(&[][..], Vec::as_slice);
+        all.len() > 1 && !names.contains(&*function.name) && all.iter().any(|name| names.contains(name))
+    });
+}
+
+/// A function that lies in a type and is none of its methods yet is one from now on.
+///
+// port: src/core/regex-extractor.ts#adoptParsedMembers@f69e0ffd5885
+fn adopt<'t>(draft: &mut Draft<'t>, extents: &[(u32, u32)]) {
+    let is_nested = |function: &Function| extents.iter().any(|(line, end)| *line < function.line && function.end_line <= *end);
+    let owner_of = |classes: &[Class], function: &Function| {
+        let around =
+            classes.iter().enumerate().filter(|(_, class)| !class.member_span_only && class.line < function.line && function.end_line <= class.end_line);
+        around.fold(None, |best: Option<(usize, u32)>, (at, class)| if best.is_none_or(|(_, line)| class.line > line) { Some((at, class.line)) } else { best })
+    };
+    for function in std::mem::take(&mut draft.functions) {
+        match owner_of(&draft.classes, &function).filter(|_| !is_nested(&function)) {
+            Some((at, _)) => {
+                let methods = &mut draft.classes[at].methods;
+                methods.push(function);
+                methods.sort_by_key(|method| method.line);
+            }
+            None => draft.functions.push(function),
+        }
+    }
+}
+
+/// What the file runs outside of its functions, as a function of its own. None where it calls nothing there and `data`, the
+/// lines of what it reads and writes, has none there.
+///
+// port: src/core/regex-extractor.ts#topLevelSetup@3eda3a35681b
+pub fn setup<'t, L: Language>(forms: &Forms<'t>, draft: &Draft<'t>, outside: Option<Vec<FoundCall<'t>>>, data: &[u32]) -> Option<Function<'t>> {
+    let mut lines: Vec<Line> = forms.calls.clone();
+    let spans = draft.members().map(|function| (function.line, function.end_line)).chain(draft.classes.iter().map(|class| (class.line, class.end_line)));
+    for (line, end) in spans {
+        let end = (end as usize).min(lines.len());
+        lines[(line as usize - 1).min(end)..end].fill(Line::new(""));
+    }
+    let calls = outside.map_or_else(|| calls_of_lines(&lines, L::chains), record);
+    let runs = !calls.is_empty() || data.iter().any(|line| lines.get(*line as usize - 1).is_some_and(|line| !line.is_blank()));
+    runs.then(|| Function::setup(calls))
+}

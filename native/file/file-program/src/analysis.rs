@@ -1,0 +1,183 @@
+//! All that is read of a file of a language with functions, types and calls, and its JSON.
+
+use std::borrow::Cow;
+
+use file_core::docs::Docs;
+use file_core::{complexity, is_test, write_export, write_record, Answer, Blanked, Facts, File, FrameworkHints, OfText, Source, Spec, SETUP};
+use js_regex::{js_regex, units};
+use model::{Kind, Writer};
+
+use crate::forms::{Blankings, Forms};
+use crate::functions::{of_lines, of_tree, setup, structure};
+use crate::import::Import;
+use crate::parsed::{decode, Tree};
+use crate::program::{Draft, Language, Program};
+use crate::receivers;
+use crate::references;
+
+/// The longest text that is parsed, in UTF-16 units.
+// port: src/core/file-analyzer.ts#FRONT_END_MAX_CHARS@ef6622b047fa
+const LONGEST_PARSED: usize = 2_000_000;
+
+/// How a file was read: what its tree says, or why it has none.
+enum Parsed {
+    Tree(String),
+    No(&'static str),
+}
+
+/// Reads a file: its analysis as JSON, or why there is none.
+///
+// port: src/core/file-analyzer.ts#readWithParser@9d3b81afc95c
+pub fn read<L: Language>(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, Answer> {
+    let source = Source::new(file.text);
+    let of_text = OfText::new(&source, None, file, spec);
+    let parsed = if of_text.is_generated() {
+        Parsed::No("generated")
+    } else if units(file.text) > LONGEST_PARSED {
+        Parsed::No("too-large")
+    } else {
+        Parsed::Tree(L::parse(&normalized(file.text)).ok_or("the tree could not be made".to_string())?)
+    };
+    let (tree, fallback) = match &parsed {
+        // A part of the text is no code: such a file is read by another grammar.
+        Parsed::Tree(json) => (Some(decode(json).map_err(|problem| problem.to_string())?.ok_or(Answer::Unclaimed)?), None),
+        Parsed::No(why) => (None, Some(*why)),
+    };
+    let lines = source.lines();
+    let blankings = Blankings::new(lines.iter().map(|line| &**line), &L::LEXICON, L::call_code);
+    let forms = blankings.forms();
+    Ok(analysis::<L>(file, spec, hints, &forms, &of_text, tree, fallback))
+}
+
+/// The text without a mark of its byte order, and with `\n` at the end of each line.
+///
+// port: src/parsers/normalize-source.ts#normalizeSource@30e4f381e5ed
+fn normalized(text: &str) -> Cow<'_, str> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.contains('\r') {
+        js_regex!(r"\r\n?", "g").replace(text, "\n").into()
+    } else {
+        text.into()
+    }
+}
+
+// port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
+// port: src/core/regex-file.ts#analyzeRegexFile@d23889d017c0
+fn analysis<'t, L: Language>(
+    file: &File<'t>,
+    spec: &Spec,
+    hints: &FrameworkHints,
+    forms: &'t Forms<'t>,
+    of_text: &OfText,
+    tree: Option<Tree<'t>>,
+    fallback: Option<&str>,
+) -> String {
+    let program = L::Reading::new(forms, file);
+    let mut draft = Draft { is_parsed: tree.is_some(), ..Draft::default() };
+    let mut outside = None;
+    let mut flow = Vec::new();
+    match tree {
+        Some(tree) => {
+            draft.functions = of_tree::<L>(forms, &program, tree.functions);
+            outside = Some(tree.outside);
+            flow = tree.flow;
+        }
+        None => draft.functions = of_lines::<L>(forms, &program),
+    }
+    structure(&program, &mut draft);
+    let mut imports = program.imports();
+    // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
+    let exported = draft.functions.iter().filter(|function| function.is_exported).map(|function| (function.name.clone(), "function", function.line));
+    let exports: Vec<_> = exported.chain(draft.classes.iter().map(|class| (class.name.clone(), "class", class.line))).collect();
+    let in_test = is_test(file, spec);
+    let mut facts = Facts::new(file.path, in_test, file.builtin_types);
+    if !in_test {
+        program.routes(&mut draft, &mut facts);
+    }
+    let data = program.data_sources(&draft, &mut facts);
+    program.finish(&mut draft);
+    if let Some(setup) = setup::<L>(forms, &draft, outside, &data) {
+        draft.functions.insert(0, setup);
+    }
+    program.lists(&draft, &mut facts);
+    let relations = program.entities(&mut draft);
+    facts.list("entityRelations", &relations);
+    receivers::restore::<L>(&mut draft, &imports, file.builtin_types);
+    for import in &mut imports {
+        if let Some((_, name)) = file.renamed.iter().find(|(written, _)| *written == import.source) {
+            import.source = Cow::Borrowed(name);
+            import.rewritten = true;
+        }
+    }
+    // Of the file as it is written: a long line is cut in the lines that are read.
+    let docs = Docs::new(file.text, L::DOCS);
+    draft.functions.iter_mut().filter(|function| !function.name.starts_with('<')).for_each(|function| function.doc = docs.above(function.line));
+    for class in &mut draft.classes {
+        class.doc = docs.above(class.line);
+        class.methods.iter_mut().for_each(|method| method.doc = docs.above(method.line));
+    }
+
+    // The keys stand as the TypeScript writes them, so that the two give the same bytes.
+    // port: src/types/analysis.ts#createEmptyAnalysis@5cfc02d7eac7
+    // port: src/core/output-writer.ts#serializeFileAnalysis@94c93c3b5578
+    let mut out = Writer::default();
+    out.open(Kind::Object);
+    out.key("filePath").text(file.path);
+    out.key("language").text(file.language);
+    out.key("frameworks").list(frameworks(hints, &imports), |out, framework| out.text(framework));
+    out.key("projectId").text(file.project);
+    out.key("imports").list(&imports, write_record);
+    out.key("exports").open(Kind::List);
+    exports.iter().for_each(|(name, kind, line)| write_export(&mut out, name, kind, *line));
+    out.close(Kind::List);
+    out.key("functions").list(&draft.functions, write_record);
+    out.key("classes").list(&draft.classes, write_record);
+    facts.write_first_lists(&mut out);
+    out.some_list("moduleValueFlow", &flow, write_record);
+    facts.write_further_lists(&mut out);
+    out.key("frontEnd").object(|out| {
+        out.key("parser").text("tree-sitter");
+        out.key("grammar").text(L::GRAMMAR);
+        if let Some(why) = fallback {
+            out.key("fallback").text(why);
+        }
+    });
+    program.flags(&mut out);
+    of_text.write_lines(&mut out);
+    of_text.write_flags(&mut out);
+    of_text.write_issues(&mut out, file.path);
+    references::write(&mut out, &draft, &relations, file.builtin_types, file.path);
+    write_complexities::<L>(&mut out, forms, &draft);
+    out.close(Kind::Object);
+    out.finish()
+}
+
+/// The frameworks that the imports tell of, by the names that the project has for them.
+fn frameworks<'h>(hints: &'h FrameworkHints, imports: &[Import]) -> Vec<&'h str> {
+    hints.of(imports.iter().map(|import| &*import.source))
+}
+
+// port: src/core/complexity-regex.ts#computeRegexComplexity@c87c793b9cea
+fn write_complexities<L: Language>(out: &mut Writer, forms: &Forms, draft: &Draft) {
+    let mut blanked = Blanked::default();
+    let functions = draft.functions.iter().map(|function| (None, function));
+    let methods = draft.classes.iter().flat_map(|class| class.methods.iter().map(|method| (Some(&*class.name), method)));
+    // The body of a suite is its tests, and each of them is measured.
+    let is_measured = |function: &crate::Function| {
+        function.end_line >= function.line && function.name != SETUP && function.test.as_ref().is_none_or(|test| test.kind != "suite")
+    };
+    let measured: Vec<_> = functions.chain(methods).filter(|(_, function)| is_measured(function)).collect();
+    out.some_list("complexities", &measured, |out, (class, function)| {
+        out.object(|out| {
+            match class {
+                Some(class) => out.key("functionName").text(&[class, ".", &function.name].concat()),
+                None => out.key("functionName").text(&function.name),
+            }
+            out.key("complexity").whole(complexity(&forms.raw, function.line, function.end_line, L::CONDITIONALS, &mut blanked).into());
+            out.key("line").whole(function.line.into());
+            out.key("endLine").whole(function.end_line.into());
+            out.key("paramCount").whole(function.params.len() as i64);
+            out.key("approximate").boolean(true);
+        });
+    });
+}
