@@ -243,7 +243,7 @@ it("a module that cannot be opened is tried once and said once, and TypeScript r
   const why = "file-reader module is version 6, expected 5";
   const all = ["bay.scss", "lane.scss", "flat.scss"].map((path) => read(path, "rust", thread.readRegexFile));
   expect(all.map(({ from, functions }) => [from, functions])).toEqual([["bay.scss", ["park"]], ["lane.scss", ["park"]], ["flat.scss", ["park"]]]);
-  expect(all.flatMap(({ warnings }) => warnings)).toEqual([`  The file reader in Rust cannot be opened, so TypeScript reads every file: ${why}`]);
+  expect(all.flatMap(({ warnings }) => warnings)).toEqual([`  native/file-reader.wasm cannot be opened, so TypeScript reads its files: ${why}`]);
   expect(() => read("bay.scss", "both", thread.readRegexFile)).toThrow(`only Rust fails (${why})`);
   expect(pit.opened).toBe(opened + 1);
 });

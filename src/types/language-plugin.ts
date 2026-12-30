@@ -2351,11 +2351,12 @@ export interface LanguagePluginManifest {
    */
   screenFormLabel?: string;
   /**
-   * native/file-reader reads whole files of this language, from the text to the JSON of the analysis, where
-   * `CLARIFYDOC_ENGINE` asks for Rust. Only for a regex language without a parser reading or a taint walk
-   * (`readsInRust` in core/regex-file.ts), and the module's own list has to name it. Its `preprocess` is a `claim` there.
+   * The module of native/ (`file-reader`) that reads whole files of this language, from the text to the JSON of the
+   * analysis, where `CLARIFYDOC_ENGINE` asks for Rust. For a language with a grammar in use, and for one read by patterns
+   * without a parser reading or a taint walk (`readerInRust` in core/regex-file.ts). The module's own list has to name it.
+   * Where its `preprocess` refuses a file or hands it on, that is a `claim` there.
    */
-  readInRust?: true;
+  readInRust?: string;
   /** How files of this language are parsed. */
   parsing: "tree-sitter" | "regex" | "custom";
   /**

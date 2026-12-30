@@ -5,7 +5,7 @@ export const graphqlManifest: LanguagePluginManifest = {
   language: "graphql",
   parsing: "regex",
   extensions: [".graphql", ".gql", ".graphqls"],
-  readInRust: true,
+  readInRust: "file-reader",
   apiContract: true,
   importTarget: false,
 };

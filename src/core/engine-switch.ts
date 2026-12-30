@@ -20,6 +20,7 @@ import { hasNativeModule } from "./native-module.js";
 import { messageOf, recordCall, unrecorded } from "./seam-recorder.js";
 import { shortened } from "./cut-text.js";
 import { byOrdinalKey } from "./ordinal.js";
+import { manifestFor, REGISTERED_LANGUAGES } from "../extractors/registry.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 
 /**
@@ -52,12 +53,19 @@ function needsModule(name: string, what: string): () => void {
   };
 }
 
+/** The modules that read files, each named by a language (`readInRust`). */
+const readerModules = (): string[] => [...new Set(REGISTERED_LANGUAGES.flatMap((language) => manifestFor(language)?.readInRust ?? []))];
+
+let readers: Array<() => void> | undefined;
+
 /** The units this build has two implementations of, by name (lower case, no comma, colon or plus). */
 export const ENGINE_UNITS: Record<string, EngineUnit> = {
   files: {
-    description: "a file that nothing but patterns reads, from its text to its JSON (regex-file.ts)",
+    description: "a file of a language that a module in Rust reads too, from its text to its JSON (regex-file.ts)",
     default: "ts",
-    require: needsModule("file-reader", "the file reader"),
+    require: () => {
+      for (const needed of (readers ??= readerModules().map((name) => needsModule(name, "the file reader")))) needed();
+    },
   },
   edges: {
     description: "what the final links say to the graphs, on the session of the linker (edges-from-links.ts)",

@@ -9,7 +9,7 @@ import { moduleLanguages } from "./file-reader-module.js";
 import { REFUSED_DOCUMENTS } from "./file-reader-documents-testkit.js";
 import { READER_CASES, readerFile } from "./file-reader-testkit.js";
 import { hasNativeModule } from "./native-module.js";
-import { readRegexFile, readsInRust, type RegexAnalysis, type RegexFile } from "./regex-file.js";
+import { readRegexFile, readerInRust, type RegexAnalysis, type RegexFile } from "./regex-file.js";
 
 const { memories } = vi.hoisted(() => ({ memories: [] as WebAssembly.Memory[] }));
 vi.mock("./native-module.js", async (original) => {
@@ -28,15 +28,15 @@ const stated = REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.
 
 it("a language says that Rust reads it only where nothing but its patterns does", () => {
   expect(stated.length).toBeGreaterThan(0);
-  for (const language of stated) for (const ending of manifestFor(language)!.extensions) expect(readsInRust({ language, relativePath: `kit${ending}` }), language + ending).toBe(true);
-  expect(readsInRust({ language: "ruby", relativePath: "kit.rb" })).toBe(false);
+  for (const language of stated) for (const ending of manifestFor(language)!.extensions) expect(readerInRust({ language, relativePath: `kit${ending}` }), language + ending).toBe(manifestFor(language)!.readInRust);
+  expect(readerInRust({ language: "ruby", relativePath: "kit.rb" })).toBeUndefined();
 });
 
-it("a file that is handed on is read in Rust where both languages are", () => {
+it("a file that is handed on is read in Rust where one module reads both languages", () => {
   const file = readerFile("kit.scss", "a");
-  expect(readsInRust({ ...file, readAs: "graphql" })).toBe(true);
-  expect(readsInRust({ ...file, readAs: "batch" })).toBe(false);
-  expect(readsInRust({ ...file, language: "batch", readAs: "graphql" })).toBe(false);
+  expect(readerInRust({ ...file, readAs: "graphql" })).toBe("file-reader");
+  expect(readerInRust({ ...file, readAs: "batch" })).toBeUndefined();
+  expect(readerInRust({ ...file, language: "batch", readAs: "graphql" })).toBeUndefined();
 });
 
 /** Of one file, honoured in Rust. A key that is honoured only for some values has a check of its value. */
@@ -121,7 +121,7 @@ describe("the file reader in Rust", () => {
   });
 
   it("reads the languages that say so, and no other", () => {
-    expect([...moduleLanguages()].sort()).toEqual([...stated].sort());
+    expect([...moduleLanguages("file-reader")].sort()).toEqual(stated.filter((language) => manifestFor(language)!.readInRust === "file-reader").sort());
     expect(ENGINE_UNITS.files!.require).not.toThrow();
   });
 

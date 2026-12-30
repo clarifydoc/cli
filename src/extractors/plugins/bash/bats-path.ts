@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
 import { posix, relative } from "node:path";
-import { shebangScriptAt } from "../../../core/file-discovery.js";
 import { insideRoot } from "../../../core/inside-root.js";
+import { readText, scriptNames } from "../../../core/other-files.js";
 
 /**
  * The programs a bats test finds through `PATH`. The test, or the helper it `load`s, writes
@@ -11,10 +10,8 @@ import { insideRoot } from "../../../core/inside-root.js";
  * only inside the project root; a folder spelled through any other variable is unknown and stays out.
  */
 
-/** Helpers read for a `PATH` line, and the bytes of one. */
+/** Helpers read for a `PATH` line. */
 const MAX_HELPERS = 8;
-const MAX_HELPER_BYTES = 256 * 1024;
-const MAX_DIR_ENTRIES = 5000;
 const LOAD_NAME = /^[ \t]*load[ \t]+(?:"([^"$`\\]+)"|'([^'$`\\]+)'|([^\s"'$`\;|&<>()]+))[ \t]*(?:#.*)?$/;
 const PATH_ASSIGN = /^[ \t]*(?:export[ \t]+)?PATH=(?:"([^"\n]*)"|'([^'\n]*)'|([^\s;]+))/;
 const TEST_START = /^[ \t]*@test\b/;
@@ -29,52 +26,6 @@ export interface BatsPathCommands {
   commands: ReadonlyMap<string, string>;
   /** What the commands were read from, for the incremental cache. */
   stamp: string;
-}
-
-/**
- * What a file or a folder said when last read, valid only while its mtime and size are the same: the stamp and the
- * preprocess of every `.bats` file of a project ask for the same helper and folders. An entry is checked against the
- * file system on every use, so none survives a change or leaks from one run into the next; the cache is bounded.
- */
-const MEMO_LIMIT = 400;
-const textMemo = new Map<string, { key: string; text: string | null }>();
-const folderMemo = new Map<string, { key: string; names: string[] }>();
-function remember<T>(memo: Map<string, T>, abs: string, entry: T): void {
-  if (memo.size >= MEMO_LIMIT) memo.clear();
-  memo.set(abs, entry);
-}
-
-function readText(abs: string): string | null {
-  try {
-    const st = statSync(abs);
-    const key = `${st.mtimeMs}:${st.size}`;
-    const hit = textMemo.get(abs);
-    if (hit?.key === key) return hit.text;
-    const text = st.size > MAX_HELPER_BYTES ? null : readFileSync(abs, "utf8");
-    remember(textMemo, abs, { key, text });
-    return text;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The names of the scripts discovery reads in a folder: a regular file whose `#!` line names a declared interpreter,
- * in a script folder. A file of any other kind is never analyzed, so a command naming it would be a dangling edge.
- * The listing is memoised by the folder's mtime; the first bytes of each file are judged on every use.
- */
-function scriptNames(projectRoot: string, folder: string, abs: string): string[] {
-  const key = `${statSync(abs).mtimeMs}`;
-  let names = folderMemo.get(abs)?.key === key ? folderMemo.get(abs)!.names : null;
-  if (!names) {
-    names = readdirSync(abs, { withFileTypes: true })
-      .filter((e) => e.isFile() && /^[\w.+-]+$/.test(e.name))
-      .map((e) => e.name)
-      .sort()
-      .slice(0, MAX_DIR_ENTRIES);
-    remember(folderMemo, abs, { key, names });
-  }
-  return names.filter((name) => shebangScriptAt(projectRoot, folder === "." || folder === "" ? name : `${folder}/${name}`) !== null);
 }
 
 /** The helper files a test `load`s, as the text of each (helper.bash or helper.sh, beside the test). */

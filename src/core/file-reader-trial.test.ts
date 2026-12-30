@@ -22,7 +22,7 @@ const { plugin, preprocess } = vi.hoisted(() => {
     return asked === undefined ? { skip: `no kit list: "${first}"` } : { sourceText: source, language: asked as Language };
   });
   const spec = { language: "kit", extensions: [".kit"], functionPatterns: [], classPatterns: [], importPatterns: [], lineCommentPrefixes: ["//"] };
-  return { preprocess, plugin: { language: "kit", parsing: "regex", readInRust: true, extensions: [".kit"], skipSecurityScan: true, regexSpec: spec, preprocess } };
+  return { preprocess, plugin: { language: "kit", parsing: "regex", readInRust: "file-reader", extensions: [".kit"], skipSecurityScan: true, regexSpec: spec, preprocess } };
 });
 vi.mock("../extractors/registry.js", async (original) => {
   const real = await original<typeof import("../extractors/registry.js")>();
@@ -34,7 +34,8 @@ vi.mock("../extractors/registry.js", async (original) => {
 });
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
-  return { ...real, hasNativeModule: () => real.hasNativeModule("file-reader-trial"), nativeModule: () => real.nativeModule("file-reader-trial") };
+  const built = (name: string) => (name === "file-reader" ? "file-reader-trial" : name);
+  return { ...real, hasNativeModule: (name: string) => real.hasNativeModule(built(name)), nativeModule: (name: string) => real.nativeModule(built(name)) };
 });
 registerBuiltinTypes(KIT, new Set(["Boot"]));
 

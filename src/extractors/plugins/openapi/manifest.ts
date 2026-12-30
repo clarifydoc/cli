@@ -9,7 +9,7 @@ import type { LanguagePluginManifest } from "../../../types/language-plugin.js";
 export const openapiManifest: LanguagePluginManifest = {
   language: "openapi",
   parsing: "regex",
-  readInRust: true,
+  readInRust: "file-reader",
   extensions: [".yaml", ".yml", ".json"],
   apiContract: true,
   generatedClientRoleWords: ["Service", "Api", "Client"],

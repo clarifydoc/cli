@@ -30,6 +30,7 @@ import { mergeTaint } from "./taint-findings.js";
 import { flagsOf, stampFlags, type FileFlags } from "./file-flags.js";
 import { extractTypeReferences } from "./type-reference-extractor.js";
 import { engineOf } from "./engine-switch.js";
+import type { RegexFile } from "./regex-file.js";
 import { enrichFileDataSources } from "./import-index.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
 import type { BuildMacros, ParsedStructure, VariableAliasBinding } from "../types/language-plugin.js";
@@ -316,6 +317,22 @@ async function textOf(path: string, encoding: BufferEncoding): Promise<string> {
   return isMainThread ? readSourceText(path) : decodeSource(readFileSync(path));
 }
 
+/**
+ * Whether the raw source of a file with a grammar is kept, as one that can back a screen: a route-config file
+ * (caption/nav) and the UI component files routes resolve to (Vue/JSX/TSX, or anything with template components /
+ * interactive elements). buildScreen re-parses the .vue template from this to recover nesting + v-for.
+ */
+const backsScreen = (analysis: FileAnalysis): boolean =>
+  analysis.routes.some((r) => r.kind === "frontend") ||
+  /\.(vue|svelte|astro|jsx|tsx)$/.test(analysis.filePath) ||
+  // A Delphi/Lazarus project file is the application's entry point: its
+  // ordered `Application.CreateForm` calls name the main form and the
+  // startup-created ones, and the form class is an ARGUMENT, so the call
+  // table cannot carry it. There are one or two per project.
+  /\.(dpr|lpr)$/i.test(analysis.filePath) ||
+  analysis.subComponents.length > 0 ||
+  analysis.interactiveElements.length > 0;
+
 /** Analyze one file and write its JSON; null when it fails or its plugin refuses it. */
 export async function analyzeFile(task: FileTask): Promise<FileResult | null> {
   const outcome = await analyzeFileOutcome({ ...task, reportSkips: false });
@@ -425,6 +442,21 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
         analysis.subComponents.length > 0 ||
         analysis.interactiveElements.length > 0;
       return { analysis, rawSource: isUiSource ? rawSource : null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...stored, ...(reads ? { reads } : {}) };
+    }
+
+    // A module in Rust reads a file with a grammar as well, without the grammar here. Where it gives none, the steps below
+    // read the file, and under `both` its answer is compared with theirs.
+    const engine = filePlugin?.readInRust ? engineOf("files") : "ts";
+    const given: RegexFile = { source: rawSource, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: outputOpts.pretty ? "indented" : "compact" }) };
+    const givenBytes = rawSource.length === fullSource.length ? bytes : undefined;
+    if (engine === "rust") {
+      const { readEither } = await regexFile();
+      const reading = readEither(given, () => ({ readAs: file.language }), givenBytes);
+      if ("analysis" in reading) {
+        const { analysis, json } = reading;
+        const stored = json ? { json } : await store(analysis);
+        return { analysis, rawSource: backsScreen(analysis) ? rawSource : null, complexities: analysis.complexities ?? [], securityIssues: analysis.securityIssues ?? [], ...stored };
+      }
     }
 
     // Container-format preprocessing (e.g. Vue SFC → its <script> block)
@@ -875,26 +907,14 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // (a notebook) hands the facts' lines of its own text, so that is what is read.
     attachDocComments(analysis, lineSource, manifestFor(language)?.docComments);
 
+    if (engine === "both") {
+      const { asReading, readEither } = await regexFile();
+      readEither(given, () => asReading(given, analysis), givenBytes);
+    }
     const stored = await store(analysis);
-
-    // Keep raw source for files that can back a screen: route-config files
-    // (caption/nav) AND the UI component files routes resolve to (Vue/JSX/TSX,
-    // or anything with template components / interactive elements). buildScreen
-    // re-parses the .vue template from this to recover nesting + v-for.
-    const hasFrontendRoute = analysis.routes.some((r) => r.kind === "frontend");
-    const isUiSource =
-      hasFrontendRoute ||
-      /\.(vue|svelte|astro|jsx|tsx)$/.test(analysis.filePath) ||
-      // A Delphi/Lazarus project file is the application's entry point: its
-      // ordered `Application.CreateForm` calls name the main form and the
-      // startup-created ones, and the form class is an ARGUMENT, so the call
-      // table cannot carry it. There are one or two per project.
-      /\.(dpr|lpr)$/i.test(analysis.filePath) ||
-      analysis.subComponents.length > 0 ||
-      analysis.interactiveElements.length > 0;
     return {
       analysis,
-      rawSource: isUiSource ? rawSource : null,
+      rawSource: backsScreen(analysis) ? rawSource : null,
       complexities: fileComplexities,
       securityIssues: fileSecurityIssues,
       ...stored,

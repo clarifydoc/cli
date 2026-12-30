@@ -3,8 +3,8 @@
  * read, and what core adds to every file.
  *
  * {@link readPreparedFile} is the one way through here. A file of a language that says so (`readInRust`) is an input of
- * the unit `files` (engine-switch.ts), which native/file-reader can answer too: {@link readRegexFile}, where no step
- * waits for anything. What the language makes of the file before it is read (`preprocess`) belongs to the unit. It can
+ * the unit `files` (engine-switch.ts), which a module of native/ can answer too: {@link readRegexFile}, where no step
+ * waits for anything. A file with a grammar goes to the same unit from file-analyzer.ts ({@link readEither}). What the language makes of the file before it is read (`preprocess`) belongs to the unit. It can
  * refuse the file, or hand it on to another language: then the unit has ended, that language is loaded, and it is asked
  * again where the module reads that language too.
  */
@@ -76,14 +76,15 @@ export interface RegexParts {
 }
 
 /**
- * Whether the module in Rust can be asked for the file: its language says so, and the one that has handed it on, and no
- * part of its reading is one that only TypeScript has. Those are a parser of the language, its taint walk, and a fragment
- * that other files include.
+ * The module in Rust that can be asked for the file: its language names it, and the one that has handed it on names the
+ * same, and no part of its reading is one that only TypeScript has. Those are a fragment that other files include and, for
+ * a language read by patterns, a parser of it and its taint walk. A module that reads by a grammar has all of it.
  */
-export function readsInRust(file: Pick<RegexFile, "language" | "relativePath" | "readAs">): boolean {
+export function readerInRust(file: Pick<RegexFile, "language" | "relativePath" | "readAs">): string | undefined {
   const plugin = pluginFor(file.readAs ?? file.language);
-  if (plugin?.readInRust !== true || pluginFor(file.language)?.readInRust !== true) return false;
-  return !(plugin.treeSitter || plugin.antlr || plugin.regexTaint || fragmentClaim(file.relativePath));
+  const module = plugin?.readInRust;
+  if (!module || pluginFor(file.language)?.readInRust !== module || fragmentClaim(file.relativePath)) return undefined;
+  return plugin.parsing !== "tree-sitter" && (plugin.treeSitter || plugin.antlr || plugin.regexTaint) ? undefined : module;
 }
 
 /** What the `preprocess` of the file's language makes of it. It is run once, however often the outcome is asked for. */
@@ -105,7 +106,7 @@ export async function readPreparedFile(
   warn: (message: string) => void = console.warn,
 ): Promise<RegexAnalysis | RefusedFile> {
   const prepared = adopted ? () => adopted : ownPreprocess(file);
-  if (!adopted && readsInRust(file)) {
+  if (!adopted && readerInRust(file)) {
     let failed = false;
     const failing = (message: string): void => {
       failed = true;
@@ -116,7 +117,7 @@ export async function readPreparedFile(
     if ("readAs" in reading && !failed) {
       const { readAs } = reading;
       await ensureLanguagesLoaded([readAs]);
-      if (readsInRust({ ...file, readAs })) reading = readRegexFile({ ...file, readAs }, { prepared, flags, bytes }, failing);
+      if (readerInRust({ ...file, readAs })) reading = readRegexFile({ ...file, readAs }, { prepared, flags, bytes }, failing);
     }
     if (!("readAs" in reading)) return reading;
   }
@@ -128,17 +129,22 @@ export async function readPreparedFile(
   return readText(file, outcome, { flags, ...(await parse(language, sourceText, outcome !== null)) });
 }
 
-/** The unit `files`: reads a file with the implementation `CLARIFYDOC_ENGINE` picks where there are two (`readsInRust`). */
-export function readRegexFile(file: RegexFile, parts: Pick<RegexParts, "prepared" | "flags" | "bytes"> = {}, warn: (message: string) => void = console.warn): RegexReading {
-  const ts = (given: RegexFile): RegexReading => readInTypeScript(given, parts);
-  if (!readsInRust(file)) return ts(file);
+/** Reads a file of a language read by patterns with the implementation `CLARIFYDOC_ENGINE` picks where there are two. */
+export function readRegexFile(file: RegexFile, parts: Pick<RegexParts, "prepared" | "flags" | "bytes"> = {}, warn?: (message: string) => void): RegexReading {
+  return readEither(file, (given) => readInTypeScript(given, parts), parts.bytes, warn);
+}
+
+/** The unit `files`: reads a file as `ts` does or with its module in Rust, as `CLARIFYDOC_ENGINE` says, where it has one ({@link readerInRust}). */
+export function readEither(file: RegexFile, ts: (file: RegexFile) => RegexReading, bytes?: Uint8Array, warn: (message: string) => void = console.warn): RegexReading {
+  const module = readerInRust(file);
+  if (!module) return ts(file);
   const path = visibleName(file.relativePath);
-  const wasClosed = isReaderClosed();
+  const wasClosed = isReaderClosed(module);
   const failing = (why: string): void => {
-    // A module that cannot be opened fails for every file, which is said once.
-    if (!wasClosed) warn(`  The file reader in Rust ${isReaderClosed() ? "cannot be opened, so TypeScript reads every file" : `failed on ${path}, so TypeScript reads it`}: ${visibleName(why)}`);
+    // A module that cannot be opened fails for every file of its languages, which is said once.
+    if (!wasClosed) warn(`  ${isReaderClosed(module) ? `native/${module}.wasm cannot be opened, so TypeScript reads its files` : `The file reader in Rust failed on ${path}, so TypeScript reads it`}: ${visibleName(why)}`);
   };
-  return runUnit("files", file, { ts, rust: (given) => readWithModule(given, parts.bytes) }, failing, path);
+  return runUnit("files", file, { ts, rust: (given) => readWithModule(module, given, bytes) }, failing, path);
 }
 
 function readInTypeScript(file: RegexFile, { prepared = ownPreprocess(file), flags }: RegexParts): RegexReading {
@@ -149,7 +155,11 @@ function readInTypeScript(file: RegexFile, { prepared = ownPreprocess(file), fla
 }
 
 function readText(file: RegexFile, prepared: PreprocessOutcome | null, parts: RegexParts): RegexAnalysis {
-  const analysis = withProjectTestDirectories(file.testDirectories, () => analyzeRegexFile(file, prepared, parts));
+  return asReading(file, withProjectTestDirectories(file.testDirectories, () => analyzeRegexFile(file, prepared, parts)));
+}
+
+/** An analysis as the unit gives it: with its JSON, where the file asks for that. */
+export function asReading(file: RegexFile, analysis: FileAnalysis): RegexAnalysis {
   if (!file.json) return { analysis };
   dropSecretConstants(analysis);
   return { analysis, json: encodeFileAnalysis(analysis, { pretty: file.json === "indented" }) };
