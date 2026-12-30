@@ -223,7 +223,7 @@ mod tests {
         assert!(is_read(&format!("{lines}openapi: 3.0.0")) && is_read(&format!("{lines}asyncapi: 3.0.0")));
         assert!(!is_read(&format!("{lines}  openapi: 3.0.0")));
         let clubs = format!("{{ \"clubs\": [{}{{}}], ", "{ \"swagger\": \"2.0\", \"a\": \"}\\\"\" }, ".repeat(400));
-        assert!(!is_read(&format!("{} }}", &clubs.replace("swagger", "Swagger"))));
+        assert!(!is_read(&format!("{} }}", clubs.replace("swagger", "Swagger"))));
         assert!(is_read(&format!("{} \"openapi\" : \"3.0.0\" }}", clubs.replace("swagger", "Swagger"))));
         let far = |of: &str| format!("{{ \"a\": [{}], {of} }}", "0, ".repeat(3000));
         assert!(is_read(&far("\"openapi\": \"3.0.0\"")) && !is_read(&far("\"b\": { \"openapi\": \"3.0.0\" }")));
