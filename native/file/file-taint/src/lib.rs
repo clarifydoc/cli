@@ -76,13 +76,15 @@ fn summary<'a>(file: &mut File<'a>, function: Part<'a>) -> Option<TaintedFunctio
         let [(_, first), .., (_, last)] = &reached.flow[..] else { continue };
         let Some(parameter) = js_regex!(r"^parameter (\S+)").first_group(first.as_str()) else { continue };
         let Some(param) = all.iter().position(|name| *name == parameter).and_then(|at| at.checked_sub(usize::from(has_receiver))) else { continue };
+        // Both are taken from the note: a name of the file that stands before it on the line can be the word `reaches`.
+        let what = js_regex!(r"reaches (.+?) of ").first_group(last.as_str()).unwrap_or("a sink").to_string();
         let callee = js_regex!(r"of (\S+)\(\)").first_group(last.as_str()).unwrap_or_default().to_string();
         sinks.push(Sink {
             param: param as u32,
             line: reached.line,
             category: reached.category,
             cwe: reached.cwe,
-            what: reached.what,
+            what: Cow::Owned(what),
             callee: Cow::Owned(callee),
             path: reached.flow[1..].to_vec(),
         });

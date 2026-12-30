@@ -464,6 +464,14 @@ mod tests {
     }
 
     #[test]
+    fn what_a_parameter_reaches_is_read_from_its_note() {
+        let text = "package league\nfunc Show(c *gin.Context) {}\nfunc find(kit string) {\nreaches := kit; db.Query(reaches)\nof := kit; os.Open(of)\n}\n";
+        let taint = taint_of(text).unwrap();
+        let sinks = taint.functions[0].sinks.iter().map(|sink| (&*sink.what, &*sink.callee));
+        assert_eq!(sinks.collect::<Vec<_>>(), [("carries it; reaches the SQL text", "db.Query"), ("the file path", "os.Open")]);
+    }
+
+    #[test]
     fn a_text_that_ends_with_a_statement_is_not_read() {
         let text = "package league\nfunc Show(c *gin.Context) {\nos.Open(c.Param(\"id\"))\n}";
         let count = |text: &str| taint_of(text).map(|taint| taint.tainted.findings.len());

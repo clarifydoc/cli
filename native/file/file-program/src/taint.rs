@@ -36,7 +36,7 @@ pub struct Sink<'t> {
     pub category: SecurityCategory,
     pub cwe: &'static str,
     /// What the value is there: `the SQL text`.
-    pub what: &'static str,
+    pub what: Cow<'t, str>,
     pub callee: Cow<'t, str>,
     pub path: Steps,
 }
@@ -104,7 +104,7 @@ impl Sink<'_> {
         out.key("line").whole(self.line.into());
         self.category.write(out.key("category"), &());
         out.key("cwe").text(self.cwe);
-        out.key("what").text(self.what);
+        out.key("what").text(&self.what);
         out.key("callee").text(&self.callee);
         write_steps(out, &self.path);
     }
@@ -129,7 +129,7 @@ mod tests {
             line: 3,
             category: SecurityCategory::SqlInjection,
             cwe: "CWE-89",
-            what: "the SQL text",
+            what: "the SQL text".into(),
             callee: "db.Query".into(),
             path: path.clone(),
         };
