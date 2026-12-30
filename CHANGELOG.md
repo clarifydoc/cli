@@ -15,7 +15,16 @@ recorded in the git history only.
 
 - **Assembly** (`.asm`, and the `.inc` files it includes): procedures, calls, jumps and includes of MASM, with the
   16-bit and driver macros, linked across files and to and from C by name. A `.def` file says what a program exports.
+- **Windows resource scripts** (`.rc`, `.dlg`): every dialog and menu is a screen with its controls and a drawing. C code
+  that opens a dialog, the procedure that answers it and the function behind a button are linked to it.
 - `NOTICE` and `THIRD-PARTY-NOTICES.md`: the attribution to keep, and where the license of each component of others is.
+
+### Fixed
+
+- **C for 16-bit Windows:** files with `far`/`near` types, `_asm` blocks, old-style definitions or a Ctrl-Z at the end are
+  read by the grammar and no longer lose functions and calls.
+- **Several screens in one file:** the report lists each of them, with the controls of its own, and names the code that
+  opens it. The screen specs do the same.
 
 ## 1.4.0 — 2026-12-22
 

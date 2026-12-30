@@ -1,6 +1,6 @@
 import { projectName } from "./markdown.js";
 import type { BundleFile } from "./obsidian.js";
-import type { InteractiveElement, Route, Screen, Summary } from "./types.js";
+import type { InteractiveElement, Route, Screen, ScreenComponent, Summary } from "./types.js";
 import { cell, idFactory, mermaidLabel, plural } from "./text.js";
 import { stateNode, usageGate } from "../core/symbol-graph.js";
 import { frontmatter } from "./obsidian.js";
@@ -378,9 +378,27 @@ export function screenSpecs(summary: Summary): BundleFile[] {
   const handlers = new Set<Key>();
   const actionReach = new Map<string, Reach>();
   const filesOf = (m: Model) => unique([m.screen.filePath, ...(m.screen.codeFiles ?? [])]);
+  // A file of several screens (a resource script of dialogs): a control belongs to each screen with a component on its
+  // line, and one on no screen's line to them all, for nothing says whose it is.
+  const screensAtLine = new Map<string, Map<number, Set<Screen>>>();
+  for (const s of screens) {
+    const lines = screensAtLine.get(s.filePath) ?? screensAtLine.set(s.filePath, new Map()).get(s.filePath)!;
+    const mark = (nodes: ScreenComponent[] = []) => {
+      for (const c of nodes) {
+        lines.set(c.line, (lines.get(c.line) ?? new Set()).add(s));
+        mark(c.children);
+      }
+    };
+    mark(s.components);
+  }
+  const elementsOf = (m: Model, file: string) => {
+    const all = elementsByFile.get(file) ?? [];
+    if (file !== m.screen.filePath) return all;
+    return all.filter((el) => screensAtLine.get(file)!.get(el.line)?.has(m.screen) ?? true);
+  };
   for (const m of models) {
     const files = filesOf(m);
-    for (const el of files.flatMap((f) => elementsByFile.get(f) ?? [])) {
+    for (const el of files.flatMap((f) => elementsOf(m, f))) {
       if (!el.handler && !el.request) continue;
       const ks = el.handler ? handlerKeys(el.handler, files) : [];
       const handedUp = toParents && ks.length > 0;
@@ -674,6 +692,7 @@ function screenDoc(m: Model, path: Array<{ screen: Model; via?: Model }>, reacha
   if (m.entry === "url") arrive.push(`Opened by its URL, ${code(m.route!)}; no screen in the analysis links here.`);
   arrive.push(...m.navFrom.map((n) => `From ${screenLink(n.from)}${n.via ? ` (a link in ${screenLink(n.via)})` : ""}`));
   arrive.push(...m.openedBy.map((o) => `Opened by ${screenLink(o)}`));
+  arrive.push(...unique((s.invokedBy ?? []).map((c) => `Opened from the code: ${code(c.symbol)} at ${at(c.filePath, c.line)}`)));
   arrive.push(...m.usedOn.filter((u) => !m.navFrom.some((n) => n.from === u)).map((u) => `Shown as part of ${screenLink(u)}`));
   if (reachable && path.length > 1) arrive.push(`Shortest way in: ${path.map((p) => screenLink(p.screen)).join(" → ")}`);
   lines.push("", "## How users get here", "", ...(arrive.length ? list(arrive) : ["No navigation into this screen was found in the code."]));

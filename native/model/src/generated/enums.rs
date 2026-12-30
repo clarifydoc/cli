@@ -98,6 +98,7 @@ crate::literals! {
         Sfmarkup = Text("sfmarkup"),
         Bms = Text("bms"),
         Asm = Text("asm"),
+        Winres = Text("winres"),
     }
     FileAnalysisExtractionReason {
         GrammarUnavailable = Text("grammar-unavailable"),

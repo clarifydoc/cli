@@ -70,6 +70,36 @@ describe("Screen specs", () => {
     expect(card).toContain("### 1. Click the button → `ongoing ? $emit('end') : $emit('reject')`\n\n`@click` at `web/MatchCard.vue:4`\n\n- Sends `DELETE /api/v2/matches/:id`");
   });
 
+  it("gives each screen of one file its own controls, and names the code that opens it", () => {
+    const button = (name: string, line: number) => ({ name, type: "button", line, children: [] });
+    const out = findExportBundle("screens")!.render({
+      screens: [
+        { name: "IDD_LINEUP", filePath: "match/match.rc", components: [{ name: "group", type: "GROUPBOX", line: 4, children: [button("OK", 5)] }] },
+        { name: "IDD_KICKOFF", filePath: "match/match.rc", components: [button("Start", 12)], invokedBy: [{ filePath: "match/match.c", symbol: "OnMenu", line: 30, callName: "DialogBox" }] },
+      ],
+      interactiveElements: [
+        { filePath: "match/match.rc", element: "button", event: "click", handler: "SaveLineup", line: 5 },
+        { filePath: "match/match.rc", element: "button", event: "click", handler: "StartMatch", line: 12 },
+        { filePath: "match/match.rc", element: "button", event: "click", handler: "ShowTable", line: 40 },
+      ],
+    } as unknown as Summary);
+    const of = (name: string) => out.find((f) => f.path === `screens/${name}.md`)!.content;
+    expect(["SaveLineup", "StartMatch", "ShowTable"].filter((h) => of("IDD_LINEUP").includes(h))).toEqual(["SaveLineup", "ShowTable"]);
+    expect(["SaveLineup", "StartMatch", "ShowTable"].filter((h) => of("IDD_KICKOFF").includes(h))).toEqual(["StartMatch", "ShowTable"]);
+    expect(of("IDD_KICKOFF")).toContain("- Opened from the code: `OnMenu` at `match/match.c:30`");
+  });
+
+  it("gives the screens of a file whose components tell them not apart every control of the file", () => {
+    const shared = [{ name: "button", type: "button", line: 6, children: [] }];
+    for (const components of [shared, []]) {
+      const out = findExportBundle("screens")!.render({
+        screens: ["ClubPage", "SquadPage"].map((name) => ({ name, filePath: "web/Club.tsx", components })),
+        interactiveElements: [{ filePath: "web/Club.tsx", element: "button", event: "click", handler: "saveSquad", line: 6 }],
+      } as unknown as Summary);
+      for (const name of ["ClubPage", "SquadPage"]) expect(out.find((f) => f.path === `screens/${name}.md`)!.content).toContain("saveSquad");
+    }
+  });
+
   it("writes an index and nothing else for an analysis without screens", () => {
     const empty = findExportBundle("screens")!.render({});
     expect(empty.map((f) => f.path)).toEqual(["README.md"]);

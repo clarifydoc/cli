@@ -75,6 +75,7 @@
 {"language":"less","hooks":[],"registries":[],"manifest":{"has":{}},"loaded":{"hasLoaded":{}},"resolvers":[]},
 {"language":"autohotkey","hooks":[],"registries":[],"manifest":{"has":{}},"loaded":{"hasLoaded":{}},"resolvers":[]},
 {"language":"asm","hooks":["resolve_import"],"registries":[],"manifest":{"has":{"resolveImport":true}},"loaded":{"hasLoaded":{}},"resolvers":[]},
+{"language":"winres","hooks":[],"registries":[],"manifest":{"has":{}},"loaded":{"hasLoaded":{}},"resolvers":[]},
 {"language":"autoit","hooks":[],"registries":[],"manifest":{"has":{}},"loaded":{"hasLoaded":{}},"resolvers":[]},
 {"language":"applescript","hooks":[],"registries":[],"manifest":{"has":{}},"loaded":{"hasLoaded":{}},"resolvers":[]},
 {"language":"nim","hooks":[],"registries":["nimble"],"manifest":{"has":{}},"loaded":{"hasLoaded":{}},"resolvers":[]},

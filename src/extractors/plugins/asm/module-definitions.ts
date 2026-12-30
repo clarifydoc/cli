@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import { posix } from "node:path";
 import { insideRoot } from "../../../core/inside-root.js";
 import { readTextFile } from "../../../core/read-text-file.js";
-import { folderOf } from "./includes.js";
+import { folderOf } from "../shared/path-utils.js";
 
 /**
  * Which program a source file is linked into, and what that program hands to others, as its module definition files

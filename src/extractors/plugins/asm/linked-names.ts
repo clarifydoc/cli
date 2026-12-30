@@ -1,7 +1,8 @@
 import { isTestFile } from "../../../core/test-file-detector.js";
 import type { CallInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../../../types/analysis.js";
 import type { ProjectPass } from "../../../types/language-plugin.js";
-import { folderOf, resolveAsmInclude, sharedFolders } from "./includes.js";
+import { folderOf, sharedFolders } from "../shared/path-utils.js";
+import { resolveAsmInclude } from "./includes.js";
 import { programLookup, type Program } from "./module-definitions.js";
 import { NEAR_MARKER, SERVICE_MARKER } from "./read.js";
 

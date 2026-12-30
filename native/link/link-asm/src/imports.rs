@@ -47,7 +47,7 @@ fn files_by_name(run: &Run) -> ByName {
 }
 
 /// How many leading folders two folders share.
-// port: src/extractors/plugins/asm/includes.ts#sharedFolders@5fade1bdfd1a
+// port: src/extractors/plugins/shared/path-utils.ts#sharedFolders@5fade1bdfd1a
 fn shared_folders(a: &str, b: &str) -> usize {
     a.split('/').zip(b.split('/')).take_while(|(a, b)| a == b).count()
 }

@@ -129,6 +129,18 @@ export function normalizeJoin(dir: string, rel: string): string {
   return out.join("/");
 }
 
+/** The folder of a file, "" at the root. */
+export const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+
+/** How many leading folders two folder paths share. */
+export function sharedFolders(a: string, b: string): number {
+  const x = a.split("/");
+  const y = b.split("/");
+  let n = 0;
+  while (n < x.length && n < y.length && x[n] === y[n]) n++;
+  return n;
+}
+
 /**
  * The folders of a file's path from its own folder up to the root, innermost first, the root as `""`
  * (`a/b/c.gd` → `a/b`, `a`, ``). A file at the root yields only `""`.

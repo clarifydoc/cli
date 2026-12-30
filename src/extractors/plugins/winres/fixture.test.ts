@@ -1,0 +1,82 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { analyze as analyzeProject } from "../../../core/analyzer.js";
+import { loadReportSummary } from "../../../core/report-payload.js";
+
+// Small C programs with their resource scripts: what must link, and the decoys that must stay unlinked. Its README lists both.
+const fixture = resolve(__dirname, "../../../../test-fixtures/sample-winres-league");
+
+describe("test-fixtures/sample-winres-league", () => {
+  let dir = "";
+  let rows: string[] = [];
+  let unlabelled: string[] = [];
+  let screens: Awaited<ReturnType<typeof loadReportSummary>>["screens"] = [];
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-winres-"));
+    await analyzeProject({ projectRoot: fixture, outputDir: join(dir, "out"), lsp: false, gitHistory: false });
+    const summary = await loadReportSummary(join(dir, "out"));
+    screens = summary.screens;
+    rows = summary.symbolLinks
+      .filter((l) => /\.(?:rc|dlg)$/.test(l.sourceFile) || /\.(?:rc|dlg)$/.test(l.targetFile))
+      .map((l) => `${l.sourceFile}#${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol} ${l.confidence}`)
+      .sort();
+    unlabelled = summary.symbolLinks.filter((l) => !l.strategy || !l.relation).map((l) => l.callName);
+  }, 60_000);
+  afterAll(() => rm(dir, { recursive: true, force: true }));
+
+  it("links the code that opens a dialog, the dialog's procedure, and the code each control runs", () => {
+    expect(rows).toEqual([
+      "garage/garage.c#AskWash -AskBox-> garage/garage.rc#ASKWASH INFERRED",
+      "garage/garage.c#ShowTyres -RunBox-> garage/garage.rc#TYRES INFERRED",
+      "garage/garage.rc#<component> -ASKWASH.IDC_COLOR-> garage/garage.c#AskProc INFERRED",
+      "garage/garage.rc#<component> -ASKWASH.IDOK-> garage/garage.c#AskProc INFERRED",
+      "garage/garage.rc#<component> -TYRES.IDC_ROTATE-> garage/garage.c#TyreProc INFERRED",
+      "garage/garage.rc#ASKWASH -AskProc-> garage/garage.c#AskProc INFERRED",
+      "garage/garage.rc#TYRES -TyreProc-> garage/garage.c#TyreProc INFERRED",
+      "match/match.c#MatchCommand -DialogBox-> match/match.rc#DLG_LINEUP INFERRED",
+      "match/match.c#MatchCommand -DialogBox-> match/score.dlg#DLG_SCORE INFERRED",
+      "match/match.c#RegisterMatch -lpszMenuName-> match/match.rc#MENU_MATCH INFERRED",
+      "match/match.rc#<component> -DLG_LINEUP.IDCANCEL-> match/match.c#LineupProc INFERRED",
+      "match/match.rc#<component> -DLG_LINEUP.IDC_SUBSTITUTE-> match/match.c#LineupProc INFERRED",
+      "match/match.rc#<component> -DLG_LINEUP.IDOK-> match/match.c#LineupProc INFERRED",
+      "match/match.rc#<component> -MENU_MATCH.IDM_EXIT-> match/match.c#MatchCommand INFERRED",
+      "match/match.rc#<component> -MENU_MATCH.IDM_LINEUP-> match/match.c#MatchCommand INFERRED",
+      "match/match.rc#<component> -MENU_MATCH.IDM_SCORE-> match/match.c#MatchCommand INFERRED",
+      "match/match.rc#DLG_LINEUP -LineupProc-> match/match.c#LineupProc INFERRED",
+      "match/match.rc#MENU_MATCH -MatchWndProc-> match/match.c#MatchWndProc INFERRED",
+      "match/score.dlg#<component> -DLG_SCORE.IDCANCEL-> match/match.c#ScoreProc INFERRED",
+      "match/score.dlg#DLG_SCORE -ScoreProc-> match/match.c#ScoreProc INFERRED",
+      "shared/dialogs/logo.dlg#<component> -DLG_LOGO.IDC_PRINT-> shirts/shirts.c#ShirtCommand AMBIGUOUS",
+      "shirts/shirts.c#ShowLogo -DialogBox-> shared/dialogs/logo.dlg#DLG_LOGO INFERRED",
+      "training/training.c#ShowAbout -CreateDialog-> training/training.rc#ABOUTBOX INFERRED",
+      "training/training.c#ShowDrill -OpenBox-> training/training.rc#RunDrill INFERRED",
+      "training/training.rc#<component> -ABOUTBOX.IDOK-> training/about.c#AboutProc INFERRED",
+      "training/training.rc#<component> -RunDrill.IDOK-> training/training.c#DrillProc INFERRED",
+      "training/training.rc#ABOUTBOX -AboutProc-> training/about.c#AboutProc INFERRED",
+      "training/training.rc#RunDrill -DrillProc-> training/training.c#DrillProc INFERRED",
+    ]);
+  });
+
+  it("gives each link its strategy and its relation: the linker in Rust takes none without", () => {
+    expect(unlabelled).toEqual([]);
+  });
+
+  it("lists each dialog and menu as a screen with who opens it", () => {
+    expect(screens.map((s) => [s.filePath, s.name, s.caption, (s.invokedBy ?? []).map((c) => c.symbol)])).toEqual([
+      ["garage/garage.rc", "ASKWASH", "Wash the car?", ["AskWash"]],
+      ["garage/garage.rc", "TYRES", null, ["ShowTyres"]],
+      ["garage/garage.rc", "PAINT", null, []],
+      ["match/match.rc", "MENU_MATCH", null, ["RegisterMatch"]],
+      ["match/match.rc", "DLG_LINEUP", "Pick the line-up", ["MatchCommand"]],
+      ["match/score.dlg", "DLG_SCORE", "Score", ["MatchCommand"]],
+      ["shared/dialogs/logo.dlg", "DLG_LOGO", "Logo", ["ShowLogo"]],
+      ["shirts/shirts.rc", "DLG_SHIRT", null, []],
+      ["tools/tools.rc", "ABOUTBOX", null, []],
+      ["training/training.rc", "ABOUTBOX", null, ["ShowAbout"]],
+      ["training/training.rc", "RunDrill", "Drill", ["ShowDrill"]],
+    ]);
+  });
+});

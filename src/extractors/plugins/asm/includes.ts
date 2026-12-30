@@ -1,5 +1,5 @@
 import type { ImportResolveContext } from "../../../types/language-plugin.js";
-import { normalizeJoin } from "../shared/path-utils.js";
+import { folderOf, normalizeJoin, sharedFolders } from "../shared/path-utils.js";
 
 /**
  * The files an assembler source includes (`include club.inc`, `%include "club.inc"`): how the include is written and
@@ -46,18 +46,6 @@ function filesNamed(files: ReadonlySet<string>, name: string): readonly string[]
     }
   }
   return index.get(name) ?? [];
-}
-
-/** The folder of a file, "" at the root. */
-export const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
-
-/** How many leading folders two folder paths share. */
-export function sharedFolders(a: string, b: string): number {
-  const x = a.split("/");
-  const y = b.split("/");
-  let n = 0;
-  while (n < x.length && n < y.length && x[n] === y[n]) n++;
-  return n;
 }
 
 /**

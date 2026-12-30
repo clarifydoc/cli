@@ -125,6 +125,7 @@ import { mojoManifest } from "./plugins/mojo/manifest.js";
 import { lessManifest, sassManifest, scssManifest } from "./plugins/stylesheet/manifest.js";
 import { autohotkeyManifest } from "./plugins/autohotkey/manifest.js";
 import { asmManifest } from "./plugins/asm/manifest.js";
+import { winresManifest } from "./plugins/winres/manifest.js";
 import { autoitManifest } from "./plugins/autoit/manifest.js";
 import { applescriptManifest } from "./plugins/applescript/manifest.js";
 import { nimManifest } from "./plugins/nim/manifest.js";
@@ -179,6 +180,7 @@ const ALL_MANIFESTS: readonly LanguagePluginManifest[] = [
   lessManifest,
   autohotkeyManifest,
   asmManifest,
+  winresManifest,
   autoitManifest,
   applescriptManifest,
   nimManifest,
@@ -286,6 +288,7 @@ const LOADERS: readonly PluginLoader[] = [
   { languages: ["scss", "sass", "less"], load: () => import("./plugins/stylesheet/meta.js").then((m) => [m.scssMeta, m.sassMeta, m.lessMeta]) },
   { languages: ["autohotkey"], load: () => import("./plugins/autohotkey/meta.js").then((m) => [m.autohotkeyMeta]) },
   { languages: ["asm"], load: () => import("./plugins/asm/meta.js").then((m) => [m.asmMeta]) },
+  { languages: ["winres"], load: () => import("./plugins/winres/meta.js").then((m) => [m.winresMeta]) },
   { languages: ["autoit"], load: () => import("./plugins/autoit/meta.js").then((m) => [m.autoitMeta]) },
   { languages: ["applescript"], load: () => import("./plugins/applescript/meta.js").then((m) => [m.applescriptMeta]) },
   { languages: ["tcl"], load: () => import("./plugins/tcl/meta.js").then((m) => [m.tclMeta]) },

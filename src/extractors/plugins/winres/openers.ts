@@ -1,0 +1,341 @@
+import { posix } from "node:path";
+import { insideRoot } from "../../../core/inside-root.js";
+import { readTextFile } from "../../../core/read-text-file.js";
+import { isTestFile } from "../../../core/test-file-detector.js";
+import type { FileAnalysis, ScreenInfo, SymbolLink } from "../../../types/analysis.js";
+import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
+import { folderOf, normalizeJoin, sharedFolders } from "../shared/path-utils.js";
+import { readCSource, type CFunction, type CSource, type Opening } from "./c-source.js";
+
+/**
+ * A dialog or menu and the C code around it. The script and the code share nothing but a name and the ids:
+ *
+ *  1. The function that opens it (`DialogBox(hInst, MAKEINTRESOURCE(DLG_SCORE), hWnd, lpProc)`, `LoadMenu`,
+ *     `wc.lpszMenuName = …`) → the dialog, an `entry` link: core lists it as what starts the screen. Where the template
+ *     is a parameter of the function, its callers are the ones that open: one step, `ShowBox(DLG_SCORE, ScoreProc)`.
+ *  2. The dialog → the procedure Windows hands its messages to: the call's fourth argument, a name or a variable
+ *     `MakeProcInstance` filled; for a menu the `lpfnWndProc` of the class.
+ *  3. A button, field or menu item → the function that tests its id (`case IDM_SCORE:`, `wParam == IDOK`): the
+ *     procedure, else the one function of its folder it reaches that does, two calls deep. Where no procedure is known,
+ *     the one function with a `case` of the id that the folder's message handlers (what tests `WM_COMMAND`) reach so;
+ *     not for the ids every dialog has (`IDOK`), and never the procedure of another dialog or what it alone reaches.
+ *
+ * Which script a name means: a string in any letter case, a name as written. The script of the caller's own folder, else
+ * the one sharing the most folders; two equally near decide nothing, and neither does one sharing fewer folders than
+ * another script does: another program's dialog. A script counts as standing in the folder of each script that includes
+ * it too (by path, else the one script of that file name). A number means only the caller's own folder. A template read
+ * from a variable opens nothing.
+ */
+
+/** A function and the source it stands in. */
+interface Place {
+  source: CSource;
+  fn: CFunction;
+}
+
+interface Resource {
+  screen: ScreenInfo;
+  analysis: FileAnalysis;
+  line: number;
+  folders: string[];
+  isTest: boolean;
+  /** The procedures its openers name. */
+  procedures: Place[];
+  /** The folders of the code that opens it. */
+  openedFrom: Set<string>;
+}
+
+/** The buttons every dialog has: their `case` says nothing of which dialog is meant. */
+const STANDARD_ID = /^ID(?:OK|CANCEL|ABORT|RETRY|IGNORE|YES|NO|CLOSE|HELP|TRYAGAIN|CONTINUE)$/;
+const INCLUDE = /^[ \t]*(?:#[ \t]*include|rcinclude)[ \t]+["<]?([^\s"<>]+)/i;
+
+const nearness = (from: string, folder: string): number => (from === folder ? Number.MAX_SAFE_INTEGER : sharedFolders(from, folder));
+const nearestFolder = (from: string, folders: readonly string[], near = nearness): number => Math.max(...folders.map((f) => near(from, f)));
+
+/** The nearest of `candidates` to `from`, or null where none or two are; `alone` when no other was in question. */
+function nearestOf<T>(candidates: readonly T[], near: (c: T) => number): { hit: T; near: number; alone: boolean } | null {
+  let best = -1;
+  let hits: T[] = [];
+  for (const c of candidates) {
+    const n = near(c);
+    if (n > best) {
+      best = n;
+      hits = [c];
+    } else if (n === best) hits.push(c);
+  }
+  return hits.length === 1 ? { hit: hits[0]!, near: best, alone: candidates.length === 1 } : null;
+}
+
+const isC = (a: FileAnalysis): boolean => a.language === "c" || a.language === "cpp";
+const OPENS = /^(?:(?:DialogBox|CreateDialog)(?:Param)?|LoadMenu|RegisterClass(?:Ex)?)[AW]?$/;
+const callsOneOf = (a: FileAnalysis, wanted: (name: string) => boolean): boolean =>
+  a.functions.some((f) => f.calls.some((c) => wanted(c.name))) || a.classes.some((k) => k.methods.some((m) => m.calls.some((c) => wanted(c.name))));
+
+/** The folders each script stands in: its own, and those of the scripts that include it. */
+async function foldersOf(scripts: readonly FileAnalysis[], read: (a: FileAnalysis) => Promise<string | null>): Promise<Map<string, string[]>> {
+  const out = new Map(scripts.map((a) => [a.filePath, [folderOf(a.filePath)]]));
+  const byPath = new Map(scripts.map((a) => [a.filePath.toLowerCase(), a.filePath]));
+  const byFileName = new Map<string, string | null>();
+  for (const a of scripts) {
+    const name = posix.basename(a.filePath).toLowerCase();
+    byFileName.set(name, byFileName.has(name) ? null : a.filePath);
+  }
+  for (const a of scripts) {
+    const text = await read(a);
+    if (!text) continue;
+    const folder = folderOf(a.filePath);
+    for (const line of text.split("\n")) {
+      const written = INCLUDE.exec(line)?.[1];
+      if (!written) continue;
+      const target = written.replace(/\\+/g, "/").toLowerCase();
+      const included = byPath.get(normalizeJoin(folder, target).toLowerCase()) ?? byFileName.get(posix.basename(target));
+      const folders = included && included !== a.filePath ? out.get(included) : undefined;
+      if (folders && !folders.includes(folder)) folders.push(folder);
+    }
+  }
+  return out;
+}
+
+export const winresOpenersPass: ProjectPass = {
+  label: "Windows dialogs and the C code that opens them",
+  async run(analyses: FileAnalysis[], ctx: ProjectPassContext): Promise<number> {
+    const scripts = analyses.filter((a) => a.language === "winres");
+    if (!scripts.some((a) => a.screens?.length)) return 0;
+    const read = async (a: FileAnalysis): Promise<string | null> => {
+      const abs = insideRoot(ctx.projectRoot, a.filePath);
+      if (!abs) return null;
+      try {
+        return await readTextFile(abs);
+      } catch {
+        return null;
+      }
+    };
+    const folders = await foldersOf(scripts, read);
+    const byName = new Map<string, Resource[]>();
+    const resources: Resource[] = [];
+    for (const analysis of scripts) {
+      for (const screen of analysis.screens ?? []) {
+        const line = analysis.functions.find((f) => f.name === screen.name)?.line ?? 1;
+        const resource: Resource = {
+          screen, analysis, line, folders: folders.get(analysis.filePath)!, isTest: isTestFile(analysis.filePath, analysis.language), procedures: [], openedFrom: new Set(),
+        };
+        resources.push(resource);
+        const key = `${screen.formType} ${screen.name.replace(/\.menu$/, "").toLowerCase()}`;
+        const list = byName.get(key);
+        if (list) list.push(resource);
+        else byName.set(key, [resource]);
+      }
+    }
+
+    const sources = new Map<string, Promise<CSource | null>>();
+    const sourceOf = (a: FileAnalysis): Promise<CSource | null> => {
+      let source = sources.get(a.filePath);
+      if (!source) sources.set(a.filePath, (source = read(a).then((text) => (text === null ? null : readCSource(a, text)))));
+      return source;
+    };
+    const cFiles = analyses.filter(isC);
+    const cByFolder = new Map<string, FileAnalysis[]>();
+    const definers = new Map<string, FileAnalysis[]>();
+    for (const a of cFiles) {
+      const folder = folderOf(a.filePath);
+      const list = cByFolder.get(folder);
+      if (list) list.push(a);
+      else cByFolder.set(folder, [a]);
+      for (const f of a.functions) {
+        const named = definers.get(f.name);
+        if (!named) definers.set(f.name, [a]);
+        else if (!named.includes(a)) named.push(a);
+      }
+    }
+
+    const links: SymbolLink[] = [];
+    const seen = new Set<string>();
+    const link = (l: Omit<SymbolLink, "strategy" | "relation">): void => {
+      const key = `${l.sourceFile}\0${l.sourceSymbol}\0${l.sourceLine}\0${l.targetFile}\0${l.targetSymbol}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      links.push({ ...l, strategy: "unique-global", relation: "calls" });
+    };
+
+    /** The function a name means in `from`: its own, else the nearest one another file can reach. */
+    const functionNamed = async (name: string, from: CSource): Promise<Place | null> => {
+      const own = from.functions.find((f) => f.name === name);
+      if (own) return { source: from, fn: own };
+      const isTest = isTestFile(from.file.filePath, from.file.language);
+      const others = (definers.get(name) ?? []).filter(
+        (a) => a.projectId === from.file.projectId && (isTest || !isTestFile(a.filePath, a.language)) && a.functions.some((f) => f.name === name && f.isExported),
+      );
+      const found = nearestOf(others, (a) => nearness(folderOf(from.file.filePath), folderOf(a.filePath)));
+      const source = found && (await sourceOf(found.hit));
+      const fn = source?.functions.find((f) => f.name === name);
+      return source && fn ? { source, fn } : null;
+    };
+
+    const shared = new Map<string, number>();
+    /** The most folders any script shares with a file. */
+    const mostShared = (file: FileAnalysis): number => {
+      const from = folderOf(file.filePath);
+      const isTest = isTestFile(file.filePath, file.language);
+      const key = `${file.projectId}\0${from}\0${isTest}`;
+      let near = shared.get(key);
+      if (near === undefined) {
+        near = Math.max(...resources.filter((r) => r.analysis.projectId === file.projectId && (isTest || !r.isTest)).map((r) => nearestFolder(from, r.folders, sharedFolders)));
+        shared.set(key, near);
+      }
+      return near;
+    };
+
+    /** `fixed` is the procedure the wrapper it calls names itself, and the source that says so. */
+    const open = async (o: Opening, source: CSource, type: "Dialog" | "Menu", fixed?: { procedure: string | null; source: CSource }): Promise<void> => {
+      const { file } = source;
+      const from = folderOf(file.filePath);
+      const isTest = isTestFile(file.filePath, file.language);
+      const isNumber = /^\d+$/.test(o.resource);
+      const named = (byName.get(`${type} ${o.resource.toLowerCase()}`) ?? []).filter(
+        (r) =>
+          r.analysis.projectId === file.projectId && (isTest || !r.isTest) &&
+          (o.quoted || r.screen.name.replace(/\.menu$/, "") === o.resource) && (!isNumber || r.folders.includes(from)),
+      );
+      const found = nearestOf(named, (r) => nearestFolder(from, r.folders));
+      if (!found || nearestFolder(from, found.hit.folders, sharedFolders) < mostShared(file)) return;
+      const { screen, analysis, line } = found.hit;
+      const sure = found.near === Number.MAX_SAFE_INTEGER || found.alone;
+      link({
+        sourceFile: file.filePath, sourceSymbol: o.in.symbol, sourceLine: o.line, callName: o.callName,
+        targetFile: analysis.filePath, targetSymbol: screen.name, targetLine: line,
+        confidence: sure ? "INFERRED" : "AMBIGUOUS", entry: true,
+      });
+      found.hit.openedFrom.add(from);
+      const by = fixed ?? { procedure: o.procedure, source };
+      const answer = by.procedure ? await functionNamed(by.procedure, by.source) : null;
+      if (!answer) return;
+      if (!found.hit.procedures.some((p) => p.fn === answer.fn)) found.hit.procedures.push(answer);
+      link({
+        sourceFile: analysis.filePath, sourceSymbol: screen.name, sourceLine: line, callName: answer.fn.name,
+        targetFile: answer.source.file.filePath, targetSymbol: answer.fn.symbol, targetLine: answer.fn.line,
+        confidence: sure ? "INFERRED" : "AMBIGUOUS",
+      });
+    };
+
+    // 1 and 2: the code that opens a dialog or menu, and the procedure it names.
+    const handedOn = new Map<string, Array<{ source: CSource; at: { resource: number; procedure: number }; procedure: string | null }>>();
+    for (const a of cFiles) {
+      if (!callsOneOf(a, (name) => OPENS.test(name))) continue;
+      const source = await sourceOf(a);
+      if (!source) continue;
+      for (const o of source.dialogs) {
+        if (o.passedOn) {
+          const list = handedOn.get(o.in.name) ?? [];
+          if (!list.some((w) => w.source === source)) list.push({ source, at: o.passedOn, procedure: o.procedure });
+          handedOn.set(o.in.name, list);
+        } else await open(o, source, "Dialog");
+      }
+      for (const o of source.menus) if (!o.passedOn) await open(o, source, "Menu");
+    }
+    if (handedOn.size > 0) {
+      for (const a of cFiles) {
+        const called = new Set<string>();
+        callsOneOf(a, (name) => (handedOn.has(name) && called.add(name), false));
+        for (const name of called) {
+          const source = await sourceOf(a);
+          if (!source) continue;
+          // The function of that name the call means: the file's own, else the nearest one it can reach.
+          const target = await functionNamed(name, source);
+          const wrapper = target && handedOn.get(name)!.find((w) => w.source === target.source);
+          if (!wrapper) continue;
+          const fixed = wrapper.at.procedure < 0 ? wrapper : undefined;
+          for (const o of source.callsOf(name, wrapper.at.resource, wrapper.at.procedure)) if (!o.passedOn) await open(o, source, "Dialog", fixed);
+        }
+      }
+    }
+
+    // 3: the function that tests the id of a control.
+    const reaches = new Map<CFunction, Place[][]>();
+    /** What a function runs: itself, what it calls in its own folder, and what those call. */
+    const reachedFrom = async (start: Place): Promise<Place[][]> => {
+      const known = reaches.get(start.fn);
+      if (known) return known;
+      const levels: Place[][] = [[start]];
+      const visited = new Set([start.fn]);
+      for (let depth = 0; depth < 2; depth++) {
+        const next: Place[] = [];
+        for (const { source, fn } of levels[depth]!) {
+          for (const name of new Set(fn.calls)) {
+            const called = await functionNamed(name, source);
+            if (!called || visited.has(called.fn) || folderOf(called.source.file.filePath) !== folderOf(source.file.filePath)) continue;
+            visited.add(called.fn);
+            next.push(called);
+          }
+        }
+        levels.push(next);
+      }
+      reaches.set(start.fn, levels);
+      return levels;
+    };
+    const handlers = new Map<string, Promise<Place[]>>();
+    /** The functions of a folder that take `WM_COMMAND`: where a click arrives. */
+    const handlersIn = (folder: string): Promise<Place[]> => {
+      let found = handlers.get(folder);
+      if (!found) {
+        found = (async () => {
+          const out: Place[] = [];
+          for (const a of cByFolder.get(folder) ?? []) {
+            const source = await sourceOf(a);
+            for (const t of source?.testing("WM_COMMAND") ?? []) out.push({ source: source!, fn: t.fn });
+          }
+          return out;
+        })();
+        handlers.set(folder, found);
+      }
+      return found;
+    };
+    const procedures = new Map<CFunction, Set<string>>();
+    for (const r of resources) for (const p of r.procedures) procedures.set(p.fn, (procedures.get(p.fn) ?? new Set()).add(r.screen.formType));
+    /** A window's procedure may answer for a menu it does not name; a dialog's answers for that dialog alone. */
+    const answersAnother = (fn: CFunction, r: Resource): boolean => {
+      const of = procedures.get(fn);
+      return !!of && (r.screen.formType === "Dialog" || of.has("Dialog"));
+    };
+    for (const r of resources) {
+      const elements = (r.analysis.interactiveElements ?? []).filter((e) => e.handler?.startsWith(`${r.screen.name}.`));
+      for (const e of elements) {
+        const id = e.handler!.slice(r.screen.name.length + 1);
+        if (!/^[A-Za-z_]\w*$/.test(id)) continue;
+        const answers = new Map<CFunction, { source: CSource; sure: boolean }>();
+        for (const p of r.procedures) {
+          const hit = tested(await reachedFrom(p), id);
+          if (hit) answers.set(hit.fn, { source: hit.source, sure: true });
+        }
+        if (r.procedures.length === 0 && !STANDARD_ID.test(id)) {
+          const cases = new Map<CFunction, CSource>();
+          for (const folder of r.openedFrom.size > 0 ? r.openedFrom : r.folders) {
+            for (const handler of await handlersIn(folder)) {
+              if (answersAnother(handler.fn, r)) continue;
+              for (const level of await reachedFrom(handler)) for (const p of level) if (tests(p, id, true) && !answersAnother(p.fn, r)) cases.set(p.fn, p.source);
+            }
+          }
+          if (cases.size === 1) for (const [fn, source] of cases) answers.set(fn, { source, sure: false });
+        }
+        for (const [fn, { source, sure }] of answers) {
+          link({
+            sourceFile: r.analysis.filePath, sourceSymbol: "<component>", sourceLine: e.line, callName: e.handler!,
+            targetFile: source.file.filePath, targetSymbol: fn.symbol, targetLine: fn.line, confidence: sure ? "INFERRED" : "AMBIGUOUS",
+          });
+        }
+      }
+    }
+    ctx.pendingLinks?.push(...links);
+    return links.length;
+  },
+};
+
+const tests = (p: Place, id: string, onlyCase: boolean): boolean => p.source.testing(id).some((t) => t.fn === p.fn && (t.isCase || !onlyCase));
+
+/** The function that tests `id`, the nearest level of calls first; two on one level decide nothing. */
+function tested(levels: readonly Place[][], id: string): Place | null {
+  for (const level of levels) {
+    const hits = level.filter((p) => tests(p, id, false));
+    if (hits.length > 0) return hits.length === 1 ? hits[0]! : null;
+  }
+  return null;
+}

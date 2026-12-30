@@ -183,6 +183,13 @@ export interface Screen {
   navigatesTo?: string[];
   startup?: string;
   codeFiles?: string[];
+  components?: ScreenComponent[];
+  invokedBy?: Array<{ filePath: string; symbol: string; line: number }>;
+}
+
+export interface ScreenComponent {
+  line: number;
+  children?: ScreenComponent[];
 }
 
 export interface InteractiveElement {

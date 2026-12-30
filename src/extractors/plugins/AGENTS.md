@@ -11,6 +11,7 @@ Every folder below has an `AGENTS.md`. A folder without one keeps its facts in a
 | `apex/` | [Apex](apex/AGENTS.md) — Salesforce Apex, SOQL/DML, SFDX metadata |
 | `applescript/` | [AppleScript](applescript/AGENTS.md) |
 | `asm/` | [Assembler](asm/AGENTS.md) — MASM, cmacros, VxD macros; calls to and from C by name; family `cfam` |
+| `winres/` | [Windows resources](winres/AGENTS.md) — `.rc`/`.dlg` dialogs and menus as screens, joined to the C code that opens and answers them |
 | `autohotkey/` | [AutoHotkey](autohotkey/AGENTS.md) |
 | `autoit/` | [AutoIt](autoit/AGENTS.md) |
 | `bash/` | [Bash](bash/AGENTS.md) |
