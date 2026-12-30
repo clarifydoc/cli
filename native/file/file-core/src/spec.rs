@@ -59,6 +59,7 @@ pub struct Spec {
 /// What of a file the facts are read from.
 pub struct Reading<'a> {
     pub path: &'a str,
+    pub text: &'a str,
     pub lines: &'a [Line<'a>],
     pub functions: &'a [Function<'a>],
 }

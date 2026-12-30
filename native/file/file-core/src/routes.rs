@@ -1,8 +1,12 @@
 //! What a route has besides its path, whatever framework declares it: who may call it, what its parameters are bound to,
 //! and what stands before its handler.
 
+use std::borrow::Cow;
+
 use js_regex::{js_regex, JsRegex};
 use model::{RouteFilterKind, Value, Writer};
+
+use crate::records::text_or_null;
 
 /// What guards a route, as it is declared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -17,17 +21,25 @@ pub struct Guard {
 }
 
 /// A parameter and the part of the request that it is read from.
+#[derive(Default)]
 pub struct RouteParam<'t> {
     pub name: &'t str,
-    pub kind: &'t str,
-    pub binding: &'static str,
+    /// Its type as it is written, where one is.
+    pub kind: Option<Cow<'t, str>>,
+    pub binding: Option<&'static str>,
+    /// Where it is declared, if that is another file.
+    pub declared_in: Option<&'t str>,
 }
 
 /// The keys of a route that say these things. `middleware` is written by the language, whose own may stand in it too.
+#[derive(Default)]
 pub struct RouteMeta<'t> {
     /// The guards of what the route is declared in, and those of its own.
     pub inherited: &'t [Guard],
     pub own: &'t [Guard],
+    /// The version of the interface that it belongs to, and whether it is on its way out of that one.
+    pub version: Option<&'t str>,
+    pub deprecated: bool,
     pub params: Vec<RouteParam<'t>>,
 }
 
@@ -41,17 +53,26 @@ impl RouteMeta<'_> {
         self.inherited.iter().chain(self.own)
     }
 
-    /// Writes `auth`, `params` and `filters`, those that there are.
+    /// Writes `auth`, `versions`, `deprecatedVersions`, `params` and `filters`, those that there are.
     // port: src/extractors/shared/route-metadata.ts#applyRouteMeta@d4ebb285d996
     pub fn write(&self, out: &mut Writer) {
         if self.guards().next().is_some() {
             self.write_auth(out);
         }
+        if let Some(version) = self.version {
+            out.key("versions").list([version], |out, version| out.text(version));
+            if self.deprecated {
+                out.key("deprecatedVersions").list([version], |out, version| out.text(version));
+            }
+        }
         out.some_list("params", &self.params, |out, param| {
             object(out, |out| {
                 out.key("name").text(param.name);
-                out.key("type").text(param.kind);
-                out.key("binding").text(param.binding);
+                text_or_null(out.key("type"), param.kind.as_deref());
+                text_or_null(out.key("binding"), param.binding);
+                if let Some(file) = param.declared_in {
+                    out.key("ref").text(file);
+                }
             });
         });
         let filters = |guards: &[Guard], inherited: bool| {
@@ -306,21 +327,33 @@ mod tests {
         let meta = RouteMeta {
             inherited: std::slice::from_ref(&coach),
             own: &[league, open],
-            params: vec![RouteParam { name: "club", kind: "ID!", binding: "body" }],
+            params: vec![RouteParam { name: "club", kind: Some("ID!".into()), binding: Some("body"), ..RouteParam::default() }],
+            ..RouteMeta::default()
         };
         assert_eq!(meta.middleware().collect::<Vec<_>>(), ["@hasRole(role: COACH)", "@auth", "@public"]);
         assert_eq!(
             written(&meta),
             r#"{"auth":{"policies":["auth"],"roles":["COACH","REFEREE"],"schemes":[],"anonymous":true,"inherited":false},"params":[{"name":"club","type":"ID!","binding":"body"}]}"#
         );
-        let inherited = RouteMeta { inherited: &[coach], own: &[], params: Vec::new() };
+        let inherited = RouteMeta { inherited: &[coach], ..RouteMeta::default() };
         assert!(written(&inherited).ends_with(r#""anonymous":false,"inherited":true}}"#));
-        assert_eq!(written(&RouteMeta { inherited: &[], own: &[], params: Vec::new() }), "{}");
+        assert_eq!(written(&RouteMeta::default()), "{}");
+    }
+
+    #[test]
+    fn a_route_says_its_version_and_where_a_parameter_is_declared() {
+        let of = |version, deprecated| RouteMeta { version, deprecated, ..RouteMeta::default() };
+        assert_eq!(written(&of(Some("2.1"), false)), r#"{"versions":["2.1"]}"#);
+        assert_eq!(written(&of(Some("2.1"), true)), r#"{"versions":["2.1"],"deprecatedVersions":["2.1"]}"#);
+        assert_eq!(written(&of(None, true)), "{}");
+        let params = vec![RouteParam { name: "limit", declared_in: Some("common/limit.yaml"), ..RouteParam::default() }];
+        let params = RouteMeta { params, ..RouteMeta::default() };
+        assert_eq!(written(&params), r#"{"params":[{"name":"limit","type":null,"binding":null,"ref":"common/limit.yaml"}]}"#);
     }
 
     #[test]
     fn a_guard_that_filters_is_a_filter_too() {
-        let meta = RouteMeta { inherited: &[guard("throttle:60,1", &[], &[])], own: &[guard("SkipThrottle", &[], &[])], params: Vec::new() };
+        let meta = RouteMeta { inherited: &[guard("throttle:60,1", &[], &[])], own: &[guard("SkipThrottle", &[], &[])], ..RouteMeta::default() };
         let filters =
             r#""filters":[{"text":"throttle:60,1","kind":"rate-limit","inherited":true},{"text":"SkipThrottle","kind":"rate-limit","enabled":false}]}"#;
         assert!(written(&meta).ends_with(filters), "{}", written(&meta));

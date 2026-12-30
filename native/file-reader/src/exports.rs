@@ -87,6 +87,7 @@ pub unsafe extern "C" fn read_file(open: *mut Open, language: usize, ptr: *const
     let done = open.reader.read(language, text(ptr, len));
     open.say(done.map(|answer| match answer {
         Answer::Json(json) => (DONE, json),
+        Answer::Failed(why) => (ERROR, why),
         Answer::Asks(paths) => (ASKS, asked(&paths)),
         Answer::Refused(why) => (REFUSED, why),
         Answer::ReadAs(language) => (READ_AS, language),

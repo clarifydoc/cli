@@ -10,7 +10,7 @@ use crate::functions::{functions, setup};
 use crate::lines::Texts;
 use crate::marks::Marks;
 use crate::measures::{complexities, type_references};
-use crate::records::{write_export, Facts, FURTHER_LISTS, LISTS};
+use crate::records::{write_export, Facts, FURTHER_LISTS, LAST_LIST, LISTS};
 use crate::security::scan;
 use crate::source::Source;
 use crate::spec::{imports, Claim, Reading, Spec};
@@ -50,6 +50,8 @@ pub enum Answer {
     Refused(String),
     /// It is to be read by this language, with its own as the `owner`.
     ReadAs(String),
+    /// It cannot be read here, and why: it is to be read as if this module were not there.
+    Failed(String),
 }
 
 /// Reads a file of a language: its analysis as JSON, once the other files it needs are there. A language to which another
@@ -67,14 +69,14 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
     let mut asks: Vec<String> = spec.other_files.map(|of| of(file)).unwrap_or_default();
     asks.retain(|path| file.other_files.iter().all(|other| other.path != path));
     if asks.is_empty() {
-        Answer::Json(analysis(file, spec, hints))
+        analysis(file, spec, hints).map_or_else(Answer::Failed, Answer::Json)
     } else {
         Answer::Asks(asks)
     }
 }
 
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
-fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
+fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, String> {
     // What the text is searched for and which names are types is what the language whose file it is says.
     let owner = file.owner.unwrap_or(spec);
     let source = Source::new(file.text);
@@ -90,7 +92,10 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
     let imports = imports(&lines, spec);
     let mut facts = Facts::new(file.path, is_test(spec), owner.builtin_types);
     if let Some(read) = spec.facts {
-        read(&Reading { path: file.path, lines: &lines, functions: &functions }, &mut facts);
+        read(&Reading { text: file.text, path: file.path, lines: &lines, functions: &functions }, &mut facts);
+        if let Some(why) = facts.failed.take() {
+            return Err(why);
+        }
     }
     let setup = spec.top_level_calls.then(|| setup(&lines, &functions, spec, &mut blanked)).flatten();
     let complexities = complexities(&lines, &functions, &mut blanked);
@@ -131,6 +136,9 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
             out.key(key).json(list);
         }
     }
+    if let Some(list) = facts.of(LAST_LIST) {
+        out.key(LAST_LIST).json(list);
+    }
     out.key("lineCount").whole(flags.lines as i64);
     // port: src/core/file-flags.ts#stampFlags@f9db33a858c9
     for (key, is) in [("minified", flags.minified), ("vendored", flags.vendored), ("generated", flags.generated)] {
@@ -170,7 +178,7 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
         out.close(Kind::Object);
     });
     out.close(Kind::Object);
-    out.finish()
+    Ok(out.finish())
 }
 
 /// Goes on in a list with items that are JSON already.
@@ -319,9 +327,9 @@ mod tests {
                 _ => continue,
             };
             let (name, fields) = squad.split_once(" of ").unwrap_or((squad, ""));
-            let fields = fields.split("; ").filter_map(|field| field.split_once(' ')).map(|(name, of)| Field { name, of, required: false });
+            let fields = fields.split("; ").filter_map(|field| field.split_once(' ')).map(|(name, of)| Field { name, of: Some(of.into()), ..Field::default() });
             names.push(Name(name));
-            squads.push(Class { name, markers, fields: fields.collect(), line, end_line: line });
+            squads.push(Class { name, markers, fields: fields.collect(), line, end_line: line, ..Class::default() });
         }
         if !squads.is_empty() {
             facts.classes(
@@ -382,10 +390,46 @@ mod tests {
     }
 
     #[test]
+    fn a_language_says_that_it_cannot_read_a_file() {
+        const CUP: Spec = Spec { facts: Some(|reading, facts| facts.fail(reading.text)), ..Spec::NONE };
+        let file = File { text: "too deep", path: "a.cup", language: "cup", project: "root", test_directories: &[], other_files: &[], owner: None };
+        assert_eq!(read(&file, &CUP, &FrameworkHints::default()), Answer::Failed("too deep".to_string()));
+    }
+
+    #[test]
+    fn a_class_names_what_it_takes_over_from() {
+        let squad = |name, fields: &[(&'static str, &'static str)]| Class {
+            name,
+            extends: Some("Side"),
+            implements: vec!["League.Coach<Kit>", "Fan", "Club"],
+            fields: fields.iter().map(|(name, of)| Field { name, of: Some((*of).into()), ..Field::default() }).collect(),
+            line: 3,
+            end_line: 3,
+            ..Class::default()
+        };
+        let to = |from_field, to_entity| Relation { from_entity: "Home", from_field, to_entity, many: false, orm: "club", said_by: SaidBy::Schema };
+        let names = |facts: &mut Facts| {
+            let json = std::mem::take(&mut facts.type_references).finish();
+            let names =
+                js_regex!(r#""(?:typeName|usageKind|sourceSymbol)":"([^"]*)""#, "g").match_all(&*json).filter_map(|found| found.get(1).map(str::to_string));
+            names.collect::<Vec<_>>().join(" ")
+        };
+        let mut facts = Facts::new("a.club", false, &["Text"]);
+        facts.classes(vec![squad("Home", &[("hidden", "Text"), ("kit", "Kit")])], &[to("coach", "Coach")]);
+        assert_eq!(names(&mut facts), "Side extends Home Fan implements Home Club implements Home Coach field Home.coach Kit field Home.kit");
+        // A reading that comes behind keeps the exports of the one before it and every field.
+        let mut facts = Facts::new("a.club", false, &["Text"]);
+        let entity = Class { markers: &["entity"], ..squad("Home", &[("hidden", "Kit")]) };
+        facts.classes_read_again(&[squad("Away", &[])], &[entity], &[]);
+        assert!(facts.of("classes").unwrap().contains(r#""name":"hidden""#));
+        assert!(facts.exports.finish().contains("Away"));
+    }
+
+    #[test]
     fn what_a_mapper_takes_for_another_entity_is_no_column() {
         let squad = |name, markers| {
-            let fields = ["coach", "coachId", "kit", "rival", "goals"].map(|name| Field { name, of: "Text", required: false });
-            Class { name, markers, fields: fields.into(), line: 1, end_line: 1 }
+            let fields = ["coach", "coachId", "kit", "rival", "goals"].map(|name| Field { name, of: Some("Text".into()), ..Field::default() });
+            Class { name, markers, fields: fields.into(), line: 1, end_line: 1, ..Class::default() }
         };
         let to = |from_entity, from_field, said_by| Relation { from_entity, from_field, to_entity: "Coach", many: false, orm: "club", said_by };
         let mapper = |foreign_key| SaidBy::Mapper { foreign_key };

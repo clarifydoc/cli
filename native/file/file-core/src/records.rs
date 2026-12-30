@@ -3,8 +3,9 @@
 
 use std::borrow::Cow;
 
+use js_regex::js_regex;
 use lookup::LookupMap;
-use model::{Kind, Writer};
+use model::{trim, Kind, Writer};
 
 use crate::type_names::type_names;
 
@@ -14,10 +15,14 @@ pub trait Record {
     fn write(&self, out: &mut Writer);
 }
 
-/// A record of the list `classes`. What a class takes over from others, its methods and its type parameters are not asked
-/// for: no language that is read so far has any.
+/// A record of the list `classes`. Its methods and its type parameters are not asked for: no language that is read so far
+/// has any.
+#[derive(Default)]
 pub struct Class<'t> {
     pub name: &'t str,
+    /// The first of those it takes something over from, and the others.
+    pub extends: Option<&'t str>,
+    pub implements: Vec<&'t str>,
     /// What it is: `entity` for one whose fields hold data.
     pub markers: &'static [&'static str],
     pub fields: Vec<Field<'t>>,
@@ -27,37 +32,51 @@ pub struct Class<'t> {
 }
 
 /// A field of a class.
+#[derive(Default)]
 pub struct Field<'t> {
     pub name: &'t str,
-    /// Its type as it is written.
-    pub of: &'t str,
+    /// Its type as it is written, where one is.
+    pub of: Option<Cow<'t, str>>,
+    pub read_only: bool,
     /// It is never without a value.
     pub required: bool,
+    /// The field of another type that it is said to be a copy of.
+    pub copy_of: Option<&'t str>,
 }
 
 impl Record for Class<'_> {
     fn write(&self, out: &mut Writer) {
         out.key("name").text(self.name);
-        out.key("extends").null();
-        out.key("implements").list([(); 0], |_, ()| ());
+        text_or_null(out.key("extends"), self.extends);
+        out.key("implements").list(&self.implements, |out, name| out.text(name));
         out.key("decorators").list([(); 0], |_, ()| ());
         out.key("markers").list(self.markers, |out, marker| out.text(marker));
         out.key("methods").list([(); 0], |_, ()| ());
         out.key("properties").list(&self.fields, |out, field| {
             out.open(Kind::Object);
             out.key("name").text(field.name);
-            out.key("type").text(field.of);
+            text_or_null(out.key("type"), field.of.as_deref());
             out.key("visibility").text("public");
             out.key("isStatic").boolean(false);
-            out.key("isReadonly").boolean(false);
+            out.key("isReadonly").boolean(field.read_only);
             if field.required {
                 out.key("isRequired").boolean(true);
+            }
+            if let Some(of) = field.copy_of {
+                out.key("ref").text(of);
             }
             out.close(Kind::Object);
         });
         out.key("isExported").boolean(true);
         out.key("line").whole(self.line.into());
         out.key("endLine").whole(self.end_line.into());
+    }
+}
+
+pub(crate) fn text_or_null(out: &mut Writer, text: Option<&str>) {
+    match text {
+        Some(text) => out.text(text),
+        None => out.null(),
     }
 }
 
@@ -195,12 +214,19 @@ pub const FURTHER_LISTS: [&str; 34] = [
     "schemaOps",
 ];
 
+/// The list behind those: what a contract says is sent and received. It is no list of the patterns, but one that a language
+/// puts into the analysis when that is there.
+// port: src/extractors/plugins/openapi/meta.ts#openapiMeta.preprocess@0a67e6f39350
+pub const LAST_LIST: &str = "busContracts";
+
 /// The facts of a file as they come in: each list is JSON at once, so the records need not outlast the reading.
 pub struct Facts<'a> {
     path: &'a str,
     in_test: bool,
     builtin_types: &'a [&'a str],
     lists: Vec<(&'static str, String)>,
+    /// Why the file cannot be read here.
+    pub(crate) failed: Option<String>,
     /// The items of two lists that the functions stand in too.
     pub(crate) exports: Writer,
     pub(crate) type_references: Writer,
@@ -208,7 +234,12 @@ pub struct Facts<'a> {
 
 impl<'a> Facts<'a> {
     pub(crate) fn new(path: &'a str, in_test: bool, builtin_types: &'a [&'a str]) -> Facts<'a> {
-        Facts { path, in_test, builtin_types, lists: Vec::new(), exports: Writer::default(), type_references: Writer::default() }
+        Facts { path, in_test, builtin_types, lists: Vec::new(), failed: None, exports: Writer::default(), type_references: Writer::default() }
+    }
+
+    /// The file cannot be read here, and why. TypeScript reads it then, or says what is wrong with it.
+    pub fn fail(&mut self, why: &str) {
+        self.failed = Some(why.to_string());
     }
 
     /// Gives the list `key` its records; those of `classes` go through [`Facts::classes`]. Nothing serves a
@@ -219,7 +250,7 @@ impl<'a> Facts<'a> {
     }
 
     fn put<R: Record>(&mut self, key: &'static str, records: &[R]) {
-        assert!(LISTS.contains(&key) || FURTHER_LISTS.contains(&key), "{key} is no list of an analysis");
+        assert!(LISTS.contains(&key) || FURTHER_LISTS.contains(&key) || key == LAST_LIST, "{key} is no list of an analysis");
         assert!(self.of(key).is_none(), "{key} has its records");
         if records.is_empty() || (self.in_test && key == "routes") {
             return;
@@ -237,39 +268,60 @@ impl<'a> Facts<'a> {
     /// fields. The fields of an entity are its columns: one that is none is left out here, for every language: a setting of
     /// a mapper, and what stands for another entity (`SaidBy::Mapper`). A relation from such a field stays.
     // port: src/extractors/entities/index.ts#pruneRelationColumns@082c98d9ca85
-    // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
-    // port: src/core/type-reference-extractor.ts#emitClassRefs@025b8f70b1f1
     pub fn classes(&mut self, mut classes: Vec<Class>, relations: &[Relation]) {
-        let mut of_class: LookupMap<&str, Vec<&Relation>> = LookupMap::new();
-        for relation in relations {
-            of_class.entry(relation.from_entity).or_default().push(relation);
-        }
+        let of_class = by_class(relations);
         for entity in classes.iter_mut().filter(|class| class.markers.contains(&"entity")) {
             let own = of_class.get(entity.name).map_or(&[][..], |own| own);
             entity.fields.retain(|field| is_column(field.name) && !stands_for_another(field.name, own));
         }
-        self.put("classes", &classes);
+        self.export(&classes);
+        self.put_classes(&classes, relations, &of_class);
+    }
+
+    /// Gives the classes of a file that is read once more when its analysis is there (`postExtract` in TypeScript). The
+    /// exports are those of the first reading, `before`; all else is of the second, whose fields all stay.
+    pub fn classes_read_again(&mut self, before: &[Class], classes: &[Class], relations: &[Relation]) {
+        self.export(before);
+        self.put_classes(classes, relations, &by_class(relations));
+    }
+
+    // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
+    fn export(&mut self, classes: &[Class]) {
+        classes.iter().for_each(|class| write_export(&mut self.exports, class.name, "class", class.line));
+    }
+
+    // port: src/core/type-reference-extractor.ts#emitClassRefs@025b8f70b1f1
+    fn put_classes(&mut self, classes: &[Class], relations: &[Relation], of_class: &LookupMap<&str, Vec<&Relation>>) {
+        self.put("classes", classes);
         self.put("entityRelations", relations);
-        for class in &classes {
-            write_export(&mut self.exports, class.name, "class", class.line);
-            for relation in of_class.get(class.name).into_iter().flatten() {
-                self.field_type(class, relation.from_field, relation.to_entity);
+        for class in classes {
+            let own = of_class.get(class.name).map_or(&[][..], |own| own);
+            if let Some(name) = class.extends {
+                self.types(class, class.name.into(), "extends", name);
             }
-            for field in &class.fields {
-                self.field_type(class, field.name, field.of);
+            // port: src/core/typed-receivers.ts#declaredSupertypes@d3cc01fbd56d
+            for name in class.implements.iter().filter(|name| !own.iter().any(|relation| relation.to_entity == bare(name))) {
+                self.types(class, class.name.into(), "implements", name);
+            }
+            let field = |name: &str| format!("{}.{name}", class.name).into();
+            for relation in own {
+                self.types(class, field(relation.from_field), "field", relation.to_entity);
+            }
+            for (name, of) in class.fields.iter().filter_map(|field| Some((field.name, field.of.as_deref()?))) {
+                self.types(class, field(name), "field", of);
             }
         }
     }
 
     // port: src/extractors/shared/type-parser.ts#emitTypeRefs@77e54a6065b6
-    fn field_type(&mut self, class: &Class, field: &str, of: &str) {
+    fn types(&mut self, class: &Class, symbol: Cow<str>, usage: &'static str, of: &str) {
         for named in type_names(of, self.builtin_types) {
             let reference = TypeReference {
                 raw: named.raw,
                 name: named.name,
-                usage: if named.argument { "generic-arg" } else { "field" },
+                usage: if named.argument { "generic-arg" } else { usage },
                 line: class.line,
-                symbol: format!("{}.{field}", class.name).into(),
+                symbol: Cow::Borrowed(&*symbol),
                 confidence: "EXTRACTED",
                 class: Some(class.name),
             };
@@ -281,6 +333,22 @@ impl<'a> Facts<'a> {
     pub(crate) fn of(&self, key: &str) -> Option<&str> {
         self.lists.iter().find(|list| list.0 == key).map(|list| &*list.1)
     }
+}
+
+/// The name at the end of a written one: `Club` of `League::Club<Player>`.
+// port: src/core/typed-receivers.ts#bareSupertypeName@40b8ea2153f6
+fn bare(written: &str) -> &str {
+    let name = trim(written.split(['<', '[', '(']).next().unwrap_or_default());
+    js_regex!(r"\\|::|\.").split(name, None).into_iter().flatten().rfind(|part| !part.is_empty()).unwrap_or_default()
+}
+
+/// The relations by the class whose fields they are, each in the order in which they come.
+fn by_class<'r, 't>(relations: &'r [Relation<'t>]) -> LookupMap<&'t str, Vec<&'r Relation<'t>>> {
+    let mut of_class: LookupMap<&str, Vec<&Relation>> = LookupMap::new();
+    for relation in relations {
+        of_class.entry(relation.from_entity).or_default().push(relation);
+    }
+    of_class
 }
 
 /// Writes an export as the next item of a list.
