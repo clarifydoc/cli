@@ -9,12 +9,13 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 # A file whose path says so ends the instance or keeps it for ever, to see what the other side does then. No release has it.
-faults = []
+faults = ["file-module/faults"]
 # A language more, which refuses files and hands files on: what the two sides make of that, before a language of a release does it.
 trial = []
 
 [dependencies]
 file-core = { workspace = true }
 file-graphql = { workspace = true }
+file-module = { workspace = true }
 file-openapi = { workspace = true }
 file-stylesheet = { workspace = true }

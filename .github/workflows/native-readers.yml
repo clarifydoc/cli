@@ -5,10 +5,10 @@ name: Native readers
 #   rebuild  native/*.wasm is committed, so a build needs no Rust. The modules are built again with the pinned compiler
 #            (native/rust-toolchain.toml) and wasi-sdk (WASI_SDK in scripts/lib/wasi-sdk.mjs), and a committed module
 #            that was built from other sources or reads a file differently fails (scripts/check-native.mjs)
-#   engine   native/linker.wasm and native/file-reader.wasm are not committed. They are built here, their tests run with
-#            them (without them they are skipped), and the CLI's own sources are analyzed with both engines, which fails
-#            on a difference. These sources hold no file it reads, so the file reader is compared by its tests alone. The
-#            modules are kept as an artifact of the run
+#   engine   native/linker.wasm, native/file-reader.wasm and native/file-bash.wasm are not committed. They are built here,
+#            their tests run with them (without them they are skipped), and the CLI's own sources are analyzed with both
+#            engines, which fails on a difference. These sources hold no file they read, so the file readers are compared
+#            by their tests alone. The modules are kept as an artifact of the run
 #   package  the packed npm package loads every module (scripts/smoke-tarball.mjs), as release.yml checks a release
 on:
   push:
@@ -137,6 +137,7 @@ jobs:
           path: |
             native/linker.wasm
             native/file-reader.wasm
+            native/file-bash.wasm
           if-no-files-found: error
           retention-days: 7
 

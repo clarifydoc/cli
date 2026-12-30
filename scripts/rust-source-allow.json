@@ -1,6 +1,6 @@
 {
   "native/file-reader/Cargo.toml:language": "the list of the languages whose files the module reads: it depends on the crate of each",
-  "native/file-reader/src/reader.rs:language": "the list of the languages whose files the module reads, and their names in its test",
+  "native/file-reader/src/lib.rs:language": "the list of the languages whose files the module reads, and their names in its test",
   "native/js-regex/src/kept.rs:global:PATTERNS": "compiled patterns by their text: a pattern compiles to the same thing in every run, and only the time differs",
   "native/link/link-core/src/packages/sources.rs:language": "the endings that resolveImportSource of import-index.ts tries for every language",
   "native/link/link-import-keys/src/lib.rs:language": "the list of the languages that have a file and no crate",

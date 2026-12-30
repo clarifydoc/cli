@@ -13,7 +13,7 @@ export const NATIVE_READERS = [
 ];
 
 /** The modules of the engine in Rust, which scripts/build-engine.mjs builds: not committed, so they may be missing. */
-export const ENGINE_MODULES = ["linker", "file-reader"];
+export const ENGINE_MODULES = ["linker", "file-reader", "file-bash"];
 
 /** A module of the engine with a language that only tests know. It is built where it is asked for by name. */
 export const TRIAL_MODULES = ["file-reader-trial"];
@@ -129,6 +129,9 @@ function cSources(crate) {
   return [...(named?.written ?? "").matchAll(/"([^"]*)"/g)].map((m) => join(crate, m[1]));
 }
 
+/** Whether a local crate of module `name` compiles C sources, so its build takes a C compiler (lib/wasi-sdk.mjs). */
+export const holdsC = (root, name) => cratesOf(root, name).folders.some((folder) => cSources(folder).length > 0);
+
 /** Every local file the crates in `folders` are built from. */
 const builtFrom = (folders) => [...folders, ...folders.flatMap(cSources)].flatMap(crateFiles);
 
@@ -173,7 +176,9 @@ export function sourcesHash(root, name) {
   const { linked, folders } = cratesOf(root, name);
   // What cargo and rustup read too where it is there, by its old name as well.
   const settings = [join(native, "rust-toolchain"), ...[root, native].flatMap((folder) => ["config", "config.toml"].map((file) => join(folder, ".cargo", file)))];
-  const scripts = [[...ENGINE_MODULES, ...TRIAL_MODULES].includes(name) ? "build-engine.mjs" : "build-native.mjs", "lib/build-module.mjs"].map((file) => join(root, "scripts", file));
+  const ofEngine = [...ENGINE_MODULES, ...TRIAL_MODULES].includes(name);
+  const withC = !ofEngine || folders.some((folder) => cSources(folder).length > 0);
+  const scripts = [ofEngine ? "build-engine.mjs" : "build-native.mjs", "lib/build-module.mjs", "lib/largest-function.mjs", ...(withC ? ["lib/wasi-sdk.mjs"] : [])].map((file) => join(root, "scripts", file));
   const files = [...builtFrom(folders), ...scripts, ...settings.filter((file) => existsSync(file))];
   const inputs = files.map((file) => [posixFrom(root, file), textOf(file)]);
   for (const p of linked) inputs.push([`package ${p.name} ${p.version}`, `${p.source} ${p.checksum} ${p.dependsOn.map((d) => `${d.name} ${d.version}`).sort().join(", ")}`]);

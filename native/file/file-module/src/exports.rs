@@ -1,5 +1,5 @@
 //! The exports of the module. Every one of them but `alloc` and `dealloc` works on the reader that `reader_open` made, so
-//! nothing lies at module level.
+//! nothing lies at module level. That one export is the module's own: it says which languages there are.
 //!
 //! `begin` and `read_file` answer with a status: 0 done, -1 an error. `read_file` has three more: 2 where it asks for other
 //! files, 3 where the file is none of its language, 4 where another language is to read it. What they give, the text of the
@@ -8,7 +8,7 @@
 use file_core::Answer;
 
 use crate::input::asked;
-use crate::{Done, Reader, VERSION};
+use crate::{Done, Language, Reader, VERSION};
 
 const DONE: i32 = 0;
 /// Other files are to come with the input. 1 is a piece of a longer output in the modules of this repository.
@@ -18,13 +18,17 @@ const READ_AS: i32 = 4;
 const ERROR: i32 = -1;
 
 /// A reader and what its last call gave.
-#[derive(Default)]
 pub struct Open {
     reader: Reader,
     said: String,
 }
 
 impl Open {
+    /// What `reader_open` gives: it stays until the instance is dropped.
+    pub fn of(languages: impl IntoIterator<Item = Language>) -> *mut Self {
+        Box::into_raw(Box::new(Open { reader: Reader::of(languages), said: String::new() }))
+    }
+
     fn say(&mut self, done: Done<(i32, String)>) -> i32 {
         let (status, said) = done.unwrap_or_else(|why| (ERROR, why));
         self.said = said;
@@ -58,12 +62,6 @@ pub extern "C" fn alloc(len: usize) -> *mut u8 {
 #[no_mangle]
 pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
     drop(Vec::from_raw_parts(ptr, 0, len));
-}
-
-/// A reader. It stays until the instance is dropped.
-#[no_mangle]
-pub extern "C" fn reader_open() -> *mut Open {
-    Box::into_raw(Box::default())
 }
 
 /// Hands over what is the same for every file (`Reader::begin`) and gives the languages.

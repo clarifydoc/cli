@@ -5,6 +5,7 @@ members = ["lookup", "grammar-build", "reader-core", "go-reader", "rust-reader",
 [workspace.dependencies]
 file-core = { path = "file/file-core" }
 file-graphql = { path = "file/file-graphql" }
+file-module = { path = "file/file-module" }
 file-openapi = { path = "file/file-openapi" }
 file-stylesheet = { path = "file/file-stylesheet" }
 file-tree = { path = "file/file-tree" }

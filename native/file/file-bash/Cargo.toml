@@ -1,13 +1,21 @@
 [package]
-name = "file-bash"
+name = "file_bash"
 version = "0.1.0"
 edition = "2021"
 publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+faults = ["file-module/faults"]
 
 [package.metadata]
 c-sources = ["../../../node_modules/tree-sitter-bash/src"]
 
 [dependencies]
+file-core = { workspace = true }
+file-module = { workspace = true }
 file-tree = { workspace = true }
 
 [build-dependencies]

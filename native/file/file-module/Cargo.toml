@@ -1,0 +1,12 @@
+[package]
+name = "file-module"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+# A file whose path says so ends the instance or keeps it for ever, to see what the other side does then. No release has it.
+faults = []
+
+[dependencies]
+file-core = { workspace = true }

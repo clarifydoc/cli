@@ -28,14 +28,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
-name = "file-bash"
-version = "0.1.0"
-dependencies = [
- "file-tree",
- "grammar-build",
-]
-
-[[package]]
 name = "file-core"
 version = "0.1.0"
 dependencies = [
@@ -52,6 +44,13 @@ dependencies = [
  "js_regex",
  "lookup",
  "model",
+]
+
+[[package]]
+name = "file-module"
+version = "0.1.0"
+dependencies = [
+ "file-core",
 ]
 
 [[package]]
@@ -83,11 +82,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "file_bash"
+version = "0.1.0"
+dependencies = [
+ "file-core",
+ "file-module",
+ "file-tree",
+ "grammar-build",
+]
+
+[[package]]
 name = "file_reader"
 version = "0.1.0"
 dependencies = [
  "file-core",
  "file-graphql",
+ "file-module",
  "file-openapi",
  "file-stylesheet",
 ]
