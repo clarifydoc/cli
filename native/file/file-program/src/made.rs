@@ -192,7 +192,7 @@ mod tests {
     const RULES: LiteralRules = LiteralRules { separator: ".", is_capital: false, lead_words: &["return", "case"], not_types: &["struct", "map"] };
 
     fn made(source: &str, rules: LiteralRules) -> Vec<(String, u32, u32)> {
-        let lexicon = Lexicon { line_comment: "//", block_comment: ("/*", "*/"), strings: &[] };
+        let lexicon = Lexicon { line_comment: "//", block_comment: ("/*", "*/"), nests: false, strings: &[], raw_string: None };
         let all = Blankings::new(source.split('\n'), &lexicon, |_| ());
         let forms = all.forms();
         let mut function = Function::new("kick", 1, forms.count() as u32);

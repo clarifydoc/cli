@@ -353,7 +353,13 @@ mod tests {
     use crate::forms::Quoted;
     use file_core::pieces::each_text;
 
-    const LEXICON: Lexicon = Lexicon { line_comment: "//", block_comment: ("/*", "*/"), strings: &[Quoted { quote: b'"', escapes: true, multiline: false }] };
+    const LEXICON: Lexicon = Lexicon {
+        line_comment: "//",
+        block_comment: ("/*", "*/"),
+        nests: false,
+        strings: &[Quoted { quote: b'"', escapes: true, multiline: false }],
+        raw_string: None,
+    };
     const PLAIN: Blocks = Blocks { statements: &[], quotes: b"\"'`", multiline_strings: false };
     const LONG_STRINGS: Blocks =
         Blocks { statements: &[BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch }], quotes: b"\"`", multiline_strings: true };

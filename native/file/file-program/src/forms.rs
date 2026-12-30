@@ -15,7 +15,12 @@ pub struct Lexicon {
     pub line_comment: &'static str,
     /// Begins and ends a comment that may have several lines.
     pub block_comment: (&'static str, &'static str),
+    /// A comment of several lines can hold another one.
+    pub nests: bool,
     pub strings: &'static [Quoted],
+    /// Where the string ends that begins at a place with a word (`r#"…"#`), and that no backslash ends. It is asked where a
+    /// word begins.
+    pub raw_string: Option<fn(&str, usize) -> Option<usize>>,
 }
 
 /// A string: what stands on both sides of it.
@@ -154,18 +159,25 @@ impl<'t> Forms<'t> {
 fn blanked(text: &str, lexicon: &Lexicon) -> (Vec<u8>, Vec<u8>) {
     let (mut kept, mut code) = (text.as_bytes().to_vec(), text.as_bytes().to_vec());
     let bytes = text.as_bytes();
-    let (open, close) = lexicon.block_comment;
+    let open = lexicon.block_comment.0;
     let mut at = 0;
     while at < bytes.len() {
         let byte = bytes[at];
+        if let Some(end) =
+            lexicon.raw_string.filter(|_| byte.is_ascii_alphabetic() && !(at > 0 && is_word_byte(bytes[at - 1]))).and_then(|end_of| end_of(text, at))
+        {
+            blank(&mut code[at..end], &text[at..end]);
+            blank(&mut kept[at..end], &text[at..end]);
+            at = end;
+            continue;
+        }
         if byte.is_ascii_alphanumeric() || byte == b' ' {
             at += 1;
             continue;
         }
         let rest = &bytes[at..];
         let (end, keeps) = if rest.starts_with(open.as_bytes()) {
-            let from = at + open.len();
-            (text[from..].find(close).map_or(bytes.len(), |end| from + end + close.len()), false)
+            (comment_end(text, at, lexicon), false)
         } else if rest.starts_with(lexicon.line_comment.as_bytes()) {
             (text[at..].find('\n').map_or(bytes.len(), |end| at + end), false)
         } else if byte == b'\'' {
@@ -186,6 +198,29 @@ fn blanked(text: &str, lexicon: &Lexicon) -> (Vec<u8>, Vec<u8>) {
         at = end;
     }
     (kept, code)
+}
+
+/// Where the comment ends that begins at a place.
+fn comment_end(text: &str, at: usize, lexicon: &Lexicon) -> usize {
+    let (open, close) = lexicon.block_comment;
+    let mut from = at + open.len();
+    let mut depth = 1;
+    while let Some(end) = text[from..].find(close).map(|end| from + end) {
+        match text[from..end].find(open).filter(|_| lexicon.nests) {
+            Some(inner) => {
+                depth += 1;
+                from += inner + open.len();
+            }
+            None => {
+                depth -= 1;
+                from = end + close.len();
+                if depth == 0 {
+                    return from;
+                }
+            }
+        }
+    }
+    text.len()
 }
 
 /// Where the string ends that begins at a place, and whether it does so on its own line.
@@ -275,7 +310,9 @@ pub(crate) mod tests {
     pub(crate) const LEXICON: Lexicon = Lexicon {
         line_comment: "//",
         block_comment: ("/*", "*/"),
+        nests: false,
         strings: &[Quoted { quote: b'"', escapes: true, multiline: false }, Quoted { quote: b'`', escapes: false, multiline: true }],
+        raw_string: None,
     };
 
     pub(crate) fn blankings(text: &str) -> Blankings {
@@ -301,6 +338,27 @@ pub(crate) mod tests {
         assert_eq!(forms.code_text, "a        \n     b     \n    +     +   \n   +     +      +   \nh 'i j'");
         assert_eq!((forms.start_of(1), forms.row_of(10), forms.row_of(9)), (10, 1, 0));
         assert_eq!((forms.rows(forms.text, 0, 1), forms.rows(forms.text, 4, 9), forms.rows(forms.text, 9, 9)), ("a /* goal", "h 'i j'", ""));
+    }
+
+    #[test]
+    fn a_comment_in_a_comment_is_part_of_it() {
+        let nests = Lexicon { nests: true, ..LEXICON };
+        let code = |lexicon: &Lexicon, text: &str| Blankings::new(text.split('\n'), lexicon, |_| {}).code;
+        assert_eq!(code(&nests, "/* a /* b */ c */ goal"), "                  goal");
+        assert_eq!(code(&LEXICON, "/* a /* b */ c */ goal"), "             c */ goal");
+        assert_eq!(code(&nests, "/*/* a */ b */ c /* d /*"), "               c        ");
+        // What closes stands before what opens.
+        assert_eq!(code(&nests, "/* a */ /* b */ c"), "                c");
+    }
+
+    #[test]
+    fn a_string_that_a_word_begins_is_blanked_from_the_word_on() {
+        fn hash(text: &str, at: usize) -> Option<usize> {
+            let rest = text[at..].strip_prefix("r#\"")?;
+            Some(rest.find("\"#").map_or(text.len(), |end| at + 3 + end + 2))
+        }
+        let all = Blankings::new("a r#\"b\"c\\\"# d br#\"e\nr#\"f\ng".split('\n'), &Lexicon { raw_string: Some(hash), ..LEXICON }, |_| {});
+        assert_eq!([all.kept, all.code], ["a           d br#  \n    \n "; 2]);
     }
 
     #[test]

@@ -99,7 +99,9 @@ impl Language for Go {
     const LEXICON: Lexicon = Lexicon {
         line_comment: "//",
         block_comment: ("/*", "*/"),
+        nests: false,
         strings: &[Quoted { quote: b'"', escapes: true, multiline: false }, Quoted { quote: b'`', escapes: false, multiline: true }],
+        raw_string: None,
     };
     const DOCS: &'static DocComments = &C_STYLE_DOCS;
     const PREDECLARED: &'static [&'static str] = &["len", "print", "println", "make", "new", "delete", "close", "append"];
