@@ -61,7 +61,7 @@ mod tests {
     fn text_that_is_escaped_matches_itself() {
         let marks: String = (' '..='~').chain(['é', '🏆', '\n']).collect();
         for flags in ["", "u", "i"] {
-            assert_eq!(dynamic(&crate::escape(&marks), flags).unwrap().exec(&*marks, 0).unwrap().text(), marks);
+            assert_eq!(dynamic(&crate::escape(&marks), flags).unwrap().exec(&*marks, 0).unwrap().as_str(), marks);
         }
         assert_eq!(crate::escape("Car.park(a|b) $1 \\d-é"), r"Car\.park\(a\|b\) \$1 \\d-é");
     }

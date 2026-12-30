@@ -68,8 +68,8 @@ impl JsRegex {
             let read = match form.as_bytes().first() {
                 Some(b'$') => Some(("$", 1)),
                 Some(b'&') => Some((found.as_str(), 1)),
-                Some(b'`') => Some((&found.text()[..found.start()], 1)),
-                Some(b'\'') => Some((&found.text()[found.end()..], 1)),
+                Some(b'`') => Some((&found.input()[..found.start()], 1)),
+                Some(b'\'') => Some((&found.input()[found.end()..], 1)),
                 Some(b'0'..=b'9') => {
                     let one = digit(0).unwrap_or(0);
                     let two = digit(1).map_or(0, |d| one * 10 + d);

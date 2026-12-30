@@ -66,7 +66,7 @@ impl<'t> Match<'t> {
     }
 
     /// The whole text the match was found in.
-    pub fn text(&self) -> &'t str {
+    pub fn input(&self) -> &'t str {
         self.text
     }
 
