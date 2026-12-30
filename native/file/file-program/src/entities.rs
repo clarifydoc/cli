@@ -31,6 +31,8 @@ pub struct Relation<'t> {
     pub confidence: &'static str,
     /// The TypeScript says it before the mapper.
     pub confidence_first: bool,
+    /// The TypeScript says the key before the inverse field.
+    pub key_first: bool,
 }
 
 /// A name that a record can have, not have, or say to be unknown.
@@ -63,8 +65,10 @@ impl Record for Relation<'_> {
         out.key("fromField").text(&self.from_field);
         out.key("toEntity").text(&self.to_entity);
         out.key("cardinality").text(self.cardinality);
-        self.inverse_field.write("inverseField", out);
-        self.foreign_key.write("foreignKey", out);
+        let (inverse, key) = (("inverseField", &self.inverse_field), ("foreignKey", &self.foreign_key));
+        for (name, said) in if self.key_first { [key, inverse] } else { [inverse, key] } {
+            said.write(name, out);
+        }
         self.join_table.write("joinTable", out);
         if let Some(optional) = self.optional {
             out.key("optional").boolean(optional);
@@ -194,5 +198,7 @@ mod tests {
             ..relation
         };
         assert_eq!(json(&relation), [head, r#""inverseField":"Club","joinTable":"squads","confidence":"EXTRACTED","orm":"mapper"}"#].concat());
+        relation = Relation { foreign_key: Said::Unknown, join_table: Said::Nothing, key_first: true, ..relation };
+        assert_eq!(json(&relation), [head, r#""foreignKey":null,"inverseField":"Club","confidence":"EXTRACTED","orm":"mapper"}"#].concat());
     }
 }
