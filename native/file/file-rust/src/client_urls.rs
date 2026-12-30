@@ -141,7 +141,8 @@ pub fn of_helper(text: &str, line: &str, verb_at: usize) -> Address {
         written.remove(0);
     }
     let is_all = js_regex!(r"^\s*\??\s*(?:[,)]|$)").test(&rest[end + 1..]);
-    if is_method && !(is_all && written.iter().all(|argument| js_regex!(r#"^"[^"]*"$|^format!\s*\(\s*""#).test(*argument))) {
+    let is_text = |argument: &&str| js_regex!(r#"^"[^"]*"$"#).test(*argument) || js_regex!(r#"^format!\s*\(\s*""#).test(*argument);
+    if is_method && !(is_all && written.iter().all(is_text)) {
         return Address::Other;
     }
     let pattern = |parts: &[&str]| dynamic(&parts.concat(), "").expect("a name is a pattern");
