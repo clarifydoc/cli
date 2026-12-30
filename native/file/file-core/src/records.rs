@@ -15,6 +15,15 @@ pub trait Record {
     fn write(&self, out: &mut Writer);
 }
 
+/// What a record of a call says first. It calls nothing itself.
+pub fn call_head(out: &mut Writer, kind: &str, name: &str, target: &str, line: usize) {
+    out.key("kind").text(kind);
+    out.key("name").text(name);
+    out.key("target").text(target);
+    out.key("calls").empty_list();
+    out.key("line").whole(line as i64);
+}
+
 /// A record of the list `classes`. Its methods and its type parameters are not asked for: no language that is read so far
 /// has any.
 #[derive(Default)]

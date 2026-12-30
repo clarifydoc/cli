@@ -1,6 +1,6 @@
 //! What is written of the types of a schema.
 
-use file_core::{Class, Record, RouteMeta, RouteParam};
+use file_core::{Class, Record, RouteHead, RouteMeta, RouteParam};
 use model::Writer;
 
 use crate::schema::{Field, SchemaType};
@@ -30,13 +30,8 @@ impl Record for Route<'_> {
         let params =
             arguments.iter().map(|(name, kind)| RouteParam { name, kind: Some(kind.into()), binding: Some("body"), ..RouteParam::default() }).collect();
         let meta = RouteMeta { inherited: &self.of.directives.guards, own: &directives.guards, params, ..RouteMeta::default() };
-        out.key("path").text(&format!("/graphql/{name}"));
-        out.key("httpMethod").text("POST");
-        out.key("kind").text("api");
-        out.key("handler").text(name);
-        out.key("calls").empty_list();
-        out.key("middleware").list(meta.middleware().chain(directives.deprecated.iter().map(|text| &**text)), |out, text| out.text(text));
-        out.key("line").whole((*line).into());
+        let head = RouteHead { path: &format!("/graphql/{name}"), method: "POST", handler: Some(name), line: *line };
+        head.write(&meta, directives.deprecated.iter().map(|text| &**text), out);
         meta.write(out);
     }
 }

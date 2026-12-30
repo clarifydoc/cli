@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::{Class, Node, Record, Relation};
+use file_core::{call_head, Class, Node, Record, Relation};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{trim, Writer};
@@ -121,11 +121,7 @@ pub struct Contract<'d> {
 impl Record for Contract<'_> {
     fn write(&self, out: &mut Writer) {
         let (kind, name) = if self.sends { ("queue-publish", "AsyncAPI: send") } else { ("queue-consume", "AsyncAPI: receive") };
-        out.key("kind").text(kind);
-        out.key("name").text(name);
-        out.key("target").text(&self.target);
-        out.key("calls").empty_list();
-        out.key("line").whole(self.line.into());
+        call_head(out, kind, name, &self.target, self.line as usize);
         out.key("fromContract").boolean(true);
         if let Some(broker) = &self.broker {
             out.key("broker").text(broker);

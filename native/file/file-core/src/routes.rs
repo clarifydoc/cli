@@ -29,7 +29,28 @@ pub struct RouteParam<'t> {
     pub declared_in: Option<&'t str>,
 }
 
-/// The keys of a route that say these things. `middleware` is written by the language, whose own may stand in it too.
+/// What every route says first.
+pub struct RouteHead<'t> {
+    pub path: &'t str,
+    pub method: &'t str,
+    pub handler: Option<&'t str>,
+    pub line: u32,
+}
+
+impl RouteHead<'_> {
+    /// Writes it. In `middleware` stand the guards, and behind them what the language itself says there.
+    pub fn write<'s>(&self, meta: &'s RouteMeta, besides: impl IntoIterator<Item = &'s str>, out: &mut Writer) {
+        out.key("path").text(self.path);
+        out.key("httpMethod").text(self.method);
+        out.key("kind").text("api");
+        out.key("handler").text_or_null(self.handler);
+        out.key("calls").empty_list();
+        out.key("middleware").list(meta.guards().map(|guard| &*guard.text).chain(besides), |out, text| out.text(text));
+        out.key("line").whole(self.line.into());
+    }
+}
+
+/// The keys of a route that say who may call it and with what.
 #[derive(Default)]
 pub struct RouteMeta<'t> {
     /// The guards of what the route is declared in, and those of its own.
@@ -42,11 +63,6 @@ pub struct RouteMeta<'t> {
 }
 
 impl RouteMeta<'_> {
-    /// What the guards add to `middleware`.
-    pub fn middleware(&self) -> impl Iterator<Item = &str> {
-        self.guards().map(|guard| &*guard.text)
-    }
-
     fn guards(&self) -> impl Iterator<Item = &Guard> {
         self.inherited.iter().chain(self.own)
     }
@@ -321,7 +337,12 @@ mod tests {
             params: vec![RouteParam { name: "club", kind: Some("ID!".into()), binding: Some("body"), ..RouteParam::default() }],
             ..RouteMeta::default()
         };
-        assert_eq!(meta.middleware().collect::<Vec<_>>(), ["@hasRole(role: COACH)", "@auth", "@public"]);
+        let mut out = Writer::default();
+        out.object(|out| RouteHead { path: "/clubs", method: "GET", handler: None, line: 3 }.write(&meta, ["old"], out));
+        assert_eq!(
+            out.finish(),
+            r#"{"path":"/clubs","httpMethod":"GET","kind":"api","handler":null,"calls":[],"middleware":["@hasRole(role: COACH)","@auth","@public","old"],"line":3}"#
+        );
         assert_eq!(
             written(&meta),
             r#"{"auth":{"policies":["auth"],"roles":["COACH","REFEREE"],"schemes":[],"anonymous":true,"inherited":false},"params":[{"name":"club","type":"ID!","binding":"body"}]}"#

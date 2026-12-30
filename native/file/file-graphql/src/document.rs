@@ -1,6 +1,6 @@
 //! The documents that a client keeps beside its code: `query Squad { club(id: 1) { name } }`.
 
-use file_core::Record;
+use file_core::{call_head, Record};
 use js_regex::units;
 use lookup::LookupSet;
 use model::type_text::closing_bracket;
@@ -22,11 +22,7 @@ pub struct Request {
 
 impl Record for Request {
     fn write(&self, out: &mut Writer) {
-        out.key("kind").text("api-call");
-        out.key("name").text("post");
-        out.key("target").text(&format!("/graphql/{}", self.field));
-        out.key("calls").empty_list();
-        out.key("line").whole(self.line as i64);
+        call_head(out, "api-call", "post", &format!("/graphql/{}", self.field), self.line);
         out.key("column").whole(self.column as i64);
     }
 }
