@@ -208,17 +208,14 @@ pub const FURTHER_LISTS: [&str; 34] = [
     "schemaOps",
 ];
 
-/// The list behind those: what a contract says is sent and received. It is no list of the patterns, but one that a language
-/// puts into the analysis when that is there.
-// port: src/extractors/plugins/openapi/meta.ts#openapiMeta.preprocess@0a67e6f39350
-pub const LAST_LIST: &str = "busContracts";
-
 /// The facts of a file as they come in: each list is JSON at once, so the records need not outlast the reading.
 pub struct Facts<'a> {
     path: &'a str,
     in_test: bool,
     builtin_types: &'a [&'a str],
     lists: Vec<(&'static str, String)>,
+    /// What is given now changes an analysis that is there ([`Facts::after`]).
+    is_after: bool,
     /// Why the file cannot be read here.
     pub(crate) failed: Option<String>,
     /// The items of two lists that the functions stand in too.
@@ -228,12 +225,20 @@ pub struct Facts<'a> {
 
 impl<'a> Facts<'a> {
     pub(crate) fn new(path: &'a str, in_test: bool, builtin_types: &'a [&'a str]) -> Facts<'a> {
-        Facts { path, in_test, builtin_types, lists: Vec::new(), failed: None, exports: Writer::default(), type_references: Writer::default() }
+        Facts { path, in_test, builtin_types, lists: Vec::new(), is_after: false, failed: None, exports: Writer::default(), type_references: Writer::default() }
     }
 
     /// The file cannot be read here, and why. TypeScript reads it then, or says what is wrong with it.
     pub fn fail(&mut self, why: &str) {
         self.failed = Some(why.to_string());
+    }
+
+    /// What is given from here on is what the language makes of its own analysis once that is there (`postExtract` in
+    /// TypeScript). A list with records takes the place of the one before it, and one that no other language has stands behind
+    /// all others. The exports stay. The
+    /// classes are taken as they are, also when there are none.
+    pub fn after(&mut self) {
+        self.is_after = true;
     }
 
     /// Gives the list `key` its records; those of `classes` go through [`Facts::classes`]. Nothing serves a
@@ -244,11 +249,12 @@ impl<'a> Facts<'a> {
     }
 
     fn put<R: Record>(&mut self, key: &'static str, records: &[R]) {
-        assert!(LISTS.contains(&key) || FURTHER_LISTS.contains(&key) || key == LAST_LIST, "{key} is no list of an analysis");
-        assert!(self.of(key).is_none(), "{key} has its records");
+        assert!(self.is_after || LISTS.contains(&key) || FURTHER_LISTS.contains(&key), "{key} is no list of an analysis");
         if records.is_empty() || (self.in_test && key == "routes") {
             return;
         }
+        let before = self.take(key);
+        assert!(self.is_after || before.is_none(), "{key} has its records");
         let mut out = Writer::default();
         out.list(records, |out, record| out.object(|out| record.write(out)));
         self.lists.push((key, out.finish()));
@@ -260,31 +266,21 @@ impl<'a> Facts<'a> {
     // port: src/extractors/entities/index.ts#pruneRelationColumns@082c98d9ca85
     pub fn classes(&mut self, mut classes: Vec<Class>, relations: &[Relation]) {
         let of_class = by_class(relations);
-        for entity in classes.iter_mut().filter(|class| class.markers.contains(&"entity")) {
-            let own = of_class.get(entity.name).map_or(&[][..], |own| own);
-            entity.fields.retain(|field| is_column(field.name) && !stands_for_another(field.name, own));
+        if self.is_after {
+            self.take("classes");
+            self.type_references = Writer::default();
+        } else {
+            for entity in classes.iter_mut().filter(|class| class.markers.contains(&"entity")) {
+                let own = of_class.get(entity.name).map_or(&[][..], |own| own);
+                entity.fields.retain(|field| is_column(field.name) && !stands_for_another(field.name, own));
+            }
+            // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
+            classes.iter().for_each(|class| write_export(&mut self.exports, class.name, "class", class.line));
         }
-        self.export(&classes);
-        self.put_classes(&classes, relations, &of_class);
-    }
-
-    /// Gives the classes of a file that is read once more when its analysis is there (`postExtract` in TypeScript). The
-    /// exports are those of the first reading, `before`; all else is of the second, whose fields all stay.
-    pub fn classes_read_again(&mut self, before: &[Class], classes: &[Class], relations: &[Relation]) {
-        self.export(before);
-        self.put_classes(classes, relations, &by_class(relations));
-    }
-
-    // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
-    fn export(&mut self, classes: &[Class]) {
-        classes.iter().for_each(|class| write_export(&mut self.exports, class.name, "class", class.line));
-    }
-
-    // port: src/core/type-reference-extractor.ts#emitClassRefs@025b8f70b1f1
-    fn put_classes(&mut self, classes: &[Class], relations: &[Relation], of_class: &LookupMap<&str, Vec<&Relation>>) {
-        self.put("classes", classes);
+        self.put("classes", &classes);
         self.put("entityRelations", relations);
-        for class in classes {
+        // port: src/core/type-reference-extractor.ts#emitClassRefs@025b8f70b1f1
+        for class in &classes {
             let own = of_class.get(class.name).map_or(&[][..], |own| own);
             if let Some(name) = class.extends {
                 self.types(class, class.name.into(), "extends", name);
@@ -322,7 +318,25 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// Writes the lists where an analysis has them. Each is dropped once it stands there.
+    pub(crate) fn write_lists(mut self, out: &mut Writer) {
+        for key in LISTS.into_iter().chain(FURTHER_LISTS) {
+            match self.take(key) {
+                Some(list) => out.key(key).json(&list),
+                None if LISTS.contains(&key) => out.key(key).empty_list(),
+                None => {}
+            }
+        }
+        self.lists.into_iter().for_each(|(key, list)| out.key(key).json(&list));
+    }
+
+    fn take(&mut self, key: &str) -> Option<String> {
+        let at = self.lists.iter().position(|list| list.0 == key)?;
+        Some(self.lists.remove(at).1)
+    }
+
     /// The JSON of a list that was given records.
+    #[cfg(test)]
     pub(crate) fn of(&self, key: &str) -> Option<&str> {
         self.lists.iter().find(|list| list.0 == key).map(|list| &*list.1)
     }

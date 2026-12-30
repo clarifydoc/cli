@@ -10,7 +10,7 @@ use crate::functions::{functions, setup};
 use crate::lines::Texts;
 use crate::marks::Marks;
 use crate::measures::{complexities, type_references};
-use crate::records::{write_export, Facts, FURTHER_LISTS, LAST_LIST, LISTS};
+use crate::records::{write_export, Facts};
 use crate::security::scan;
 use crate::source::Source;
 use crate::spec::{imports, Claim, Reading, Spec};
@@ -128,17 +128,8 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     write_items(&mut out, &std::mem::take(&mut facts.exports).finish());
     out.close(Kind::List);
     out.key("functions").list(functions.iter().enumerate(), |out, (n, function)| write_function(out, function, n >= exported));
-    for key in LISTS {
-        out.key(key).json(facts.of(key).unwrap_or("[]"));
-    }
-    if spec.facts.is_some() {
-        for (key, list) in FURTHER_LISTS.iter().filter_map(|key| Some((key, facts.of(key)?))) {
-            out.key(key).json(list);
-        }
-    }
-    if let Some(list) = facts.of(LAST_LIST) {
-        out.key(LAST_LIST).json(list);
-    }
+    let of_classes = std::mem::take(&mut facts.type_references).finish();
+    facts.write_lists(&mut out);
     out.key("lineCount").whole(flags.lines as i64);
     // port: src/core/file-flags.ts#stampFlags@f9db33a858c9
     for (key, is) in [("minified", flags.minified), ("vendored", flags.vendored), ("generated", flags.generated)] {
@@ -160,9 +151,9 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
         out.close(Kind::Object);
     });
     let references = type_references(&functions, owner.builtin_types);
-    if !(references.is_empty() && facts.type_references.is_empty()) {
+    if !(references.is_empty() && of_classes.is_empty()) {
         out.key("typeReferences").open(Kind::List);
-        write_items(&mut out, &facts.type_references.finish());
+        write_items(&mut out, &of_classes);
         references.iter().for_each(|reference| reference.write(&mut out, file.path));
         out.close(Kind::List);
     }
@@ -410,8 +401,12 @@ mod tests {
         // A reading that comes behind keeps the exports of the one before it and every field.
         let mut facts = Facts::new("a.club", false, &["Text"]);
         let entity = Class { markers: &["entity"], ..squad("Home", &[("hidden", "Kit")]) };
-        facts.classes_read_again(&[squad("Away", &[])], &[entity], &[]);
+        facts.classes(vec![squad("Away", &[("kit", "Cup")])], &[]);
+        facts.after();
+        facts.classes(vec![entity], &[]);
         assert!(facts.of("classes").unwrap().contains(r#""name":"hidden""#));
+        facts.classes(Vec::new(), &[]);
+        assert!(facts.of("classes").is_none());
         assert!(facts.exports.finish().contains("Away"));
     }
 
