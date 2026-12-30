@@ -1,9 +1,11 @@
 import type { DeclaredPackage, PackageManagerSpec } from "../../../types/language-plugin.js";
 import { declared } from "../shared/declared-package.js";
-import { matchingBracket } from "../shared/text-scan.js";
+import { blankStringAwareComments, matchingBracket } from "../shared/text-scan.js";
 
 /** SwiftPM: `.package(url: …, from: …)` entries of `Package.swift`. */
-function parseSwiftPackage(text: string, declaredIn: string): DeclaredPackage[] {
+function parseSwiftPackage(source: string, declaredIn: string): DeclaredPackage[] {
+  // A comment may hold a parenthesis or a quote of its own, or a package that is no longer declared.
+  const text = blankStringAwareComments(source, { quotes: '"', stringsEndAtLine: true });
   const out: DeclaredPackage[] = [];
   // .package(url: "https://github.com/Alamofire/Alamofire.git", from: "5.0.0")
   // .package(name: "Foo", url: "...", .upToNextMajor(from: "1.0.0"))

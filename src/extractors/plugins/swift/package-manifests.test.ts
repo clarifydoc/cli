@@ -16,6 +16,24 @@ describe("the packages of a Package.swift", () => {
     ].join("\n"))).toEqual([["match-kit", "5.0.0"], ["table-kit", "1.2.0"], ["LocalKit", null], ["card-kit", "3.0.0"]]);
   });
 
+  it("are read past a comment, whatever parenthesis or quote it leaves open", async () => {
+    expect(await read([
+      "dependencies: [",
+      "  .package(",
+      '    url: "https://github.com/league/match-kit.git", // the fork (see #12',
+      '    from: "5.0.0"',
+      "  ),",
+      "  .package(",
+      '    /* a 5" ball :) */',
+      '    url: "https://github.com/league/table-kit",',
+      '    from: "1.2.0"',
+      "  ),",
+      '  // .package(url: "https://github.com/league/old-kit", from: "0.9.0"),',
+      '  .package(name: "CardKit", path: "kits/card"),',
+      "]",
+    ].join("\n"))).toEqual([["match-kit", "5.0.0"], ["table-kit", "1.2.0"], ["CardKit", null]]);
+  });
+
   it("are none where the call is not closed", async () => {
     expect(await read(`.package(url: "https://github.com/league/match-kit"${"(a".repeat(40)}`)).toEqual([]);
   });
