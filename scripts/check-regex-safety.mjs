@@ -38,7 +38,8 @@
 //
 // Every regex literal and every `RegExp(…)` / `new RegExp(…)` built from string literals, templates, `+` of them and the
 // file's own constants that hold one (any other `${…}` reads as one letter) is read with tree-sitter's TypeScript
-// grammar, in src/ (tests included) and scripts/; the Rust sources with its Rust grammar. The nested rule is a heuristic:
+// grammar, in src/ (tests included) and scripts/; the Rust sources with its Rust grammar. A pattern in a stretch of code
+// that grammar cannot read is not seen. The nested rule is a heuristic:
 // it reasons about what each part can match over a sample of characters, and it does not see polynomial
 // (quadratic) shapes — code scanning still runs on every push, and its alerts are read after it. The arms rule is exact
 // but for what a lookbehind, a `\b` or a longer lookahead forbids, which it does not know.
@@ -172,9 +173,9 @@ function parseRegex(source, flags = "") {
         const look = /^\(\?(?:[=!]|<[=!])/.exec(source.slice(i));
         if (look) {
           i += look[0].length;
-          const ahead = alternatives();
+          const inside = alternatives();
           i++;
-          alts[alts.length - 1].push(quantifierAt({ kind: "assert", ...(look[0].length === 3 ? { ahead, not: look[0] === "(?!" } : {}), min: 1, max: 1 }));
+          alts[alts.length - 1].push(quantifierAt({ kind: "assert", ...(look[0].length === 3 ? { ahead: inside, not: look[0] === "(?!" } : { behind: inside }), min: 1, max: 1 }));
           continue;
         }
         const head = /^\(\?(?::|<[A-Za-z_$][\w$]*>)?|^\(/.exec(source.slice(i));
@@ -261,6 +262,8 @@ const bits = (set) => [...set].reduce((all, c) => all | BIT.get(c), 0n);
 const ANY = bits(ALL);
 /** Copies written out for a count at most: `x{4}` is four, `x{2,5}` two and three that may be missing. */
 const MOST_COPIES = 8;
+/** A group repeated up to this often stays cheap whatever it reads: two ways a round are a thousand in ten. */
+const MOST_ROUNDS = 10;
 /** A group with more positions than this is not judged: the graph of their pairs is their square. */
 const MOST_POSITIONS = 400;
 
@@ -279,27 +282,38 @@ function allowedNext(n) {
 
 /**
  * The graph of a repeated group: `edges[p]` maps each position that can come after `p` to the characters it reads
- * there. A part is { empty, first, last }: `empty` says which characters may follow when the part matches nothing
- * (0n when it cannot), `first` which position reads which character first, `last` where the part can end and what
- * may follow there.
+ * there. A part is { empty, first, last }: `empty` says which characters may follow when the part matches nothing,
+ * `first` which position reads which character first, `last` where the part can end and what may follow there.
+ * Characters are { one, two }: those with a way at all, and those with two (`(?:x?|y?)` is empty in two ways).
  */
 function positionsOf(alts) {
   const edges = [];
-  const join = (map, other, mask = ANY) => { for (const [p, m] of other) if (m & mask) map.set(p, (map.get(p) ?? 0n) | (m & mask)); return map; };
+  const NEVER = { one: 0n, two: 0n };
+  const ALWAYS = { one: ANY, two: 0n };
+  /** Both in a row, and either of the two. */
+  const and = (a, b) => ({ one: a.one & b.one, two: (a.two & b.one) | (a.one & b.two) });
+  const or = (a, b) => ({ one: a.one | b.one, two: a.two | b.two | (a.one & b.one) });
+  const join = (map, other, mask = ALWAYS) => {
+    for (const [p, m] of other) {
+      const ways = and(m, mask);
+      if (ways.one) map.set(p, or(map.get(p) ?? NEVER, ways));
+    }
+    return map;
+  };
   const connect = (last, first) => { for (const [p, m] of last) join(edges[p], first, m); };
-  const EMPTY = { empty: ANY, first: new Map(), last: new Map() };
+  const EMPTY = { empty: ALWAYS, first: new Map(), last: new Map() };
   const then = (a, b) => {
     connect(a.last, b.first);
-    return { empty: a.empty & b.empty, first: join(new Map(a.first), b.first, a.empty), last: join(new Map(b.last), a.last, b.empty) };
+    return { empty: and(a.empty, b.empty), first: join(new Map(a.first), b.first, a.empty), last: join(new Map(b.last), a.last, b.empty) };
   };
   const once = (n) => {
-    if (n.kind === "assert") return { empty: allowedNext(n), first: new Map(), last: new Map() };
+    if (n.kind === "assert") return { empty: { one: allowedNext(n), two: 0n }, first: new Map(), last: new Map() };
     if (n.kind === "group") return either(n.alts);
     if (edges.push(new Map()) > MOST_POSITIONS) throw new RangeError("too many positions");
     const p = edges.length - 1;
-    return { empty: 0n, first: new Map([[p, bits(n.set)]]), last: new Map([[p, ANY]]) };
+    return { empty: NEVER, first: new Map([[p, { one: bits(n.set), two: 0n }]]), last: new Map([[p, ALWAYS]]) };
   };
-  const looped = (part) => { connect(part.last, part.first); return { ...part, empty: ANY }; };
+  const looped = (part) => { connect(part.last, part.first); return { ...part, empty: ALWAYS }; };
   const part = (n) => {
     if (n.kind === "assert") return n.min === 0 ? EMPTY : once(n);
     let whole = EMPTY;
@@ -307,12 +321,12 @@ function positionsOf(alts) {
     if (n.max === Infinity) return then(whole, looped(once(n)));
     // `x{0,2}` is `(?:xx?)?`: a second copy only behind the first, or one `x` would read two ways.
     let more = EMPTY;
-    for (let k = Math.min(n.max - n.min, MOST_COPIES); k > 0; k--) more = { ...then(once(n), more), empty: ANY };
+    for (let k = Math.min(n.max - n.min, MOST_COPIES); k > 0; k--) more = { ...then(once(n), more), empty: ALWAYS };
     return then(whole, more);
   };
   const either = (choices) =>
     choices.map((alt) => alt.reduce((whole, n) => then(whole, part(n)), EMPTY))
-      .reduce((a, b) => ({ empty: a.empty | b.empty, first: join(new Map(a.first), b.first), last: join(new Map(a.last), b.last) }), { empty: 0n, first: new Map(), last: new Map() });
+      .reduce((a, b) => ({ empty: or(a.empty, b.empty), first: join(new Map(a.first), b.first), last: join(new Map(a.last), b.last) }), { empty: NEVER, first: new Map(), last: new Map() });
   looped(either(alts));
   return edges;
 }
@@ -327,7 +341,7 @@ function readsTwice(edges) {
     while (stack.length) {
       const pair = stack.pop();
       for (const [p, m] of next[Math.floor(pair / n)]) for (const [q, k] of next[pair % n]) {
-        if (!(m & k)) continue;
+        if (!(m.one & k.one)) continue;
         const to = Math.min(p, q) * n + Math.max(p, q);
         if (!seen.has(to)) { seen.add(to); stack.push(to); }
       }
@@ -337,21 +351,28 @@ function readsTwice(edges) {
   for (let p = 0; p < n; p++) {
     const parted = [];
     const after = [...edges[p]];
+    for (const [q, m] of after) if (m.two) parted.push(q * n + q);
     for (let a = 0; a < after.length; a++) for (let b = a + 1; b < after.length; b++)
-      if (after[a][1] & after[b][1]) parted.push(Math.min(after[a][0], after[b][0]) * n + Math.max(after[a][0], after[b][0]));
+      if (after[a][1].one & after[b][1].one) parted.push(Math.min(after[a][0], after[b][0]) * n + Math.max(after[a][0], after[b][0]));
     if (parted.length && reach(edges, parted).has(p * n + p)) return true;
   }
   return false;
 }
+
+/** An alternative of a lookbehind as the engine reads it, from its end. */
+const backwards = (alt) => alt.map((n) => (n.kind === "group" ? { ...n, alts: n.alts.map(backwards) } : n)).reverse();
 
 /** A repeated group whose rounds can read the same text in two ways (two arms, an arm and the round after it), before a part that can fail. */
 function ambiguousArms(tree) {
   const canFail = (tail) => tail.some((n) => n.min > 0 && (n.kind !== "group" || n.alts.every((a) => canFail(a))));
   const visit = (alts, outerTail) =>
     alts.some((alt) => alt.some((n, k) => {
+      // A lookahead ends by itself; what is read backwards fails on what stands before it.
+      if (n.ahead) return visit(n.ahead, []);
+      if (n.behind) return visit(n.behind.map(backwards), []);
       if (n.kind !== "group") return false;
       const after = [...alt.slice(k + 1), ...outerTail];
-      if (n.max === Infinity && canFail(after)) {
+      if (n.max > MOST_ROUNDS && canFail(after)) {
         try { if (readsTwice(positionsOf(n.alts))) return true; } catch (e) { if (!(e instanceof RangeError)) throw e; }
       }
       return visit(n.alts, after);

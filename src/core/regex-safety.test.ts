@@ -67,6 +67,12 @@ describe("check-regex-safety", () => {
       String.raw`\bvar\s(?:\[\]|\*|\[\]\*)*[A-Z]`,
       String.raw`^(?:\\u[0-9a-f]{4}|\\.|[^\\])*$`,
       String.raw`^(?:[a-z][\w-]*\w|[a-z]\w*)(?:::(?:[a-z][\w-]*\w|[a-z]\w*))*\(`,
+      // Two arms that can both be empty are two ways to read what follows them.
+      String.raw`^(?:(?:\s?|,?)\w)*;`,
+      // Neither a limit nor a group that only looks makes it cheap.
+      String.raw`^(?:\\.|.){0,200}"`,
+      String.raw`^(?=(?:\\.|.)*")\w`,
+      String.raw`(?<="(?:\\.|.)*)\w`,
     ];
     expect(rulesOf(shapes.map((shape) => `const SHAPE = /${shape}/;`))).toEqual(shapes.map(() => "arms"));
   });
@@ -82,6 +88,10 @@ describe("check-regex-safety", () => {
       String.raw`^(?:\*{0,2}\w+,)*$`,
       String.raw`^(?:\\.|.)*`,
       String.raw`^(?:\\u[0-9a-f]{4}|\\[^u]|[^\\])*$`,
+      String.raw`^(?:(?:\s*,)?\w)*;`,
+      String.raw`^(?:\\.|.){0,4}"`,
+      String.raw`^(?!(?:\\.|.)*)\w`,
+      String.raw`(?<=(?:\\.|.)*")\w`,
     ];
     expect(rulesOf(shapes.map((shape) => `const SHAPE = /${shape}/;`))).toEqual(shapes.map(() => "ok"));
   });
