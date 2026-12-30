@@ -155,7 +155,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     // port: src/extractors/plugins/go/index.ts#withGoDeclaredReturns@90b700b28e5d
     fn finish(&self, draft: &mut Draft<'t>) {
         let text = &self.text;
-        let made = Made::new(text.forms, Go::LEXICON.line_comment, LITERALS);
+        let made = Made::new::<Go>(text.forms, LITERALS);
         let of_literals = CallArgs::new(text);
         let complete = |function: &mut Function<'t>| {
             made.add_calls(function);

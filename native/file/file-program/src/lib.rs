@@ -39,7 +39,7 @@ mod uses;
 mod verbs;
 
 pub use analysis::read;
-pub use body::Body;
+pub use body::{inline_body_column, Body};
 pub use call::{ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, Origin};
 pub use class::{Class, ClassKind, Field, Layout};
 pub use code::Code;

@@ -1,5 +1,7 @@
 //! The body of a function, for a language whose lines give what stands in it.
 
+use js_regex::js_regex;
+
 use crate::code::Code;
 use crate::forms::Forms;
 
@@ -43,9 +45,37 @@ impl<'t> Body<'t> {
     }
 }
 
+/// Where in a line a body begins behind the `{` or the `=` that opens it, for a declaration whose name ends at `from`.
+///
+// port: src/extractors/plugins/shared/regex-base.ts#inlineBodyColumn@4809ab4b600a
+pub fn inline_body_column(line: &str, from: usize) -> Option<usize> {
+    let bytes = line.as_bytes();
+    if from == 0 {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (at, byte) in bytes.iter().enumerate().skip(from) {
+        match byte {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            _ if depth > 0 => {}
+            b'{' => return Some(at + 1),
+            b'=' => match (bytes.get(at + 1), bytes[at - 1]) {
+                (Some(b'>'), _) => return Some(at + 2),
+                (Some(b'='), _) | (_, b'=' | b'!' | b'<' | b'>' | b':') => {}
+                // What holds a function: its body does not begin here.
+                _ => return (!js_regex!(r"^\s*(?:function|func|fun|fn|sub|lambda|proc)\b").test(&line[at + 1..])).then_some(at + 1),
+            },
+            _ => {}
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Body;
+    use super::{inline_body_column, Body};
+
     use crate::code::Code;
     use crate::forms::tests::blankings;
 
@@ -63,5 +93,21 @@ mod tests {
         // The line reads in another way from there on.
         assert_eq!(read((3, 3), Some(6)), (3, vec!["b(\"z\") }"], "b(\" \") }", 1));
         assert_eq!(read((3, 9), None), (4, vec![], "", 0));
+    }
+
+    #[test]
+    fn a_body_begins_behind_what_opens_it() {
+        let body = |line: &str| inline_body_column(line, 4).map(|at| line[at..].to_string());
+        for (line, rest) in [
+            ("kick(a: [u8; 2]) -> Goal { a }", Some(" a }")),
+            ("kick({ a }) { b }", Some(" b }")),
+            ("kick = goal()", Some(" goal()")),
+            ("kick() => goal()", Some(" goal()")),
+            ("kick(a = 1) == b <= c", None),
+            ("kick = function(ball)", None),
+            ("kick();", None),
+        ] {
+            assert_eq!(body(line).as_deref(), rest, "{line}");
+        }
     }
 }

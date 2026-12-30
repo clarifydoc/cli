@@ -173,6 +173,9 @@ fn adopt<'t>(draft: &mut Draft<'t>, extents: &[(u32, u32)]) {
 ///
 // port: src/core/regex-extractor.ts#topLevelSetup@3eda3a35681b
 pub fn setup<'t, L: Language>(forms: &Forms<'t>, draft: &Draft<'t>, outside: Option<Vec<FoundCall<'t>>>, data: &[u32]) -> Option<Function<'t>> {
+    if !L::SETUP {
+        return None;
+    }
     let mut lines: Vec<Line> = forms.calls.clone();
     let spans = draft.members().map(|function| (function.line, function.end_line)).chain(draft.classes.iter().map(|class| (class.line, class.end_line)));
     for (line, end) in spans {

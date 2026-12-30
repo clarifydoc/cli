@@ -30,6 +30,8 @@ pub trait Language {
     const IMPORTS_BIND_NAMES: bool;
     /// It has `a ? b : c`.
     const CONDITIONALS: bool;
+    /// What runs outside of the functions of a file is a function of its own (`topLevelCalls`).
+    const SETUP: bool = true;
     /// How the statements of a body are read of its lines.
     const BLOCKS: Blocks;
     /// What is read of one of its files.
@@ -103,7 +105,7 @@ pub trait Program<'t>: Sized {
     fn is_exported(&self, row: usize, name: &str) -> bool;
 
     /// Reads what a handler answers with and what it takes of a request.
-    fn handler(&self, function: &mut Function<'t>);
+    fn handler(&self, _function: &mut Function<'t>) {}
 
     /// The types of the file. A function that is a method goes from the list into its type.
     fn classes(&self, functions: &mut Vec<Function<'t>>) -> Vec<Class<'t>>;
@@ -111,19 +113,23 @@ pub trait Program<'t>: Sized {
     fn imports(&self) -> Vec<Import<'t>>;
 
     /// Reads the routes of a file that is no test, and what else is told of routes. It changes the calls of functions.
-    fn routes(&self, draft: &mut Draft<'t>, facts: &mut Facts);
+    fn routes(&self, _draft: &mut Draft<'t>, _facts: &mut Facts) {}
 
     /// Reads the places where the file reads and writes data. Gives their lines, from 1.
-    fn data_sources(&self, draft: &Draft<'t>, facts: &mut Facts) -> Vec<u32>;
+    fn data_sources(&self, _draft: &Draft<'t>, _facts: &mut Facts) -> Vec<u32> {
+        Vec::new()
+    }
 
     /// What is read once all functions and types are there.
-    fn finish(&self, draft: &mut Draft<'t>);
+    fn finish(&self, _draft: &mut Draft<'t>) {}
 
     /// All other lists of the file.
-    fn lists(&self, draft: &Draft<'t>, facts: &mut Facts);
+    fn lists(&self, _draft: &Draft<'t>, _facts: &mut Facts) {}
 
     /// The tables that types of the file stand for, and how they belong to each other.
-    fn entities(&self, draft: &mut Draft<'t>) -> Entities<'t>;
+    fn entities(&self, _draft: &mut Draft<'t>) -> Entities<'t> {
+        Entities::default()
+    }
 
     /// Writes what only this language says of a file.
     fn flags(&self, _out: &mut Writer) {}

@@ -9,11 +9,11 @@ use file_core::{Answer, Facts, File, FrameworkHints, Spec};
 use js_regex::JsRegex;
 use model::Writer;
 
-use crate::{read, Blocks, Class, Declared, Draft, Entities, Forms, Function, Head, Import, Language, Lexicon, Param, Program, Quoted, Texts};
+use crate::{read, Blocks, Class, Declared, Draft, Forms, Function, Head, Import, Language, Lexicon, Param, Program, Quoted, Texts};
 
-struct Pitch;
+pub(crate) struct Pitch;
 
-struct Reading<'t> {
+pub(crate) struct Reading<'t> {
     texts: Texts<'t>,
     forms: &'t Forms<'t>,
 }
@@ -97,8 +97,6 @@ impl<'t> Program<'t> for Reading<'t> {
         name.starts_with(|c: char| c.is_ascii_uppercase())
     }
 
-    fn handler(&self, _: &mut Function<'t>) {}
-
     fn classes(&self, _: &mut Vec<Function<'t>>) -> Vec<Class<'t>> {
         let class = |row: usize| {
             let name = self.line(row).strip_prefix("squad ")?.split(' ').next()?;
@@ -118,14 +116,6 @@ impl<'t> Program<'t> for Reading<'t> {
 
     fn data_sources(&self, _: &Draft<'t>, _: &mut Facts) -> Vec<u32> {
         (1..).zip(&self.forms.raw).filter(|(_, line)| line.text.contains("select")).map(|(line, _)| line).collect()
-    }
-
-    fn finish(&self, _: &mut Draft<'t>) {}
-
-    fn lists(&self, _: &Draft<'t>, _: &mut Facts) {}
-
-    fn entities(&self, _: &mut Draft<'t>) -> Entities<'t> {
-        Entities::default()
     }
 
     fn flags(&self, out: &mut Writer) {

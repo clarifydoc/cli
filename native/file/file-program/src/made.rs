@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use js_regex::{column, js_regex};
 use model::{is_word_byte, trim_end};
 
-use crate::{Call, Forms, Function};
+use crate::{Call, Forms, Function, Language};
 
 /// How a language writes a literal that makes a type (`StructLiteralRules`).
 #[derive(Debug, Clone, Copy)]
@@ -30,8 +30,8 @@ pub struct Made<'f, 't> {
 }
 
 impl<'f, 't> Made<'f, 't> {
-    pub fn new(forms: &'f Forms<'t>, line_comment: &'static str, rules: LiteralRules) -> Self {
-        Made { forms, line_comment, rules, lines: vec![OnceCell::new(); forms.count()] }
+    pub fn new<L: Language>(forms: &'f Forms<'t>, rules: LiteralRules) -> Self {
+        Made { forms, line_comment: L::LEXICON.line_comment, rules, lines: vec![OnceCell::new(); forms.count()] }
     }
 
     fn line(&self, row: usize) -> &str {
@@ -187,16 +187,16 @@ fn blanked<'l>(line: &'l str, line_comment: &str) -> Cow<'l, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Blankings, Lexicon};
+    use crate::tests::Pitch;
+    use crate::Blankings;
 
     const RULES: LiteralRules = LiteralRules { separator: ".", is_capital: false, lead_words: &["return", "case"], not_types: &["struct", "map"] };
 
     fn made(source: &str, rules: LiteralRules) -> Vec<(String, u32, u32)> {
-        let lexicon = Lexicon { line_comment: "//", block_comment: ("/*", "*/"), nests: false, strings: &[], raw_string: None };
-        let all = Blankings::new(source.split('\n'), &lexicon, |_| ());
+        let all = Blankings::new(source.split('\n'), &Pitch::LEXICON, |_| ());
         let forms = all.forms();
         let mut function = Function::new("kick", 1, forms.count() as u32);
-        Made::new(&forms, lexicon.line_comment, rules).add_calls(&mut function);
+        Made::new::<Pitch>(&forms, rules).add_calls(&mut function);
         function.calls.iter().inspect(|call| assert!(call.facts().constructs)).map(|call| (call.name.to_string(), call.line, call.column)).collect()
     }
 
