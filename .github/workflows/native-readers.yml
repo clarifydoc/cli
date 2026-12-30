@@ -7,7 +7,7 @@ name: Native readers
 #            that was built from other sources or reads a file differently fails (scripts/check-native.mjs)
 #   engine   native/linker.wasm and native/file-reader.wasm are not committed. They are built here, their tests run with
 #            them (without them they are skipped), and the CLI's own sources are analyzed with both engines, which fails
-#            on a difference. These sources hold no stylesheet, so the file reader is compared by its tests alone. The
+#            on a difference. These sources hold no file it reads, so the file reader is compared by its tests alone. The
 #            modules are kept as an artifact of the run
 #   package  the packed npm package loads every module (scripts/smoke-tarball.mjs), as release.yml checks a release
 on:
@@ -22,6 +22,7 @@ on:
       - "scripts/check-rust.mjs"
       - "scripts/copy-grammars.mjs"
       - "scripts/install-size-floor.json"
+      - "scripts/lib/build-module.mjs"
       - "scripts/lib/files.mjs"
       - "scripts/native-readers.mjs"
       - "scripts/smoke-tarball.mjs"
@@ -40,6 +41,7 @@ on:
       - "scripts/check-rust.mjs"
       - "scripts/copy-grammars.mjs"
       - "scripts/install-size-floor.json"
+      - "scripts/lib/build-module.mjs"
       - "scripts/lib/files.mjs"
       - "scripts/native-readers.mjs"
       - "scripts/smoke-tarball.mjs"

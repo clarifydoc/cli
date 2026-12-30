@@ -190,14 +190,16 @@ committed, runs the tests that need them and analyzes the CLI's own sources with
 
 ## Building the modules
 
-`node scripts/build-native.mjs` builds them and writes `native/<name>.wasm`. Run it after a change in a crate that a
-module links and commit the modules with the sources. The `tree-sitter` runtime, the grammar crates, the compiler
+`node scripts/build-native.mjs` builds the two readers and writes `native/<name>.wasm`. Run it after a change in a crate
+that a reader links, and commit the modules with the sources. `node scripts/build-engine.mjs` builds the engine's modules,
+which are not committed. What every module needs is in one place, `buildModule` in
+[build-module.mjs](../scripts/lib/build-module.mjs). The `tree-sitter` runtime, the grammar crates, the compiler
 ([rust-toolchain.toml](rust-toolchain.toml)) and the wasi-sdk are pinned, and source paths are remapped, so a module holds
 no local path and two builds on one system give the same bytes.
 
 Each module carries the hash of its own sources (`sourcesHash`): the crates it links, their pinned packages, the
-workspace settings that reach them, the compiler and the build script. A crate or a dependency that it does not link
-changes neither its hash nor its bytes, and neither does `[workspace.metadata]`. One exception asks for a rebuild that
+workspace settings that reach them, the compiler and the scripts that build it. A crate or a dependency that it does
+not link changes neither its hash nor its bytes, and neither does `[workspace.metadata]`. One exception asks for a rebuild that
 gives the same code: a crate that turns on an optional dependency of a package the module links, which `Cargo.lock` then
 lists for both. The build fails when the compiler read a file the hash leaves out.
 

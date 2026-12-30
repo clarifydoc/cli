@@ -149,7 +149,7 @@ function reaches([table, key, ...rest], linked, words) {
 /**
  * The hash of what module `name` is built from: the files of its crate and of the local crates it depends on, the
  * packages `Cargo.lock` gives them, and what of the shared build files reaches them (the workspace manifest, the
- * compiler pin, the build script). A crate the module does not link, and what the shared files say of it, is left out,
+ * compiler pin, the scripts that build it). A crate the module does not link, and what the shared files say of it, is left out,
  * so adding or changing one leaves the module current. What this cannot tell apart counts as an input: an optional
  * dependency of a linked package is in `Cargo.lock` as soon as any crate of the workspace turns it on.
  */
@@ -158,7 +158,8 @@ export function sourcesHash(root, name) {
   const { linked, folders } = cratesOf(root, name);
   // What cargo and rustup read too where it is there, by its old name as well.
   const settings = [join(native, "rust-toolchain"), ...[root, native].flatMap((folder) => ["config", "config.toml"].map((file) => join(folder, ".cargo", file)))];
-  const files = [...folders.flatMap(crateFiles), join(root, "scripts", ENGINE_MODULES.includes(name) ? "build-engine.mjs" : "build-native.mjs"), ...settings.filter((file) => existsSync(file))];
+  const scripts = [ENGINE_MODULES.includes(name) ? "build-engine.mjs" : "build-native.mjs", "lib/build-module.mjs"].map((file) => join(root, "scripts", file));
+  const files = [...folders.flatMap(crateFiles), ...scripts, ...settings.filter((file) => existsSync(file))];
   const inputs = files.map((file) => [posixFrom(root, file), textOf(file)]);
   for (const p of linked) inputs.push([`package ${p.name} ${p.version}`, `${p.source} ${p.checksum} ${p.dependsOn.map((d) => `${d.name} ${d.version}`).sort().join(", ")}`]);
   const shared = (file, counts) => {
@@ -179,12 +180,13 @@ const filesUnder = (path) =>
 /**
  * The local files the compiler or a build script read for module `name` (its `<crate>.d` file, as Cargo writes it) that
  * `sourcesHash` leaves out: data a crate includes from elsewhere, or a file named like a test. The build refuses them.
+ * What the build itself wrote, under `target`, is none of them.
  */
-export function unhashedSources(root, name, depInfo) {
+export function unhashedSources(root, name, depInfo, target = join(root, "native", "target")) {
   const hashed = new Set(cratesOf(root, name).folders.flatMap(crateFiles).map((file) => posixFrom(root, file)));
   const read = depInfo.slice(depInfo.indexOf(": ") + 2).split("\n")[0].split(/(?<!\\) /).filter(Boolean);
-  const files = read.flatMap((path) => filesUnder(path.replaceAll("\\ ", " "))).map((file) => posixFrom(root, file));
-  return files.filter((file) => !hashed.has(file) && !file.startsWith("native/target/"));
+  const files = read.flatMap((path) => filesUnder(path.replaceAll("\\ ", " "))).filter((file) => posixFrom(target, file).startsWith("../"));
+  return files.map((file) => posixFrom(root, file)).filter((file) => !hashed.has(file));
 }
 
 /** A module's bytes with `hash` in its custom section. */

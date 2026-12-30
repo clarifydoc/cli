@@ -11,7 +11,7 @@ interface NativeReaders {
   NATIVE_READERS: { name: string }[];
   sourcesHash(root: string, name: string): string;
   stampOf(module: WebAssembly.Module): string | null;
-  unhashedSources(root: string, name: string, depInfo: string): string[];
+  unhashedSources(root: string, name: string, depInfo: string, target?: string): string[];
 }
 
 const scripts = async () => (await import(/* @vite-ignore */ `${root}scripts/native-readers.mjs`)) as NativeReaders;
@@ -40,6 +40,7 @@ describe("the committed modules", () => {
 /** A workspace of one reader, the core it links, and what an unrelated crate adds to the files both share. */
 const WORKSPACE: Record<string, string> = {
   "scripts/build-native.mjs": "// builds\n",
+  "scripts/lib/build-module.mjs": "// builds one\n",
   "native/rust-toolchain.toml": '# The pin.\n[toolchain]\nchannel = "1.90.0"\nprofile = "minimal"\n',
   "native/Cargo.toml": `[workspace]
 resolver = "2"
@@ -199,6 +200,7 @@ name = "tree-sitter"`);
     ["the resolver", "native/Cargo.toml", 'resolver = "2"', 'resolver = "3"'],
     ["the compiler", "native/rust-toolchain.toml", "1.90.0", "1.91.0"],
     ["the build script", "scripts/build-native.mjs", "// builds", "// builds with -Os"],
+    ["what both build scripts share", "scripts/lib/build-module.mjs", "builds one", "builds one with -Os"],
   ])("changes with %s", (_what, file, from, to) => {
     expect(hashOf((edit) => edit(file, from, to))).not.toBe(hashOf());
   });
@@ -238,6 +240,11 @@ name = "tree-sitter"`);
     expect(unhashedSources(at, "match-reader", read("native/match-reader/src/lib.rs", "native/shared data/kinds.txt"))).toEqual(["native/shared data/kinds.txt"]);
     // A build script that watches a folder: cargo names the folder alone.
     expect(unhashedSources(at, "match-reader", read("native/match-core/src"))).toEqual([]);
-    expect(unhashedSources(at, "match-reader", read("scripts"))).toEqual(["scripts/build-native.mjs"]);
+    expect(unhashedSources(at, "match-reader", read("scripts"))).toEqual(["scripts/build-native.mjs", "scripts/lib/build-module.mjs"]);
+    // Built in another folder, which stands beside the sources or among them.
+    for (const folder of ["../built", "native/built"]) {
+      expect(unhashedSources(at, "match-reader", read(`${folder}/release/out/table.rs`), join(at, folder))).toEqual([]);
+      expect(unhashedSources(at, "match-reader", read(`${folder}-by-hand/table.rs`), join(at, folder))).toHaveLength(1);
+    }
   });
 });
