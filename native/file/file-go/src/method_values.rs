@@ -1,6 +1,6 @@
 //! The methods that a function hands on as values, for a file without a tree: `Wrap(h.Health)`.
 
-use file_program::{Call, Function, Param};
+use file_program::{Call, Function, Param, Route};
 use js_regex::{column, js_regex};
 use lookup::LookupSet;
 use model::{trim, trim_start};
@@ -26,6 +26,24 @@ fn bound<'c>(params: &'c [Param], head: &'c str, body: &'c str) -> LookupSet<&'c
     let stated = js_regex!(r"\bvar\s+([A-Za-z_]\w*)", "g").match_all(body);
     let locals = short.chain(stated).filter_map(|found| found.get(1)).flat_map(|names| names.split(',').map(trim));
     params.iter().map(|param| &*param.name).chain(receiver).chain(locals).filter(|name| *name != "_").collect()
+}
+
+/// Takes the methods that a function hands on out of its calls where they are the handlers of routes that it registers.
+///
+// port: src/extractors/plugins/go/index.ts#dropRouteHandlerValues@2def0c9e8709
+pub fn drop_handlers(function: &mut Function, routes: &[Route]) {
+    if !function.calls.iter().any(|call| call.facts().is_passed) {
+        return;
+    }
+    let lines = function.line..=function.end_line;
+    let handlers: Vec<&str> =
+        routes.iter().filter(|route| lines.contains(&route.line)).filter_map(|route| route.handler.as_deref()).filter(|handler| !handler.is_empty()).collect();
+    if handlers.is_empty() {
+        return;
+    }
+    let is_handler = |name: &str| handlers.iter().any(|handler| handler.strip_suffix(name).is_some_and(|before| before.is_empty() || before.ends_with('.')));
+    function.calls.list.retain(|call| !call.facts().is_passed || !is_handler(&call.name));
+    function.calls.forget_held();
 }
 
 /// Adds to the calls of a function the methods that it hands on. One that it calls as well is there already.
@@ -77,10 +95,9 @@ pub fn add(function: &mut Function, code: &Code) {
 
 #[cfg(test)]
 mod tests {
-    use super::add;
+    use super::{add, drop_handlers};
     use crate::testkit::with_text;
-    use crate::text::Code;
-    use file_program::{Call, Function, Param};
+    use file_program::{Call, Function, Param, Route};
 
     #[test]
     fn a_method_is_handed_on() {
@@ -89,9 +106,25 @@ mod tests {
             let mut function = Function::new("Go", 2, 8);
             function.params = vec![Param { name: "m".into(), of: None }];
             function.calls.list = vec![Call::new("m.Run", 9, 0)];
-            add(&mut function, &Code::new(text.forms.kept.iter().map(|line| line.text.into())));
+            add(&mut function, &text.served);
             let told: Vec<_> = function.calls.iter().map(|call| (&*call.name, call.line, call.column)).collect();
             assert_eq!(told, [("m.Run", 9, 0), ("a.Kick", 4, 8), ("x.Stop", 4, 18)]);
         });
+    }
+    #[test]
+    fn the_handler_of_a_route_is_not_handed_on() {
+        let passed = |name: &'static str| {
+            let mut call = Call::new(name, 3, 0);
+            call.facts_mut().is_passed = true;
+            call
+        };
+        let left = |line| {
+            let mut function = Function::new("Serve", 2, 8);
+            function.calls.list = vec![passed("clubs.List"), passed("List"), passed("ist"), Call::new("s.clubs.List", 3, 0)];
+            drop_handlers(&mut function, &[Route { handler: Some("s.clubs.List".into()), line, ..Route::default() }, Route { line: 3, ..Route::default() }]);
+            function.calls.iter().map(|call| call.name.to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(left(8), ["ist", "s.clubs.List"]);
+        assert_eq!(left(9).len(), 4);
     }
 }

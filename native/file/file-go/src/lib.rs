@@ -9,38 +9,59 @@ mod built;
 // A step marked `#[inline(never)]` stays a function of its own: the build refuses one that a browser would compile slowly.
 mod addressed_types;
 mod arg_origins;
+mod build_constraints;
 mod call_args;
 mod classes;
 mod conditions;
+mod constants;
+mod data_sources;
 mod declared_types;
+mod di_bindings;
 mod element_types;
+mod entities;
 mod fields;
 mod func_vars;
 mod functions;
 mod generics;
+mod grpc_register;
 mod head_paths;
+mod http_clients;
+mod huma;
 mod imports;
 mod initializer;
 mod literals;
 mod locals;
 mod member_effects;
 mod method_values;
+mod module_values;
+mod mq_destinations;
 mod names;
 mod package;
+mod path_arg_calls;
 mod program;
+mod request_access;
+mod responses;
 mod returned_text;
+mod routes;
 mod scan;
+mod scheduled_jobs;
 mod scope;
+mod security_rules;
 mod shadows;
 mod signature;
+mod struct_columns;
 mod syntax;
 mod table_rows;
+mod taint;
 mod test_cases;
 mod test_suites;
 #[cfg(test)]
 mod testkit;
 mod text;
+mod thrift_handlers;
 mod types;
+mod where_fields;
+mod xorm;
 
 /// The walk of the tree, which the module of `native/go-reader` has too.
 #[path = "../../../go-reader/src/lib.rs"]
@@ -49,7 +70,7 @@ mod reader;
 use file_core::docs::{DocComments, C_STYLE_DOCS};
 use file_core::{Claim, File, Spec};
 use file_module::{Language as Reads, Open};
-use file_program::{blank_group_word, blank_word, Language, Lexicon, Quoted};
+use file_program::{blank_group_word, blank_word, Language, Lexicon, Quoted, Taint};
 use js_regex::{js_regex, JsRegex};
 
 pub const LANGUAGES: [Reads; 1] = [("go", &GO)];
@@ -58,6 +79,7 @@ const GO: Spec = Spec {
     read: Some(file_program::read::<Go>),
     claim: Some(claim),
     // port: src/extractors/plugins/go/manifest.ts#goManifest@d68f10853357
+    search: security_rules::search,
     names_test: |path| path.ends_with("_test.go"),
     ..Spec::NONE
 };
@@ -93,6 +115,10 @@ impl Language for Go {
 
     fn parse(text: &str) -> Option<String> {
         reader::read_text(text)
+    }
+
+    fn taint(text: &str) -> Option<Taint<'_>> {
+        taint::taint(text)
     }
 
     /// `func` of a literal and the word of a group (`var (`) read like calls.

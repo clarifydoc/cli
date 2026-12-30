@@ -1,12 +1,11 @@
 //! The lines of a file in the forms that Go is read in: each is made once, and all that is read of a line is borrowed from it.
 
-use std::borrow::Cow;
 use std::fmt::Write;
 
 use file_core::{Blanked, Line};
 use file_program::Forms;
 
-use crate::syntax::{without_comment, without_literals};
+use crate::syntax::{without_code_in_strings, without_comment, without_literals};
 
 /// The lines of a file, by their places from 0. One behind the last is empty.
 pub struct Text<'t> {
@@ -24,6 +23,8 @@ pub struct Text<'t> {
     /// from lines that are cut so.
     cut_text: &'t str,
     cut_starts: Vec<usize>,
+    /// Without comments, strings of several lines and the code that a string holds: what routes are read from.
+    pub served: Code<'t>,
 }
 
 impl<'t> Text<'t> {
@@ -43,14 +44,15 @@ impl<'t> Text<'t> {
                 cut.push_str(line.text.split_once("//").map_or(line.text, |(before, _)| before));
                 cut.push('\n');
             }
-            vec![code, blanked, cut]
+            let served: Vec<_> = forms.kept.iter().map(|line| without_code_in_strings(line.text)).collect();
+            vec![code, blanked, cut, served.join("\n")]
         });
         let lines = |text: &'t str| -> Vec<&'t str> { text.split_terminator('\n').collect() };
         let blanked = lines(&texts[1]);
         let starts_in = |lines: &[&str], text: &str| lines.iter().map(|line| line.as_ptr() as usize - text.as_ptr() as usize).collect();
         let starts = starts_in(&blanked, &texts[1]);
         let cut_starts = starts_in(&lines(&texts[2]), &texts[2]);
-        Text { forms, plain, code: lines(&texts[0]), blanked, blanked_text: &texts[1], starts, cut_text: &texts[2], cut_starts }
+        Text { forms, plain, code: lines(&texts[0]), blanked, blanked_text: &texts[1], starts, cut_text: &texts[2], cut_starts, served: Code::of(&texts[3]) }
     }
 
     pub fn count(&self) -> usize {
@@ -138,35 +140,28 @@ impl<'t> Body<'t> {
 }
 
 /// The lines of a file in a form that one of its readings makes, with the text of them all.
-pub struct Code {
-    pub text: String,
+pub struct Code<'c> {
+    pub text: &'c str,
     /// Where each line begins in it.
     starts: Vec<usize>,
 }
 
-impl Code {
-    pub fn new<'x>(lines: impl Iterator<Item = Cow<'x, str>>) -> Self {
-        let (mut text, mut starts) = (String::new(), Vec::new());
-        for line in lines {
-            if !starts.is_empty() {
-                text.push('\n');
-            }
-            starts.push(text.len());
-            text.push_str(&line);
-        }
-        Code { text, starts }
+impl<'c> Code<'c> {
+    /// `text` has a line feed between two lines.
+    pub fn of(text: &'c str) -> Self {
+        Code { text, starts: std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)).collect() }
     }
 
     pub fn count(&self) -> usize {
         self.starts.len()
     }
 
-    pub fn row(&self, row: usize) -> &str {
+    pub fn row(&self, row: usize) -> &'c str {
         self.rows(row, row + 1).0
     }
 
     /// The lines from the one at `from` up to the one at `to`, and where they begin in the text.
-    pub fn rows(&self, from: usize, to: usize) -> (&str, usize) {
+    pub fn rows(&self, from: usize, to: usize) -> (&'c str, usize) {
         let to = to.min(self.count());
         if from >= to {
             return ("", self.text.len());
@@ -223,8 +218,8 @@ mod tests {
 
     #[test]
     fn a_form_has_its_lines() {
-        let code = Code::new(["ab", "", "c"].into_iter().map(Into::into));
-        assert_eq!((code.text.as_str(), code.count(), code.row(0), code.row(1), code.row(2), code.row(3)), ("ab\n\nc", 3, "ab", "", "c", ""));
+        let code = Code::of("ab\n\nc");
+        assert_eq!((code.text, code.count(), code.row(0), code.row(1), code.row(2), code.row(3)), ("ab\n\nc", 3, "ab", "", "c", ""));
         assert_eq!((code.rows(1, 9), code.rows(2, 2), code.start_of(2)), (("\nc", 3), ("", 5), 4));
         assert_eq!([0, 2, 3, 4].map(|at| code.row_of(at)), [0, 0, 1, 2]);
     }

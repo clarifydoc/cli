@@ -16,15 +16,20 @@ use crate::generics::declared_return;
 use crate::returned_text::returned_text;
 use crate::shadows::hide_types;
 use crate::signature::{grouped_params, signature, signature_named_at, stated_result};
-use crate::syntax::without_code_in_strings;
-use crate::text::{Code, Text};
-use crate::{arg_origins, declared_types, func_vars, imports, method_values, package, test_cases, test_suites};
+use crate::text::Text;
+use crate::{
+    arg_origins, build_constraints, data_sources, declared_types, di_bindings, entities, func_vars, grpc_register, http_clients, huma, imports, method_values,
+    module_values, package, path_arg_calls, request_access, responses, routes, scheduled_jobs, test_cases, test_suites, thrift_handlers, where_fields,
+};
 
 pub struct Program<'t> {
     text: Text<'t>,
     /// The variables of the package that hold a function, by the lines that declare them.
     func_vars: LookupMap<usize, &'t str>,
     functions: Vec<GoFunction<'t>>,
+    /// The text of the file as it is written, and its path.
+    source: &'t str,
+    path: &'t str,
 }
 
 /// `Club{…}` and `&league.Club{…}` make a value of a type.
@@ -51,8 +56,8 @@ fn json_of(write: impl FnOnce(&mut Writer)) -> String {
 }
 
 impl<'t> file_program::Program<'t> for Program<'t> {
-    fn new(forms: &'t Forms<'t>, _file: &File<'t>) -> Self {
-        Program { text: Text::new(forms), func_vars: func_vars::func_vars(forms), functions: functions(forms) }
+    fn new(forms: &'t Forms<'t>, file: &File<'t>) -> Self {
+        Program { text: Text::new(forms), func_vars: func_vars::func_vars(forms), functions: functions(forms), source: file.text, path: file.path }
     }
 
     // port: src/extractors/plugins/go/index.ts#goSpec@f565d7a8b4b0
@@ -90,7 +95,11 @@ impl<'t> file_program::Program<'t> for Program<'t> {
                 && !js_regex!(r"^(?:var\s+|\s+)([a-zA-Z_]\w*)\b").test(self.text.raw(row))
     }
 
-    fn handler(&self, _function: &mut Function<'t>) {}
+    fn handler(&self, function: &mut Function<'t>) {
+        let rows = function.line as usize..(function.end_line as usize).min(self.text.count());
+        function.responses = responses::responses(&self.text, rows.clone(), &function.params);
+        function.request_access = request_access::access(&self.text, rows);
+    }
 
     fn classes(&self, functions: &mut Vec<Function<'t>>) -> Vec<Class<'t>> {
         classes(&self.text, functions)
@@ -102,16 +111,30 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         all
     }
 
-    fn routes(&self, draft: &mut Draft<'t>, _facts: &mut Facts) {
-        let code = Code::new(self.text.forms.kept.iter().map(|line| without_code_in_strings(line.text)));
+    fn routes(&self, draft: &mut Draft<'t>, facts: &mut Facts) {
+        let text = &self.text;
+        let mut told = Vec::new();
+        let mut routes = routes::routes(text, &mut told);
+        routes.extend(huma::routes(text, &mut told));
+        told.extend(thrift_handlers::facts(text));
+        told.extend(grpc_register::facts(text));
+        told.extend(routes::function_values(text));
         // The tree tells of them itself.
         if !draft.is_parsed {
-            draft.members_mut().for_each(|function| method_values::add(function, &code));
+            draft.members_mut().for_each(|function| method_values::add(function, &text.served));
         }
+        if !routes.is_empty() {
+            draft.members_mut().for_each(|function| method_values::drop_handlers(function, &routes));
+        }
+        facts.list("routes", &routes);
+        facts.list("routeFacts", &told);
     }
 
-    fn data_sources(&self, _draft: &Draft<'t>, _facts: &mut Facts) -> Vec<u32> {
-        Vec::new()
+    fn data_sources(&self, _draft: &Draft<'t>, facts: &mut Facts) -> Vec<u32> {
+        let mut sources = data_sources::sources(&self.text, &self.functions);
+        where_fields::add(&self.text, &self.functions, &mut sources);
+        facts.list("dataSources", &sources);
+        sources.iter().map(|source| source.line).collect()
     }
 
     // port: src/extractors/plugins/go/index.ts#withGoDeclaredReturns@90b700b28e5d
@@ -147,6 +170,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
 
     fn lists(&self, _draft: &Draft<'t>, facts: &mut Facts) {
         let text = &self.text;
+        facts.list("diBindings", &di_bindings::bindings(text));
         let code = code_lines(text);
         let addressed = addressed(&code);
         if !addressed.is_empty() {
@@ -170,13 +194,33 @@ impl<'t> file_program::Program<'t> for Program<'t> {
                 }),
             );
         }
+        facts.list("httpClientRegistrations", &http_clients::registrations(text));
+        facts.list("pathArgCalls", &path_arg_calls::calls(text, &self.functions));
+        let values = module_values::values(text);
+        if !values.is_empty() {
+            facts.json(
+                "moduleValues",
+                json_of(|out| {
+                    out.object(|out| {
+                        for (name, value) in &values {
+                            out.key(name).text(value);
+                        }
+                    });
+                }),
+            );
+        }
         facts.list("moduleBindings", &package::typed(text, None));
         facts.list("packageVariables", &package::names(text));
+        facts.list("entryPoints", &scheduled_jobs::jobs(text));
     }
 
-    fn entities(&self, _draft: &mut Draft<'t>) -> Entities<'t> {
-        Entities::default()
+    fn entities(&self, draft: &mut Draft<'t>) -> Entities<'t> {
+        entities::entities(self.source, draft)
     }
 
-    fn flags(&self, _out: &mut Writer) {}
+    fn flags(&self, out: &mut Writer) {
+        if let Some(constraint) = build_constraints::exclusion(self.source, self.path) {
+            out.key("excludedFromDefaultBuild").text(&constraint);
+        }
+    }
 }
