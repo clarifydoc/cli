@@ -166,10 +166,16 @@ export function getParserForKey(key: GrammarKey): Promise<Parser> {
  * 0.7 GB for a 160 KB lexer, 3 GB for a 330 KB one, 3.5 GB for a 360 KB one, for half a second, in every
  * process. Liftoff charges a loop's whole body to the tier-up budget on each turn, and a lexer turns its
  * loop once per character, so that compile came within the first line of the first file: analyzing one
- * four-line file peaked at 3.5 GB, and each worker that met one paid it again. The other grammars'
- * largest bodies are below 150 KB and tier up as before.
+ * four-line file peaked at 3.5 GB, and each worker that met one paid it again. Bodies of 80 to 145 KB
+ * took 200 to 600 MB each, and several workers compile at once.
+ *
+ * The baseline code is slower. Parsing alone took up to 19 % longer with the lexers of 80 to 145 KB, and
+ * reading a file of such a language up to 4 % longer (Elixir 3 to 7 %, OCaml 6 to 9 %); reading a whole
+ * repository with many such files took at most 3 % longer. Those over the limit: Swift, Julia, Bash,
+ * Scala, OCaml, Kotlin, F#, Objective-C, Elixir. The largest bodies below it are C# (55 KB) and Ruby
+ * (54 KB), whose compiles take about 100 MB, and those grammars tier up.
  */
-const BASELINE_ONLY_BODY_BYTES = 150_000;
+const BASELINE_ONLY_BODY_BYTES = 60_000;
 
 /** Grammar keys loaded to stay on the baseline tier. */
 const baselineOnly = new Set<GrammarKey>();

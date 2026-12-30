@@ -14,7 +14,7 @@ describe("grammars with an outsized lexer", () => {
   it("reads the largest function body of a grammar binary", () => {
     expect(largestFunctionBody(grammarBytes("tree-sitter-swift", "tree-sitter-swift.wasm"))).toBeGreaterThan(300_000);
     expect(largestFunctionBody(grammarBytes("tree-sitter-julia", "tree-sitter-julia.wasm"))).toBeGreaterThan(300_000);
-    expect(largestFunctionBody(grammarBytes("tree-sitter-python", "tree-sitter-python.wasm"))).toBeLessThan(150_000);
+    expect(largestFunctionBody(grammarBytes("tree-sitter-python", "tree-sitter-python.wasm"))).toBeLessThan(60_000);
     expect(largestFunctionBody(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]))).toBe(0);
     expect(largestFunctionBody(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 10, 0xff]))).toBe(0);
   });
@@ -39,4 +39,13 @@ describe("grammars with an outsized lexer", () => {
     await new Promise((resolve) => setTimeout(resolve, 2500));
     expect((maxRssBytes() - before) / MB).toBeLessThan(500);
   }, 20_000);
+
+  it("keeps the lexers of 80 to 145 KB on the baseline tier too, and lets the smaller ones tier up", async () => {
+    (await parseSource("class Garage { fun park(car: Car) = car.stop() }\n", "kotlin" as never, "Garage.kt")).delete();
+    (await parseSource("@implementation Garage\n- (void)park { [car stop]; }\n@end\n", "objc" as never, "Garage.m")).delete();
+    (await parseSource("class Garage { void Park(Car car) { car.Stop(); } }\n", "csharp" as never, "Garage.cs")).delete();
+    expect(isBaselineOnlyGrammar("kotlin")).toBe(true);
+    expect(isBaselineOnlyGrammar("objc")).toBe(true);
+    expect(isBaselineOnlyGrammar("csharp")).toBe(false);
+  });
 });
