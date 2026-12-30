@@ -84,6 +84,7 @@ impl Record for Class<'_> {
 
 /// Whether an entity can keep its data in a field of this name: it is none of those that tell a mapper what to do.
 fn is_column(name: &str) -> bool {
+    // port: src/extractors/entities/index.ts#ORM_NON_COLUMN_FIELDS@828b7b600403
     #[rustfmt::skip]
     const SETTINGS: [&str; 22] = [
         "fillable", "guarded", "casts", "hidden", "visible", "appends", "dates",

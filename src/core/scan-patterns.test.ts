@@ -39,7 +39,6 @@ function strangers(): Pattern[] {
 describe("the patterns and words of what Rust reads of a file", () => {
   const BASE = "../extractors/plugins/shared/regex-base.ts";
   const SHEET = "../extractors/plugins/stylesheet/index.ts";
-  const SCHEMA = "../extractors/plugins/shared/graphql-sdl.ts";
   const constant = (path: string, name: string) => {
     const text = read(path);
     const at = text.search(new RegExp(`^(?:export )?const ${name}\\b`, "m"));
@@ -104,16 +103,14 @@ describe("the patterns and words of what Rust reads of a file", () => {
     expect(words("file-core/src/calls.rs", "pub fn is_keyword(", "\n}\n")).toEqual(sorted(CONTROL_FLOW_KEYWORDS));
     expect(words("file-core/src/calls.rs", "fn is_noise(", "\n}\n")).toEqual(sorted(CALL_NOISE));
     expect(words("file-stylesheet/src/builtins.rs", "pub fn is_module(", "\n}\n")).toEqual(sorted(quoted(constant(SHEET, "SASS_MODULES"))));
-    expect(words("file-stylesheet/src/builtins.rs", "const NAMES:", "\n];")).toEqual(sorted(quoted(constant(SHEET, "BUILTIN_FUNCTIONS"))));
-    expect(words("file-core/src/records.rs", "const SETTINGS:", "];")).toEqual(sorted(quoted(constant("../extractors/entities/index.ts", "ORM_NON_COLUMN_FIELDS"))));
-    for (const [path, name, original] of [
-      ["schema.rs", "BUILTIN", "BUILTIN_SCALARS"],
-      ["schema.rs", "ROOTS", "ROOT_TYPES"],
-      ["directives.rs", "GUARDS", "AUTH_DIRECTIVES"],
-      ["directives.rs", "OPEN", "ANONYMOUS_DIRECTIVES"],
-      ["directives.rs", "ROLE_ARGUMENTS", "ROLE_ARGS"],
-    ] as const) expect(words(`file-graphql/src/${path}`, `const ${name}:`, "];"), name).toEqual(sorted(quoted(constant(SCHEMA, original))));
   });
+
+  /** Every list of words with a mark right above it that says of which constant it is the port. */
+  const lists = rust.flatMap(({ text }) =>
+    [...text.matchAll(/^ *\/\/ port: (src\/\S+)#([A-Z][A-Z0-9_]*)@\w+\n(?: *(?:\/\/|#\[).*\n)* *(?:pub )?const \w+: \[&str; \d+\] = \[([\s\S]*?)\];/gm)].map(([, path, name, own]) => [name!, `../../${path}`, own!] as const),
+  );
+  it.each(lists)("know the words of %s", (name, path, own) => expect(sorted(quoted(own))).toEqual(sorted(quoted(constant(path, name)))));
+  it("find those lists", () => expect(lists.length).toBeGreaterThan(7));
 
   it.each(REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust))("say of %s what its manifest says", (language) => {
     // `("club", &kit::CLUB)` in the crate of the language, and the table of that name.
