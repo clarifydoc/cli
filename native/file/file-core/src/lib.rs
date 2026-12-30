@@ -16,14 +16,23 @@ mod measures;
 mod params;
 #[cfg(any(test, feature = "testing"))]
 pub mod pieces;
+mod records;
+mod routes;
 mod security;
 mod source;
 mod spec;
+mod type_names;
 
 pub use analysis::{read, Answer, File, OtherFile};
 pub use blocks::{brace_end, indent_end};
 pub use calls::Calls;
 pub use facts::{Function, Param};
 pub use frameworks::FrameworkHints;
-pub use lines::{has, Line};
-pub use spec::{CallPattern, ImportPattern, Pattern, Spec};
+pub use lines::{has, Line, Texts};
+pub use marks::{Mark, Word};
+pub use params::split_list;
+pub use records::{Class, Facts, Record, Relation};
+pub use routes::{Guard, RouteMeta, RouteParam};
+pub use security::{Reads, Rule, Search};
+pub use source::Source;
+pub use spec::{CallPattern, ImportPattern, Pattern, Reading, Spec};

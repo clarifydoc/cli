@@ -10,9 +10,10 @@ use crate::functions::{functions, setup};
 use crate::lines::Texts;
 use crate::marks::Marks;
 use crate::measures::{complexities, type_references};
+use crate::records::{write_export, Facts, FURTHER_LISTS, LISTS};
 use crate::security::scan;
 use crate::source::Source;
-use crate::spec::{imports, Spec};
+use crate::spec::{imports, Reading, Spec};
 
 /// A file and what the project says of it.
 #[derive(Clone, Copy)]
@@ -59,17 +60,22 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
 fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
     let source = Source::new(file.text);
-    let marks = Marks::of(file.text);
+    let search = (spec.search)();
+    let marks = Marks::of(file.text, &search.words);
     let flags = flags::of(&source, &marks);
     // No language that is read here has names of tests of its own or folders that are packages.
     let is_test = is_test_path(file.path, file.test_directories.iter().copied(), |_| false, |_| true);
-    let issues = scan(&source, &marks, &flags, is_test);
+    let issues = if spec.searched { scan(&source, &marks, &flags, search, file.path, is_test) } else { Vec::new() };
     let texts = Texts::of(&source);
     let lines = texts.lines();
     let mut blanked = Blanked::default();
     let mut functions = functions(&lines, spec, &mut blanked);
     let imports = imports(&lines, spec);
-    let setup = setup(&lines, &functions, spec, &mut blanked);
+    let mut facts = Facts::new(file.path, is_test, spec.builtin_types);
+    if let Some(read) = spec.facts {
+        read(&Reading { path: file.path, lines: &lines, functions: &functions }, &mut facts);
+    }
+    let setup = spec.top_level_calls.then(|| setup(&lines, &functions, spec, &mut blanked)).flatten();
     let complexities = complexities(&lines, &functions, &mut blanked);
     let exported = usize::from(setup.is_some());
     if let Some(setup) = setup {
@@ -95,17 +101,18 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
         out.key("line").whole(import.line.into());
         out.close(Kind::Object);
     });
-    // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
-    out.key("exports").list(&functions[exported..], |out, function| {
-        out.open(Kind::Object);
-        out.key("name").text(function.name);
-        out.key("kind").text("function");
-        out.key("line").whole(function.line.into());
-        out.close(Kind::Object);
-    });
+    out.key("exports").open(Kind::List);
+    functions[exported..].iter().for_each(|function| write_export(&mut out, function.name, "function", function.line));
+    write_items(&mut out, &std::mem::take(&mut facts.exports).finish());
+    out.close(Kind::List);
     out.key("functions").list(functions.iter().enumerate(), |out, (n, function)| write_function(out, function, n >= exported));
-    for empty in ["classes", "routes", "dataSources", "dataMutations", "subComponents", "interactiveElements", "templateTree", "events", "screens"] {
-        out.key(empty).list([(); 0], |_, ()| ());
+    for key in LISTS {
+        out.key(key).json(facts.of(key).unwrap_or("[]"));
+    }
+    if spec.facts.is_some() {
+        for (key, list) in FURTHER_LISTS.iter().filter_map(|key| Some((key, facts.of(key)?))) {
+            out.key(key).json(list);
+        }
     }
     out.key("lineCount").whole(flags.lines as i64);
     // port: src/core/file-flags.ts#stampFlags@f9db33a858c9
@@ -127,17 +134,13 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
         }
         out.close(Kind::Object);
     });
-    out.some_list("typeReferences", &type_references(&functions), |out, reference| {
-        out.open(Kind::Object);
-        out.key("rawType").text(reference.name);
-        out.key("typeName").text(reference.name);
-        out.key("usageKind").text("instantiation");
-        out.key("sourceFile").text(file.path);
-        out.key("sourceLine").whole(reference.line.into());
-        out.key("sourceSymbol").text(reference.function);
-        out.key("confidence").text("INFERRED");
-        out.close(Kind::Object);
-    });
+    let references = type_references(&functions, spec.builtin_types);
+    if !(references.is_empty() && facts.type_references.is_empty()) {
+        out.key("typeReferences").open(Kind::List);
+        write_items(&mut out, &facts.type_references.finish());
+        references.iter().for_each(|reference| reference.write(&mut out, file.path));
+        out.close(Kind::List);
+    }
     let measured: Vec<_> = functions[exported..].iter().zip(complexities).collect();
     out.some_list("complexities", &measured, |out, (function, complexity)| {
         out.open(Kind::Object);
@@ -151,6 +154,14 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> String {
     });
     out.close(Kind::Object);
     out.finish()
+}
+
+/// Goes on in a list with items that are JSON already.
+fn write_items(out: &mut Writer, items: &str) {
+    if !items.is_empty() {
+        out.item();
+        out.json(items);
+    }
 }
 
 fn write_function(out: &mut Writer, function: &Function, exported: bool) {
@@ -187,7 +198,15 @@ fn write_function(out: &mut Writer, function: &Function, exported: bool) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
+    use js_regex::{js_regex, JsRegex};
+    use model::{SecurityCategory, SecuritySeverity};
+
     use super::*;
+    use crate::marks::{Mark, Word};
+    use crate::records::{Class, Record, Relation};
+    use crate::security::{Rule, Search};
 
     /// A language whose files name others, `needs <path>` on a line of its own, and those others again.
     const LEAGUE: Spec = Spec { other_files: Some(needed), ..Spec::NONE };
@@ -212,5 +231,106 @@ mod tests {
         let player = OtherFile { path: "player", text: Some("") };
         assert!(matches!(ask(text, &[club(), gone(), player]), Answer::Json(json) if json.starts_with(r#"{"filePath":"cup""#)));
         assert!(matches!(ask("", &[]), Answer::Json(_)));
+    }
+
+    /// A language with words, rules, types and records of its own: a line is `squad <name>`, with ` of <type>` behind it.
+    const CLUB: Spec = Spec { search: club_search, builtin_types: &["Text"], facts: Some(squads), ..Spec::NONE };
+
+    fn club_search() -> &'static Search {
+        static SEARCH: LazyLock<Search> = LazyLock::new(|| Search::new(&WORDS, &RULES));
+        const TREE: Mark = Mark::own(0);
+        const CLOUD: fn() -> &'static JsRegex = || js_regex!(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", "g");
+        const WORDS: [Word; 1] = [Word { text: "asia", mark: TREE, group: 0, counts: |_, _| true }];
+        static RULES: [Rule; 3] = [
+            Rule { cwe: Some("CWE-1"), in_tests: true, ..Rule::new(TREE, SecurityCategory::Xss, SecuritySeverity::Low, CLOUD, "in tests") },
+            Rule { priority: 99.0, ..Rule::new(TREE, SecurityCategory::Xss, SecuritySeverity::Low, CLOUD, "last") },
+            Rule { files: Some(|path| path.ends_with(".cup")), ..Rule::new(TREE, SecurityCategory::Xss, SecuritySeverity::Low, CLOUD, "cups") },
+        ];
+        &SEARCH
+    }
+
+    struct Squad<'t> {
+        name: &'t str,
+        of: Option<&'t str>,
+        line: u32,
+    }
+
+    impl Record for Squad<'_> {
+        fn write(&self, out: &mut Writer) {
+            out.key("name").text(self.name);
+        }
+    }
+
+    impl Class for Squad<'_> {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn line(&self) -> u32 {
+            self.line
+        }
+
+        fn fields(&self) -> impl Iterator<Item = (&str, &str)> {
+            self.of.map(|of| ("of", of)).into_iter()
+        }
+    }
+
+    fn squads(reading: &Reading, facts: &mut Facts) {
+        let squads: Vec<Squad> = reading
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(row, line)| {
+                let squad = line.text.strip_prefix("squad ")?;
+                let (name, of) = squad.split_once(" of ").map_or((squad, None), |(name, of)| (name, Some(of)));
+                Some(Squad { name, of, line: row as u32 + 1 })
+            })
+            .collect();
+        if !squads.is_empty() {
+            facts.classes(&squads, &[Relation { from_entity: "First", from_field: "coach", to_entity: "Coach", many: false, orm: "club" }]);
+        }
+        facts.list("routes", &squads);
+        facts.list("testSuites", &squads);
+    }
+
+    /// The analysis of a file of that language.
+    fn club(path: &str, text: &str) -> String {
+        let file = File { text, path, language: "club", project: "root", test_directories: &[], other_files: &[] };
+        let Answer::Json(json) = read(&file, &CLUB, &FrameworkHints::default()) else { panic!("it asks for no file") };
+        json
+    }
+
+    #[test]
+    fn the_records_of_a_language_stand_where_the_analysis_has_them() {
+        let json = club("a.club", "squad First of Map<Text, Player[]>\nsquad Second");
+        let lists = r#""exports":[{"name":"First","kind":"class","line":1},{"name":"Second","kind":"class","line":2}],"functions":[],"classes":[{"name":"First"},{"name":"Second"}],"routes":[{"name":"First"},{"name":"Second"}],"dataSources":[],"#;
+        assert!(json.contains(lists), "{json}");
+        // The lists of every analysis, the others where there is something in one, then the measures of the text.
+        assert!(json.contains(r#""screens":[],"testSuites":[{"name":"First"},{"name":"Second"}],"entityRelations":[{"fromEntity":"First","#), "{json}");
+        assert!(json.contains(r#""confidence":"EXTRACTED"}],"lineCount":2,"typeReferences":["#), "{json}");
+        let named: Vec<_> = json.split(r#""typeName":""#).skip(1).map(|rest| rest.split_once(r#"","sourceFile"#).unwrap().0).collect();
+        assert_eq!(named, [r#"Coach","usageKind":"field"#, r#"Map","usageKind":"field"#, r#"Player","usageKind":"generic-arg"#]);
+        let bare = club("a.club", "goal");
+        assert!(bare.contains(r#""classes":[],"routes":[],"#) && bare.contains(r#""screens":[],"lineCount":1}"#), "{bare}");
+    }
+
+    #[test]
+    fn a_test_has_no_routes() {
+        let json = club("tests/a.club", "squad First");
+        assert!(json.contains(r#""classes":[{"name":"First"}],"routes":[],"#), "{json}");
+    }
+
+    #[test]
+    fn the_rules_of_a_language_stand_among_those_of_every_text() {
+        let text = format!("goal = {}", ["ASIA", "Q7ZK9WM3", "XV5T2BR8"].concat());
+        let found = |path| {
+            let json = club(path, &text);
+            let messages: Vec<String> = json.split(r#""message":""#).skip(1).map(|rest| rest[..8].to_string()).collect();
+            (messages, json.contains(r#""cwe":"CWE-1""#), json.contains(r#""cwe":"CWE-79""#))
+        };
+        let with = |messages: &[&str], own, of_category| (messages.iter().map(|text| text.to_string()).collect::<Vec<_>>(), own, of_category);
+        assert_eq!(found("a.club"), with(&["in tests", "Hardcode", "last\",\"f"], true, true));
+        assert_eq!(found("a.cup"), with(&["in tests", "cups\",\"f", "Hardcode", "last\",\"f"], true, true));
+        assert_eq!(found("tests/a.club"), with(&["in tests"], true, false));
     }
 }

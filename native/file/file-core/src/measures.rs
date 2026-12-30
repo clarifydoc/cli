@@ -4,8 +4,9 @@ use js_regex::js_regex;
 use model::{is_space, is_word_byte};
 
 use crate::code::Blanked;
-use crate::facts::{Function, TypeReference};
+use crate::facts::Function;
 use crate::lines::Line;
+use crate::records::TypeReference;
 
 /// The complexity of each function, which has a body of its own: one, and one for each branch, logical operator and conditional value in its body.
 ///
@@ -96,14 +97,15 @@ fn closes(behind: &str) -> bool {
 ///
 // port: src/core/type-reference-extractor.ts#extractTypeReferences@c16784f31b0f
 // port: src/core/type-reference-extractor.ts#emitClassMethodCallRefs@759e37d8da1d
-pub fn type_references<'f>(functions: &'f [Function]) -> Vec<TypeReference<'f>> {
+pub fn type_references<'f>(functions: &'f [Function], builtin_types: &[&str]) -> Vec<TypeReference<'f>> {
     let mut found: Vec<TypeReference> = Vec::new();
     for function in functions {
         let first = found.len();
         for call in &function.calls {
-            let Some(name) = named_type(&call.name) else { continue };
+            let Some(name) = named_type(&call.name).filter(|name| !builtin_types.contains(name)) else { continue };
             if !found[first..].iter().any(|known| known.name == name && known.line == call.line) {
-                found.push(TypeReference { name, line: call.line, function: function.name });
+                let (line, symbol) = (call.line, function.name.into());
+                found.push(TypeReference { raw: name, name, usage: "instantiation", line, symbol, confidence: "INFERRED", class: None });
             }
         }
     }

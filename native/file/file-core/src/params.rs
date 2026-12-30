@@ -85,13 +85,14 @@ fn read_list(list: &str, parse: ParamParser) -> Vec<Param<'_>> {
     if trim(list).is_empty() {
         return Vec::new();
     }
-    pieces(list).into_iter().filter_map(parse).collect()
+    split_list(list).into_iter().filter_map(parse).collect()
 }
 
-/// The text cut at its commas outside of brackets and strings. A closing bracket that nothing opened counts for nothing.
+/// The text cut at its commas outside of brackets and strings. A closing bracket that nothing opened counts for nothing, and
+/// a last piece that is blank is none.
 ///
 // port: src/extractors/plugins/shared/regex-base.ts#splitBracketedArgs@675d71fcc228
-fn pieces(text: &str) -> Vec<&str> {
+pub fn split_list(text: &str) -> Vec<&str> {
     let mut pieces = Vec::new();
     let mut start = 0;
     let mut depth = 0u32;
@@ -109,7 +110,7 @@ fn pieces(text: &str) -> Vec<&str> {
             _ => {}
         }
     }
-    pieces.push(&text[start..]);
+    pieces.extend(Some(&text[start..]).filter(|last| !trim(last).is_empty()));
     pieces
 }
 
@@ -129,13 +130,14 @@ mod tests {
         assert_eq!(read("@mixin kit($a > 1, $b)", "kit"), ["$a > 1", "$b"]);
         assert_eq!(read("@mixin kit($a < 1, $b)", "kit"), ["$a < 1, $b"]);
         assert_eq!(read("@mixin kit( )", "kit"), [""; 0]);
+        assert_eq!(read("@mixin kit($a, , $b, )", "kit"), ["$a", "", "$b"]);
         assert_eq!(read("@mixin kit", "kit"), [""; 0]);
     }
 
     #[test]
     fn a_list_goes_on_below() {
         assert_eq!(read("@mixin kit(\n  $a,\n  $b\n) {", "kit"), ["$a", "$b"]);
-        assert_eq!(read(&format!("@mixin kit({}\n)", "\n$a,".repeat(10)), "kit").len(), 11);
+        assert_eq!(read(&format!("@mixin kit({}\n)", "\n$a,".repeat(10)), "kit").len(), 10);
         assert_eq!(read(&format!("@mixin kit({}\n)", "\n$a,".repeat(11)), "kit"), [""; 0]);
     }
 

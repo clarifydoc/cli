@@ -57,7 +57,7 @@ fn is_minified(source: &Source, marks: &Marks) -> bool {
     if length < LEAST_MINIFIED {
         return false;
     }
-    if marks.has(Mark::Bundle) && js_regex!(r"__webpack_require__|webpackJsonp|webpackChunk|\bparcelRequire\b|System\.register\(").test(text) {
+    if marks.has(Mark::BUNDLE) && js_regex!(r"__webpack_require__|webpackJsonp|webpackChunk|\bparcelRequire\b|System\.register\(").test(text) {
         return true;
     }
     let long = || source.longest() >= LONGEST_LINE && (text.is_ascii() || whole.split('\n').any(|line| units(line) >= LONGEST_LINE));
@@ -86,7 +86,7 @@ fn marked_head<'t>(text: &'t str, marks: &Marks, mark: Mark) -> Option<&'t str> 
 // port: src/core/security-scanner.ts#LIBRARY_BANNER_RE@11f70a72b709
 fn is_vendored(text: &str, marks: &Marks) -> bool {
     trim_start(text).starts_with("/*!") && js_regex!(r"^\s*\/\*!\s*[A-Za-z][\w.\- ]*?\s(?:-\s*)?v\d+\.\d+").test(head(text, BANNER))
-        || marked_head(text, marks, Mark::Licence).is_some_and(is_licensed)
+        || marked_head(text, marks, Mark::LICENCE).is_some_and(is_licensed)
 }
 
 // port: src/core/security-scanner.ts#LICENSE_FIELD_RE@f5ab0091b533
@@ -106,7 +106,7 @@ fn is_licensed(head: &str) -> bool {
 
 // port: src/core/generated-file-detector.ts#isGeneratedSource@654fd7110019
 fn is_generated(text: &str, marks: &Marks) -> bool {
-    marked_head(text, marks, Mark::Generated).is_some_and(|head| is_boilerplate(head) || is_signed(head))
+    marked_head(text, marks, Mark::GENERATED).is_some_and(|head| is_boilerplate(head) || is_signed(head))
 }
 
 /// What only a generator writes, though it does not say that it did.
@@ -152,7 +152,7 @@ mod tests {
     use super::*;
 
     fn flags(text: &str) -> Flags {
-        of(&Source::new(text), &Marks::of(text))
+        of(&Source::new(text), &Marks::of(text, &crate::security::Search::shared().words))
     }
 
     /// `count` lines of `length` characters, each line with its end.

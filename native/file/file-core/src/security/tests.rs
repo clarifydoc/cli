@@ -4,8 +4,12 @@ use super::*;
 
 /// The findings of a text that is not a test's.
 fn findings(text: &str) -> Vec<Finding> {
-    let (source, marks) = (Source::new(text), Marks::of(text));
-    scan(&source, &marks, &crate::flags::of(&source, &marks), false)
+    findings_with(Search::shared(), "kit", text, false)
+}
+
+fn findings_with(search: &Search, path: &str, text: &str, in_test: bool) -> Vec<Finding> {
+    let (source, marks) = (Source::new(text), Marks::of(text, &search.words));
+    scan(&source, &marks, &crate::flags::of(&source, &marks), search, path, in_test)
 }
 
 /// The findings of a text: the rule and the line of each.
@@ -295,8 +299,11 @@ fn the_notes_are_one_finding() {
 #[test]
 fn a_test_has_notes_alone_and_a_minified_text_nothing() {
     let text = "eval(goal) // TODO";
-    let (source, marks) = (Source::new(text), Marks::of(text));
-    let of = |minified, in_test| scan(&source, &marks, &Flags { minified, ..Flags::default() }, in_test).iter().map(|f| f.category).collect::<Vec<_>>();
+    let (source, search) = (Source::new(text), Search::shared());
+    let marks = Marks::of(text, &search.words);
+    let of = |minified, in_test| {
+        scan(&source, &marks, &Flags { minified, ..Flags::default() }, search, "kit", in_test).iter().map(|f| f.category).collect::<Vec<_>>()
+    };
     assert_eq!(of(false, false), [EVAL, NOTE]);
     assert_eq!(of(false, true), [NOTE]);
     assert_eq!(of(true, false), []);

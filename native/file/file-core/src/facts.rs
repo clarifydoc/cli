@@ -33,10 +33,3 @@ pub struct Function<'t> {
 
 /// The name of the function that stands for what a file runs outside of its functions.
 pub const SETUP: &str = "<setup>";
-
-/// A type that a function names in a call: `Kit.map(…)`.
-pub struct TypeReference<'t> {
-    pub name: &'t str,
-    pub line: u32,
-    pub function: &'t str,
-}

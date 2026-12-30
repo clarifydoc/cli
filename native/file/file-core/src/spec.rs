@@ -9,6 +9,8 @@ use crate::calls::Calls;
 use crate::facts::{Function, Import};
 use crate::lines::Line;
 use crate::params::ParamParser;
+use crate::records::Facts;
+use crate::security::Search;
 
 /// How a language declares, imports and calls. `//` begins a comment in all of them.
 pub struct Spec {
@@ -22,12 +24,41 @@ pub struct Spec {
     pub after_functions: Option<AfterFunctions>,
     /// The paths of the files that are needed next to this one, as far as those that are there (`File::other_files`) say.
     pub other_files: Option<fn(&File) -> Vec<String>>,
+    /// Whether what a file runs outside of its functions is read, as a function of its own.
+    pub top_level_calls: bool,
+    /// Whether the text is searched for what it should not hold.
+    pub searched: bool,
+    /// The words that the text is searched for, and the rules: one `LazyLock` of the language, or the shared one.
+    pub search: fn() -> &'static Search,
+    /// The names of types that are none of the project.
+    pub builtin_types: &'static [&'static str],
+    /// Reads what the file holds besides functions and imports.
+    pub facts: Option<fn(&Reading, &mut Facts)>,
+}
+
+/// What of a file the facts are read from.
+pub struct Reading<'a> {
+    pub path: &'a str,
+    pub lines: &'a [Line<'a>],
+    pub functions: &'a [Function<'a>],
 }
 
 impl Spec {
     /// A language that nothing is read of: one names what it has and takes the rest from here.
-    pub const NONE: Spec =
-        Spec { functions: &[], imports: &[], calls: &[], end_line: |_, row| row + 1, param: |_| None, after_functions: None, other_files: None };
+    pub const NONE: Spec = Spec {
+        functions: &[],
+        imports: &[],
+        calls: &[],
+        end_line: |_, row| row + 1,
+        param: |_| None,
+        after_functions: None,
+        other_files: None,
+        top_level_calls: false,
+        searched: true,
+        search: Search::shared,
+        builtin_types: &[],
+        facts: None,
+    };
 }
 
 pub type AfterFunctions = for<'t> fn(&[Line<'t>], &mut [Function<'t>]);

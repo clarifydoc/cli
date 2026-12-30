@@ -1,0 +1,328 @@
+//! What a route has besides its path, whatever framework declares it: who may call it, what its parameters are bound to,
+//! and what stands before its handler.
+
+use js_regex::{js_regex, JsRegex};
+use model::{RouteFilterKind, Value, Writer};
+
+/// What guards a route, as it is declared.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Guard {
+    /// As a reader would know it: `@hasRole(role: "COACH")`.
+    pub text: String,
+    /// It lets everyone in, whatever the other guards say.
+    pub anonymous: bool,
+    pub policies: Vec<String>,
+    pub roles: Vec<String>,
+    pub schemes: Vec<String>,
+}
+
+/// A parameter and the part of the request that it is read from.
+pub struct RouteParam<'t> {
+    pub name: &'t str,
+    pub kind: &'t str,
+    pub binding: &'static str,
+}
+
+/// The keys of a route that say these things. `middleware` is written by the language, whose own may stand in it too.
+pub struct RouteMeta<'t> {
+    /// The guards of what the route is declared in, and those of its own.
+    pub inherited: &'t [Guard],
+    pub own: &'t [Guard],
+    pub params: Vec<RouteParam<'t>>,
+}
+
+impl RouteMeta<'_> {
+    /// What the guards add to `middleware`.
+    pub fn middleware(&self) -> impl Iterator<Item = &str> {
+        self.guards().map(|guard| &*guard.text)
+    }
+
+    fn guards(&self) -> impl Iterator<Item = &Guard> {
+        self.inherited.iter().chain(self.own)
+    }
+
+    /// Writes `auth`, `params` and `filters`, those that there are.
+    // port: src/extractors/shared/route-metadata.ts#applyRouteMeta@d4ebb285d996
+    pub fn write(&self, out: &mut Writer) {
+        if self.guards().next().is_some() {
+            self.write_auth(out);
+        }
+        out.some_list("params", &self.params, |out, param| {
+            object(out, |out| {
+                out.key("name").text(param.name);
+                out.key("type").text(param.kind);
+                out.key("binding").text(param.binding);
+            });
+        });
+        let filters = |guards: &[Guard], inherited: bool| {
+            // port: src/extractors/shared/route-metadata.ts#routeFilters@3e9a852bd990
+            guards.iter().filter_map(|guard| Some((filter_kind(&guard.text)?, guard.text.clone(), inherited))).collect::<Vec<_>>()
+        };
+        let filters = [filters(self.inherited, true), filters(self.own, false)].concat();
+        out.some_list("filters", &filters, |out, (kind, text, inherited)| {
+            object(out, |out| {
+                out.key("text").text(text);
+                kind.write(out.key("kind"), &());
+                if *inherited {
+                    out.key("inherited").boolean(true);
+                }
+                if disables_filter(text) {
+                    out.key("enabled").boolean(false);
+                }
+            });
+        });
+    }
+
+    // port: src/extractors/shared/route-metadata.ts#buildAuth@3411c6472c4a
+    fn write_auth(&self, out: &mut Writer) {
+        out.key("auth");
+        object(out, |out| {
+            for (key, of) in
+                [("policies", (|guard| &guard.policies) as fn(&Guard) -> &Vec<String>), ("roles", |guard| &guard.roles), ("schemes", |guard| &guard.schemes)]
+            {
+                let mut each: Vec<&str> = Vec::new();
+                for text in self.guards().flat_map(of) {
+                    if !each.contains(&&**text) {
+                        each.push(text);
+                    }
+                }
+                out.key(key).list(each, |out, text| out.text(text));
+            }
+            out.key("anonymous").boolean(self.guards().any(|guard| guard.anonymous));
+            out.key("inherited").boolean(self.own.is_empty());
+        });
+    }
+}
+
+fn object(out: &mut Writer, write: impl FnOnce(&mut Writer)) {
+    out.open(model::Kind::Object);
+    write(out);
+    out.close(model::Kind::Object);
+}
+
+type Pattern = fn() -> &'static JsRegex;
+
+/// Words that stand one behind the other in a name.
+struct Run {
+    words: &'static [Pattern],
+    /// It says something only of a name that is called.
+    called: bool,
+}
+
+const fn run(words: &'static [Pattern]) -> Run {
+    Run { words, called: false }
+}
+
+/// The words of each kind of filter, in the order in which they are tried.
+// port: src/extractors/shared/route-metadata.ts#FILTER_VOCABULARY@45f9746d1e9c
+static VOCABULARY: [(RouteFilterKind, &[Run]); 8] = [
+    (
+        RouteFilterKind::RateLimit,
+        &[
+            run(&[|| js_regex!(r"^rate$"), || js_regex!(r"^limit(?:s|er|ers|ing)?$")]),
+            run(&[|| js_regex!(r"^ratelimit(?:s|er|ers|ing)?$")]),
+            run(&[|| js_regex!(r"^throttl\w*$")]),
+            run(&[|| js_regex!(r"^slowdown$")]),
+            run(&[|| js_regex!(r"^slow$"), || js_regex!(r"^down$")]),
+            run(&[|| js_regex!(r"^bucket4j$")]),
+            run(&[|| js_regex!(r"^resilience4j$"), || js_regex!(r"^ratelimiter$")]),
+        ],
+    ),
+    (RouteFilterKind::Cors, &[run(&[|| js_regex!(r"^cors$")])]),
+    (
+        RouteFilterKind::Csrf,
+        &[
+            run(&[|| js_regex!(r"^anti$"), || js_regex!(r"^forgery$")]),
+            run(&[|| js_regex!(r"^antiforgery$")]),
+            run(&[|| js_regex!(r"^[cx]srf$")]),
+            run(&[|| js_regex!(r"^csurf$")]),
+            run(&[|| js_regex!(r"^lusca$")]),
+        ],
+    ),
+    (
+        RouteFilterKind::Validation,
+        &[
+            run(&[|| js_regex!(r"^valid(?:ate|ates|ated|ating|ation|ations|ator|ators)?$")]),
+            run(&[|| js_regex!(r"^celebrate$")]),
+            run(&[|| js_regex!(r"^zvalidator$")]),
+            run(&[|| js_regex!(r"^use$"), || js_regex!(r"^pipes$")]),
+            Run { words: &[|| js_regex!(r"^pipe$")], called: true },
+        ],
+    ),
+    (
+        RouteFilterKind::Cache,
+        &[
+            run(&[|| js_regex!(r"^(?:no|api)?cach(?:e|es|ed|ing|eable)$")]),
+            run(&[|| js_regex!(r"^etag$")]),
+            run(&[|| js_regex!(r"^e$"), || js_regex!(r"^tag$")]),
+        ],
+    ),
+    (
+        RouteFilterKind::Transaction,
+        &[
+            run(&[|| js_regex!(r"^transaction(?:s|al)?$")]),
+            run(&[|| js_regex!(r"^unit$"), || js_regex!(r"^of$"), || js_regex!(r"^work$")]),
+            run(&[|| js_regex!(r"^unitofwork$")]),
+            run(&[|| js_regex!(r"^atomic$")]),
+        ],
+    ),
+    (
+        RouteFilterKind::Logging,
+        &[
+            run(&[|| js_regex!(r"^morgan$")]),
+            run(&[|| js_regex!(r"^logging$")]),
+            run(&[|| js_regex!(r"^logger$")]),
+            run(&[|| js_regex!(r"^audit(?:s|ed|ing|able)?$")]),
+            run(&[|| js_regex!(r"^request$"), || js_regex!(r"^log$")]),
+            run(&[|| js_regex!(r"^requestlog$")]),
+            run(&[|| js_regex!(r"^tracing$")]),
+        ],
+    ),
+    (
+        RouteFilterKind::Error,
+        &[
+            run(&[|| js_regex!(r"^exception$"), || js_regex!(r"^filter$")]),
+            run(&[|| js_regex!(r"^exceptionfilter$")]),
+            run(&[|| js_regex!(r"^error$"), || js_regex!(r"^handler$")]),
+            run(&[|| js_regex!(r"^errorhandler$")]),
+            run(&[|| js_regex!(r"^use$"), || js_regex!(r"^filters$")]),
+            Run { words: &[|| js_regex!(r"^catch$")], called: true },
+        ],
+    ),
+];
+
+/// What a name of a filter says it does, by the whole words in it: `rateLimit()`, `throttle:60,1`. Only the name before
+/// the first `(` or `:` is read, and what is behind it where that name says that filters are given there.
+// port: src/extractors/shared/route-metadata.ts#filterKind@96005b6fe034
+fn filter_kind(text: &str) -> Option<RouteFilterKind> {
+    let Some(cut) = text.find(['(', ':']) else { return kind_of(&name_words(text), false) };
+    let callee = &text[..cut];
+    let own = kind_of(&name_words(callee), text.as_bytes()[cut] == b'(');
+    if own.is_some() {
+        return own;
+    }
+    let open = text.find('(');
+    let head = open.map_or(callee, |open| &text[..open]);
+    // port: src/extractors/shared/route-metadata.ts#CARRIER_WORDS@5faba6c65b77
+    let carries = name_words(head).iter().any(|word| js_regex!(r"^(?:interceptors?|middlewares?|filters?|pipes?)$").test(word.as_str()));
+    carries.then(|| kind_of(&name_words(&text[open.unwrap_or(cut)..]), true)).flatten()
+}
+
+// port: src/extractors/shared/route-metadata.ts#kindOfWords@841a4e21cb01
+fn kind_of(words: &[String], called: bool) -> Option<RouteFilterKind> {
+    let stands = |run: &Run| {
+        (called || !run.called) && words.windows(run.words.len()).any(|words| run.words.iter().zip(words).all(|(pattern, word)| pattern().test(word.as_str())))
+    };
+    VOCABULARY.iter().find(|(_, runs)| runs.iter().any(stands)).map(|(kind, _)| *kind)
+}
+
+/// The words of a name, in small letters: it is cut at what is neither a letter nor a digit and where a capital begins a
+/// word (`ETagCache` is `e tag cache`).
+// port: src/extractors/shared/route-metadata.ts#nameWords@34d240da34f2
+fn name_words(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let is = |at: usize, class: fn(&u8) -> bool| bytes.get(at).is_some_and(class);
+    let small = |byte: &u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    let mut spaced = String::new();
+    for (at, sign) in text.char_indices() {
+        let begins = sign.is_ascii_uppercase() && at > 0 && (is(at - 1, small) || (is(at - 1, u8::is_ascii_uppercase) && is(at + 1, u8::is_ascii_lowercase)));
+        if begins {
+            spaced.push(' ');
+        }
+        spaced.push(sign);
+    }
+    let words = spaced.to_lowercase();
+    words.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit())).filter(|word| !word.is_empty()).map(str::to_string).collect()
+}
+
+/// Whether a filter turns off what its name says: `SkipThrottle`.
+// port: src/extractors/shared/route-metadata.ts#disablesFilter@984e418aacd4
+fn disables_filter(text: &str) -> bool {
+    js_regex!(r"^\s*(?:Disable|Ignore|Skip|Without)", "i").test(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pieces::each_text;
+
+    #[test]
+    fn a_filter_is_known_by_its_whole_words() {
+        use RouteFilterKind::*;
+        for (text, kind) in [
+            ("EnableRateLimiting(\"fixed\")", RateLimit),
+            ("throttle:60,1", RateLimit),
+            ("slow-down", RateLimit),
+            ("resilience4jRatelimiter", RateLimit),
+            ("cors()", Cors),
+            ("ValidateAntiForgeryToken", Csrf),
+            ("csrf", Csrf),
+            ("validate(schema)", Validation),
+            ("pipe(kit)", Validation),
+            ("ETagCache", Cache),
+            ("UnitOfWork", Transaction),
+            ("request_log", Logging),
+            ("UseFilters(HttpExceptionFilter)", Error),
+            ("catch(goal)", Error),
+            // Where the name says that filters are given, those are read.
+            ("UseInterceptors(CacheInterceptor)", Cache),
+            ("league::middleware('throttle:60,1')", RateLimit),
+            ("filter: audit", Logging),
+        ] {
+            assert_eq!(filter_kind(text), Some(kind), "{text}");
+        }
+        for text in ["", "getAgeGroups", "scorecard", "pipe", "catch", "scoped('read', validateKit)", "hasRole(\"CORS\")", ":cors", "rate the limit"] {
+            assert_eq!(filter_kind(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_cut_where_the_patterns_cut_it() {
+        const PIECES: [&str; 9] = ["A", "B", "a", "b", "9", "_", "é", "İ", "K"];
+        each_text(&PIECES, 6, |name| {
+            let spaced = js_regex!(r"([a-z0-9])([A-Z])", "g").replace(name, "$1 $2");
+            let spaced = js_regex!(r"([A-Z])([A-Z][a-z])", "g").replace(spaced.as_str(), "$1 $2").to_lowercase();
+            let plain: Vec<_> = js_regex!(r"[^a-z0-9]+").split(spaced.as_str(), None).into_iter().flatten().filter(|word| !word.is_empty()).collect();
+            assert_eq!(name_words(name), plain, "{name:?}");
+        });
+    }
+
+    fn guard(text: &str, policies: &[&str], roles: &[&str]) -> Guard {
+        let owned = |texts: &[&str]| texts.iter().map(|text| text.to_string()).collect();
+        Guard { text: text.into(), policies: owned(policies), roles: owned(roles), ..Guard::default() }
+    }
+
+    fn written(meta: &RouteMeta) -> String {
+        let mut out = Writer::default();
+        object(&mut out, |out| meta.write(out));
+        out.finish()
+    }
+
+    #[test]
+    fn the_guards_of_a_route_say_who_may_call_it() {
+        let open = Guard { anonymous: true, ..guard("@public", &[], &[]) };
+        let coach = guard("@hasRole(role: COACH)", &[], &["COACH", "COACH"]);
+        let league = guard("@auth", &["auth"], &["COACH", "REFEREE"]);
+        let meta = RouteMeta {
+            inherited: std::slice::from_ref(&coach),
+            own: &[league, open],
+            params: vec![RouteParam { name: "club", kind: "ID!", binding: "body" }],
+        };
+        assert_eq!(meta.middleware().collect::<Vec<_>>(), ["@hasRole(role: COACH)", "@auth", "@public"]);
+        assert_eq!(
+            written(&meta),
+            r#"{"auth":{"policies":["auth"],"roles":["COACH","REFEREE"],"schemes":[],"anonymous":true,"inherited":false},"params":[{"name":"club","type":"ID!","binding":"body"}]}"#
+        );
+        let inherited = RouteMeta { inherited: &[coach], own: &[], params: Vec::new() };
+        assert!(written(&inherited).ends_with(r#""anonymous":false,"inherited":true}}"#));
+        assert_eq!(written(&RouteMeta { inherited: &[], own: &[], params: Vec::new() }), "{}");
+    }
+
+    #[test]
+    fn a_guard_that_filters_is_a_filter_too() {
+        let meta = RouteMeta { inherited: &[guard("throttle:60,1", &[], &[])], own: &[guard("SkipThrottle", &[], &[])], params: Vec::new() };
+        let filters =
+            r#""filters":[{"text":"throttle:60,1","kind":"rate-limit","inherited":true},{"text":"SkipThrottle","kind":"rate-limit","enabled":false}]}"#;
+        assert!(written(&meta).ends_with(filters), "{}", written(&meta));
+    }
+}

@@ -2,8 +2,9 @@
 //! the notes of work left to do.
 //!
 //! `rules.rs` holds the rules, in the order in which their findings are listed. A rule that reads line by line reads only
-//! the lines with a mark of it ([`Marks`]). What a language adds (rules of its own, a text with its strings blanked, a
-//! second look at a match) is not here: no language that is read so far has any.
+//! the lines with a mark of it ([`Marks`]). A language adds rules and words of its own in a [`Search`]. What it may add
+//! besides (a text with its strings blanked, a second look at a match, a look at the whole file) is not here: no language
+//! that is read so far has any.
 
 mod placeholder;
 mod private_key;
@@ -21,7 +22,7 @@ use model::{cut_text, trim, trim_start, SecurityCategory, SecuritySeverity};
 use crate::flags::Flags;
 use crate::marks::{Mark, Marks};
 use crate::source::Source;
-use rules::{Reads, Rule, RULES};
+pub use rules::{Reads, Rule, Search};
 
 /// A finding in a file; the file is the caller's to name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,14 +39,14 @@ pub struct Finding {
 /// So much of a line is quoted, in UTF-16 units.
 const SNIPPET: usize = 100;
 
-/// The findings of a text. In a file of test code only the notes count.
+/// The findings of the text of the file at `path`. In test code only the notes count and the rules that say so.
 // port: src/core/security-scanner.ts#scanSecurity@ea1633afebc8
-pub fn scan(source: &Source, marks: &Marks, flags: &Flags, in_test: bool) -> Vec<Finding> {
+pub fn scan(source: &Source, marks: &Marks, flags: &Flags, search: &Search, path: &str, in_test: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
     if flags.minified {
         return findings;
     }
-    for rule in RULES.iter().filter(|rule| !in_test && marks.has(rule.mark)) {
+    for rule in search.rules.iter().filter(|rule| (rule.in_tests || !in_test) && marks.has(rule.mark) && rule.files.is_none_or(|is_for| is_for(path))) {
         let pattern = (rule.pattern)();
         match rule.reads {
             Reads::Text => {
@@ -116,7 +117,7 @@ fn judge(source: &Source, rule: &Rule, row: usize, column: usize, found: &str) -
         message: Cow::Borrowed(rule.message),
         line: row + 1,
         snippet: snippet::of(line, secret),
-        cwe: Some(rule.cwe),
+        cwe: rule.cwe.or_else(|| rules::weakness(rule.category)),
     })
 }
 
@@ -140,7 +141,7 @@ fn is_configured(line: &str, column: usize) -> bool {
 // port: src/core/security-scanner.ts#TODO_IN_COMMENT_RE@182880660f86
 fn notes(source: &Source, marks: &Marks) -> Option<Finding> {
     let commented = js_regex!(r"(?:\/\/|\/\*|(?:^|\s)#|<!--|(?:^|\s)--|^\s*\*|^\s*;|^\s*'|\(\*)[^\n]*?\b(?:TODO|FIXME|HACK|XXX)\b");
-    let mut rows = marked_rows(source, marks, Mark::Todo).filter(|&row| commented.test(source.all_lines()[row]));
+    let mut rows = marked_rows(source, marks, Mark::TODO).filter(|&row| commented.test(source.all_lines()[row]));
     let first = rows.next()?;
     Some(Finding {
         category: SecurityCategory::TodoFixme,

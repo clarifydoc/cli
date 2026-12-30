@@ -22,6 +22,7 @@ pub const SCSS: Spec = Spec {
     ],
     end_line: brace_end,
     param,
+    top_level_calls: true,
     ..Spec::NONE
 };
 
@@ -41,6 +42,7 @@ pub const SASS: Spec = Spec {
     ],
     end_line: indent_end,
     param,
+    top_level_calls: true,
     ..Spec::NONE
 };
 

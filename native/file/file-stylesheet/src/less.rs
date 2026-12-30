@@ -20,6 +20,7 @@ pub const LESS: Spec = Spec {
     end_line: brace_end,
     param: |raw| param(raw.strip_suffix(';').unwrap_or(raw)),
     after_functions: Some(split_at_semicolons),
+    top_level_calls: true,
     ..Spec::NONE
 };
 
