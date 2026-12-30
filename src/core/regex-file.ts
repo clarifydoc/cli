@@ -57,8 +57,8 @@ export interface RefusedFile {
   refused: string;
 }
 
-/** What the unit gives. `readAs`: the file is to be read by that language. */
-export type RegexReading = RegexAnalysis | RefusedFile | { readAs: Language };
+/** What the unit gives. `readAs`: the file is to be read by that language. `unclaimed`: TypeScript is to read it, as the module's grammar cannot. */
+export type RegexReading = RegexAnalysis | RefusedFile | { readAs: Language } | { unclaimed: true };
 
 /** What is known of a file besides its text, each only where its language has it. */
 export interface RegexParts {
@@ -114,7 +114,7 @@ export async function readEither(
     await ensureLanguagesLoaded([reading.readAs]);
     if (readerInRust(handedOn)) reading = ask(handedOn);
   }
-  return !reading || "readAs" in reading ? (ts ?? inTypeScript)() : reading;
+  return !reading || "readAs" in reading || "unclaimed" in reading ? (ts ?? inTypeScript)() : reading;
 }
 
 /** What has come of `work`, to be asked for as often as needed: its value, or what it threw. */
@@ -127,9 +127,17 @@ async function settled<T>(work: () => Promise<T>): Promise<() => T> {
   }
 }
 
-/** What TypeScript has made of a file as the answer to one question of the unit: a file that another language has read was handed on to it. */
-const answerTo = (given: RegexFile, made: RegexAnalysis | RefusedFile): RegexReading =>
-  "refused" in made || made.analysis.language === (given.readAs ?? given.language) ? made : { readAs: made.analysis.language as Language };
+/**
+ * What TypeScript has made of a file as the answer to one question of the unit: a file that another language has read was
+ * handed on to it, and one that the grammar could not read, which the module has as well, is no claim of the module.
+ */
+function answerTo(given: RegexFile, made: RegexAnalysis | RefusedFile): RegexReading {
+  if ("refused" in made) return made;
+  const { language, frontEnd } = made.analysis;
+  if (language !== (given.readAs ?? given.language)) return { readAs: language as Language };
+  const isTorn = frontEnd && pluginFor(language)?.treeSitter && (frontEnd.parser !== "tree-sitter" || frontEnd.fallback === "syntax-errors");
+  return isTorn ? { unclaimed: true } : made;
+}
 
 /** A reading with its JSON, where the file asks for that. */
 function withJson(file: RegexFile, reading: RegexAnalysis | RefusedFile): RegexAnalysis | RefusedFile {

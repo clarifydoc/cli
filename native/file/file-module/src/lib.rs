@@ -32,6 +32,9 @@
 //! where the module does not know it. The text stays the one on disk: what a language changes in it before it is read is
 //! the matter of its own crate. A language that is asked with an `owner` claims nothing.
 //!
+//! **Files that a module leaves to TypeScript.** Where the grammar of a language cannot read a text and TypeScript has a second
+//! reader for it, `read_file` says so (status 5). That is no failure, so nobody is warned.
+//!
 //! **Other files.** A module opens none. A language says while it reads which files it needs next to the one it reads
 //! (`Answer::Asks`). As long as one of them was not handed over, `read_file` gives their paths (status 2) in place of the JSON, each
 //! as a field `other`. The other side opens them, and it is the one that looks whether a path leaves the project. It calls
@@ -52,7 +55,7 @@ pub use reader::{Language, Reader};
 
 /// What the two sides agree on: the exports and what goes through them. `READER_VERSION` of
 /// `src/core/file-reader-module.ts` is the same number.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 /// Why there is no output.
 pub type Done<T> = Result<T, String>;

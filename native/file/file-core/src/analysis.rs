@@ -61,6 +61,9 @@ pub enum Answer {
     Refused(String),
     /// It is to be read by this language, with its own as the `owner`.
     ReadAs(String),
+    /// It is one of its language that this module leaves to TypeScript, which is no failure: its text is not one the grammar
+    /// can read.
+    Unclaimed,
     /// It cannot be read here, and why: it is to be read as if this module were not there.
     Failed(String),
 }

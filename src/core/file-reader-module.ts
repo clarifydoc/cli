@@ -8,9 +8,9 @@ import { encodeFileAnalysis } from "./output-writer.js";
 import type { RegexFile, RegexReading } from "./regex-file.js";
 
 /** The `VERSION` of native/file/file-module: what the two sides hand each other. */
-const READER_VERSION = 7;
-/** What a module answers instead of an analysis: the other files it asks for, why the file is none of its language, or the language that reads it. */
-const [ASKS, REFUSED, READ_AS] = [2, 3, 4];
+const READER_VERSION = 8;
+/** What a module answers instead of an analysis: the other files it asks for, why the file is none of its language, the language that reads it, or that TypeScript is to. */
+const [ASKS, REFUSED, READ_AS, UNCLAIMED] = [2, 3, 4, 5];
 
 interface ReaderExports extends AnsweringExports {
   reader_version(): number;
@@ -86,7 +86,7 @@ function newReader(name: string, module: ReaderModule): Reader {
   checkNativeVersion(name, x.reader_version(), READER_VERSION);
   const open = x.reader_open();
   const { askWith, result, text } = nativeCalls(instance, open);
-  const ask: Reader["ask"] = (call, given) => askWith(given, (ptr, length) => call(x, open, ptr, length), [ASKS, REFUSED, READ_AS]);
+  const ask: Reader["ask"] = (call, given) => askWith(given, (ptr, length) => call(x, open, ptr, length), [ASKS, REFUSED, READ_AS, UNCLAIMED]);
   ask((_, o, ptr, length) => x.begin(o, ptr, length), [...FRAMEWORK_IMPORT_HINTS].map(([source, framework]) => `${source}\t${framework}\n`).join(""));
   return { languages: text().split("\n"), told: new Set(), ask, result, text };
 }
@@ -141,7 +141,7 @@ export const moduleLanguages = (name: string): readonly string[] => openReader(n
  * in memory is parsed. What the project calls the modules it imports only this side knows: where it gives an import
  * another source, and where the JSON is to have a value on each line, the JSON is written here from the analysis. In a language
  * with a grammar the source says what a call reaches, so there the module reads the file once more, with the other names. A file
- * that is none of its language comes back as the reason for it, or as the language that reads it. `bytes`: what the text was
+ * that is none of its language comes back as the reason for it, or as the language that reads it, and one that its grammar cannot read as `unclaimed`. `bytes`: what the text was
  * read from, where the caller has it.
  */
 export function readWithModule(name: string, file: RegexFile, bytes?: Uint8Array): RegexReading {
@@ -166,6 +166,7 @@ function readFileWith(reader: Reader, file: RegexFile, bytes?: Uint8Array): Rege
   while (status === ASKS) status = readFile((others += answersTo(reader.text(), file.projectRoot)));
   if (status === REFUSED) return { refused: reader.text() };
   if (status === READ_AS) return { readAs: reader.text() as Language };
+  if (status === UNCLAIMED) return { unclaimed: true };
   let analysis = JSON.parse(reader.text()) as FileAnalysis;
   let isWhole = true;
   if (manifestFor(asked)?.parsing === "tree-sitter") {

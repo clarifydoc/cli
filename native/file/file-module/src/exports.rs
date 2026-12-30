@@ -1,9 +1,9 @@
 //! The exports of the module. Every one of them but `alloc` and `dealloc` works on the reader that `reader_open` made, so
 //! nothing lies at module level. That one export is the module's own: it says which languages there are.
 //!
-//! `begin`, `tell` and `read_file` answer with a status: 0 done, -1 an error. `read_file` has three more: 2 where it asks for other
-//! files, 3 where the file is none of its language, 4 where another language is to read it. What they give, the text of the
-//! error, the reason or the name of that language lies at `result_ptr` until the next call.
+//! `begin`, `tell` and `read_file` answer with a status: 0 done, -1 an error. `read_file` has four more: 2 where it asks for other
+//! files, 3 where the file is none of its language, 4 where another language is to read it, 5 where TypeScript is to. What they
+//! give, the text of the error, the reason or the name of that language lies at `result_ptr` until the next call.
 
 use file_core::Answer;
 
@@ -15,6 +15,7 @@ const DONE: i32 = 0;
 const ASKS: i32 = 2;
 const REFUSED: i32 = 3;
 const READ_AS: i32 = 4;
+const UNCLAIMED: i32 = 5;
 const ERROR: i32 = -1;
 
 /// A reader and what its last call gave.
@@ -100,6 +101,7 @@ pub unsafe extern "C" fn read_file(open: *mut Open, language: usize, ptr: *const
         Answer::Asks(paths) => (ASKS, asked(&paths)),
         Answer::Refused(why) => (REFUSED, why),
         Answer::ReadAs(language) => (READ_AS, language),
+        Answer::Unclaimed => (UNCLAIMED, String::new()),
     }))
 }
 
