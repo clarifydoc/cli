@@ -3,7 +3,7 @@ name: Native readers
 # What a change under native/ has to pass.
 #   check    formatting, lints and tests of the crates, and the licence texts of what they link (scripts/check-rust.mjs)
 #   rebuild  native/*.wasm is committed, so a build needs no Rust. The modules are built again with the pinned compiler
-#            (native/rust-toolchain.toml) and wasi-sdk (WASI_SDK in scripts/build-native.mjs), and a committed module
+#            (native/rust-toolchain.toml) and wasi-sdk (WASI_SDK in scripts/lib/wasi-sdk.mjs), and a committed module
 #            that was built from other sources or reads a file differently fails (scripts/check-native.mjs)
 #   engine   native/linker.wasm and native/file-reader.wasm are not committed. They are built here, their tests run with
 #            them (without them they are skipped), and the CLI's own sources are analyzed with both engines, which fails
@@ -24,6 +24,8 @@ on:
       - "scripts/install-size-floor.json"
       - "scripts/lib/build-module.mjs"
       - "scripts/lib/files.mjs"
+      - "scripts/lib/largest-function.mjs"
+      - "scripts/lib/wasi-sdk.mjs"
       - "scripts/native-readers.mjs"
       - "scripts/smoke-tarball.mjs"
       - "src/core/**"
@@ -43,6 +45,8 @@ on:
       - "scripts/install-size-floor.json"
       - "scripts/lib/build-module.mjs"
       - "scripts/lib/files.mjs"
+      - "scripts/lib/largest-function.mjs"
+      - "scripts/lib/wasi-sdk.mjs"
       - "scripts/native-readers.mjs"
       - "scripts/smoke-tarball.mjs"
       - "src/core/**"
@@ -83,7 +87,7 @@ jobs:
         run: rustup toolchain install
       - name: Install the wasi-sdk the build script asks for
         run: |
-          version="$(sed -n 's/^const WASI_SDK = "\(.*\)";$/\1/p' scripts/build-native.mjs)"
+          version="$(sed -n 's/^const WASI_SDK = "\(.*\)";$/\1/p' scripts/lib/wasi-sdk.mjs)"
           test -n "$version"
           curl -fsSL -o "$RUNNER_TEMP/wasi-sdk.tar.gz" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${version%%.*}/wasi-sdk-${version}-x86_64-linux.tar.gz"
           mkdir "$RUNNER_TEMP/wasi-sdk"
@@ -107,6 +111,15 @@ jobs:
       - name: Install the pinned Rust toolchain
         working-directory: native
         run: rustup toolchain install
+      # A module with a grammar in it is compiled from C.
+      - name: Install the wasi-sdk the build script asks for
+        run: |
+          version="$(sed -n 's/^const WASI_SDK = "\(.*\)";$/\1/p' scripts/lib/wasi-sdk.mjs)"
+          test -n "$version"
+          curl -fsSL -o "$RUNNER_TEMP/wasi-sdk.tar.gz" "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${version%%.*}/wasi-sdk-${version}-x86_64-linux.tar.gz"
+          mkdir "$RUNNER_TEMP/wasi-sdk"
+          tar -xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP/wasi-sdk" --strip-components=1
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk" >> "$GITHUB_ENV"
       - run: npm ci
       - run: node scripts/build-engine.mjs
       - run: node scripts/build-engine.mjs file-reader-trial

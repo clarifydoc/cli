@@ -8,20 +8,38 @@
 //! [package.metadata]
 //! c-sources = ["../../../node_modules/tree-sitter-<language>/src"]
 //! ```
+//!
+//! The parser is compiled for size, with the lexer in parts (`split`): the engine that runs the module optimizes each part
+//! by itself, where one function with hundreds of states takes it seconds or gigabytes. A build whose module still holds a
+//! function over the limit fails (`scripts/lib/build-module.mjs`).
+
+mod split;
+
+pub use split::{split, PART};
 
 use std::path::Path;
 
-/// Compiles the parser in `sources`, and the scanner where there is one.
+/// Compiles the parser in `sources`, and the scanner where there is one. The sources stay as they are: the parser that is
+/// compiled is written to the build's own folder.
 pub fn compile(sources: &str) {
     let folder = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("cargo runs the build script")).join(sources);
     println!("cargo:rerun-if-changed={}", folder.display());
     let parser = folder.join("parser.c");
     assert!(parser.exists(), "there is no {}: `npm ci` in the folder above native/ brings the grammars", parser.display());
+    let read = |file: &Path| std::fs::read_to_string(file).unwrap_or_else(|error| panic!("{} cannot be read: {error}", file.display()));
+    let cut = split(&read(&parser), &read(&folder.join("tree_sitter").join("parser.h")), PART)
+        .unwrap_or_else(|reason| panic!("{} is not a parser this build can cut into parts: {reason}", parser.display()));
+    let own = Path::new(&std::env::var("OUT_DIR").expect("cargo names the build's folder")).join("parser.c");
+    std::fs::write(&own, cut).unwrap_or_else(|error| panic!("{} cannot be written: {error}", own.display()));
     let mut build = cc::Build::new();
-    build.std("c11").include(&folder).file(parser).warnings(false);
+    // The flag comes behind those of the environment, which the runtime of tree-sitter is compiled with.
+    build.std("c11").include(&folder).file(own).opt_level_str("s").flag_if_supported("-Os").warnings(false);
     let scanner = folder.join("scanner.c");
     if scanner.exists() {
         build.file(scanner);
     }
     build.compile("grammar");
 }
+
+#[cfg(test)]
+mod tests;

@@ -175,7 +175,7 @@ export function getParserForKey(key: GrammarKey): Promise<Parser> {
  * Scala, OCaml, Kotlin, F#, Objective-C, Elixir. The largest bodies below it are C# (55 KB) and Ruby
  * (54 KB), whose compiles take about 100 MB, and those grammars tier up.
  */
-const BASELINE_ONLY_BODY_BYTES = 60_000;
+export const BASELINE_ONLY_BODY_BYTES = 60_000;
 
 /** Grammar keys loaded to stay on the baseline tier. */
 const baselineOnly = new Set<GrammarKey>();

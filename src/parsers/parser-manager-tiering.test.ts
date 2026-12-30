@@ -1,11 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "fs";
+import { readdirSync, readFileSync } from "fs";
 import { createRequire } from "module";
 import "../extractors/registry.js"; // side effect: registers tree-sitter grammars
-import { getGrammarParser, isBaselineOnlyGrammar, largestFunctionBody, parseSource } from "./parser-manager.js";
+import { BASELINE_ONLY_BODY_BYTES, getGrammarParser, isBaselineOnlyGrammar, largestFunctionBody, parseSource } from "./parser-manager.js";
 
 const require = createRequire(import.meta.url);
 const grammarBytes = (pkg: string, wasm: string) => readFileSync(require.resolve(`${pkg}/${wasm}`));
+
+const checkPath = "../../scripts/lib/largest-function.mjs";
+const { LARGEST_BODY_BYTES, largestBody } = (await import(checkPath)) as { LARGEST_BODY_BYTES: number; largestBody(bytes: Uint8Array): number };
 
 const MB = 1024 * 1024;
 const maxRssBytes = () => process.resourceUsage().maxRSS * 1024;
@@ -17,6 +20,21 @@ describe("grammars with an outsized lexer", () => {
     expect(largestFunctionBody(grammarBytes("tree-sitter-python", "tree-sitter-python.wasm"))).toBeLessThan(60_000);
     expect(largestFunctionBody(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]))).toBe(0);
     expect(largestFunctionBody(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 10, 0xff]))).toBe(0);
+  });
+
+  // The build of a module refuses one with such a function (scripts/lib/build-module.mjs).
+  it("finds none in a module of native/, by the limit the build of a module has too", () => {
+    expect(LARGEST_BODY_BYTES).toBe(BASELINE_ONLY_BODY_BYTES);
+    const swift = grammarBytes("tree-sitter-swift", "tree-sitter-swift.wasm");
+    expect(largestBody(swift)).toBe(largestFunctionBody(swift));
+    const native = new URL("../../native/", import.meta.url);
+    const modules = readdirSync(native).filter((name) => name.endsWith(".wasm"));
+    expect(modules).toContain("go-reader.wasm");
+    for (const name of modules) {
+      const largest = largestFunctionBody(readFileSync(new URL(name, native)));
+      expect(largest, name).toBeGreaterThan(0);
+      expect(largest, name).toBeLessThan(BASELINE_ONLY_BODY_BYTES);
+    }
   });
 
   // V8's optimizing compiler held 3.5 GB (Swift) and 3 GB (Julia) to tier one of these lexers up, which
