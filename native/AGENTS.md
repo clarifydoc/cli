@@ -41,11 +41,21 @@ one are skipped without it. What the two sides hand each other has a number (`VE
 
 **The next language with a grammar** brings a crate `file/file-<folder>` like Bash's: a `cdylib` with the grammar's
 package in its manifest (`c-sources`), a line in `ENGINE_MODULES`, one in `[workspace.metadata.languages]`, and
-`readInRust: "file-<folder>"` in its manifest. In it are a `Spec` whose `read` calls `file_syntax::analysis`, and a `Syntax`:
-the grammar, one walk that gives `Found`, the kinds that count for complexity, and the roots of requests. What Bash does
-not have is not in file-syntax yet, and comes in with the first language that has it: parameters and return types,
-classes, exports, routes, screens, entities, the names that an import brings in, arguments and typed receivers of calls,
-the roots of a database client and of dotted requests, sources that follow from an import (`enrichFileDataSources`), SQL in
+`readInRust: "file-<folder>"` in its manifest. Its path is the one it has in TypeScript, and `parsing` in its manifest says
+which:
+
+- **`parsing: "tree-sitter"`** (Bash; `readWithGrammar` in [file-analyzer.ts](../src/core/file-analyzer.ts)): a `Spec` whose
+  `read` calls `file_syntax::analysis`, and a `Syntax`: the grammar, one walk that gives `Found`, the kinds that count for
+  complexity, and the roots of requests.
+- **`parsing: "regex"` with a parser of its own** (Go, Rust; `readWithPatterns`, where the parser gives a `ParsedStructure`):
+  a `Spec` with the patterns, read by file-core, because all but functions and calls is read from the lines and the keys
+  stand in that order. The tree gives only the functions with their calls and the calls outside of them. file-core has no
+  place for them yet: they stand for what `functions` and `setup` find in [analysis.rs](file/file-core/src/analysis.rs),
+  and where the tree has an error the patterns stay.
+
+What Bash does not have is not in file-syntax yet, and comes in with the first language that has it: parameters and
+return types, classes, exports, routes, screens, entities, the names that an import brings in, arguments and typed
+receivers of calls, the roots of a database client and of dotted requests, sources that follow from an import (`enrichFileDataSources`), SQL in
 the texts of a program (`extractSqlStringDataSources`), doc comments in blocks and in strings, and a text whose language is
 another one's.
 
