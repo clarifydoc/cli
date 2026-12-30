@@ -930,6 +930,14 @@ mod tests {
     }
 
     #[test]
+    fn a_comma_is_found_by_hand() {
+        for text in [", a", " \u{a0}\t,,b", "\u{feff}\n, é", "a, b", "", " ", ","] {
+            let comma = js_regex!(r"^\s*,");
+            assert_eq!(behind_a_comma(text), comma.test(text).then(|| comma.replace(text, "")).as_deref(), "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_router_has_a_method_for_each_verb() {
         routes(
             "r := gin.Default()\nr.GET(\"/clubs\", login, clubs.List)\nr.Post(\"/clubs\", clubs.Add)\ncache.Get(\"key\", 1)",

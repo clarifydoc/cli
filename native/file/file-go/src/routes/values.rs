@@ -43,7 +43,7 @@ impl<'t, 'f> Values<'t, 'f> {
         lines().filter_map(function_name).for_each(|name| {
             names.insert(name);
         });
-        let package = declared(lines().filter(|line| line.strip_prefix("var").is_some_and(|rest| rest.starts_with(is_space))));
+        let package = declared(lines().filter(|line| js_regex!(r"^var\s").test(*line)));
         Values { text, functions, names, package, scopes: LookupMap::new(), members: None }
     }
 
