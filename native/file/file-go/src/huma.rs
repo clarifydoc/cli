@@ -341,11 +341,11 @@ fn field<'t>(literal: &'t str, name: &str) -> Option<&'t str> {
     let open = literal.find('{').map_or(0, |open| open + 1);
     // Without a brace at its end the TypeScript leaves out the last unit, which is half of a wide character.
     let end = literal.rfind('}').or_else(|| literal.char_indices().next_back().map(|(at, c)| if c.len_utf16() > 1 { literal.len() } else { at }));
+    let written = js_regex::dynamic(&format!(r"^{name}\s*:\s*([\s\S]+)$"), "").expect("a name is a pattern");
     let fields = list(literal.get(open..end?)?);
     fields.into_iter().find_map(|field| {
         let comments = js_regex!(r"^(?:\s*\/\/[^\n]*\n)+").exec(field, 0).map_or(0, |found| found.end());
-        let found = js_regex!(r"^(\w+)\s*:\s*([\s\S]+)$").exec(trim(&field[comments..]), 0)?;
-        found.get(2).filter(|_| found.get(1) == Some(name)).map(trim)
+        written.first_group(trim(&field[comments..])).map(trim)
     })
 }
 

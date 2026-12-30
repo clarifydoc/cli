@@ -1,5 +1,3 @@
-use model::trim;
-
 use super::*;
 use crate::testkit::{record, with_text};
 
@@ -176,24 +174,12 @@ fn a_method_that_opens_no_block_on_its_line_has_the_next_one() {
 }
 
 #[test]
-fn what_stands_before_the_last_brace_is_found_by_hand() {
+fn a_type_and_a_last_brace_are_found() {
     for line in ["\tID int }", "}", "a } b } c", "{ é } 🏆", "}}", "a \u{2028} } \u{2028}"] {
         assert_eq!(line[..line.rfind('}').unwrap_or(line.len())], js_regex!(r"\}[^}]*$").replace(line, ""), "{line}");
     }
-    let holders = |of: &str| {
-        let mut of = trim(of).to_string();
-        loop {
-            let holders = [js_regex!(r"^\*"), js_regex!(r"^\[\s*\d*\s*\]"), js_regex!(r"^\.\.\.")];
-            let next = holders.iter().fold(of.clone(), |of, holder| holder.replace(&*of, ""));
-            let next = trim(&next).to_string();
-            if next == of {
-                return of;
-            }
-            of = next;
-        }
-    };
-    for of in ["*[]Club", "[ 3 ] * ...[]\u{a0}kit.Club", "....Club", "[N]Club", "* [", "***", ""] {
-        assert_eq!(ref_type(of), ref_type(&holders(of)), "{of}");
-        assert!(!holders(of).contains('*'), "{of}");
+    for (of, held) in [("*[]Club", "Club"), ("[ 3 ] * ...[]\u{a0}kit.Club", "Club"), ("....Club", "Club"), ("[N]Club", ""), ("* [", ""), ("map[a]*[]Club", "")]
+    {
+        assert_eq!(ref_type(of), held, "{of}");
     }
 }

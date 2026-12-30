@@ -1,7 +1,7 @@
 //! The fields of a model that stand for other models, by what their tags say.
 
 use file_program::{Relation, Said};
-use js_regex::{js_regex, JsRegex};
+use js_regex::js_regex;
 use lookup::LookupSet;
 use model::trim;
 
@@ -31,9 +31,8 @@ pub fn of_gorm<'t>(from: &'t str, members: &[Member<'t>], structs: &LookupSet<&s
             all.push(Relation { cardinality: "many-to-many", join_table: Said::of(table), confidence: "EXTRACTED", ..relation });
             continue;
         }
-        // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.gormTagKey@32b1069ca624
-        let key = js_regex!(r"\bforeignKey\s*:\s*([A-Za-z_]\w*)", "i").first_group(tag);
-        let is_said = key.is_some() || js_regex!(r"\breferences\s*:\s*([A-Za-z_]\w*)", "i").test(tag);
+        let key = key_in(tag, "foreignKey");
+        let is_said = key.is_some() || key_in(tag, "references").is_some();
         let relation = Relation { confidence: if is_said { "EXTRACTED" } else { "INFERRED" }, ..relation };
         all.push(if member.is_list() {
             Relation { cardinality: "one-to-many", foreign_key: Said::of(key), ..relation }
@@ -53,8 +52,8 @@ pub fn of_beego<'t>(from: &'t str, members: &[Member<'t>], structs: &LookupSet<&
     let mut all = Vec::new();
     for (name, member) in fields(members).filter(|(_, member)| structs.contains(member.refers_to)) {
         let tag = member.tags.orm.unwrap_or_default();
-        let owns = arguments(tag, js_regex!(r"\brel\s*\(([^)]*)\)", "i"));
-        let belongs = arguments(tag, js_regex!(r"\breverse\s*\(([^)]*)\)", "i"));
+        let owns = arguments(tag, "rel");
+        let belongs = arguments(tag, "reverse");
         let has = |all: &[String], name: &str| all.iter().any(|of| of == name);
         let (cardinality, is_said) = if has(&owns, "fk") {
             ("many-to-one", true)
@@ -73,8 +72,7 @@ pub fn of_beego<'t>(from: &'t str, members: &[Member<'t>], structs: &LookupSet<&
         };
         // The side that is belonged to does not say the key.
         let is_reverse = !belongs.is_empty();
-        // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.beegoTagValue@44961eddec9d
-        let key = js_regex!(r"\bcolumn\s*:\s*([A-Za-z_]\w*)", "i").first_group(tag).filter(|_| !is_reverse);
+        let key = key_in(tag, "column").filter(|_| !is_reverse);
         all.push(Relation {
             from_entity: from.into(),
             from_field: name.into(),
@@ -94,13 +92,22 @@ pub fn of_beego<'t>(from: &'t str, members: &[Member<'t>], structs: &LookupSet<&
     all
 }
 
+/// The word that a tag gives a key: `foreignKey:ClubID`.
+///
+// port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.gormTagKey@32b1069ca624
+// port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.beegoTagValue@44961eddec9d
+fn key_in<'t>(tag: &'t str, key: &str) -> Option<&'t str> {
+    js_regex::dynamic(&format!(r"\b{key}\s*:\s*([A-Za-z_]\w*)"), "i").expect("a key is a pattern").first_group(tag)
+}
+
 /// The fields that have a name and are no functions.
 fn fields<'m, 't>(members: &'m [Member<'t>]) -> impl Iterator<Item = (&'t str, &'m Member<'t>)> {
     members.iter().filter(|member| !member.is_function()).filter_map(|member| Some((member.name?, member)))
 }
 
 // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.beegoCallArgs@02846eacd6aa
-fn arguments(tag: &str, call: &JsRegex) -> Vec<String> {
+fn arguments(tag: &str, name: &str) -> Vec<String> {
+    let call = js_regex::dynamic(&format!(r"\b{name}\s*\(([^)]*)\)"), "i").expect("a name is a pattern");
     let all = call.first_group(tag).unwrap_or_default().split(',');
     all.map(|argument| trim(argument).to_lowercase()).filter(|argument| !argument.is_empty()).collect()
 }

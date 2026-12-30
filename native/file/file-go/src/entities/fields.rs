@@ -71,7 +71,7 @@ fn member<'t>(text: &Text<'t>, row: usize, statement: &'t str) -> Option<Member<
             _ => trim(text.forms.hold(row, [before, behind].concat())),
         };
     }
-    if js_regex!(r"^[*]?[A-Za-z_][\w.]*$").test(member) {
+    if js_regex!(r"^([*]?[A-Za-z_][\w.]*)$").test(member) {
         return Some(Member { name: None, of: member, refers_to: ref_type(member), tags });
     }
     let named = js_regex!(r"^([A-Za-z_]\w*)\s+([\s\S]+)$").exec(member, 0)?;
@@ -107,8 +107,15 @@ pub fn ref_type(of: &str) -> &str {
 // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.stripContainers@9ac46ca0fdef
 fn held_type(of: &str) -> &str {
     let mut of = trim(of);
-    while let Some(holder) = js_regex!(r"^(?:\*|\[\s*\d*\s*\]|\.\.\.)").exec(of, 0) {
-        of = trim(&of[holder.end()..]);
+    loop {
+        let before = of;
+        for holder in [js_regex!(r"^\*"), js_regex!(r"^\[\s*\d*\s*\]"), js_regex!(r"^\.\.\.")] {
+            of = holder.exec(of, 0).map_or(of, |holder| &of[holder.end()..]);
+        }
+        of = trim(of);
+        if of == before {
+            break;
+        }
     }
     match js_regex!(r"^map\[[^\]]*\]\s*([\s\S]+)$").first_group(of) {
         Some(values) => {

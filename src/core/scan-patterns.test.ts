@@ -69,8 +69,8 @@ describe("the patterns and words of what Rust reads of a file", () => {
   });
 
   it("are those of the TypeScript, from the first sign to the flags", () => {
-    /** `closers` behind its `end`, the run of blanks that is one longer than what is read of it, and the pattern that `stripHashLines` stands for. */
-    const made = [`/^${REGEX_COMPLEXITY_DEFAULT.closers.source.replace("\\bend", "")}/`, `/\\s{${Number(/= (\d+)/.exec(constant("../extractors/shared/source-lines.ts", "MAX_READ_RUN"))![1]) + 1},}/`, "/^\\s*#.*$/"];
+    /** `closers` behind its `end`, and the run of blanks that is one longer than what is read of it. */
+    const made = [`/^${REGEX_COMPLEXITY_DEFAULT.closers.source.replace("\\bend", "")}/`, `/\\s{${Number(/= (\d+)/.exec(constant("../extractors/shared/source-lines.ts", "MAX_READ_RUN"))![1]) + 1},}/`];
     expect(strangers().map(({ pattern }) => pattern).sort()).toEqual(made.sort());
   });
 

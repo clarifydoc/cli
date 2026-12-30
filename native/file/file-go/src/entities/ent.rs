@@ -1,7 +1,7 @@
 //! The schemas of Ent: their columns and their edges are what two methods return.
 
 use file_program::{Class, Relation, Said};
-use js_regex::{js_regex, JsRegex};
+use js_regex::js_regex;
 use lookup::LookupMap;
 
 use super::fields::{on_one_line, ref_type, Member};
@@ -18,9 +18,7 @@ pub struct Schemas<'t> {
 impl<'t> Schemas<'t> {
     // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.collectEntMethod@8a49bafe3a5d
     pub fn of(text: &Text<'t>) -> Self {
-        let fields = js_regex!(r"^\s*func\s*\(\s*(?:[A-Za-z_]\w*\s+)?\*?([A-Za-z_]\w*)\s*\)\s*Fields\s*\(");
-        let edges = js_regex!(r"^\s*func\s*\(\s*(?:[A-Za-z_]\w*\s+)?\*?([A-Za-z_]\w*)\s*\)\s*Edges\s*\(");
-        Schemas { fields: bodies(text, "Fields", fields), edges: bodies(text, "Edges", edges) }
+        Schemas { fields: bodies(text, "Fields"), edges: bodies(text, "Edges") }
     }
 
     /// Whether a struct is a schema: it holds `ent.Schema`, or it has one of the two methods.
@@ -32,10 +30,10 @@ impl<'t> Schemas<'t> {
         let bodies = |of: Option<&Vec<&'t str>>| of.cloned().unwrap_or_default();
         // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.parseEntFields@3f18ab845981
         let head = js_regex!(r#"^field\.([A-Za-z_]\w*)\s*\(\s*"([^"]+)""#);
-        let fields = bodies(self.fields.get(of.name)).into_iter().flat_map(|body| calls(body, js_regex!(r"\bfield\.", "g")));
+        let fields = bodies(self.fields.get(of.name)).into_iter().flat_map(|body| calls(body, "field"));
         let columns = fields.filter_map(|call| head.exec(call, 0)).filter_map(|field| Some(column(on_one_line(field.get(2)?), field.get(1))));
         let columns = columns.collect();
-        let edges = bodies(self.edges.get(of.name)).into_iter().flat_map(|body| calls(body, js_regex!(r"\bedge\.", "g")));
+        let edges = bodies(self.edges.get(of.name)).into_iter().flat_map(|body| calls(body, "edge"));
         let edges: Vec<_> = edges.filter_map(|call| edge(of.name, call)).collect();
         (entity(of, "ent", columns, &edges), edges)
     }
@@ -43,7 +41,9 @@ impl<'t> Schemas<'t> {
 
 /// The bodies of a method, each from behind its first brace to the end of the line that closes it. One that opens none on
 /// its line has the next block of the file for a body.
-fn bodies<'t>(text: &Text<'t>, name: &str, head: &JsRegex) -> LookupMap<&'t str, Vec<&'t str>> {
+fn bodies<'t>(text: &Text<'t>, name: &str) -> LookupMap<&'t str, Vec<&'t str>> {
+    let head = format!(r"^\s*func\s*\(\s*(?:[A-Za-z_]\w*\s+)?\*?([A-Za-z_]\w*)\s*\)\s*{name}\s*\(");
+    let head = js_regex::dynamic(&head, "").expect("a name is a pattern");
     let mut all: LookupMap<&str, Vec<&str>> = LookupMap::new();
     let count = text.count();
     let mut next = 0;
@@ -77,7 +77,8 @@ fn bodies<'t>(text: &Text<'t>, name: &str, head: &JsRegex) -> LookupMap<&'t str,
 /// Each call of a body, with all that is called on it: up to where the next one begins.
 ///
 // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.splitEntCalls@e11a3c746abd
-fn calls<'t>(body: &'t str, begin: &JsRegex) -> Vec<&'t str> {
+fn calls<'t>(body: &'t str, name: &str) -> Vec<&'t str> {
+    let begin = js_regex::dynamic(&format!(r"\b{name}\."), "g").expect("a name is a pattern");
     let begins: Vec<usize> = begin.match_all(body).map(|call| call.start()).collect();
     let ends = begins.iter().skip(1).copied().chain([body.len()]);
     begins.iter().zip(ends).map(|(&begin, end)| &body[begin..end]).collect()
