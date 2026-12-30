@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_program::{FoundCall, Receiver};
-use js_regex::js_regex;
+use js_regex::{built, js_regex, JsRegex};
 use model::is_space;
 
 /// The path without its type arguments and blanks, and without the `::` that it begins with.
@@ -32,8 +32,8 @@ fn plain(text: &str) -> String {
 // port: src/extractors/plugins/rust/qualified-self.ts#isLibraryTypePath@90a17e210fec
 // port: src/extractors/plugins/rust/qualified-self.ts#LIBRARY_TYPE_PATH@1835f0abaa5f
 pub fn is_library_path(path: &str) -> bool {
-    let path = path.strip_prefix("::").unwrap_or(path);
-    js_regex!(r"^(?:std|core|alloc)\s*::\s*[a-z_]\w*\s*::").test(path)
+    // Each of the words is one of `is_library_root`.
+    built!(JsRegex::new(r"^(?:::)?(?:std|core|alloc)\s*::\s*[a-z_]\w*\s*::", "")).test(path)
 }
 
 /// The crates of the standard library.

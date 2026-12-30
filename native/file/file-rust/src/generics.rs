@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_core::{line_without_comments_and_strings, split_list};
 use file_program::Forms;
-use js_regex::js_regex;
+use js_regex::{built, js_regex, JsRegex};
 use model::type_text::strip_angle_groups;
 use model::{is_word, trim};
 
@@ -227,7 +227,7 @@ fn names_in(list: &str) -> Vec<&str> {
 pub fn function_head(head: &str, name: &str) -> String {
     let is_whole = |end: usize| head[end..].starts_with(is_word) != name.ends_with(is_word);
     let declares = |found: &js_regex::Match| head[found.end()..].starts_with(name) && is_whole(found.end() + name.len());
-    let Some(at) = js_regex!(r"\bfn\s+", "g").match_all(head).find(declares).map(|found| found.start()) else { return String::new() };
+    let Some(at) = built!(JsRegex::new(r"\bfn\s+", "g")).match_all(head).find(declares).map(|found| found.start()) else { return String::new() };
     let behind = js_regex!(r"^fn\s+\w+\s*").replace(&head[at..], "");
     if behind.starts_with('<') {
         return behind;

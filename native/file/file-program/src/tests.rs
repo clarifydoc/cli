@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use file_core::docs::{DocComments, C_STYLE_DOCS};
 use file_core::{Answer, Facts, File, FrameworkHints, Spec};
-use js_regex::{js_regex, JsRegex};
+use js_regex::{built, JsRegex};
 use model::Writer;
 
 use crate::{
@@ -28,7 +28,7 @@ static CHAINS: LazyLock<[JsRegex; 3]> = LazyLock::new(|| {
 
 /// `@[home]`, alone on its line but for a comment.
 fn attribute(line: &str) -> Option<&str> {
-    js_regex!(r"^\s*@\[(.*)\]\s*(?:\/\/[^\]]*)?$").exec(line, 0)?.get(1)
+    built!(JsRegex::new(r"^\s*@\[(.*)\]\s*(?:\/\/[^\]]*)?$", "")).exec(line, 0)?.get(1)
 }
 
 impl Language for Pitch {
@@ -77,7 +77,7 @@ impl Language for Pitch {
 
     /// `league::Club::kick(` is a call of a type, `league::kick(` one of a module, and `::kick(` alone is no call.
     fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut dyn FnMut(Range<usize>, FoundCall<'t>)) {
-        for found in js_regex!(r"\b((?:\w+::)*)(\w+)::(\w+)\(", "g").match_all(line.code) {
+        for found in built!(JsRegex::new(r"\b((?:\w+::)*)(\w+)::(\w+)\(", "g")).match_all(line.code) {
             let part = |group| found.span(group).map_or("", |span| &line.text[span]);
             let (owner, leaf) = (part(2), part(3));
             let call = if owner.starts_with(|c: char| c.is_ascii_uppercase()) {

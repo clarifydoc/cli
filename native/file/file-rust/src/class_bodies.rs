@@ -57,12 +57,12 @@ pub fn declared<'t>(forms: &'t Forms<'t>, program: &Program<'t>) -> Vec<Class<'t
             ..Class::default()
         });
     }
-    // A method is one of the innermost type around it.
+    // A method is one of the innermost type around it. One on the line where that type begins is not in it.
     let extents: Vec<(u32, u32)> = classes.iter().map(|class| (class.line, class.end_line)).collect();
     for class in &mut classes {
         if !class.methods.is_empty() {
             let inner: Vec<_> = extents.iter().filter(|(line, end)| *line > class.line && *end <= class.end_line).collect();
-            class.methods.retain(|method| !inner.iter().any(|(line, end)| *line <= method.line && method.line <= *end));
+            class.methods.retain(|method| !inner.iter().any(|(line, end)| *line < method.line && method.line <= *end));
         }
     }
     classes
@@ -201,6 +201,17 @@ mod tests {
             [("wash", 5, false, false, 1), ("wear", 5, true, true, 1)]
         );
         assert_eq!(methods[1].params[0].of.as_deref(), Some("Player"));
+    }
+
+    #[test]
+    fn a_method_belongs_to_the_innermost_type() {
+        // The first type is not closed before the end.
+        let text = "enum League {\n    Cup,\nfn play() { struct Kit {\n    size: u8,\n    }\n}\nstruct Bay {\n    fn wash() {}\n}\n}\n";
+        with_forms(text, |forms| {
+            let program = Program::new(file_program::Texts { forms, written: forms, text }, &file_core::File { text, ..file_core::File::default() });
+            let told = |class: &Class| format!("{} {}", class.name, class.methods.iter().map(|method| &*method.name).collect::<Vec<_>>().join(","));
+            assert_eq!(declared(forms, &program).iter().map(told).collect::<Vec<_>>(), ["League play", "Kit ", "Bay wash"]);
+        });
     }
 
     #[test]
