@@ -13,6 +13,15 @@ pub struct TypeName<'t> {
     pub argument: bool,
 }
 
+/// Where in the text of a type a part of it stands.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Whole,
+    /// It is one of several types, `A | B`. Several in such a one, `(A | B) | C`, are taken for arguments.
+    Member,
+    Argument,
+}
+
 /// The names in the text of a type, each once as a type and once as an argument, without the `builtin` ones. Text that is
 /// no type gives what looks like a name in it.
 ///
@@ -22,12 +31,13 @@ pub struct TypeName<'t> {
 // port: src/extractors/shared/type-parser.ts#dedup@e56272459e68
 pub fn type_names<'t>(text: &'t str, builtin: &[&str]) -> Vec<TypeName<'t>> {
     let mut found = Vec::new();
-    collect(trim(text), builtin, false, &mut found);
+    collect(trim(text), builtin, Place::Whole, &mut found);
     found
 }
 
 // port: src/extractors/shared/type-parser.ts#collectRefs@84cd308564a1
-fn collect<'t>(raw: &'t str, builtin: &[&str], argument: bool, found: &mut Vec<TypeName<'t>>) {
+fn collect<'t>(raw: &'t str, builtin: &[&str], place: Place, found: &mut Vec<TypeName<'t>>) {
+    let argument = place == Place::Argument;
     let add = |name: &'t str, found: &mut Vec<TypeName<'t>>| {
         let known = found.iter().any(|known| known.name == name && known.argument == argument);
         if is_identifier(name) && !builtin.contains(&name) && !known {
@@ -37,13 +47,14 @@ fn collect<'t>(raw: &'t str, builtin: &[&str], argument: bool, found: &mut Vec<T
     let text = undecorated(raw);
     let parts = split(text, &['|', '&']);
     if parts.len() > 1 {
+        let inside = if place == Place::Whole { Place::Member } else { Place::Argument };
         for part in parts {
-            collect(part, builtin, argument, found);
+            collect(part, builtin, inside, found);
         }
     } else if let Some((name, arguments)) = generic(text) {
         add(name, found);
         for part in split(arguments, &[',']) {
-            collect(part, builtin, true, found);
+            collect(part, builtin, Place::Argument, found);
         }
     } else {
         add(last_name(text), found);
@@ -207,6 +218,10 @@ mod tests {
         assert_eq!(names("Map<string, Club | Player[]>"), ["Map", "<Club", "<Player"]);
         assert_eq!(names("Dict[Club, List[Club]]"), ["Dict", "<Club", "<List"]);
         assert_eq!(names("List<Club> | Club"), ["List", "<Club", "Club"]);
+        assert_eq!(names("(Club | Player) | Coach"), ["<Club", "<Player", "Coach"]);
+        assert_eq!(names("Club | (Player & Coach)[]"), ["Club", "<Player", "<Coach"]);
+        assert_eq!(names("(Club | Player)[]"), ["Club", "Player"]);
+        assert_eq!(names("Club | List<Player>"), ["Club", "List", "<Player"]);
         assert_eq!(names("(Club, Player)"), ["Club"]);
         assert_eq!(names("league.Map<Club>"), ["<Club"]);
     }
