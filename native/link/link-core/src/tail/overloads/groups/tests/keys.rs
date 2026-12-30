@@ -113,6 +113,9 @@ fn the_type_of_another_type_is_no_class_of_its_last_name() {
     let written = ["Ticket.Tag", "Cup.Tag", "Tag", "a.b.Tag<X.Y>", "Ticket.Lap", "Ticket::Tag"];
     assert_eq!(keys(unknown, &[(CLUB, &holds)], written), ["Ticket.Tag", "Tag", "Tag", "a.b.Tag", "int", "Tag"]);
     assert_eq!(keys(KEYS, &[(CLUB, &holds)], written), ["Tag", "Tag", "Tag", "Tag", "int", "Tag"]);
+    // The marks around the name are no part of it.
+    let marked = ["const Ticket.Tag", "Ticket.Tag&", "const Ticket.Tag&", "const Cup.Tag&"];
+    assert_eq!(keys(unknown, &[(CLUB, &holds)], marked), ["Ticket.Tag", "Ticket.Tag", "Ticket.Tag", "Tag"]);
 }
 
 #[test]

@@ -120,6 +120,35 @@ describe("the linker in Rust", () => {
     expect(link("both", { analyses: [], packageKeys: [], testDirectories: [], pendingLinks: [] }).output.links).toEqual([]);
   });
 
+  it("chooses the overload of a type written through its module, whatever marks stand around the name", async () => {
+    const swift = await analysesOf({
+      "Match.swift": "public class Match: NSObject {}\npublic protocol Scoring {}\n",
+      "MatchSync.swift": `struct MatchSync {
+    func markAsPlayed(_ match: LeagueData.Match, completion: (() -> Void)? = nil) {}
+    func markAsPlayed(_ matches: [LeagueData.Match], completion: (() -> Void)? = nil) {}
+    func show(_ item: any LeagueData.Scoring) {}
+    func show(_ items: [any LeagueData.Scoring]) {}
+}
+`,
+      "MatchScreen.swift": `class MatchScreen: UIViewController {
+    var match: LeagueData.Match!
+    var item: LeagueData.Scoring
+    func close() {
+        MatchSync().markAsPlayed(match)
+        MatchSync().show(item)
+    }
+}
+`,
+    });
+    const chosen = (engine: string): string[] => {
+      const { output, warnings } = link(engine, { ...leagueInput([]), analyses: structuredClone(swift), pendingLinks: [] });
+      expect(warnings).toEqual([]);
+      return output.links.filter((l) => /^MatchSync\.[ms]/.test(l.targetSymbol)).map((l) => `${l.targetSymbol}@${l.targetLine} ${l.confidence}`);
+    };
+    expect(chosen("ts")).toEqual(["MatchSync.markAsPlayed@2 INFERRED", "MatchSync.show@4 INFERRED"]);
+    expect(chosen("rust")).toEqual(chosen("ts"));
+  });
+
   it("leaves a project to the TypeScript that it cannot read, with one warning and a whole result", () => {
     const own = input();
     const stranger = { ...PAIR, targetFile: "engine/lost.h" };

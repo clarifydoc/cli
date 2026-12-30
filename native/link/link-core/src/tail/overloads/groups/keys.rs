@@ -49,7 +49,7 @@ impl<'r, 'm> Picking<'_, 'r, 'm> {
         if run.states_of_calls(run.language_of(file), |calls| calls.undeclared_types_unknown) && is_class(texts.get(whole)) {
             let path = js_regex!(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", "").exec(before_generics(spelled), 0);
             let ends_so = |path: &&str| path.strip_suffix(texts.get(whole)).is_some_and(|before| before.ends_with('.'));
-            if let Some(path) = path.map(|path| path.text()).filter(ends_so) {
+            if let Some(path) = path.map(|path| path.as_str()).filter(ends_so) {
                 if !types.declares(run, &path.replace('.', "::")) {
                     return Ok(texts.keep(path));
                 }

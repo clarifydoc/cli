@@ -36,7 +36,7 @@ fn without_prefixes(written: &str) -> (&str, bool) {
     let prefix = js_regex!(r"^(?:@\w+(?:\([^()]*\))?|inout|borrowing|consuming|sending|isolated|__owned|__shared|any|some|repeat|each)\s+");
     let (mut bare, mut evaluated) = (trim(written), false);
     while let Some(found) = prefix.exec(bare, 0) {
-        evaluated |= found.text().starts_with("@autoclosure");
+        evaluated |= found.as_str().starts_with("@autoclosure");
         bare = &bare[found.end()..];
     }
     (bare, evaluated)
