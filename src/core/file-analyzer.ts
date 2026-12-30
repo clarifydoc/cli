@@ -2,7 +2,7 @@ import { readFileSync } from "fs";
 import { createHash } from "crypto";
 import { parseErrorsOf } from "./coverage.js";
 import { readFile } from "fs/promises";
-import { decodeSource } from "./read-text-file.js";
+import { decodeSource, readSourceText } from "./read-text-file.js";
 import { isMainThread } from "worker_threads";
 import { countLines } from "../extractors/shared/source-lines.js";
 import type { DiscoveredFile } from "./file-discovery.js";
@@ -29,6 +29,7 @@ import { scanSecurity, isMinifiedSource, dropSecretConstants } from "./security-
 import { mergeTaint } from "./taint-findings.js";
 import { flagsOf, stampFlags, type FileFlags } from "./file-flags.js";
 import { extractTypeReferences } from "./type-reference-extractor.js";
+import { engineOf } from "./engine-switch.js";
 import { enrichFileDataSources } from "./import-index.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
 import type { BuildMacros, ParsedStructure, VariableAliasBinding } from "../types/language-plugin.js";
@@ -309,6 +310,12 @@ async function regexTaintOf(language: Language, sourceText: string, filePath: st
   }
 }
 
+/** The text of a file, and nothing that holds on to its bytes. */
+async function textOf(path: string, encoding: BufferEncoding): Promise<string> {
+  if (encoding !== "utf-8") return isMainThread ? readFile(path, encoding) : readFileSync(path, encoding);
+  return isMainThread ? readSourceText(path) : decodeSource(readFileSync(path));
+}
+
 /** Analyze one file and write its JSON; null when it fails or its plugin refuses it. */
 export async function analyzeFile(task: FileTask): Promise<FileResult | null> {
   const outcome = await analyzeFileOutcome({ ...task, reportSkips: false });
@@ -357,9 +364,10 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
     // A worker thread has one file in hand, so it reads without a round trip
     // through the I/O threads; the main thread keeps several files in flight.
     const encoding = filePlugin?.sourceEncoding ?? "utf-8";
-    const bytes = task.sourceText !== undefined || encoding !== "utf-8" ? undefined : isMainThread ? await readFile(file.absolutePath) : readFileSync(file.absolutePath);
-    const fullSource = task.sourceText !== undefined ? task.sourceText : bytes ? decodeSource(bytes)
-      : isMainThread ? await readFile(file.absolutePath, encoding) : readFileSync(file.absolutePath, encoding);
+    // The bytes stay only where a module in Rust can take them: with every file in flight they would be as much again as its text.
+    const takesBytes = task.sourceText === undefined && encoding === "utf-8" && filePlugin?.readInRust && engineOf("files") !== "ts";
+    const bytes = !takesBytes ? undefined : isMainThread ? await readFile(file.absolutePath) : readFileSync(file.absolutePath);
+    const fullSource = task.sourceText ?? (bytes ? decodeSource(bytes) : await textOf(file.absolutePath, encoding));
     const rawSource = task.sourceHead !== undefined && fullSource.length > task.sourceHead ? fullSource.slice(0, Math.max(fullSource.lastIndexOf("\n", task.sourceHead), 0)) : fullSource;
     let known: FileFlags | undefined;
     // Worked out when a step asks: a reader in Rust finds them itself.
