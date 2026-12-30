@@ -87,7 +87,7 @@ pub struct FieldUse<'t> {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Response<'t> {
     pub status: Option<u32>,
-    pub keys: Vec<Cow<'t, str>>,
+    pub keys: Option<Vec<Cow<'t, str>>>,
     pub of: Option<Cow<'t, str>>,
 }
 
@@ -170,7 +170,9 @@ impl Record for Response<'_> {
             Some(status) => out.key("status").whole(status.into()),
             None => out.key("status").null(),
         }
-        names(out, "keys", &self.keys);
+        if let Some(keys) = &self.keys {
+            text_list(out.key("keys"), keys);
+        }
         text(out, "type", self.of.as_deref());
     }
 }
