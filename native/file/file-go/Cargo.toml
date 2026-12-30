@@ -1,0 +1,30 @@
+[package]
+name = "file_go"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+faults = ["file-module/faults"]
+
+# The walk of a tree is the one of the reader that TypeScript calls: its source is a module of this crate too.
+[package.metadata]
+sources = ["../../go-reader/src"]
+
+[dependencies]
+file-core = { workspace = true }
+file-module = { workspace = true }
+file-program = { workspace = true }
+js_regex = { workspace = true }
+lookup = { workspace = true }
+model = { workspace = true }
+# What the walk is written with, by the name that it has there.
+reader_core = { package = "file-walk", path = "../file-walk" }
+tree-sitter = { workspace = true }
+tree-sitter-go = "=0.25.0"
+
+[dev-dependencies]
+file-core = { workspace = true, features = ["testing"] }

@@ -124,6 +124,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "file_go"
+version = "0.1.0"
+dependencies = [
+ "file-core",
+ "file-module",
+ "file-program",
+ "file-walk",
+ "js_regex",
+ "lookup",
+ "model",
+ "tree-sitter",
+ "tree-sitter-go",
+]
+
+[[package]]
 name = "file_reader"
 version = "0.1.0"
 dependencies = [

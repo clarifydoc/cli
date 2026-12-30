@@ -11,7 +11,6 @@ file-program = { path = "file/file-program" }
 file-stylesheet = { path = "file/file-stylesheet" }
 file-syntax = { path = "file/file-syntax" }
 file-tree = { path = "file/file-tree" }
-file-walk = { path = "file/file-walk" }
 grammar-build = { path = "grammar-build" }
 js_regex = { path = "js-regex" }
 link-api = { path = "link/link-api" }
@@ -68,7 +67,7 @@ dlang = ["link/link-import-keys/src/dlang.rs"]
 elixir = ["link/link-elixir"]
 erb = ["link/link-erb"]
 gdscript = ["link/link-gdscript"]
-go = ["go-reader", "link/link-go"]
+go = ["file/file-go", "go-reader", "link/link-go"]
 graphql = ["file/file-graphql"]
 groovy = ["link/link-groovy"]
 haskell = ["link/link-import-keys/src/haskell.rs"]
