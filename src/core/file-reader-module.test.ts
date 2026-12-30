@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manifestFor, pluginFor, regexSpecFor, REGISTERED_LANGUAGES } from "../extractors/registry.js";
 import type { RegexLangSpec } from "../extractors/plugins/shared/regex-base.js";
+import { HASH_DOCS } from "../extractors/shared/doc-comment-specs.js";
 import type { FileAnalysis } from "../types/analysis.js";
 import { ENGINE_UNITS, takeEngineDifferences } from "./engine-switch.js";
 import { expectOfItsSources } from "./engine-testkit.js";
@@ -25,11 +26,22 @@ vi.mock("./native-module.js", async (original) => {
 });
 
 const stated = REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust);
+const modules = [...new Set(stated.map((language) => manifestFor(language)!.readInRust!))];
 
-it("a language says that Rust reads it only where nothing but its patterns does", () => {
+it("Rust reads what a language says of itself, unless the run has switched a part of it off", () => {
   expect(stated.length).toBeGreaterThan(0);
   for (const language of stated) for (const ending of manifestFor(language)!.extensions) expect(readerInRust({ language, relativePath: `kit${ending}` }), language + ending).toBe(manifestFor(language)!.readInRust);
   expect(readerInRust({ language: "ruby", relativePath: "kit.rb" })).toBeUndefined();
+
+  const [scss, file] = [pluginFor("scss")!, { language: "scss", relativePath: "kit.scss" } as const];
+  for (const [key, part, feature] of [["treeSitter", { grammar: "scss" }, "tree-sitter:scss"], ["antlr", { grammar: "scss" }, "antlr"], ["regexTaint", {}, "taint"]] as const) {
+    Object.assign(scss, { [key]: part });
+    expect(readerInRust(file)).toBe("file-reader");
+    vi.stubEnv("CLARIFYDOC_FEATURES", `no-${feature}`);
+    expect(readerInRust(file), key).toBeUndefined();
+    vi.unstubAllEnvs();
+    Reflect.deleteProperty(scss, key);
+  }
 });
 
 it("a file that is handed on is read in Rust where one module reads both languages", () => {
@@ -42,6 +54,16 @@ it("a file that is handed on is read in Rust where one module reads both languag
 /** Of one file, honoured in Rust. A key that is honoured only for some values has a check of its value. */
 const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => boolean)> = {
   language: true,
+  // With a grammar: the crate of the language has it, walks its trees and says which nodes count.
+  grammar: true,
+  functionsClasses: true,
+  importsExports: true,
+  dataSources: true,
+  calls: true,
+  apiCallRoots: true,
+  complexity: true,
+  // Only comments of lines that begin with `#`.
+  docComments: (docs) => docs === HASH_DOCS,
   "regexSpec.functionPatterns": true,
   "regexSpec.functionPatterns.pattern": true,
   "regexSpec.importPatterns": true,
@@ -77,7 +99,7 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
 /** Says which files are the language's, how it is read, or what is made of all files together: nothing the reader could miss. */
 const NOT_OF_ONE_FILE = new Set([
   "regexSpec", "regexSpec.language", "regexSpec.extensions",
-  "family", "extensions", "parsing", "readInRust",
+  "family", "extensions", "parsing", "readInRust", "namedFiles", "shebangInterpreter", "shebangInterpreterNames", "shebangScriptDirs", "preprocessStamp", "reachability",
   "packageEcosystems", "importsShareScope", "importLoadPaths", "partialPrefix", "importTarget", "apiContract", "requestSchema", "generatedClientRoleWords",
 ]);
 
@@ -85,20 +107,33 @@ it.each(stated)("knows all that %s says of itself", (language) => {
   const said = new Map<string, unknown[]>();
   const say = (key: string, value: unknown) => said.set(key, [...(said.get(key) ?? []), value]);
   for (const [key, value] of Object.entries({ ...manifestFor(language), ...pluginFor(language) })) if (value !== undefined) say(key, value);
-  const spec = regexSpecFor(language)!;
-  for (const [key, value] of Object.entries(spec)) {
+  const spec = regexSpecFor(language);
+  for (const [key, value] of Object.entries(spec ?? {})) {
     if (value === undefined) continue;
     say(`regexSpec.${key}`, value);
     if (key.endsWith("Patterns")) for (const pattern of value as object[]) for (const [part, own] of Object.entries(pattern)) say(`regexSpec.${key}.${part}`, own);
   }
   const honoured = (key: string, value: unknown) => {
     const read = READ[key] ?? NOT_OF_ONE_FILE.has(key);
-    return typeof read === "function" ? read(value, spec) : read;
+    return typeof read === "function" ? read(value, spec!) : read;
   };
   // A key named here is one that native/file does not know: teach it there, or say above that it is not of one file.
   expect([...said].filter(([key, values]) => !values.every((value) => honoured(key, value))).map(([key]) => key)).toEqual([]);
   // Left out, this one means calls that the reader does not look for.
-  if (spec.functionPatterns.length > 0) expect(said.get("regexSpec.callPatterns.replacesBaseline")?.[0]).toBe(true);
+  if (spec?.functionPatterns.length) expect(said.get("regexSpec.callPatterns.replacesBaseline")?.[0]).toBe(true);
+});
+
+describe.each(modules)("the module %s", (name) => {
+  beforeEach((context) => context.skip(!hasNativeModule(name), `native/${name}.wasm is not built: node scripts/build-engine.mjs`));
+
+  it("is built from the sources that stand here: node scripts/build-engine.mjs", async () => {
+    await expectOfItsSources(name);
+  });
+
+  it("reads the languages that say so, and no other", () => {
+    expect([...moduleLanguages(name)].sort()).toEqual(stated.filter((language) => manifestFor(language)!.readInRust === name).sort());
+    expect(ENGINE_UNITS.files!.require).not.toThrow();
+  });
 });
 
 describe("the file reader in Rust", () => {
@@ -115,15 +150,6 @@ describe("the file reader in Rust", () => {
     return reading;
   };
   const text = ({ json }: RegexAnalysis): string => new TextDecoder().decode(json);
-
-  it("is built from the sources that stand here: node scripts/build-engine.mjs", async () => {
-    await expectOfItsSources("file-reader");
-  });
-
-  it("reads the languages that say so, and no other", () => {
-    expect([...moduleLanguages("file-reader")].sort()).toEqual(stated.filter((language) => manifestFor(language)!.readInRust === "file-reader").sort());
-    expect(ENGINE_UNITS.files!.require).not.toThrow();
-  });
 
   it.each(Object.entries(READER_CASES))("gives the bytes of the TypeScript for %s", (path, source) => {
     for (const json of ["compact", "indented"] as const) {

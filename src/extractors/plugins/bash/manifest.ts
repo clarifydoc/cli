@@ -16,6 +16,7 @@ export const bashManifest: LanguagePluginManifest = {
   shebangScriptDirs: ["libexec"],
   family: "shell",
   parsing: "tree-sitter",
+  readInRust: "file-bash",
   extensions: [".sh", ".bash", ".bats"],
   // Shell rc files sourced as `source ./.bashrc` — claimed by basename so discovery
   // admits them (glob `dot: false` still matches an explicit `**/.bashrc`) without

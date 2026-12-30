@@ -106,7 +106,7 @@ impl<'t> Sources<'t> {
 /// The flags of these programs that take the next word for their value.
 // port: src/extractors/plugins/bash/data-sources.ts#VALUE_FLAGS@1b16282b7600
 #[rustfmt::skip]
-const VALUE_FLAGS: &[&str] = &[
+const VALUE_FLAGS: [&str; 41] = [
     "-o", "--output", "--output-document", "-H", "--header", "-u", "--user", "-A", "--user-agent", "-e", "--referer", "-b", "--cookie",
     "-c", "--cookie-jar", "-w", "--write-out", "-T", "--upload-file", "--cacert", "--cert", "-E", "--key", "-x", "--proxy", "-m",
     "--max-time", "--connect-timeout", "--retry", "--retry-delay", "-r", "--range", "-K", "--config", "--resolve", "-P",

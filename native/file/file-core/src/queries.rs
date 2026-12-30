@@ -517,7 +517,7 @@ fn starts_with(text: &str, word: &str) -> bool {
 /// What the database has of its own where a routine can stand.
 // port: src/extractors/plugins/shared/sql-string-sources.ts#BUILTIN_SOURCES@c2ca36ac310b
 #[rustfmt::skip]
-const BUILTIN_SOURCES: &[&str] = &[
+const BUILTIN_SOURCES: [&str; 29] = [
     "GENERATE_SERIES", "UNNEST", "JSON_EACH", "JSONB_EACH", "JSON_ARRAY_ELEMENTS", "JSONB_ARRAY_ELEMENTS", "JSON_TO_RECORDSET",
     "JSONB_TO_RECORDSET", "JSON_POPULATE_RECORDSET", "JSONB_POPULATE_RECORDSET", "JSON_TABLE", "XMLTABLE", "OPENJSON", "OPENROWSET",
     "OPENQUERY", "OPENXML", "OPENDATASOURCE", "STRING_SPLIT", "REGEXP_SPLIT_TO_TABLE", "TABLE", "LATERAL", "VALUES", "ONLY", "FLATTEN",
@@ -527,7 +527,7 @@ const BUILTIN_SOURCES: &[&str] = &[
 /// Its functions.
 // port: src/extractors/plugins/shared/sql-string-sources.ts#SQL_FUNCTIONS@401649dcdbfc
 #[rustfmt::skip]
-const SQL_FUNCTIONS: &[&str] = &[
+const SQL_FUNCTIONS: [&str; 34] = [
     "COALESCE", "NULLIF", "IFNULL", "ISNULL", "NVL", "NVL2", "CAST", "CONVERT", "GREATEST", "LEAST", "SUM", "COUNT", "MAX", "MIN", "AVG",
     "CONCAT", "LOWER", "UPPER", "SUBSTRING", "SUBSTR", "TRIM", "LENGTH", "ROUND", "ABS", "NOW", "DATE", "EXTRACT", "IF", "IIF", "CASE",
     "EXISTS", "ANY", "ALL", "SOME",
@@ -536,7 +536,7 @@ const SQL_FUNCTIONS: &[&str] = &[
 /// The words that are no table: those of the language that a hole leaves in the place of a name, and those of prose.
 // port: src/extractors/plugins/shared/sql-string-sources.ts#NOT_A_TABLE@b78375470ce9
 #[rustfmt::skip]
-const NOT_A_TABLE: &[&str] = &[
+const NOT_A_TABLE: [&str; 34] = [
     "WHERE", "SET", "VALUES", "SELECT", "ORDER", "GROUP", "ON", "AS", "AND", "OR", "IF", "NOT", "EXISTS", "INTO", "TABLE", "ADD", "ALTER",
     "DROP", "COLUMN", "MODIFY", "RENAME", "LATERAL", "AUTO_INCREMENT", "DUAL", "A", "AN", "THE", "ALL", "ANY", "YOUR", "THIS", "THESE",
     "ONE", "EACH",

@@ -23,9 +23,19 @@ const patterns: Pattern[] = rust.flatMap(({ file, text }) =>
 /** The TypeScript files that something in Rust is said to be the port of. */
 const ported = [...new Set(rust.flatMap(({ text }) => [...text.matchAll(/^\s*\/\/ port: (src\/[^#\s]+)#/gm)].map(([, path]) => `../../${path}`)))].sort();
 
+/** The patterns that a source makes of pieces with names (`new RegExp(String.raw`^${TABLE}`, "u")`), written out as literals. */
+function composed(source: string): string[] {
+  const pieces = new Map([
+    ...[...source.matchAll(/^const (\w+) = String\.raw`([^`]*)`;/gm)].map(([, name, text]) => [name!, text!] as const),
+    ...[...source.matchAll(/^const (\w+) =\s+\/(.+)\/\w*;/gm)].map(([, name, text]) => [`${name}.source`, text!] as const),
+  ]);
+  const whole = (text: string): string => text.replace(/\$\{([\w.]+)\}/g, (hole, name: string) => (pieces.has(name) ? whole(pieces.get(name)!) : hole));
+  return [...source.matchAll(/new RegExp\(\s*(?:String\.raw)?`([^`]*)`,\s*"(\w*)",?\s*\)/g)].map(([, text, flags]) => `/${whole(text!)}/${flags}`);
+}
+
 /** The patterns that no TypeScript source has with the same flags. */
 function strangers(): Pattern[] {
-  const ours = plain(ported.map(read).join("\n"));
+  const ours = plain(ported.map(read).flatMap((source) => [source, ...composed(source)]).join("\n"));
   const flagsOf = (pattern: string) => ours.split(pattern).slice(1).map((rest) => which(/^\w*/.exec(rest)![0]));
   return patterns.filter(({ pattern, flags }) => !flagsOf(pattern).includes(flags));
 }
@@ -60,7 +70,7 @@ describe("the patterns and words of what Rust reads of a file", () => {
 
   const known = ({ source, flags }: RegExp) => patterns.some((p) => p.pattern === `/${plain(source)}/` && p.flags === which(flags));
 
-  it.each(REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust))("have every pattern of %s", (language) => {
+  it.each(REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust && regexSpecFor(language)))("have every pattern of %s", (language) => {
     const spec = regexSpecFor(language)!;
     const own = [spec.functionPatterns, spec.importPatterns, spec.callPatterns ?? []].flat().map(({ pattern }) => pattern);
     // One without patterns is read by code of its own.

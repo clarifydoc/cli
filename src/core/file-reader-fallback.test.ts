@@ -11,17 +11,17 @@ import { NO_FLAGS, readerFile } from "./file-reader-testkit.js";
 import { readPreparedFile, readRegexFile } from "./regex-file.js";
 
 /** A module that finds nothing in any file. `read` says its error, or its answer with a status of its own. */
-const pit = vi.hoisted(() => ({ there: true, version: 5, said: "", opened: 0, read: (_text: string, _language: number): string | [number, string] => "" }));
+const pit = vi.hoisted(() => ({ there: true, version: 6, said: "", opened: 0, read: (_text: string, _language: number): string | [number, string] => "" }));
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
-  const nativeInstance = () => {
+  const nativeInstance = (name: string) => {
     pit.opened++;
     const memory = new WebAssembly.Memory({ initial: 2 });
     let length = 0;
     const answer = (text: string): number => ((length = new TextEncoder().encodeInto(text, new Uint8Array(memory.buffer, 65536)).written), 0);
     const exports = {
-      memory, alloc: () => 1024, dealloc: () => {}, reader_version: () => pit.version, reader_open: () => 1, result_ptr: () => 65536, result_len: () => length,
-      begin: () => answer("less\nscss"),
+      memory, alloc: () => 1024, dealloc: () => {}, reader_version: () => (name === "file-reader" ? pit.version : 6), reader_open: () => 1, result_ptr: () => 65536, result_len: () => length,
+      begin: () => answer(name === "file-reader" ? "less\nscss" : "bash"),
       read_file: (_open: number, language: number, ptr: number, size: number) => {
         const said = pit.read(new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, size)), language);
         if (typeof said !== "string") return answer(said[1]) + said[0];
@@ -34,7 +34,7 @@ vi.mock("./native-module.js", async (original) => {
   return { ...real, hasNativeModule: () => pit.there, nativeModule: () => null, nativeInstance };
 });
 
-beforeEach(() => Object.assign(pit, { there: true, version: 5, said: "", read: () => "" }));
+beforeEach(() => Object.assign(pit, { there: true, version: 6, said: "", read: () => "" }));
 afterEach(() => {
   vi.unstubAllEnvs();
   takeEngineDifferences();
@@ -236,14 +236,20 @@ describe("what a language makes of a file before it is read", () => {
 // The last of the tests: its thread gives the module up for good.
 it("a module that cannot be opened is tried once and said once, and TypeScript reads every file", async () => {
   vi.resetModules();
-  await (await import("../extractors/registry.js")).ensureLanguagesLoaded(["scss"]);
+  await (await import("../extractors/registry.js")).ensureLanguagesLoaded(["scss", "bash"]);
   const thread = await import("./regex-file.js");
-  pit.version = 6;
+  pit.version = 7;
   const opened = pit.opened;
-  const why = "file-reader module is version 6, expected 5";
+  const why = "file-reader module is version 7, expected 6";
   const all = ["bay.scss", "lane.scss", "flat.scss"].map((path) => read(path, "rust", thread.readRegexFile));
   expect(all.map(({ from, functions }) => [from, functions])).toEqual([["bay.scss", ["park"]], ["lane.scss", ["park"]], ["flat.scss", ["park"]]]);
   expect(all.flatMap(({ warnings }) => warnings)).toEqual([`  native/file-reader.wasm cannot be opened, so TypeScript reads its files: ${why}`]);
   expect(() => read("bay.scss", "both", thread.readRegexFile)).toThrow(`only Rust fails (${why})`);
   expect(pit.opened).toBe(opened + 1);
+
+  // The other modules are not concerned.
+  vi.stubEnv("CLARIFYDOC_ENGINE", "rust");
+  const script = thread.readEither(readerFile("bay.sh", ""), () => ({ refused: "TypeScript reads it" }), undefined, (message) => { throw new Error(message); });
+  expect(script).toMatchObject({ analysis: { filePath: "read 0" } });
+  expect(pit.opened).toBe(opened + 2);
 });

@@ -8,7 +8,7 @@ use crate::kinds::Kinds;
 /// What a shell does itself: it runs like a program and calls nothing of the project.
 // port: src/extractors/plugins/bash/commands.ts#SHELL_BUILTINS@b07d36885ed9
 #[rustfmt::skip]
-const BUILTINS: &[&str] = &[
+const BUILTINS: [&str; 60] = [
     ".", ":", "[", "[[", "alias", "bg", "bind", "break", "builtin", "caller", "cd", "command", "compgen", "complete",
     "continue", "declare", "dirs", "disown", "echo", "enable", "eval", "exec", "exit", "export", "false", "fc", "fg",
     "getopts", "hash", "help", "history", "jobs", "kill", "let", "local", "logout", "mapfile", "popd", "printf",
