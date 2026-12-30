@@ -274,7 +274,7 @@ impl Record for Function<'_> {
         }
         names(out, "untypedLocals", &self.untyped_locals);
         text(out, "returnsString", self.returns_text.as_deref());
-        text(out, "doc", self.doc.as_deref());
         text(out, "urlTemplate", self.url_template.as_deref());
+        text(out, "doc", self.doc.as_deref());
     }
 }
