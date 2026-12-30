@@ -98,10 +98,10 @@ impl Record for Class<'_> {
         }
         out.key("line").whole(self.line.into());
         out.key("endLine").whole(self.end_line.into());
+        names(out, "typeParameterNames", &self.type_parameters);
         if self.layout == Layout::KindLast {
             text(out, "kind", kind);
         }
-        names(out, "typeParameterNames", &self.type_parameters);
         names(out, "embeds", &self.embeds);
         flag(out, "structural", self.structural);
         text(out, "definedOver", self.defined_over.as_deref());

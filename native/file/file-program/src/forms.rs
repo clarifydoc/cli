@@ -1,5 +1,7 @@
 //! The lines of a file as code: without comments, without what strings hold.
 
+use std::cell::OnceCell;
+
 use file_core::{brace_end, Line};
 use js_regex::js_regex;
 use model::{is_word_byte, trim_start};
@@ -63,6 +65,8 @@ impl Blankings {
             code: lines(&self.code),
             calls: lines(&self.calls),
             starts,
+            further: OnceCell::new(),
+            kept_lines: OnceCell::new(),
         }
     }
 }
@@ -82,6 +86,8 @@ pub struct Forms<'t> {
     pub calls: Vec<Line<'t>>,
     /// Where each line begins in the text.
     starts: Vec<usize>,
+    further: OnceCell<Vec<String>>,
+    kept_lines: OnceCell<Vec<OnceCell<String>>>,
 }
 
 impl<'t> Forms<'t> {
@@ -97,6 +103,18 @@ impl<'t> Forms<'t> {
     /// The line that holds a place of the text, from 0.
     pub fn row_of(&self, at: usize) -> usize {
         self.starts.partition_point(|start| *start <= at) - 1
+    }
+
+    /// The texts that only one language makes of the file. They are made once and live as long as the forms do, so that what
+    /// is read of them can be borrowed as well.
+    pub fn further(&self, make: impl FnOnce() -> Vec<String>) -> &[String] {
+        self.further.get_or_init(make)
+    }
+
+    /// One text that belongs to a line and lives as long as the forms do: the first one that is made of it.
+    pub fn keep(&self, row: usize, make: impl FnOnce() -> String) -> &str {
+        let lines = self.kept_lines.get_or_init(|| self.raw.iter().map(|_| OnceCell::new()).collect());
+        lines[row].get_or_init(make)
     }
 
     /// The last line, from 1, of the declaration that begins on a line.
@@ -193,7 +211,7 @@ fn string_end(bytes: &[u8], open: usize, quoted: &Quoted) -> (usize, bool) {
 ///
 // port: src/extractors/plugins/shared/brace-code.ts#CHAR_LITERAL@f955d955e590
 fn character_literal(text: &str) -> Option<usize> {
-    let literal = js_regex!(r"^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3}|.)|[^\\'\n])'");
+    let literal = js_regex!(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3}|.)|[^\\'\n])'", "y");
     const LONGEST: usize = 16;
     let cut = text.char_indices().nth(LONGEST).map_or(text.len(), |(at, _)| at);
     // JavaScript counts a character past U+FFFF as two, and two stand in no such quotes.
@@ -212,6 +230,13 @@ fn blank(out: &mut [u8], text: &str) {
         };
         out[at..at + space.len()].copy_from_slice(space.as_bytes());
     }
+}
+
+/// A text with white space in place of each character, of the same length in bytes and in UTF-16 units. Its line feeds stay.
+pub fn blanked_text(text: &str) -> String {
+    let mut out = text.as_bytes().to_vec();
+    blank(&mut out, text);
+    String::from_utf8(out).expect("whole characters are blanked")
 }
 
 /// Blanks a word wherever it stands alone in a line.

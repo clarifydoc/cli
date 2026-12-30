@@ -92,8 +92,8 @@ pub fn calls_in<'t>(forms: &Forms<'t>, chains: ChainPatterns, inline: Option<(us
     if let Some((row, from)) = inline {
         scan.read(&forms.calls[row], row, from);
     }
-    for row in rows.start..rows.end.min(forms.count()) {
-        scan.read(&forms.calls[row], row, 0);
+    for (row, line) in forms.calls.iter().enumerate().take(rows.end).skip(rows.start) {
+        scan.read(line, row, 0);
     }
     scan.recorder.finish()
 }
@@ -171,13 +171,16 @@ fn is_own_head(before: &str) -> bool {
 mod tests {
     use super::*;
     use crate::forms::tests::blankings;
+    use std::sync::LazyLock;
+
+    /// The patterns as a language makes them, of a head and the steps behind it.
+    static CHAINS: LazyLock<[JsRegex; 3]> = LazyLock::new(|| {
+        const CALL: &str = r"\s*\((?:[^()]|\([^()]*\))*\)\.(\w+)";
+        [1, 2, 3].map(|steps| JsRegex::new(&format!(r"(?<![\w.])(\w+){}\s*\(", CALL.repeat(steps)), "g").expect("a pattern"))
+    });
 
     fn chains() -> [&'static JsRegex; 3] {
-        [
-            js_regex!(r"(?<![\w.])(\w+)\s*\((?:[^()]|\([^()]*\))*\)\.(\w+)\s*\(", "g"),
-            js_regex!(r"(?<![\w.])(\w+)\s*\((?:[^()]|\([^()]*\))*\)\.(\w+)\s*\((?:[^()]|\([^()]*\))*\)\.(\w+)\s*\(", "g"),
-            js_regex!(r"(?<![\w.])(\w+)\s*\((?:[^()]|\([^()]*\))*\)\.(\w+)\s*\((?:[^()]|\([^()]*\))*\)\.(\w+)\s*\((?:[^()]|\([^()]*\))*\)\.(\w+)\s*\(", "g"),
-        ]
+        CHAINS.each_ref()
     }
 
     fn told(calls: &CallList) -> Vec<String> {

@@ -62,7 +62,7 @@ fn normalized(text: &str) -> Cow<'_, str> {
 }
 
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
-// port: src/core/regex-file.ts#analyzeRegexFile@d23889d017c0
+// port: src/core/regex-file.ts#analyzeRegexFile@5d58d104e69f
 fn analysis<'t, L: Language>(
     file: &File<'t>,
     spec: &Spec,

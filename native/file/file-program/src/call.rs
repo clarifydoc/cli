@@ -42,11 +42,12 @@ pub struct CallFacts<'t> {
 /// Where an argument comes from (`CallInfo.argOrigins`).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct ArgumentOrigin<'t> {
-    pub index: u32,
+    /// The place in the list. -1 is the receiver of the call.
+    pub index: i32,
     /// The field of the value that is handed on.
     pub field: Option<Cow<'t, str>>,
     pub origin: Origin<'t>,
-    pub transform: Option<&'static str>,
+    pub transform: Option<Cow<'t, str>>,
 }
 
 /// Where a value comes from (`CallArgOrigin.origin`).
@@ -64,6 +65,8 @@ pub struct Origin<'t> {
 pub struct ArgumentSource<'t> {
     pub index: u32,
     pub line: Option<u32>,
+    /// The string that it is.
+    pub literal: Option<Cow<'t, str>>,
     pub param: Option<u32>,
     pub method: Option<Cow<'t, str>>,
     pub builds: Option<Cow<'t, str>>,
@@ -166,6 +169,7 @@ impl Record for Call<'_> {
             out.object(|out| {
                 out.key("index").whole(source.index.into());
                 whole(out, "line", source.line);
+                text(out, "literal", source.literal.as_deref());
                 whole(out, "param", source.param);
                 text(out, "method", source.method.as_deref());
                 text(out, "builds", source.builds.as_deref());
@@ -176,7 +180,7 @@ impl Record for Call<'_> {
                 out.key("index").whole(argument.index.into());
                 text(out, "field", argument.field.as_deref());
                 out.key("origin").object(|out| argument.origin.write(out));
-                text(out, "transform", argument.transform);
+                text(out, "transform", argument.transform.as_deref());
             });
         });
         flag(out, "receiverUntyped", more.receiver_untyped);
@@ -234,6 +238,11 @@ impl<'t> CallList<'t> {
         self.held.iter().map(|held| &held.call)
     }
 
+    /// The calls that are held are gone: the TypeScript holds them beside a list, and here it makes a new one.
+    pub fn forget_held(&mut self) {
+        self.held.clear();
+    }
+
     /// The held calls that `keeps` accepts stand in the list from now on, each where it was found. The others go.
     // port: src/extractors/shared/call-graph.ts#restoreHeldCalls@79660cd37d2c
     pub fn restore(&mut self, mut keeps: impl FnMut(&mut Call<'t>) -> bool) {
@@ -257,9 +266,25 @@ impl<'t> CallList<'t> {
     // port: src/extractors/shared/call-graph.ts#restoreHeldCall@af87b00d9854
     pub fn restore_one(&mut self, is: impl Fn(&Call<'t>) -> bool) -> bool {
         let Some(at) = self.held.iter().position(|held| is(&held.call)) else { return false };
+        self.put_back(at);
+        true
+    }
+
+    /// Puts back each held call that `change` says yes of.
+    pub fn restore_changed(&mut self, mut change: impl FnMut(&mut Call<'t>) -> bool) {
+        let mut at = 0;
+        while at < self.held.len() {
+            if change(&mut self.held[at].call) {
+                self.put_back(at);
+            } else {
+                at += 1;
+            }
+        }
+    }
+
+    fn put_back(&mut self, at: usize) {
         let found = self.held.remove(at);
         self.list.insert(found.index.min(self.list.len()), found.call);
         self.held[at..].iter_mut().for_each(|held| held.index += 1);
-        true
     }
 }
