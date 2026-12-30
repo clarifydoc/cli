@@ -1,4 +1,5 @@
 {
+  "native/file/file-core/src/queries.rs:language:prisma": "the name of a table in which a migration tool keeps its books, beside those of the other tools",
   "native/file-reader/Cargo.toml:language": "the list of the languages whose files the module reads: it depends on the crate of each",
   "native/file-reader/src/lib.rs:language": "the list of the languages whose files the module reads, and their names in its test",
   "native/js-regex/src/kept.rs:global:PATTERNS": "compiled patterns by their text: a pattern compiles to the same thing in every run, and only the time differs",
