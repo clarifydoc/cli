@@ -16,7 +16,7 @@ use js_regex::js_regex;
 use lookup::LookupSet;
 use model::Writer;
 
-use crate::text::Text;
+use crate::text::{with_spaces, Text};
 use crate::Go;
 
 /// The routes of a file, read from its lines without samples (`Text::served`), and what it tells of routers that it is
@@ -40,14 +40,13 @@ pub fn function_values<'t>(text: &Text<'t>) -> Option<RouteFact<'t>> {
     const OTHERS: [&str; 16] = ["nil", "true", "false", "iota", "_", "err", "ctx", "c", "w", "r", "req", "res", "ok", "i", "id", "s"];
     let mut names = Vec::new();
     let mut seen = LookupSet::new();
-    for row in 0..text.count() {
-        let line = text.served.row(row);
-        if js_regex::units(line) > 400 {
+    let spaced = with_spaces(text.served.text, text.forms);
+    for (row, line) in spaced.split('\n').enumerate() {
+        if js_regex::units(text.served.row(row)) > 400 {
             continue;
         }
-        // A comment is blanked with white space as wide as what it held (`blanked_text`), where the TypeScript writes spaces.
         // port: src/extractors/plugins/go/routes.ts#VALUE_POSITION@6e947ac435e4
-        let value = js_regex!(r"(?:[=,({:]|\breturn|^)[ \t\u00a0\u2000]*&?((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)[ \t\u00a0\u2000]*(?=[,)}\]]|$)", "g");
+        let value = js_regex!(r"(?:[=,({:]|\breturn|^)[ \t]*&?((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)[ \t]*(?=[,)}\]]|$)", "g");
         for name in value.match_all(line).filter_map(|found| found.get(1)) {
             let name = name.rsplit('.').next().unwrap_or(name);
             if !OTHERS.contains(&name) && seen.insert(name) {
@@ -112,8 +111,8 @@ mod tests {
             assert_eq!((fact.kind, fact.line, &*fact.data), ("func-ref", 0, r#"{"names":["Clubs","show","Get","C"]}"#));
         });
         with_text("a()", |text| assert_eq!(function_values(text), None));
-        with_text("a = /* é */ show // 漢\nadd(b /* 🏆 */, c.D /* x */)", |text| {
-            assert_eq!(function_values(text).unwrap().data, r#"{"names":["show","b","D"]}"#);
+        with_text("a = /* é */ show // 漢\nadd(b /* 🏆 */, c.D /* x */)\nadd(e\u{a0}, f)", |text| {
+            assert_eq!(function_values(text).unwrap().data, r#"{"names":["show","b","D","f"]}"#);
         });
     }
 }

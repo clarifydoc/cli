@@ -1,5 +1,6 @@
 //! The lines of a file in the forms that Go is read in: each is made once, and all that is read of a line is borrowed from it.
 
+use std::borrow::Cow;
 use std::fmt::Write;
 
 use file_core::{Blanked, Line};
@@ -25,6 +26,34 @@ pub struct Text<'t> {
     cut_starts: Vec<usize>,
     /// Without comments, strings of several lines and the code that a string holds: what routes are read from.
     pub served: Code<'t>,
+}
+
+/// The lines without samples, or what is made of them, with a space for each byte of the white space that a comment outside
+/// ASCII leaves (`blanked_text`): for a pattern that names the space, where the TypeScript blanks with nothing else. White
+/// space that the file has itself stays.
+pub fn with_spaces<'c>(blanked: &'c str, forms: &Forms) -> Cow<'c, str> {
+    const WIDE: [char; 2] = ['\u{a0}', '\u{2000}'];
+    if !blanked.contains(WIDE) {
+        return blanked.into();
+    }
+    let is_blank = |c: char| c == ' ' || WIDE.contains(&c);
+    let mut out = String::with_capacity(blanked.len());
+    let mut rest = blanked;
+    while !rest.is_empty() {
+        let own = &forms.text[out.len()..];
+        let len = match rest.find(|c| !is_blank(c)) {
+            Some(0) => rest.find(is_blank).unwrap_or(rest.len()),
+            end => end.unwrap_or(rest.len()),
+        };
+        let (run, behind) = rest.split_at(len);
+        if run.contains(WIDE) && !own.starts_with(run) {
+            out.extend(std::iter::repeat_n(' ', len));
+        } else {
+            out.push_str(run);
+        }
+        rest = behind;
+    }
+    out.into()
 }
 
 impl<'t> Text<'t> {

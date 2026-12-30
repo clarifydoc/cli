@@ -7,7 +7,7 @@ use js_regex::js_regex;
 use model::{is_word_byte, trim, Writer};
 
 use crate::scan::arguments_at;
-use crate::text::Text;
+use crate::text::{with_spaces, Text};
 
 /// `pb.RegisterMatchServiceServer(s, &referee{})`, read from the lines without samples (`Text::served`).
 ///
@@ -17,9 +17,9 @@ pub fn facts<'t>(text: &Text<'t>) -> Vec<RouteFact<'t>> {
     if !js_regex!(r"Register\w+Server\(").test(source) {
         return Vec::new();
     }
-    // A comment is blanked with white space as wide as what it held (`blanked_text`), where the TypeScript writes spaces.
     let code = without_comments_and_strings(source, b"\"'`");
-    let facts = js_regex!(r"\bRegister([A-Za-z_]\w*)Server[ \t\u00a0\u2000]*\(", "g").match_all(&*code).filter_map(|call| {
+    let code = with_spaces(&code, text.forms);
+    let facts = js_regex!(r"\bRegister([A-Za-z_]\w*)Server[ \t]*\(", "g").match_all(&*code).filter_map(|call| {
         if is_declared(&code[..call.start()]) {
             return None;
         }
@@ -39,7 +39,7 @@ pub fn facts<'t>(text: &Text<'t>) -> Vec<RouteFact<'t>> {
 ///
 // port: src/extractors/plugins/shared/grpc-register.ts#isDefinition@f7114187c649
 fn is_declared(before: &str) -> bool {
-    let before = before.trim_end_matches([' ', '\t', '\u{a0}', '\u{2000}']).strip_suffix("func");
+    let before = before.trim_end_matches([' ', '\t']).strip_suffix("func");
     before.is_some_and(|before| !before.bytes().next_back().is_some_and(is_word_byte))
 }
 
@@ -48,7 +48,7 @@ fn is_declared(before: &str) -> bool {
 // port: src/extractors/plugins/shared/grpc-register.ts#classOf@90b7ddca9477
 fn class<'c>(argument: &'c str, code: &'c str) -> Option<&'c str> {
     let argument = trim(argument);
-    let literal = js_regex!(r"^&?(?:[\w]+\.)?(\w+)[ \t\u00a0\u2000]*\{").first_group(argument);
+    let literal = js_regex!(r"^&?(?:[\w]+\.)?(\w+)[ \t]*\{").first_group(argument);
     if let Some(of) = literal.or_else(|| js_regex!(r"^new\(\s*(?:\*(?:[\w]+\.)?)?(\w+)\s*\)").first_group(argument)) {
         return Some(of);
     }
