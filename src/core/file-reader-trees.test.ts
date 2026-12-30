@@ -30,7 +30,10 @@ const FILES: Record<string, string> = {
   "garage/imports.sh": 'DIR=$(cd "$(dirname "$0")" && pwd)\nsource "$DIR/lib/kit.sh"\n. ./lines.sh\nsource pitch/goal.sh\nsource ./\nsource /etc/profile\nbash tidy.sh\n./run/away.sh a\nsource pitch/goal.sh\nsource vue/x.sh\n',
   "garage/requests.sh": 'curl -X POST -d x "$API_URL/clubs/$ID"\nwget --method=delete https://league.example/a\nhttp PUT /b\ncurl -sS "${api:-http://x}/v1/${B}"\n',
   "garage/statements.sh": 'psql -c "SELECT * FROM clubs JOIN players ON 1 = 1; DELETE FROM kits"\ncat <<SQL | mysql -e "INSERT INTO shirts VALUES (1)"\nUPDATE clubs\n  SET a = 1;\nSELECT 1 FROM kits k, shirts;\nSQL\nsqlite3 x.db "CALL train(1)"\n',
+  "garage/handed.sh": 'source <<< "$kit" ./kit.sh\nbash <<< "x" tidy.sh\ncat <<EOF\nSELECT * FROM fans\nEOF\nmysql -e "x"\n',
   "garage/broken.sh": "pass\nfor (( ;;\nkickoff() {\n",
+  "garage/broken-letters.sh": 'pass "é🏆"\nfor (( ;; é "🏆"\nkickoff() {\n',
+  "garage/broken-twice.sh": "f() ) ",
   "garage/line-ends.sh": "a() {\r\n  b\r\n}\r\nsource kit.sh\r\nc\rd\n",
   "garage/secret.sh": "api_key='Zx81kPq0vLw3TnB7'\n# TODO: tidy the pitch\neval \"$1\"\n",
   "garage/empty.sh": "",
@@ -40,6 +43,7 @@ const FILES: Record<string, string> = {
   "tests/kit.bash": 'PATH="${BATS_TEST_DIRNAME}/../libexec:$PATH"\nwash() { :; }\n',
   "tests/tools.sh": "PATH=$BATS_TEST_DIRNAME/bin:$PATH\n",
   "tests/over.bats": 'PATH="$BATS_TEST_DIRNAME/../../clarifydoc-trees/libexec:$PATH"\n@test "a" {\n  run club-park\n}\n',
+  "tests/own.bats": '@test "a" {\n  pass() { :; }\n  PATH="$BATS_TEST_DIRNAME/../libexec:$PATH"\n}\n@test "b" {\n  run club-park\n}\n',
   "tests/bin/kickoff": "#!/bin/sh\n",
   "libexec/club-park": "#!/bin/sh\n",
   "libexec/club-sell": "#!/bin/sh\n",
@@ -100,9 +104,15 @@ describe("the languages whose grammar is in a module in Rust", () => {
     expect(of("garage/statements.sh").dataSources.length).toBeGreaterThan(5);
     expect(of("garage/broken.sh").parseErrors!.nodes).toBeGreaterThan(0);
     expect(of("garage/secret.sh").securityIssues!.map(({ category }) => category)).toContain("hardcoded-secret");
+    // An error in an error is part of it, and a letter counts as many units as JavaScript gives it.
+    expect(of("garage/broken-letters.sh").parseErrors).toEqual({ nodes: 1, missing: 0, ratio: 0.975 });
+    expect(of("garage/broken-twice.sh").parseErrors!.nodes).toBe(1);
+    expect(of("garage/handed.sh").imports.map(({ source }) => source)).toEqual(["kit.sh", "tidy.sh"]);
+    expect(of("garage/handed.sh").dataSources).toEqual([]);
     const test = of("tests/club.bats");
     expect(test.functions.flatMap(({ testCase }) => (testCase ? [testCase.title] : []))).toEqual(["setup", 'parks the "club"', "é"]);
     expect(test.imports.filter(({ executes }) => executes).map(({ source }) => source)).toEqual(["libexec/club-park", "bin/table", "libexec/club-sell", "tests/bin/kickoff"]);
+    expect(of("tests/own.bats").imports).toEqual([]);
     expect(of("tests/over.bats").imports.map(({ source }) => source)).toEqual(["libexec/club-park"]);
   });
 });
