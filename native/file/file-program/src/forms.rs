@@ -68,6 +68,7 @@ impl Blankings {
             places: Code::of(&self.text),
             further: OnceCell::new(),
             kept_lines: OnceCell::new(),
+            held: OnceCell::new(),
         }
     }
 }
@@ -89,6 +90,13 @@ pub struct Forms<'t> {
     places: Code<'t>,
     further: OnceCell<Vec<String>>,
     kept_lines: OnceCell<Vec<OnceCell<String>>>,
+    held: OnceCell<Vec<OnceCell<Held>>>,
+}
+
+/// A text that was made of a line, and the one made after it.
+struct Held {
+    text: String,
+    next: OnceCell<Box<Held>>,
 }
 
 impl<'t> Forms<'t> {
@@ -116,6 +124,18 @@ impl<'t> Forms<'t> {
     pub fn keep(&self, row: usize, make: impl FnOnce() -> String) -> &str {
         let lines = self.kept_lines.get_or_init(|| self.raw.iter().map(|_| OnceCell::new()).collect());
         lines[row].get_or_init(make)
+    }
+
+    /// A text that was made of a line and lives as long as the forms do. A line can have any number of them.
+    pub fn hold(&self, row: usize, text: String) -> &str {
+        let lines = self.held.get_or_init(|| self.raw.iter().map(|_| OnceCell::new()).collect());
+        let new = |text| Held { text, next: OnceCell::new() };
+        let mut text = Some(text);
+        let mut held = lines[row].get_or_init(|| new(text.take().unwrap_or_default()));
+        while text.is_some() {
+            held = held.next.get_or_init(|| Box::new(new(text.take().unwrap_or_default())));
+        }
+        &held.text
     }
 
     /// The last line, from 1, of the declaration that begins on a line.
@@ -279,6 +299,14 @@ pub(crate) mod tests {
             blank_word(line, "func");
             blank_group_word(line, &["var"]);
         })
+    }
+
+    #[test]
+    fn a_line_holds_what_is_made_of_it() {
+        let all = blankings("a\nb");
+        let forms = all.forms();
+        let held = [(1, "x"), (0, "y"), (1, ""), (1, "z")].map(|(row, text)| forms.hold(row, text.to_owned()));
+        assert_eq!(held, ["x", "y", "", "z"]);
     }
 
     #[test]
