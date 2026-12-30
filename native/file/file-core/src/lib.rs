@@ -17,6 +17,7 @@ mod measures;
 mod params;
 #[cfg(any(test, feature = "testing"))]
 pub mod pieces;
+pub mod queries;
 mod records;
 mod routes;
 mod security;
@@ -34,7 +35,7 @@ pub use frameworks::FrameworkHints;
 pub use lines::{has, Line, Texts};
 pub use marks::{Mark, Word};
 pub use params::split_list;
-pub use records::{call_head, Class, Facts, Field, Record, Relation, SaidBy};
+pub use records::{call_head, Class, DataSource, Facts, Field, Record, Relation, SaidBy};
 pub use routes::{Guard, RouteHead, RouteMeta, RouteParam};
 pub use security::{Reads, Rule, Search};
 pub use source::Source;

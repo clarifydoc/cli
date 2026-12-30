@@ -132,6 +132,53 @@ impl Record for Relation<'_> {
     }
 }
 
+/// A record of the list `dataSources`: a request that a file sends or a table that it reads or writes.
+#[derive(Default)]
+pub struct DataSource<'t> {
+    pub kind: &'static str,
+    pub name: Cow<'t, str>,
+    pub target: Cow<'t, str>,
+    /// The target is a routine of the database.
+    pub routine: bool,
+    /// `read` or `write`.
+    pub access: Option<&'static str>,
+    pub entity: Option<Cow<'t, str>>,
+    /// It is read beside what the statement is about.
+    pub joined: bool,
+    pub line: u32,
+    pub column: Option<u32>,
+    /// The variable that holds the host of a request.
+    pub base_env: Option<&'t str>,
+}
+
+impl Record for DataSource<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("kind").text(self.kind);
+        out.key("name").text(&self.name);
+        out.key("target").text(&self.target);
+        if self.routine {
+            out.key("routine").boolean(true);
+        }
+        if let Some(access) = self.access {
+            out.key("access").text(access);
+        }
+        if let Some(entity) = &self.entity {
+            out.key("entity").text(entity);
+        }
+        if self.joined {
+            out.key("joined").boolean(true);
+        }
+        out.key("calls").list([(); 0], |_, ()| ());
+        out.key("line").whole(self.line.into());
+        if let Some(column) = self.column {
+            out.key("column").whole(column.into());
+        }
+        if let Some(variable) = self.base_env {
+            out.key("baseEnv").text(variable);
+        }
+    }
+}
+
 /// Whether a field with this name holds another entity, by the relations of its own, and no key.
 fn stands_for_another(name: &str, own: &[&Relation]) -> bool {
     let mapped = || {
