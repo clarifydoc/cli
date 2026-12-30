@@ -123,20 +123,23 @@ function crateFolders(folder, found = new Map()) {
 /** A file's bytes as text, with the line ends of a Unix checkout. */
 const textOf = (file) => readFileSync(file, "latin1").replaceAll("\r\n", "\n");
 
-/** The folders of C sources a crate's build script compiles, which it names in its manifest as `package.metadata.c-sources`. */
-function cSources(crate) {
-  const named = tomlValues(textOf(join(crate, "Cargo.toml"))).find((v) => v.path.join(".") === "package.metadata.c-sources");
+/** The folders a crate's manifest names under `package.metadata.<key>`: what it is built from beside its own files. */
+function namedFolders(crate, key) {
+  const named = tomlValues(textOf(join(crate, "Cargo.toml"))).find((v) => v.path.join(".") === `package.metadata.${key}`);
   return [...(named?.written ?? "").matchAll(/"([^"]*)"/g)].map((m) => join(crate, m[1]));
 }
 
-/** Whether one of these crates compiles C sources. */
-const compileC = (folders) => folders.some((folder) => cSources(folder).length > 0);
+/**
+ * Whether one of these packages compiles C sources: a crate that names some (`c-sources`), or the package `tree-sitter`,
+ * whose build script compiles its own.
+ */
+const compileC = ({ linked, folders }) => [...linked].some((p) => p.source !== "" && p.name === "tree-sitter") || folders.some((folder) => namedFolders(folder, "c-sources").length > 0);
 
-/** Whether a local crate of module `name` compiles C sources, so its build takes a C compiler (lib/wasi-sdk.mjs). */
-export const holdsC = (root, name) => compileC(cratesOf(root, name).folders);
+/** Whether a package of module `name` compiles C sources, so its build takes a C compiler (lib/wasi-sdk.mjs). */
+export const holdsC = (root, name) => compileC(cratesOf(root, name));
 
-/** Every local file the crates in `folders` are built from. */
-const builtFrom = (folders) => [...folders, ...folders.flatMap(cSources)].flatMap(crateFiles);
+/** Every local file the crates in `folders` are built from: their own, the C sources they name and what they take in of another crate (`sources`). */
+const builtFrom = (folders) => [...new Set([...folders, ...folders.flatMap((folder) => [...namedFolders(folder, "c-sources"), ...namedFolders(folder, "sources")])].flatMap(crateFiles))];
 
 /** The packages module `name` links, from `Cargo.lock`, and the folders of the local ones. */
 function cratesOf(root, name) {
@@ -169,7 +172,7 @@ function reaches([table, key, ...rest], linked, words) {
 
 /**
  * The hash of what module `name` is built from: the files of its crate and of the local crates it depends on, the
- * C sources those name, the packages `Cargo.lock` gives them, and what of the shared build files reaches them (the workspace manifest, the
+ * C sources and the sources of another crate those name, the packages `Cargo.lock` gives them, and what of the shared build files reaches them (the workspace manifest, the
  * compiler pin, the scripts that build it). A crate the module does not link, and what the shared files say of it, is left out,
  * so adding or changing one leaves the module current. What this cannot tell apart counts as an input: an optional
  * dependency of a linked package is in `Cargo.lock` as soon as any crate of the workspace turns it on.
@@ -180,7 +183,7 @@ export function sourcesHash(root, name) {
   // What cargo and rustup read too where it is there, by its old name as well.
   const settings = [join(native, "rust-toolchain"), ...[root, native].flatMap((folder) => ["config", "config.toml"].map((file) => join(folder, ".cargo", file)))];
   const ofEngine = [...ENGINE_MODULES, ...TRIAL_MODULES].includes(name);
-  const withC = !ofEngine || compileC(folders);
+  const withC = !ofEngine || compileC({ linked, folders });
   const scripts = [ofEngine ? "build-engine.mjs" : "build-native.mjs", "lib/build-module.mjs", "lib/largest-function.mjs", ...(withC ? ["lib/wasi-sdk.mjs"] : [])].map((file) => join(root, "scripts", file));
   const files = [...builtFrom(folders), ...scripts, ...settings.filter((file) => existsSync(file))];
   const inputs = files.map((file) => [posixFrom(root, file), textOf(file)]);

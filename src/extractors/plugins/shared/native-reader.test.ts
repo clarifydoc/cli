@@ -10,6 +10,7 @@ const root = fileURLToPath(new URL("../../../../", import.meta.url));
 interface NativeReaders {
   NATIVE_READERS: { name: string }[];
   sourcesHash(root: string, name: string): string;
+  holdsC(root: string, name: string): boolean;
   stampOf(module: WebAssembly.Module): string | null;
   unhashedSources(root: string, name: string, depInfo: string, target?: string): string[];
 }
@@ -245,6 +246,35 @@ name = "tree-sitter"`);
     const before = sourcesHash(at, "match-reader");
     writeFileSync(parser, "int pass;\n");
     expect(sourcesHash(at, "match-reader")).not.toBe(before);
+  });
+
+  it("counts the sources of another crate that a crate takes in", async () => {
+    const { sourcesHash } = await scripts();
+    const at = join(base, "taken-in");
+    cpSync(join(base, "as-is"), at, { recursive: true });
+    const taken = join(at, "native/bench-reader/src/lib.rs");
+    mkdirSync(dirname(taken), { recursive: true });
+    writeFileSync(taken, "pub fn warm_up() {}\n");
+    const hash = () => sourcesHash(at, "match-reader");
+    const changed = () => {
+      const before = hash();
+      writeFileSync(taken, `${readFileSync(taken, "utf8")}pub fn sub() {}\n`);
+      return hash() !== before;
+    };
+    expect(changed()).toBe(false);
+    const manifest = join(at, "native/match-reader/Cargo.toml");
+    writeFileSync(manifest, `${readFileSync(manifest, "utf8")}\n[package.metadata]\nsources = ["../bench-reader/src"]\n`);
+    expect(changed()).toBe(true);
+  });
+
+  it("takes a C compiler where the package tree-sitter is linked", async () => {
+    const { holdsC } = await scripts();
+    expect(holdsC(join(base, "as-is"), "match-reader")).toBe(true);
+    const at = join(base, "without-c");
+    cpSync(join(base, "as-is"), at, { recursive: true });
+    const lock = join(at, "native/Cargo.lock");
+    writeFileSync(lock, readFileSync(lock, "utf8").replace('dependencies = [\n "tree-sitter",\n]\n', ""));
+    expect(holdsC(at, "match-reader")).toBe(false);
   });
 
   it("refuses a dependency that Cargo.lock lists no package for", () => {
