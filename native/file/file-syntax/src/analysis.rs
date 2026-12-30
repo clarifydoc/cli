@@ -73,8 +73,7 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
             function.doc = docs.above(function.line);
         }
     }
-    let builtin_types = file.owner.unwrap_or(spec).builtin_types;
-    let mut facts = Facts::new(file.path, is_test(file, spec), builtin_types);
+    let mut facts = Facts::new(file.path, is_test(file, spec), file.builtin_types);
     facts.list("dataSources", &found.sources);
     let of_text = OfText::new(&Source::new(file.text), prepared.as_deref().map(Source::new).as_ref(), file, spec);
 
@@ -110,8 +109,10 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     });
     of_text.write_issues(&mut out, file.path);
     // port: src/core/file-analyzer.ts#mergeTypeRefs@5c2a59d395a9
-    let references =
-        type_references(found.functions.iter().map(|function| (function.called(), function.calls.iter().map(|call| (&*call.name, call.line)))), builtin_types);
+    let references = type_references(
+        found.functions.iter().map(|function| (function.called(), function.calls.iter().map(|call| (&*call.name, call.line)))),
+        file.builtin_types,
+    );
     let mut seen = LookupSet::default();
     let references: Vec<_> = references.iter().filter(|reference| seen.insert((reference.name, reference.line, &*reference.symbol))).collect();
     if !references.is_empty() {

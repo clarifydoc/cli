@@ -7,15 +7,25 @@ use js_regex::{js_regex, JsRegex};
 use model::{RouteFilterKind, Value, Writer};
 
 /// What guards a route, as it is declared.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Guard {
     /// As a reader would know it: `@hasRole(role: "COACH")`.
     pub text: String,
+    /// What its name says that it does besides. A guard is made once and stands at every route below it.
+    pub kind: Option<RouteFilterKind>,
     /// It lets everyone in, whatever the other guards say.
     pub anonymous: bool,
     pub policies: Vec<String>,
     pub roles: Vec<String>,
     pub schemes: Vec<String>,
+}
+
+impl Guard {
+    /// A guard that says no more than its text.
+    pub fn of(text: impl Into<String>) -> Self {
+        let text = text.into();
+        Guard { kind: filter_kind(&text), text, anonymous: false, policies: Vec::new(), roles: Vec::new(), schemes: Vec::new() }
+    }
 }
 
 /// A parameter and the part of the request that it is read from.
@@ -89,11 +99,9 @@ impl RouteMeta<'_> {
                 }
             });
         });
-        let filters = |guards: &[Guard], inherited: bool| {
-            // port: src/extractors/shared/route-metadata.ts#routeFilters@3e9a852bd990
-            guards.iter().filter_map(|guard| Some((filter_kind(&guard.text)?, guard.text.clone(), inherited))).collect::<Vec<_>>()
-        };
-        let filters = [filters(self.inherited, true), filters(self.own, false)].concat();
+        // port: src/extractors/shared/route-metadata.ts#routeFilters@3e9a852bd990
+        let each = self.inherited.iter().map(|guard| (guard, true)).chain(self.own.iter().map(|guard| (guard, false)));
+        let filters: Vec<_> = each.filter_map(|(guard, inherited)| Some((guard.kind?, &guard.text, inherited))).collect();
         out.some_list("filters", &filters, |out, (kind, text, inherited)| {
             out.object(|out| {
                 out.key("text").text(text);
@@ -317,7 +325,7 @@ mod tests {
 
     fn guard(text: &str, policies: &[&str], roles: &[&str]) -> Guard {
         let owned = |texts: &[&str]| texts.iter().map(|text| text.to_string()).collect();
-        Guard { text: text.into(), policies: owned(policies), roles: owned(roles), ..Guard::default() }
+        Guard { policies: owned(policies), roles: owned(roles), ..Guard::of(text) }
     }
 
     fn written(meta: &RouteMeta) -> String {

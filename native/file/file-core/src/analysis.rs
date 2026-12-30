@@ -27,6 +27,10 @@ pub struct File<'a> {
     pub other_files: &'a [OtherFile<'a>],
     /// The language whose file it is, where that one has handed it on to the one that reads it (`Claim::ReadAs`).
     pub owner: Option<&'a Spec>,
+    /// Whether nothing is searched for that its text should not hold: the language whose file it is says so.
+    pub unsearched: bool,
+    /// The names of types that are none of the project, by the same language.
+    pub builtin_types: &'a [&'a str],
     /// What the project calls a module besides what the file does: each as the file writes it, and that name.
     pub renamed: &'a [(&'a str, &'a str)],
 }
@@ -97,8 +101,6 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
 
 // port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
 fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, Answer> {
-    // Which names are types is what the language whose file it is says.
-    let owner = file.owner.unwrap_or(spec);
     let source = Source::new(file.text);
     let of_text = OfText::new(&source, None, file, spec);
     let texts = Texts::of(&source);
@@ -106,7 +108,7 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     let mut blanked = Blanked::default();
     let mut functions = functions(&lines, spec, &mut blanked);
     let imports = imports(&lines, spec);
-    let mut facts = Facts::new(file.path, is_test(file, spec), owner.builtin_types);
+    let mut facts = Facts::new(file.path, is_test(file, spec), file.builtin_types);
     if let Some(read) = spec.facts {
         read(&Reading::new(file.path, file.text, &lines, &functions), &mut facts);
         if let Some(why) = facts.failed.take() {
@@ -141,7 +143,7 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     of_text.write_flags(&mut out);
     of_text.write_issues(&mut out, file.path);
     let references =
-        type_references(functions.iter().map(|function| (function.name, function.calls.iter().map(|call| (&*call.name, call.line)))), owner.builtin_types);
+        type_references(functions.iter().map(|function| (function.name, function.calls.iter().map(|call| (&*call.name, call.line)))), file.builtin_types);
     if !(references.is_empty() && of_classes.is_empty()) {
         out.key("typeReferences").open(Kind::List);
         write_items(&mut out, &of_classes);
@@ -214,7 +216,7 @@ mod tests {
 
     #[test]
     fn a_language_says_first_whether_a_file_is_its_own() {
-        const CUP: Spec = Spec { claim: Some(claim), searched: false, ..LEAGUE };
+        const CUP: Spec = Spec { claim: Some(claim), ..LEAGUE };
         fn claim(file: &File) -> Claim {
             match file.text.split_once(' ') {
                 Some(("needs", _)) => Claim::Read,
@@ -231,18 +233,23 @@ mod tests {
         // One that names itself reads the file.
         assert_eq!(read("give cup", &CUP, None), read("give cup", &CUP, Some(&CUP)));
 
-        // Who was handed a file is not asked, and the search and the names of types are those of the owner.
+        // Who was handed a file is not asked.
         assert!(matches!(read("goal", &CUP, Some(&CLUB)), Answer::Json(_)));
-        let of = |owner| {
-            let Answer::Json(json) = read("squad First of of Text\n// TODO: tidy the pitch", &CLUB, owner) else { panic!("it is read") };
-            (json.contains("securityIssues"), json.contains(r#""typeName":"Text""#))
-        };
-        assert_eq!((of(None), of(Some(&CUP))), ((true, false), (false, true)));
     }
 
-    /// A language with words, rules, types and records of its own: a line is `squad <name>`, or `entity <name>`,
+    #[test]
+    fn a_file_is_searched_and_names_types_as_its_language_says() {
+        let of = |unsearched, builtin_types: &[&str]| {
+            let file = File { unsearched, builtin_types, ..file("club", "a", "squad First of of Text\n// TODO: tidy the pitch") };
+            let Answer::Json(json) = read(&file, &CLUB, &FrameworkHints::default()) else { panic!("it is read") };
+            (json.contains("securityIssues"), json.contains(r#""typeName":"Text""#))
+        };
+        assert_eq!((of(false, &["Text"]), of(true, &["Kit"])), ((true, false), (false, true)));
+    }
+
+    /// A language with words, rules and records of its own: a line is `squad <name>`, or `entity <name>`,
     /// with ` of <field> <type>; <field> <type>` behind it.
-    const CLUB: Spec = Spec { search: club_search, builtin_types: &["Text"], facts: Some(squads), ..Spec::NONE };
+    const CLUB: Spec = Spec { search: club_search, facts: Some(squads), ..Spec::NONE };
 
     fn club_search() -> &'static Search {
         static SEARCH: LazyLock<Search> = LazyLock::new(|| Search::new(&WORDS, &RULES));
@@ -291,7 +298,9 @@ mod tests {
 
     /// The analysis of a file of that language.
     fn club(path: &str, text: &str) -> String {
-        let Answer::Json(json) = read(&file("club", path, text), &CLUB, &FrameworkHints::default()) else { panic!("it asks for no file") };
+        let Answer::Json(json) = read(&File { builtin_types: &["Text"], ..file("club", path, text) }, &CLUB, &FrameworkHints::default()) else {
+            panic!("it asks for no file")
+        };
         json
     }
 

@@ -66,14 +66,13 @@ const ROLE_ARGUMENTS: [&str; 6] = ["requires", "role", "roles", "hasRole", "requ
 // port: src/extractors/plugins/shared/graphql-sdl.ts#guardOfDirective@16fbe31f7330
 fn guard(directive: &str) -> Option<Guard> {
     let (name, arguments) = directive[1..].split_once('(').map_or((&directive[1..], ""), |(name, rest)| (name, &rest[..rest.len() - 1]));
-    let text = directive.to_string();
     if OPEN.contains(&name) {
-        return Some(Guard { text, anonymous: true, ..Guard::default() });
+        return Some(Guard { anonymous: true, ..Guard::of(directive) });
     }
     if !GUARDS.contains(&name) {
         return None;
     }
-    let mut guard = Guard { text, ..Guard::default() };
+    let mut guard = Guard::of(directive);
     if !trim(arguments).is_empty() {
         for argument in split_list(arguments) {
             let Some(found) = js_regex!(r"^\s*([A-Za-z_]\w*)\s*:\s*(.*)$", "s").exec(argument, 0) else { continue };

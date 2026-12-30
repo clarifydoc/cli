@@ -1,7 +1,7 @@
 //! The exports of the module. Every one of them but `alloc` and `dealloc` works on the reader that `reader_open` made, so
 //! nothing lies at module level. That one export is the module's own: it says which languages there are.
 //!
-//! `begin` and `read_file` answer with a status: 0 done, -1 an error. `read_file` has three more: 2 where it asks for other
+//! `begin`, `tell` and `read_file` answer with a status: 0 done, -1 an error. `read_file` has three more: 2 where it asks for other
 //! files, 3 where the file is none of its language, 4 where another language is to read it. What they give, the text of the
 //! error, the reason or the name of that language lies at `result_ptr` until the next call.
 
@@ -72,6 +72,17 @@ pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
 pub unsafe extern "C" fn begin(open: *mut Open, ptr: *const u8, len: usize) -> i32 {
     let open = &mut *open;
     let done = open.reader.begin(text(ptr, len)).map(|languages| (DONE, languages));
+    open.say(done)
+}
+
+/// Takes what a language says of all its files (`Reader::tell`): `searched` is 0 where they are not.
+///
+/// # Safety
+/// `open` is of `reader_open`, and `len` bytes of UTF-8 were written at `ptr`.
+#[no_mangle]
+pub unsafe extern "C" fn tell(open: *mut Open, language: usize, searched: u32, ptr: *const u8, len: usize) -> i32 {
+    let open = &mut *open;
+    let done = open.reader.tell(language, searched != 0, text(ptr, len)).map(|said| (DONE, said));
     open.say(done)
 }
 

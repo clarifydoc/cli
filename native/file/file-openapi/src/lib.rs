@@ -15,8 +15,7 @@ use claim::{described, Described};
 /// The language of this crate by its name in an analysis.
 pub const LANGUAGES: [(&str, &Spec); 1] = [("openapi", &OPENAPI)];
 
-/// Such a file is no code, so it is not searched for what code should not hold.
-const OPENAPI: Spec = Spec { claim: Some(claim::claim), searched: false, facts: Some(read), ..Spec::NONE };
+const OPENAPI: Spec = Spec { claim: Some(claim::claim), facts: Some(read), ..Spec::NONE };
 
 // port: src/extractors/plugins/openapi/index.ts#openapiSpec@5a50a80828b3
 fn read(reading: &Reading, facts: &mut Facts) {

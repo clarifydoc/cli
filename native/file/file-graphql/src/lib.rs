@@ -16,8 +16,7 @@ use schema::{SchemaType, BUILTIN};
 /// The language of this crate by its name in an analysis.
 pub const LANGUAGES: [(&str, &Spec); 1] = [("graphql", &GRAPHQL)];
 
-/// Nothing in such a file runs, so it is not searched for what code should not hold.
-const GRAPHQL: Spec = Spec { searched: false, facts: Some(read), ..Spec::NONE };
+const GRAPHQL: Spec = Spec { facts: Some(read), ..Spec::NONE };
 
 // port: src/extractors/plugins/graphql/index.ts#graphqlSpec@998438932987
 fn read(reading: &Reading, facts: &mut Facts) {

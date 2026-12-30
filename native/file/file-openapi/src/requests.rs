@@ -197,7 +197,7 @@ fn body_params<'d>(root: Node<'d>, content: Node<'d>, params: &mut Vec<RoutePara
 // port: src/extractors/plugins/openapi/index.ts#guardsOf@1f4d5b627568
 fn guards(security: Option<Node>) -> Vec<Guard> {
     let Some(security) = security else { return Vec::new() };
-    let open = |text: &str| Guard { text: text.into(), anonymous: true, ..Guard::default() };
+    let open = |text: &str| Guard { anonymous: true, ..Guard::of(text) };
     let mut guards = Vec::new();
     let mut ways = security.items().peekable();
     if ways.peek().is_none() {
@@ -210,7 +210,7 @@ fn guards(security: Option<Node>) -> Vec<Guard> {
         for (scheme, scopes) in way.children() {
             let roles: Vec<String> = scopes.items().filter_map(|scope| scope.value()).filter(|scope| !scope.is_empty()).map(str::to_string).collect();
             let text = if roles.is_empty() { scheme.to_string() } else { format!("{scheme}[{}]", roles.join(", ")) };
-            guards.push(Guard { text, roles, schemes: vec![scheme.to_string()], ..Guard::default() });
+            guards.push(Guard { roles, schemes: vec![scheme.to_string()], ..Guard::of(text) });
         }
     }
     guards

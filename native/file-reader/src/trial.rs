@@ -6,8 +6,7 @@ use file_core::{Claim, File, Spec};
 
 pub const LANGUAGES: [(&str, &Spec); 1] = [("kit", &KIT)];
 
-/// What it says of the search and of the types is what a file keeps that it hands on.
-const KIT: Spec = Spec { claim: Some(claim), searched: false, builtin_types: &["Boot"], ..Spec::NONE };
+const KIT: Spec = Spec { claim: Some(claim), ..Spec::NONE };
 
 fn claim(file: &File) -> Claim {
     let first = file.text.lines().next().unwrap_or_default().trim_start_matches(['/', '#', ' ']);

@@ -85,8 +85,8 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   "regexSpec.extractEntityRelations": true,
   "regexSpec.extractDataSources": true,
   skipSecurityScan: true,
-  // Held against what the crate of the language says by scan-patterns.test.ts.
   builtinTypes: true,
+  // Held against what the crate of the language says by scan-patterns.test.ts.
   testFilePatterns: true,
   packageRoots: true,
   folderRoleRoots: true,

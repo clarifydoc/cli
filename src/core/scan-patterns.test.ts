@@ -127,11 +127,7 @@ describe("the patterns and words of what Rust reads of a file", () => {
     const crate = rust.filter(({ file }) => !file.startsWith("file-core"));
     const table = crate.flatMap(({ text }) => [...text.matchAll(/\("(\w+)", &(?:\w+::)*(\w+)\)/g)]).find(([, name]) => name === language)![2]!;
     const spec = crate.map(({ text }) => new RegExp(`const ${table}: Spec = Spec \\{([\\s\\S]*?)\\.\\.Spec::NONE\\s*\\};?`).exec(text)?.[1]).find((found) => found !== undefined)!;
-    const { skipSecurityScan = false, builtinTypes = [], testFilePatterns, packageRoots, folderRoleRoots } = { ...manifestFor(language), ...pluginFor(language) };
-    expect(!/\bsearched: false\b/.test(spec)).toBe(!skipSecurityScan);
-    const listed = /\bbuiltin_types: (?:&\[([^\]]*)\]|&?(\w+))/.exec(spec);
-    const types = listed?.[2] ? crate.map(({ text }) => new RegExp(`const ${listed[2]}: [^=]*= &?\\[([^\\]]*)\\]`).exec(text)?.[1]).find((found) => found !== undefined)! : (listed?.[1] ?? "");
-    expect(sorted(quoted(types))).toEqual(sorted(builtinTypes));
+    const { testFilePatterns, packageRoots, folderRoleRoots } = { ...manifestFor(language), ...pluginFor(language) };
     expect([/\bnames_test\b/.test(spec), /\btest_folder_counts\b/.test(spec)]).toEqual([(testFilePatterns ?? []).length > 0, [...(packageRoots ?? []), ...(folderRoleRoots ?? [])].length > 0]);
   });
 

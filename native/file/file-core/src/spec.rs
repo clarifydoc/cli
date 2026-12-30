@@ -43,8 +43,6 @@ pub struct Spec {
     pub after_functions: Option<AfterFunctions>,
     /// Whether what a file runs outside of its functions is read, as a function of its own.
     pub top_level_calls: bool,
-    /// Whether the text is searched for what it should not hold.
-    pub searched: bool,
     /// Whether a path is that of a test by a rule of the language (`testFilePatterns` in its manifest), besides the names that
     /// say so in every language.
     pub names_test: fn(&str) -> bool,
@@ -53,8 +51,6 @@ pub struct Spec {
     pub test_folder_counts: fn(&str) -> bool,
     /// The words that the text is searched for, and the rules: one `LazyLock` of the language, or the shared one.
     pub search: fn() -> &'static Search,
-    /// The names of types that are none of the project.
-    pub builtin_types: &'static [&'static str],
     /// Reads what the file holds besides functions and imports.
     pub facts: Option<fn(&Reading, &mut Facts)>,
 }
@@ -98,11 +94,9 @@ impl Spec {
         param: |_| None,
         after_functions: None,
         top_level_calls: false,
-        searched: true,
         names_test: |_| false,
         test_folder_counts: |_| true,
         search: Search::shared,
-        builtin_types: &[],
         facts: None,
     };
 }

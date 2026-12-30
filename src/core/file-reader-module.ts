@@ -1,5 +1,5 @@
 import { isUtf8 } from "node:buffer";
-import { FRAMEWORK_IMPORT_HINTS, manifestFor } from "../extractors/registry.js";
+import { FRAMEWORK_IMPORT_HINTS, manifestFor, pluginFor } from "../extractors/registry.js";
 import type { FileAnalysis, Language } from "../types/analysis.js";
 import { rewriteModuleSources } from "./module-sources.js";
 import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls, type TextPiece } from "./native-module.js";
@@ -8,7 +8,7 @@ import { encodeFileAnalysis } from "./output-writer.js";
 import type { RegexFile, RegexReading } from "./regex-file.js";
 
 /** The `VERSION` of native/file/file-module: what the two sides hand each other. */
-const READER_VERSION = 6;
+const READER_VERSION = 7;
 /** What a module answers instead of an analysis: the other files it asks for, why the file is none of its language, or the language that reads it. */
 const [ASKS, REFUSED, READ_AS] = [2, 3, 4];
 
@@ -16,6 +16,7 @@ interface ReaderExports extends AnsweringExports {
   reader_version(): number;
   reader_open(): number;
   begin(open: number, ptr: number, len: number): number;
+  tell(open: number, language: number, searched: number, ptr: number, len: number): number;
   read_file(open: number, language: number, ptr: number, len: number): number;
 }
 
@@ -23,6 +24,8 @@ interface ReaderExports extends AnsweringExports {
 interface Reader extends Pick<NativeCalls, "result" | "text"> {
   /** The languages it reads, each at the number a file of it is asked for with. */
   languages: string[];
+  /** Those of them that it was told of. */
+  told: Set<Language>;
   /** A call of the module with a text: its status. Throws with what the module says where it fails. */
   ask(call: (x: ReaderExports, open: number, ptr: number, length: number) => number, text: TextPiece | readonly TextPiece[]): number;
 }
@@ -85,7 +88,16 @@ function newReader(name: string, module: ReaderModule): Reader {
   const { askWith, result, text } = nativeCalls(instance, open);
   const ask: Reader["ask"] = (call, given) => askWith(given, (ptr, length) => call(x, open, ptr, length), [ASKS, REFUSED, READ_AS]);
   ask((_, o, ptr, length) => x.begin(o, ptr, length), [...FRAMEWORK_IMPORT_HINTS].map(([source, framework]) => `${source}\t${framework}\n`).join(""));
-  return { languages: text().split("\n"), ask, result, text };
+  return { languages: text().split("\n"), told: new Set(), ask, result, text };
+}
+
+/** Hands over what a language says of all its files. Its plugin says it, which is loaded with the first of them and not with the module. */
+function tell(reader: Reader, language: Language): void {
+  if (reader.told.has(language)) return;
+  const { skipSecurityScan, builtinTypes = [] } = pluginFor(language)!;
+  const number = reader.languages.indexOf(language);
+  reader.ask((x, open, ptr, length) => x.tell(open, number, skipSecurityScan ? 0 : 1, ptr, length), [...builtinTypes].join("\n"));
+  reader.told.add(language);
 }
 
 /** A field of the input, as the crate's comment says it: its name, how many bytes its value has, and the value. */
@@ -146,6 +158,7 @@ function readFileWith(reader: Reader, file: RegexFile, bytes?: Uint8Array): Rege
   const asked = file.readAs ?? file.language;
   const language = reader.languages.indexOf(asked);
   if (language < 0) throw new Error(`the module reads no ${asked}`);
+  tell(reader, file.language);
   const readFile = (further: string): number => reader.ask((x, open, ptr, length) => x.read_file(open, language, ptr, length), inputOf(file, bytes, further));
   let others = "";
   let status = readFile(others);

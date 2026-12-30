@@ -17,14 +17,14 @@ pub struct OfText {
 impl OfText {
     /// `source` is the text of the file. `read` is what its language has made of it, where it has: that is what is searched.
     pub fn new(source: &Source, read: Option<&Source>, file: &File, spec: &Spec) -> Self {
-        // What the text is searched for is what the language whose file it is says.
+        // What the text is searched for is what the language whose file it is says, as it says whether.
         let owner = file.owner.unwrap_or(spec);
         let search = (owner.search)();
         let marks = Marks::of(source.text().as_str(), &search.words);
         let flags = flags::of(source, &marks);
         let issues = |source: &Source, marks: &Marks, flags: &Flags| scan(source, marks, flags, search, file.path, is_test(file, owner));
         let issues = match read {
-            _ if !owner.searched => Vec::new(),
+            _ if file.unsearched => Vec::new(),
             None => issues(source, &marks, &flags),
             Some(read) => {
                 let marks = Marks::of(read.text().as_str(), &search.words);

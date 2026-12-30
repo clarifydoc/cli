@@ -29,6 +29,8 @@ mod tests {
     fn a_file_is_read() {
         let mut reader = Reader::of(languages());
         assert!(reader.begin("league/kit\tleague\n").unwrap().starts_with("scss\nsass\nless\ngraphql"));
+        assert_eq!(reader.read(0, "\n"), Err("nothing was said of the files of scss".to_string()));
+        reader.tell(0, true, "").unwrap();
         let answer = reader.read(0, "path 6\na.scssproject 4\nroot\n@use 'league/kit';\n@import 'club';\n@mixin lap($a) { @include kit.goal; }").unwrap();
         let Answer::Json(json) = answer else { panic!("a stylesheet is read") };
         assert!(json.contains(r#""source":"./league/kit","specifiers":["kit"],"isDefault":false"#), "{json}");
@@ -38,6 +40,8 @@ mod tests {
     fn what_cannot_be_read_is_an_error() {
         let mut reader = Reader::of(languages());
         assert!(reader.begin("league").is_err());
+        assert!(reader.tell(99, true, "").is_err());
+        reader.tell(0, true, "").unwrap();
         assert!(reader.read(99, "\n").is_err());
         assert!(reader.read(0, "a.scss").is_err());
         assert!(reader.read(0, "owner 4\nclub\n").is_err());

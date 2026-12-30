@@ -20,6 +20,11 @@
 //! What a language needs more is a field more, and a new `VERSION`: a feature that is switched on (one field for each). A
 //! field that a file does not need is left out, so it costs that file nothing.
 //!
+//! **What a language says of all its files** as plain data, and not as a pattern or a function, comes from its plugin (`tell`)
+//! and is not written down here once more: whether they are searched, and the types that are none of a project. It comes before
+//! the first file of the language, for a plugin is loaded with that and not with the module. A file that is handed on keeps what
+//! its own language says.
+//!
 //! **Files that are none of a language.** Many formats share an ending. A language says in `Spec::claim` what it makes of
 //! a file before anything is read. Where it refuses it, `read_file` gives the reason (status 3): the same text as the
 //! TypeScript has, for a user reads it. Where another language reads it, `read_file` gives the name of that one (status
@@ -47,7 +52,7 @@ pub use reader::{Language, Reader};
 
 /// What the two sides agree on: the exports and what goes through them. `READER_VERSION` of
 /// `src/core/file-reader-module.ts` is the same number.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// Why there is no output.
 pub type Done<T> = Result<T, String>;
