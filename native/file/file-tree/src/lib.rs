@@ -8,5 +8,5 @@ mod reader;
 mod tree;
 
 pub use reader::Reader;
-pub use tree::{Children, Node, Tree};
+pub use tree::{Children, Node, Tree, Walk};
 pub use tree_sitter_language::LanguageFn;

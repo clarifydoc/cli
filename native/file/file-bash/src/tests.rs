@@ -67,6 +67,40 @@ fn a_position_is_a_byte_of_the_text_in_either_encoding() {
     assert_eq!(words(&mut reader, "echo k\u{f6}ln \u{26bd} \u{1f3df} goal\n)\n"), (true, clubs));
 }
 
+#[test]
+fn a_walk_begins_at_a_line_and_passes_a_node() {
+    let mut reader = reader();
+    let (function, name) = (reader.kind("function_definition").unwrap(), reader.kind("command_name").unwrap());
+    let tree = reader.read("warm_up\nkickoff() {\n  pass\n}\nwhistle\n").unwrap();
+    let names_from = |row, passes: bool| {
+        let mut walk = tree.nodes_from(row);
+        let mut names = Vec::new();
+        while let Some(node) = walk.next() {
+            if node.kind() == name {
+                names.push(node.text());
+            } else if passes && node.kind() == function {
+                walk.pass(node);
+            }
+        }
+        names
+    };
+    assert_eq!(names_from(0, false), ["warm_up", "pass", "whistle"]);
+    assert_eq!(names_from(1, false), ["pass", "whistle"]);
+    assert_eq!(names_from(1, true), ["whistle"]);
+    assert!(names_from(9, false).is_empty());
+    let kickoff = first(&tree, function);
+    let below: Vec<usize> = kickoff.and_below().map(Node::index).collect();
+    assert_eq!(below, (kickoff.index()..kickoff.end_index()).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_kinds_of_a_grammar_are_those_of_its_nodes() {
+    let reader = reader();
+    let of = |name: &str, named: bool| reader.kinds().filter(|kind| (kind.1, kind.2) == (name, named)).map(|kind| kind.0).collect::<Vec<_>>();
+    assert!(of("command", true).contains(&reader.kind("command").unwrap()));
+    assert!(!of("&&", false).is_empty() && of("&&", true).is_empty());
+}
+
 /// Read as UTF-8, this text has the expansion in an error of its own and no comma.
 #[test]
 fn a_text_with_an_error_has_the_tree_of_the_other_side() {

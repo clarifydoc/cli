@@ -27,6 +27,12 @@ impl Reader {
         (kind != 0).then_some(kind)
     }
 
+    /// Every kind a node can have: its number, its name and whether it is a named one.
+    pub fn kinds(&self) -> impl Iterator<Item = (u16, &str, bool)> {
+        let of = |kind| Some((kind, self.language.node_kind_for_id(kind)?, self.language.node_kind_is_named(kind)));
+        (0..self.language.node_kind_count() as u16).filter_map(of)
+    }
+
     pub fn kind_name(&self, kind: u16) -> &str {
         self.language.node_kind_for_id(kind).unwrap_or("")
     }

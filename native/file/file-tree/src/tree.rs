@@ -67,8 +67,14 @@ impl<'t> Tree<'t> {
     }
 
     /// The nodes in the order of the text.
-    pub fn nodes(&self) -> impl Iterator<Item = Node<'_>> {
+    pub fn nodes(&self) -> Walk<'_> {
         self.root().and_below()
+    }
+
+    /// The nodes in that order from the first one that begins in this line or behind it. The line is counted from 0.
+    pub fn nodes_from(&self, row: usize) -> Walk<'_> {
+        let first = self.entries.partition_point(|entry| (entry.row as usize) < row);
+        Walk { next: self.root().at(first as u32), end: self.entries.len() as u32 }
     }
 }
 
@@ -184,8 +190,44 @@ impl<'t> Node<'t> {
     }
 
     /// The node and all below it, in the order of the text.
-    pub fn and_below(self) -> impl Iterator<Item = Node<'t>> {
-        (self.index..self.entry().next).map(move |index| self.at(index))
+    pub fn and_below(self) -> Walk<'t> {
+        Walk { next: self, end: self.entry().next }
+    }
+
+    /// The place among all nodes of the tree, in the order of the text.
+    pub fn index(self) -> usize {
+        self.index as usize
+    }
+
+    /// The place of the first node behind the last one below this.
+    pub fn end_index(self) -> usize {
+        self.entry().next as usize
+    }
+}
+
+/// Nodes in the order of the text, each before what is below it.
+pub struct Walk<'t> {
+    next: Node<'t>,
+    end: u32,
+}
+
+impl<'t> Walk<'t> {
+    /// Goes on behind a node: what is below it is not given.
+    pub fn pass(&mut self, node: Node<'t>) {
+        self.next = node.at(node.entry().next);
+    }
+}
+
+impl<'t> Iterator for Walk<'t> {
+    type Item = Node<'t>;
+
+    fn next(&mut self) -> Option<Node<'t>> {
+        if self.next.index >= self.end {
+            return None;
+        }
+        let node = self.next;
+        self.next = node.at(node.index + 1);
+        Some(node)
     }
 }
 
