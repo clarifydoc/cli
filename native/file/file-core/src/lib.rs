@@ -3,6 +3,7 @@
 //! A language gives what only it knows in its own crate (`file-<folder>`) as a [`Spec`]; this one names none.
 
 mod analysis;
+mod arguments;
 mod blanked_text;
 mod blocks;
 mod calls;
@@ -26,10 +27,12 @@ mod records;
 mod routes;
 mod security;
 mod source;
+mod spawns;
 mod spec;
 mod type_names;
 
 pub use analysis::{read, Answer, File, OtherFile};
+pub use arguments::arguments_at;
 pub use blanked_text::without_comments_and_strings;
 pub use blocks::{brace_end, indent_end, inline_body};
 pub use calls::{is_keyword, is_keyword_as_written, is_noise, Calls, LineCalls};
@@ -46,7 +49,8 @@ pub use of_text::{is_test, OfText};
 pub use params::split_list;
 pub use records::{call_head, is_column, write_export, write_record, Class, DataSource, Facts, Field, Record, Relation, SaidBy, TypeReference};
 pub use routes::{Auth, Guard, RouteHead, RouteMeta, RouteParam};
-pub use security::{is_secret_constant, Finding, Reads, Rule, Search, Tainted};
+pub use security::{is_secret_constant, Finding, Reads, Rule, Search, Tainted, CREDENTIAL_CONTEXT};
 pub use source::Source;
+pub use spawns::spawned_scripts;
 pub use spec::{CallPattern, Claim, ImportPattern, Pattern, ReadFile, Reading, Spec};
 pub use type_names::{type_names, undecorated, TypeName};

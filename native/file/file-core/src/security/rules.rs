@@ -7,6 +7,11 @@ use model::{trim_end, SecurityCategory, SecuritySeverity};
 
 use crate::marks::{Mark, Word, Words};
 
+/// The pattern of a name of what must stay secret, for a rule that weakens only such a thing.
+// port: src/extractors/plugins/shared/security-context.ts#CREDENTIAL_CONTEXT@a7e6c935f3f0
+pub const CREDENTIAL_CONTEXT: &str =
+    "(?:(?<![a-z])(?:[Pp]ass(?:word|wd|phrase)?|[Pp]wd|[Ss]ecret|[Tt]oken|[Ss]ign(?:ature|ed|ing)?|[Ss]alt|[Cc]redential|[Aa]uth(?!or))|PASSWORD|SECRET|TOKEN)";
+
 /// What is found by a pattern: one of every text, or one that a language brings.
 pub struct Rule {
     pub mark: Mark,

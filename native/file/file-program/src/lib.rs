@@ -19,6 +19,7 @@ mod import;
 mod made;
 mod messages;
 mod metrics;
+mod names;
 mod parsed;
 #[cfg(test)]
 mod pieces;
@@ -50,6 +51,7 @@ pub use import::Import;
 pub use made::{LiteralRules, Made};
 pub use messages::dapr;
 pub use metrics::{BlockStatement, Blocks, Kind, Tail};
+pub use names::{is_called, member_calls, pair, uses};
 pub use parsed::{decode, Span, Tree};
 pub use program::{Declared, Draft, Head, Language, Program};
 pub use receivers::receiver_type_name;

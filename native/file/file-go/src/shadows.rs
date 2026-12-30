@@ -3,13 +3,13 @@
 
 use std::borrow::Cow;
 
-use file_program::{Call, Function};
-use js_regex::{column, js_regex, JsRegex};
+use file_program::{member_calls, pair, uses, Call, Function};
+use js_regex::{built, column, js_regex, JsRegex};
 use lookup::{LookupMap, LookupSet};
 use model::{is_word_byte, trim, Ordered};
 
 use crate::initializer::{initializer_type, names_of, Constructors};
-use crate::names::{is_declared_at, member_calls, pair, ranged, uses};
+use crate::names::{is_declared_at, ranged};
 use crate::syntax::short_declared;
 use crate::text::Text;
 

@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 
-use file_program::{Class, ClassKind, Function, Local};
+use file_program::{is_called, uses, Class, ClassKind, Function, Local};
 use js_regex::js_regex;
 use lookup::LookupMap;
 use model::Ordered;
@@ -17,7 +17,6 @@ use crate::initializer::{cut, Constructors};
 use crate::literals::Literals;
 use crate::locals::{Given, Receiver, Scope};
 use crate::member_effects::{add_effects, Known};
-use crate::names::{is_called, uses};
 use crate::shadows::{type_block_names, type_shadowed, type_switches, LiteralLines};
 use crate::signature::{grouped_params, signature};
 use crate::syntax::container;

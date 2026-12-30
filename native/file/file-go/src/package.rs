@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::Record;
-use js_regex::{js_regex, JsRegex};
+use js_regex::{built, js_regex, JsRegex};
 use model::Ordered;
 use model::{trim, trim_start, Writer};
 

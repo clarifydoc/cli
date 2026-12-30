@@ -2,9 +2,10 @@
 
 use std::borrow::Cow;
 
+use file_core::spawned_scripts;
 use file_program::Import;
 use js_regex::{js_regex, JsRegex, Match};
-use model::{closing, is_space, trim_end, Hidden, BRACKETS};
+use model::trim_end;
 
 use crate::syntax::cut_at_slashes;
 use crate::text::Text;
@@ -80,45 +81,14 @@ pub fn imports_in<'t>(lines: impl Iterator<Item = &'t str>) -> Vec<Import<'t>> {
 
 /// The scripts of the project that a file runs as processes of their own, each once.
 ///
-// port: src/extractors/plugins/shared/process-spawns.ts#spawnedScripts@fe7111b2f1b6
 // port: src/extractors/plugins/shared/process-spawns.ts#spawnImports@c8b77594f453
 pub fn spawned<'t>(text: &Text<'t>) -> Vec<Import<'t>> {
-    let mut all: Vec<Import> = Vec::new();
     let source = text.forms.text;
     if !source.contains("exec.Command") || !js_regex!(r"\bexec\.Command").test(source) {
-        return all;
+        return Vec::new();
     }
-    for found in js_regex!(r"\bexec\.Command(?:Context)?\s*\(", "g").match_all(source) {
-        let row = text.forms.row_of(found.start());
-        for literal in js_regex!(r#"["'`]([^"'`$]+)["'`]"#, "g").match_all(argument_text(source, found.end() - 1)) {
-            for word in literal.get(1).unwrap_or_default().split(is_space) {
-                if !is_script(word.strip_prefix("../").or_else(|| word.strip_prefix("./")).unwrap_or(word)) {
-                    continue;
-                }
-                let path = word.strip_prefix("./").filter(|rest| rest.starts_with("../")).unwrap_or(word);
-                let is_path = is_script(path.strip_prefix("../").or_else(|| path.strip_prefix("./")).unwrap_or(path)) && !path.starts_with('/');
-                if is_path && !all.iter().any(|import| import.source == path) {
-                    all.push(Import { source: path.into(), line: row as u32 + 1, runs: true, ..Import::default() });
-                }
-            }
-        }
-    }
-    all
-}
-
-// port: src/extractors/plugins/shared/process-spawns.ts#SCRIPT@a8495063c695
-fn is_script(path: &str) -> bool {
-    js_regex!(r"^[\w./@-]+\.(?:js|mjs|cjs|ts|mts|py|sh|bash|rb|pl|php|ps1)$").test(path)
-}
-
-/// The arguments of the call whose bracket opens at a place. Empty where it does not end soon.
-///
-// port: src/extractors/plugins/shared/process-spawns.ts#argText@e9afa4ef1529
-fn argument_text(text: &str, open: usize) -> &str {
-    const LONGEST: usize = 2000;
-    let end = closing(text, open, Hidden::strings("\"'`", ""), BRACKETS);
-    let near = end.filter(|end| end - open < LONGEST || js_regex::units(&text[open..*end]) < LONGEST);
-    near.map_or("", |end| &text[open + 1..end])
+    let scripts = spawned_scripts(source, js_regex!(r"\bexec\.Command(?:Context)?\s*\(", "g")).into_iter();
+    scripts.map(|(path, at)| Import { source: path.into(), line: text.forms.row_of(at) as u32 + 1, runs: true, ..Import::default() }).collect()
 }
 
 #[cfg(test)]

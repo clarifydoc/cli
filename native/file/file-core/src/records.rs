@@ -312,10 +312,12 @@ impl<'a> Facts<'a> {
         self.put(key, records);
     }
 
-    /// Gives `key` its value where that is no list: JSON that is there already.
-    pub fn json(&mut self, key: &'static str, value: String) {
+    /// Gives `key` its value where that is no list of records.
+    pub fn value(&mut self, key: &'static str, write: impl FnOnce(&mut Writer)) {
         assert!(FURTHER_LISTS.contains(&key) && self.take(key).is_none(), "{key} has no place, or its value");
-        self.lists.push((key, value));
+        let mut out = Writer::default();
+        write(&mut out);
+        self.lists.push((key, out.finish()));
     }
 
     fn put<R: Record>(&mut self, key: &'static str, records: &[R]) {

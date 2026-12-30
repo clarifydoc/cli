@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use file_program::ClientBase;
-use js_regex::{js_regex, JsRegex, Match};
+use js_regex::{built, js_regex, JsRegex, Match};
 use lookup::LookupSet;
 use model::{trim, trim_end};
 

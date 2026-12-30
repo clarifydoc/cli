@@ -60,6 +60,16 @@ macro_rules! js_regex {
     }};
 }
 
+/// A pattern that is made of pieces, compiled when it is first used: `built!(JsRegex::new(&[NAME, r"\s*\("].concat(), "g"))`.
+/// It is written where the macro is called, so that the check of the patterns reads it there.
+#[macro_export]
+macro_rules! built {
+    ($made:expr) => {{
+        static PATTERN: ::std::sync::LazyLock<$crate::JsRegex> = ::std::sync::LazyLock::new(|| $made.expect("the pattern is one"));
+        &*PATTERN
+    }};
+}
+
 /// Does not compile when the `utf16` feature of `regress` is on, which turns its start search off: the method it adds
 /// then stands before this one of the same name, and it takes a text.
 mod without_utf16 {

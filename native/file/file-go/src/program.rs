@@ -49,12 +49,6 @@ fn is_func_line(line: &str) -> bool {
     js_regex!(r"^\s*func\b").test(line)
 }
 
-fn json_of(write: impl FnOnce(&mut Writer)) -> String {
-    let mut out = Writer::default();
-    write(&mut out);
-    out.finish()
-}
-
 impl<'t> file_program::Program<'t> for Program<'t> {
     fn new(forms: &'t Forms<'t>, file: &File<'t>) -> Self {
         Program { text: Text::new(forms), func_vars: func_vars::func_vars(forms), functions: functions(forms), source: file.text, path: file.path }
@@ -185,12 +179,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         let code = code_lines(text);
         let addressed = addressed(&code);
         if !addressed.is_empty() {
-            facts.json(
-                "addressedTypes",
-                json_of(|out| {
-                    out.list(&addressed, |out, name| out.text(name));
-                }),
-            );
+            facts.value("addressedTypes", |out| out.list(&addressed, |out, name| out.text(name)));
         }
         if test_suites::may_run(text) {
             facts.list("testSuites", &test_suites::suites(text, &code));
@@ -198,27 +187,13 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         facts.list("typeAliases", &declared_types::aliases(text));
         facts.list("collectionTypes", &declared_types::collections(text));
         if let Some(name) = package::clause(text) {
-            facts.json(
-                "packageClause",
-                json_of(|out| {
-                    out.text(name);
-                }),
-            );
+            facts.value("packageClause", |out| out.text(name));
         }
         facts.list("httpClientRegistrations", &http_clients::registrations(text));
         facts.list("pathArgCalls", &path_arg_calls::calls(text, &self.functions));
         let values = module_values::values(text);
         if !values.is_empty() {
-            facts.json(
-                "moduleValues",
-                json_of(|out| {
-                    out.object(|out| {
-                        for (name, value) in &values {
-                            out.key(name).text(value);
-                        }
-                    });
-                }),
-            );
+            facts.value("moduleValues", |out| out.object(|out| values.iter().for_each(|(name, value)| out.key(name).text(value))));
         }
         facts.list("moduleBindings", &package::typed(text, None));
         facts.list("packageVariables", &package::names(text));

@@ -1,11 +1,10 @@
 //! The methods that a function hands on as values, for a file without a tree: `Wrap(h.Health)`.
 
+use file_core::arguments_at;
 use file_program::{Call, Code, Function, Param, Route};
 use js_regex::{column, js_regex};
 use lookup::LookupSet;
 use model::{trim, trim_start};
-
-use crate::scan::arguments_at;
 
 // port: src/extractors/plugins/go/method-values-regex.ts#VALUE_BUILTINS@df94d8162614
 const BUILTINS: [&str; 33] = [

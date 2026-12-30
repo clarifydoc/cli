@@ -10,7 +10,7 @@ mod structs;
 
 use std::borrow::Cow;
 
-use file_program::{matching_bracket, statements, Class, Draft, Entities, Field, Layout, Relation};
+use file_program::{matching_bracket, statements, Class, Draft, Entities, Field, Relation};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
@@ -116,7 +116,7 @@ impl<'t> OfFile<'t> {
             let is_polymorphic = || mapper == Mapper::Gorm && js_regex!(r"\bpolymorphic\s*:", "i").test(member.tags.gorm.unwrap_or_default());
             !member.is_function() && !self.structs.contains(member.refers_to) && !is_polymorphic()
         };
-        let columns = members.iter().filter(is_column).filter_map(|member| Some(column(member.name?, member.column())));
+        let columns = members.iter().filter(is_column).filter_map(|member| Some(Field::column(member.name?, member.column())));
         let relations = match mapper {
             Mapper::Gorm => relations::of_gorm(of.name, members, &self.structs),
             Mapper::Xorm | Mapper::Beego => relations::of_beego(of.name, members, &self.structs),
@@ -131,7 +131,6 @@ impl<'t> OfFile<'t> {
     }
 }
 
-// port: src/extractors/entities/base.ts#EntityExtractor.entity@f3bebeb5e80e
 fn entity<'t>(of: &Struct<'t>, mapper: &'static str, columns: Vec<Field<'t>>, relations: &[Relation<'t>]) -> Class<'t> {
     let mut related: Vec<Cow<str>> = Vec::new();
     // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.uniq@b850425294f9
@@ -140,22 +139,7 @@ fn entity<'t>(of: &Struct<'t>, mapper: &'static str, columns: Vec<Field<'t>>, re
             related.push(to.clone());
         }
     }
-    Class {
-        name: of.name.into(),
-        implements: related,
-        fields: columns,
-        is_exported: true,
-        line: of.line,
-        end_line: of.end_line,
-        layout: Layout::Entity,
-        markers: vec!["entity".into(), mapper.into()],
-        ..Class::default()
-    }
-}
-
-// port: src/extractors/entities/base.ts#EntityExtractor.column@2ed491053ebd
-fn column<'t>(name: impl Into<Cow<'t, str>>, of: Option<&'t str>) -> Field<'t> {
-    Field { name: name.into(), of: of.map(Cow::Borrowed), is_public: true, ..Field::default() }
+    Class { implements: related, fields: columns, line: of.line, end_line: of.end_line, ..Class::entity(of.name, mapper) }
 }
 
 /// The table that a type names with a method `TableName() string`: the text that it returns, if it does nothing else.

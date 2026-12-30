@@ -24,7 +24,7 @@ use crate::flags::Flags;
 use crate::marks::{Mark, Marks};
 use crate::source::Source;
 pub use constant::is_secret_constant;
-pub use rules::{Reads, Rule, Search};
+pub use rules::{Reads, Rule, Search, CREDENTIAL_CONTEXT};
 
 /// A finding in a file; the file is the caller's to name.
 #[derive(Clone, Debug, PartialEq, Eq)]

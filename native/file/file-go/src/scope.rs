@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 
 use file_program::Origin;
-use js_regex::{js_regex, units, JsRegex, Text as Searched};
+use js_regex::{built, js_regex, units, JsRegex, Text as Searched};
 use lookup::LookupMap;
 use model::{closing, is_space, is_word_byte, split_top_level, trim, trim_end, trim_start, Split, BRACKETS};
 

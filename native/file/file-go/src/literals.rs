@@ -2,12 +2,12 @@
 
 use std::borrow::Cow;
 
-use file_program::Function;
+use file_program::{member_calls, pair, uses, Function};
 use js_regex::{js_regex, units};
 use lookup::LookupSet;
 use model::{cut_text, Ordered};
 
-use crate::names::{is_declared_at, member_calls, pair, uses};
+use crate::names::is_declared_at;
 use crate::syntax::{closing, entries, without_space};
 
 /// A function without a name that binds a name: where its parameters and its body begin, where it ends, and the type that it

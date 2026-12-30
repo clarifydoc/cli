@@ -1,4 +1,4 @@
-//! Brackets and lists in a text whose strings do not count.
+//! The arguments of a call, in a text whose strings hold no brackets.
 
 /// The arguments of the call whose bracket opens at a place, each as it stands between the commas, and its place. Nothing
 /// where the bracket does not close.

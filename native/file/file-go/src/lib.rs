@@ -3,9 +3,6 @@
 //! The tree gives the functions, their calls and how values go through them. All else is read of the lines, as the
 //! TypeScript does: types, locals and what a file tells of routes, data and requests.
 
-#[macro_use]
-mod built;
-
 // A step marked `#[inline(never)]` stays a function of its own: the build refuses one that a browser would compile slowly.
 mod addressed_types;
 mod arg_origins;
@@ -43,7 +40,6 @@ mod request_access;
 mod responses;
 mod returned_text;
 mod routes;
-mod scan;
 mod scheduled_jobs;
 mod scope;
 mod security_rules;

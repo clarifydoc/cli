@@ -1,12 +1,11 @@
 //! What a function stores in and reads of the fields of its receiver and its typed names, and of the package's variables.
 
-use file_program::{Function, Uses};
-use js_regex::JsRegex;
+use file_program::{uses, Function, Uses};
+use js_regex::{built, JsRegex};
 use lookup::{LookupMap, LookupSet};
 use model::Ordered;
 use std::borrow::Cow;
 
-use crate::names::uses;
 use crate::package;
 use crate::syntax::entries;
 use crate::text::{Body, Text};

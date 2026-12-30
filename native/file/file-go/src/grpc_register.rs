@@ -1,12 +1,11 @@
 //! The types that a file registers as gRPC services: the part of `src/extractors/plugins/shared/grpc-register.ts` that reads
 //! one file, for Go.
 
-use file_core::without_comments_and_strings;
+use file_core::{arguments_at, without_comments_and_strings};
 use file_program::RouteFact;
 use js_regex::js_regex;
 use model::{is_word_byte, trim, Writer};
 
-use crate::scan::arguments_at;
 use crate::text::{with_spaces, Text};
 
 /// `pb.RegisterMatchServiceServer(s, &referee{})`, read from the lines without samples (`Text::served`).

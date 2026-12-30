@@ -1,12 +1,12 @@
 //! The schemas of Ent: their columns and their edges are what two methods return.
 
-use file_program::{Class, Relation, Said};
+use file_program::{Class, Field, Relation, Said};
 use js_regex::js_regex;
 use lookup::LookupMap;
 
+use super::entity;
 use super::fields::{on_one_line, ref_type, Member};
 use super::structs::{open_braces, Struct};
-use super::{column, entity};
 use crate::text::Text;
 
 /// The bodies of the methods `Fields()` and `Edges()`, by the type that they belong to.
@@ -31,7 +31,7 @@ impl<'t> Schemas<'t> {
         // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.parseEntFields@3f18ab845981
         let head = js_regex!(r#"^field\.([A-Za-z_]\w*)\s*\(\s*"([^"]+)""#);
         let fields = bodies(self.fields.get(of.name)).into_iter().flat_map(|body| calls(body, "field"));
-        let columns = fields.filter_map(|call| head.exec(call, 0)).filter_map(|field| Some(column(on_one_line(field.get(2)?), field.get(1))));
+        let columns = fields.filter_map(|call| head.exec(call, 0)).filter_map(|field| Some(Field::column(on_one_line(field.get(2)?), field.get(1))));
         let columns = columns.collect();
         let edges = bodies(self.edges.get(of.name)).into_iter().flat_map(|body| calls(body, "edge"));
         let edges: Vec<_> = edges.filter_map(|call| edge(of.name, call)).collect();

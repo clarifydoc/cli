@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_core::undecorated;
 use file_program::{Forms, Param};
-use js_regex::{dynamic, escape, js_regex, JsRegex};
+use js_regex::{built, dynamic, escape, js_regex, JsRegex};
 use model::{is_space, trim, trim_start};
 
 use crate::syntax::{closing, entries, names_entry, opens_type, result_types, NAME};

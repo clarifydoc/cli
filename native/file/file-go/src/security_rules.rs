@@ -2,8 +2,8 @@
 
 use std::sync::LazyLock;
 
-use file_core::{Mark, Rule, Search, Word};
-use js_regex::{js_regex, JsRegex};
+use file_core::{Mark, Rule, Search, Word, CREDENTIAL_CONTEXT};
+use js_regex::{built, js_regex, JsRegex};
 use model::{SecurityCategory, SecuritySeverity};
 
 const NO_CHECK: Mark = Mark::own(0);
@@ -40,7 +40,6 @@ pub fn search() -> &'static Search {
                 "TLS certificate verification is turned off (InsecureSkipVerify).",
             )
         },
-        // port: src/extractors/plugins/shared/security-context.ts#CREDENTIAL_CONTEXT@a7e6c935f3f0
         Rule {
             priority: 51.0,
             ..Rule::new(
@@ -48,12 +47,11 @@ pub fn search() -> &'static Search {
                 SecurityCategory::WeakCrypto,
                 SecuritySeverity::Medium,
                 || {
-                    built!(JsRegex::new(&[
-                            r"\b(?:md5|sha1)\.(?:New|Sum)\s*\((?=.*",
-                            "(?:(?<![a-z])(?:[Pp]ass(?:word|wd|phrase)?|[Pp]wd|[Ss]ecret|[Tt]oken|[Ss]ign(?:ature|ed|ing)?|[Ss]alt|[Cc]redential|[Aa]uth(?!or))|PASSWORD|SECRET|TOKEN)",
-                            r")|\bdes\.New(?:TripleDES)?Cipher\s*\(|\brc4\.NewCipher\s*\(",
-                        ]
-                        .concat(), ""))
+                    built!(JsRegex::new(
+                        &[r"\b(?:md5|sha1)\.(?:New|Sum)\s*\((?=.*", CREDENTIAL_CONTEXT, r")|\bdes\.New(?:TripleDES)?Cipher\s*\(|\brc4\.NewCipher\s*\("]
+                            .concat(),
+                        ""
+                    ))
                 },
                 "Broken or weak cryptography (MD5/SHA-1, DES/RC4). Use SHA-256+ and AES-GCM.",
             )

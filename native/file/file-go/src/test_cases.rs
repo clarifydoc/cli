@@ -1,10 +1,9 @@
 //! The functions that `go test` runs, and the methods of a suite that its runner does.
 
-use file_program::{Call, Class, Function, Test};
-use js_regex::{column, js_regex, JsRegex};
+use file_program::{uses, Call, Class, Function, Test};
+use js_regex::{built, column, js_regex, JsRegex};
 use lookup::LookupSet;
 
-use crate::names::uses;
 use crate::text::Text;
 
 /// The parameter that a test is run with.

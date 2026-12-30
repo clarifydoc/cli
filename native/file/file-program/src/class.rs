@@ -63,6 +63,22 @@ pub struct Field<'t> {
     pub bound_from: Option<(&'static str, Cow<'t, str>)>,
 }
 
+impl<'t> Class<'t> {
+    /// A type that stands for a table, as a mapper says.
+    ///
+    // port: src/extractors/entities/base.ts#EntityExtractor.entity@f3bebeb5e80e
+    pub fn entity(name: &'t str, mapper: &'static str) -> Self {
+        Class { name: name.into(), is_exported: true, layout: Layout::Entity, markers: vec!["entity".into(), mapper.into()], ..Class::default() }
+    }
+}
+
+impl<'t> Field<'t> {
+    // port: src/extractors/entities/base.ts#EntityExtractor.column@2ed491053ebd
+    pub fn column(name: impl Into<Cow<'t, str>>, of: Option<&'t str>) -> Self {
+        Field { name: name.into(), of: of.map(Cow::Borrowed), is_public: true, ..Field::default() }
+    }
+}
+
 impl Record for Field<'_> {
     fn write(&self, out: &mut Writer) {
         out.key("name").text(&self.name);

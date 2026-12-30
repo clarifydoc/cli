@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use js_regex::{js_regex, JsRegex};
+use js_regex::{built, js_regex, JsRegex};
 use model::{depth_of, is_space, is_word_byte, outside, split_top_level, trim, trim_end, Hidden, Split, Tail, BRACKETS};
 
 /// A name of Go in a pattern: a letter that is not ASCII belongs to it too, one past U+FFFF as well.

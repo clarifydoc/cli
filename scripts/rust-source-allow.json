@@ -19,5 +19,6 @@
   "native/reader-core/src/tree.rs:global:IDS": "the ids of field names, the same for every text",
   "native/file/file-core/src/flags.rs:language:java": "the words that a generator of any language signs its output with, asked of every file",
   "native/file/file-core/src/flags.rs:language:openapi": "the words that a generator of any language signs its output with, asked of every file",
+  "native/file/file-core/src/spawns.rs:language:bash": "the endings of scripts that a program of any language runs",
   "native/file/file-program/src/parsed.rs:language:c": "the key of the calls in what a walk of a tree gives"
 }

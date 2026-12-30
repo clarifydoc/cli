@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_program::{ArgumentOrigin, ArgumentSource, Call, Function, Origin, Param};
-use js_regex::{js_regex, JsRegex};
+use js_regex::{built, js_regex, JsRegex};
 use model::{is_word_byte, trim};
 
 use crate::conditions::{condition, pairs_of};
