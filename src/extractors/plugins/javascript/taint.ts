@@ -71,7 +71,6 @@ const spec: TaintSpec = {
     if (name === "ctx" && params.length > 2) return null;
     return { taintedParams: [] };
   },
-  functionName: (fn) => (fn.childForFieldName("name") ?? moduleVariable(fn)?.childForFieldName("name"))?.text ?? null,
   heldBy: moduleVariable,
   redeclares,
   paramNames: helperParams,

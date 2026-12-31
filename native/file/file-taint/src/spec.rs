@@ -144,7 +144,7 @@ pub trait TaintSpec {
         &[]
     }
 
-    // port: src/extractors/plugins/shared/handler-taint.ts#defaultFunctionName@a98b2adbdaa3
+    // port: src/extractors/plugins/shared/handler-taint.ts#functionNameOf@74557e14024d
     fn function_name<'a>(&self, function: Part<'a>) -> Option<&'a str> {
         function.field("name").map(Part::text)
     }
