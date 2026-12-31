@@ -102,6 +102,14 @@ struct Block<'t> {
     handed_out: Vec<String>,
 }
 
+/// Which functions stand in a block.
+struct Attached {
+    /// A function and the class that it goes to. The functions stay where they are until all of them are read.
+    moves: Vec<(usize, usize)>,
+    /// For each function whether a block has it.
+    is_attached: Vec<bool>,
+}
+
 impl<'t> Reader<'t, '_> {
     /// Writes the bounds of type parameters for them, and the type for `Self`, in what a function says of types. Then the
     /// names get their types that only its body tells.
@@ -165,13 +173,13 @@ impl<'t> Reader<'t, '_> {
         }
         let head = head_of(self.forms, row);
         class.is_not_called = head.is_built_by_literal();
-        let bounds = Bounds::of(&head.text);
+        let (bounds, names) = said_by(&head.text);
         for of in class.fields.iter_mut().filter_map(|field| field.of.as_mut()) {
             if let Some(changed) = substituted(of, &[&bounds], None) {
                 *of = changed.into();
             }
         }
-        class.type_parameters = names_of(&head.text).into_iter().map(|name| name.to_owned().into()).collect();
+        class.type_parameters = names.into_iter().map(Into::into).collect();
     }
 
     fn block(&self, row: usize) -> Option<Block<'t>> {
@@ -186,6 +194,131 @@ impl<'t> Reader<'t, '_> {
         let handed_out = attributes.iter().filter(hands_out).map(|text| before_bracket(text).to_owned()).collect();
         Some(Block { own: self.forms.hold(of.of.clone()), of, is_extension, handed_out })
     }
+
+    /// What the types say of their fields, and the functions of what they return.
+    fn read_stated(&mut self, classes: &[Class<'t>], functions: &[Function<'t>]) {
+        for class in classes {
+            let name = self.forms.keep(class.name.clone());
+            for field in &class.fields {
+                if let Some(of) = field.of.as_ref().filter(|of| !of.is_empty()) {
+                    self.stated.fields.insert((name, self.forms.keep(field.name.clone())), self.forms.keep(of.clone()));
+                }
+            }
+        }
+        for function in functions.iter() {
+            let row = function.line as usize - 1;
+            let Some(of) = function.return_type.as_ref().filter(|of| !of.is_empty()) else { continue };
+            if js_regex!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\b").test(self.forms.raw[row].text) {
+                self.stated.results.insert(self.forms.keep(function.name.clone()), self.forms.keep(of.clone()));
+            }
+        }
+    }
+
+    /// Finds the type of each block, and which functions are methods of it. A type of another file gets a class of its own.
+    fn attach(&self, classes: &mut Vec<Class<'t>>, functions: &mut [Function<'t>], in_order: &[usize]) -> Attached {
+        let owners = by_name(classes, functions);
+        let declared = classes.len();
+        let mut others: LookupMap<&str, usize> = LookupMap::new();
+        let mut moves: Vec<(usize, usize)> = Vec::new();
+        let mut is_attached = vec![false; functions.len()];
+        for row in 0..self.forms.count() {
+            if begins_impl(self.forms.raw[row].text).is_none() {
+                continue;
+            }
+            let Some(block) = self.block(row) else { continue };
+            let (line, end) = (row as u32 + 1, self.forms.block_end(row) as u32);
+            let owner = owners.get(block.own).map(|all| all.seen(line, end)).or_else(|| others.get(block.own).copied()).unwrap_or_else(|| {
+                others.insert(block.own, classes.len());
+                let layout = Layout::KindBehindTheEnd;
+                classes.push(Class { name: block.own.into(), is_exported: true, is_extension: true, line, end_line: end, layout, ..Class::default() });
+                classes.len() - 1
+            });
+            let class = &mut classes[owner];
+            if owner >= declared {
+                class.end_line = class.end_line.max(end);
+            }
+            if let Some(interface) = &block.of.interface {
+                if !class.implements.iter().any(|known| known == interface) {
+                    class.implements.push(interface.clone().into());
+                }
+            }
+            let first = in_order.partition_point(|at| functions[*at].line < line);
+            // A line of a file without a tree gives one function, and a block on one line can have several.
+            if end == line {
+                let on_line = in_order[first..].iter().take_while(|at| functions[**at].line == line).count();
+                let mut split = methods_in(self.forms.raw[row].text, row);
+                if split.len() > on_line {
+                    in_order[first..first + on_line].iter().for_each(|at| is_attached[*at] = true);
+                    split.iter_mut().for_each(|function| self.read_member(function, &block));
+                    class.methods.append(&mut split);
+                    continue;
+                }
+            }
+            // A function in the body of another one stays where it is.
+            let (mut covered, mut last) = (0, 0);
+            for &at in &in_order[first..] {
+                let function = &mut functions[at];
+                if function.line > end {
+                    break;
+                }
+                if function.line < covered || (function.line == covered && function.line != last) || is_attached[at] {
+                    continue;
+                }
+                covered = function.end_line;
+                last = function.line;
+                is_attached[at] = true;
+                self.read_member(function, &block);
+                moves.push((at, owner));
+            }
+        }
+        Attached { moves, is_attached }
+    }
+
+    /// The functions that stand in no block: free ones, and those of a trait.
+    fn read_free(&self, classes: &[Class], functions: &mut [Function<'t>], is_attached: &[bool]) {
+        let interfaces = classes.iter().filter(|class| class.kind == Some(ClassKind::Interface));
+        let interfaces: Vec<(u32, u32)> = interfaces.map(|class| (class.line, class.end_line)).collect();
+        let nothing = Bounds::default();
+        for (function, _) in functions.iter_mut().zip(is_attached).filter(|(_, is_attached)| !**is_attached) {
+            self.resolve(function, Around { bounds: &nothing, names: &[], own: None });
+            // One of a trait is as open as the trait, and one with a name for linkers is everyone's.
+            // port: src/extractors/plugins/rust/classes.ts#EXPORTED_SYMBOL@76ea570a50eb
+            let is_open = interfaces.iter().any(|(line, end)| *line <= function.line && function.line <= *end)
+                || function.decorators.iter().any(|attribute| js_regex!(r"^(?:unsafe\s*\(\s*)?(?:no_mangle|export_name)\b").test(&**attribute));
+            if !is_open {
+                function.restricted_to = self.privacy.scope_of(function.line, &function.name, Item::Function).map(Into::into);
+                function.restricted_late = true;
+            }
+        }
+    }
+
+    /// The functions of a trait that have a body there, and those that a block writes for a trait itself.
+    fn read_provided(&self, classes: &mut [Class<'t>], functions: &mut [Function<'t>], moves: &[(usize, usize)]) {
+        let is_asked = |class: &Class| class.kind == Some(ClassKind::Interface);
+        let of_head = |class: &Class| said_by(&head_of(self.forms, class.line as usize - 1).text);
+        let asked: Vec<Option<(Bounds, Vec<String>)>> = classes.iter().map(|class| is_asked(class).then(|| of_head(class))).collect();
+        let read = |function: &mut Function<'t>, (bounds, names): &(Bounds, Vec<String>)| {
+            self.resolve(function, Around { bounds, names, own: None });
+            function.has_default_body = has_body(self.forms, function.line as usize - 1);
+        };
+        for (class, asked) in classes.iter_mut().zip(&asked) {
+            if let Some(asked) = asked {
+                class.methods.iter_mut().for_each(|method| read(method, asked));
+            }
+        }
+        for (at, owner) in moves {
+            if let Some(asked) = &asked[*owner] {
+                // Its own `impl` can name no types where the trait does: `impl dyn Ranked<u8>`.
+                functions[*at].type_parameters_late = functions[*at].type_parameters.is_empty();
+                read(&mut functions[*at], asked);
+            }
+        }
+    }
+}
+
+/// The bounds that a head states, and the names of its type parameters.
+fn said_by(head: &str) -> (Bounds, Vec<String>) {
+    (Bounds::of(head), names_of(head).into_iter().map(str::to_owned).collect())
 }
 
 /// An attribute without what stands in its brackets.
@@ -321,129 +454,28 @@ fn condition(decorators: &[Cow<str>]) -> Option<String> {
     (!written.is_empty()).then_some(written)
 }
 
+/// The types of a file. The functions that are methods of them move into them.
+///
 // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@9385af5d019e
 pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
     let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default(), used: program.once.used() };
     let mut classes = declared(forms, program);
     classes.iter_mut().for_each(|class| reader.read_declaration(class));
-    for class in &classes {
-        let name = forms.keep(class.name.clone());
-        for field in &class.fields {
-            if let Some(of) = field.of.as_ref().filter(|of| !of.is_empty()) {
-                reader.stated.fields.insert((name, forms.keep(field.name.clone())), forms.keep(of.clone()));
-            }
-        }
-    }
-    for function in functions.iter() {
-        let row = function.line as usize - 1;
-        let Some(of) = function.return_type.as_ref().filter(|of| !of.is_empty()) else { continue };
-        if js_regex!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\b").test(forms.raw[row].text) {
-            reader.stated.results.insert(forms.keep(function.name.clone()), forms.keep(of.clone()));
-        }
-    }
+    reader.read_stated(&classes, functions);
 
-    let owners = by_name(&classes, functions);
-    let declared = classes.len();
-    let mut others: LookupMap<&str, usize> = LookupMap::new();
     let mut in_order: Vec<usize> = (0..functions.len()).collect();
     in_order.sort_by_key(|at| functions[*at].line);
-    // The functions stay where they are until all of them are read: which one goes into which class.
-    let mut moves: Vec<(usize, usize)> = Vec::new();
-    let mut is_attached = vec![false; functions.len()];
-    for row in 0..forms.count() {
-        if begins_impl(forms.raw[row].text).is_none() {
-            continue;
-        }
-        let Some(block) = reader.block(row) else { continue };
-        let (line, end) = (row as u32 + 1, forms.block_end(row) as u32);
-        let owner = owners.get(block.own).map(|all| all.seen(line, end)).or_else(|| others.get(block.own).copied()).unwrap_or_else(|| {
-            others.insert(block.own, classes.len());
-            let layout = Layout::KindBehindTheEnd;
-            classes.push(Class { name: block.own.into(), is_exported: true, is_extension: true, line, end_line: end, layout, ..Class::default() });
-            classes.len() - 1
-        });
-        let class = &mut classes[owner];
-        if owner >= declared {
-            class.end_line = class.end_line.max(end);
-        }
-        if let Some(interface) = &block.of.interface {
-            if !class.implements.iter().any(|known| known == interface) {
-                class.implements.push(interface.clone().into());
-            }
-        }
-        let first = in_order.partition_point(|at| functions[*at].line < line);
-        // A line of a file without a tree gives one function, and a block on one line can have several.
-        if end == line {
-            let on_line = in_order[first..].iter().take_while(|at| functions[**at].line == line).count();
-            let mut split = methods_in(forms.raw[row].text, row);
-            if split.len() > on_line {
-                in_order[first..first + on_line].iter().for_each(|at| is_attached[*at] = true);
-                split.iter_mut().for_each(|function| reader.read_member(function, &block));
-                class.methods.append(&mut split);
-                continue;
-            }
-        }
-        // A function in the body of another one stays where it is.
-        let (mut covered, mut last) = (0, 0);
-        for &at in &in_order[first..] {
-            let function = &mut functions[at];
-            if function.line > end {
-                break;
-            }
-            if function.line < covered || (function.line == covered && function.line != last) || is_attached[at] {
-                continue;
-            }
-            covered = function.end_line;
-            last = function.line;
-            is_attached[at] = true;
-            reader.read_member(function, &block);
-            moves.push((at, owner));
-        }
-    }
+    let Attached { moves, is_attached } = reader.attach(&mut classes, functions, &in_order);
+    reader.read_free(&classes, functions, &is_attached);
 
-    let interfaces: Vec<(u32, u32)> =
-        classes[..declared].iter().filter(|class| class.kind == Some(ClassKind::Interface)).map(|class| (class.line, class.end_line)).collect();
-    let nothing = Bounds::default();
-    for (function, _) in functions.iter_mut().zip(&is_attached).filter(|(_, is_attached)| !**is_attached) {
-        reader.resolve(function, Around { bounds: &nothing, names: &[], own: None });
-        // One of a trait is as open as the trait, and one with a name for linkers is everyone's.
-        // port: src/extractors/plugins/rust/classes.ts#EXPORTED_SYMBOL@76ea570a50eb
-        let is_open = interfaces.iter().any(|(line, end)| *line <= function.line && function.line <= *end)
-            || function.decorators.iter().any(|attribute| js_regex!(r"^(?:unsafe\s*\(\s*)?(?:no_mangle|export_name)\b").test(&**attribute));
-        if !is_open {
-            function.restricted_to = reader.privacy.scope_of(function.line, &function.name, Item::Function).map(Into::into);
-            function.restricted_late = true;
-        }
-    }
     let effects = Effects::of(&program.once);
     let own = classes.iter_mut().filter(|class| class.kind != Some(ClassKind::Interface)).flat_map(|class| &mut class.methods);
     for function in functions.iter_mut().chain(own) {
         effects.add(function);
         function.built_if = condition(&function.decorators).map(Into::into);
     }
-    let asked: Vec<Option<(Bounds, Vec<String>)>> = {
-        let told = |class: &Class| {
-            let head = head_of(forms, class.line as usize - 1).text;
-            (Bounds::of(&head), names_of(&head).into_iter().map(str::to_owned).collect())
-        };
-        classes.iter().map(|class| (class.kind == Some(ClassKind::Interface)).then(|| told(class))).collect()
-    };
-    let as_provided = |function: &mut Function<'t>, (bounds, names): &(Bounds, Vec<String>)| {
-        reader.resolve(function, Around { bounds, names, own: None });
-        function.has_default_body = has_body(forms, function.line as usize - 1);
-    };
-    for (class, told) in classes.iter_mut().zip(&asked) {
-        if let Some(told) = told {
-            class.methods.iter_mut().for_each(|method| as_provided(method, told));
-        }
-    }
-    for (at, owner) in &moves {
-        if let Some(told) = &asked[*owner] {
-            // Its own `impl` can name no types where the trait does: `impl dyn Ranked<u8>`.
-            functions[*at].type_parameters_late = functions[*at].type_parameters.is_empty();
-            as_provided(&mut functions[*at], told);
-        }
-    }
+    reader.read_provided(&mut classes, functions, &moves);
+
     let given = given_to_macros(forms, functions, &in_order);
     for class in &mut classes {
         class.open_members = class.kind != Some(ClassKind::Interface) && (forwards(class) || given.contains(&*class.name));
@@ -455,8 +487,8 @@ pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>
 
 /// Moves each function into its class. What a tree says of a function is so of the method that was made of its lines.
 fn move_methods<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t>>, moves: &[(usize, usize)], is_parsed: bool) {
-    let mut taken = if is_parsed { tell_made(classes, functions) } else { vec![false; functions.len()] };
     let last = if is_parsed { by_place(functions) } else { LookupMap::new() };
+    let mut taken = tell_made(classes, functions, &last);
     if is_parsed && last.len() < functions.len() {
         // Of two with one name on a line the last one counts for both, and the first one is a function as well.
         for (at, owner) in moves {

@@ -181,13 +181,15 @@ fn adopt<'t>(draft: &mut Draft<'t>, extents: &[(u32, u32)]) {
 ///
 // port: src/core/regex-extractor.ts#adoptParsedMembers@f69e0ffd5885
 pub fn adopt_made<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t>>) {
-    let mut taken = tell_made(classes, functions).into_iter();
+    let mut taken = tell_made(classes, functions, &by_place(functions)).into_iter();
     functions.retain(|_| !taken.next().unwrap_or_default());
 }
 
+/// Where the function of a line and a name stands: the last one of several.
+pub type ByPlace<'t> = LookupMap<(u32, Cow<'t, str>), usize>;
+
 /// What `adopt_made` does, and the functions stay. Gives for each whether a method is made of it.
-pub fn tell_made<'t>(classes: &mut [Class<'t>], functions: &[Function<'t>]) -> Vec<bool> {
-    let by_place = by_place(functions);
+pub fn tell_made<'t>(classes: &mut [Class<'t>], functions: &[Function<'t>], by_place: &ByPlace<'t>) -> Vec<bool> {
     let mut taken = vec![false; functions.len()];
     for method in classes.iter_mut().flat_map(|class| &mut class.methods) {
         let Some(at) = by_place.get(&(method.line, method.name.clone())) else { continue };
@@ -197,8 +199,7 @@ pub fn tell_made<'t>(classes: &mut [Class<'t>], functions: &[Function<'t>]) -> V
     taken
 }
 
-/// Where the function of a line and a name stands: the last one of several.
-pub fn by_place<'t>(functions: &[Function<'t>]) -> LookupMap<(u32, Cow<'t, str>), usize> {
+pub fn by_place<'t>(functions: &[Function<'t>]) -> ByPlace<'t> {
     let mut out = LookupMap::new();
     for (at, function) in functions.iter().enumerate() {
         out.insert((function.line, function.name.clone()), at);
