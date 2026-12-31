@@ -30,7 +30,7 @@ fn without_raw_borrows(text: &str) -> String {
 
 fn parsed(text: &str) -> Option<Tree> {
     let mut parser = Parser::new();
-    parser.set_language(&tree_sitter_rust::LANGUAGE.into()).ok()?;
+    parser.set_language(&rust_grammar::LANGUAGE.into()).ok()?;
     parser.parse(text, None)
 }
 

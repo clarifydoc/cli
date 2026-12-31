@@ -171,7 +171,7 @@ struct Tables {
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
     TABLES.get_or_init(|| {
-        let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
+        let language: tree_sitter::Language = rust_grammar::LANGUAGE.into();
         let symbols = 0..language.node_kind_count() as u16;
         let kept: Vec<bool> = symbols.clone().map(|id| language.node_kind_is_named(id) || language.node_kind_for_id(id) == Some("_")).collect();
         Tables {

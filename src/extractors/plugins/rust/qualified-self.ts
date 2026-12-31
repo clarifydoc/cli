@@ -19,14 +19,19 @@ export interface QualifiedSelfCall {
   keepNoise?: true;
 }
 
+/** 1 where a `<` opens at `at`, -1 where a `>` closes there, 0 for all else: the `>` of an arrow (`fn() -> u8`) closes nothing. */
+function angleTurn(text: string, at: number): number {
+  return text[at] === "<" ? 1 : text[at] === ">" && text[at - 1] !== "-" ? -1 : 0;
+}
+
 /** `Vec<u8>` → `Vec`: generic arguments (any nesting) are no part of the owner's name. */
 function withoutGenerics(text: string): string {
   let out = "";
   let depth = 0;
-  for (const ch of text) {
-    if (ch === "<") depth++;
-    else if (ch === ">") depth = Math.max(0, depth - 1);
-    else if (depth === 0) out += ch;
+  for (let i = 0; i < text.length; i++) {
+    const turn = angleTurn(text, i);
+    if (turn !== 0) depth = Math.max(0, depth + turn);
+    else if (depth === 0) out += text[i];
   }
   return out;
 }
@@ -71,8 +76,9 @@ export function splitQualifiedSelf(inner: string): { selfType: string; trait: st
   let depth = 0;
   for (let i = 0; i < inner.length; i++) {
     const ch = inner[i];
-    if (ch === "<" || ch === "[" || ch === "(") depth++;
-    else if (ch === ">" || ch === "]" || ch === ")") depth--;
+    if (ch === "[" || ch === "(") depth++;
+    else if (ch === "]" || ch === ")") depth--;
+    else if (ch === "<" || ch === ">") depth += angleTurn(inner, i);
     else if (depth === 0 && ch === " " && inner.startsWith(" as ", i)) {
       return { selfType: inner.slice(0, i).trim(), trait: inner.slice(i + 4).trim() };
     }
@@ -87,10 +93,9 @@ export function splitQualifiedSelf(inner: string): { selfType: string; trait: st
 export function qualifiedSelfOpen(line: string, close: number): number {
   let depth = 0;
   for (let i = close; i >= 0; i--) {
-    const ch = line[i];
-    if (ch === ">") {
-      if (i === close || line[i - 1] !== "-") depth++; // the `>` of a `->` arrow closes nothing
-    } else if (ch === "<" && --depth === 0) {
+    const turn = i === close ? -1 : angleTurn(line, i);
+    depth -= turn;
+    if (turn > 0 && depth === 0) {
       let before = i - 1;
       while (before >= 0 && line[before] === " ") before--;
       return before < 0 || !/[\w>:]/.test(line[before]!) ? i : -1;

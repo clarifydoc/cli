@@ -104,6 +104,8 @@ pub(crate) fn turn_of(byte: u8, brackets: &str) -> i32 {
 }
 
 /// The same for `<` and `>`. The `>` of an arrow, `->`, closes nothing.
+///
+// port: src/extractors/plugins/rust/qualified-self.ts#angleTurn@53a3bbfaef7d
 pub fn turn_of_angle(bytes: &[u8], at: usize) -> i32 {
     match bytes[at] {
         b'<' => 1,

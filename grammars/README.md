@@ -38,6 +38,9 @@ statically linked (Go's and Rust's). The crates, how the modules are built and w
   - [tree-sitter-go](tree-sitter-go/) 0.25.0 with Go 1.26's `new(<value>)` (`new(20)`, `new(player.Name)`). The npm
     grammar takes a type there only, so the whole file got an error. `new(Club)` stays a type, as names alone cannot
     say which it is.
+  - [tree-sitter-rust](tree-sitter-rust/) 0.24.0 with the foreign block of Rust 2024 (`unsafe extern "C" { safe fn kick();
+    unsafe static mut GOALS: u8; }`), whose tree is the one of a plain `extern "C" { … }`. `safe` is a word of its own in
+    such a block only.
 
 ## tree-sitter grammars on npm (checked under web-tree-sitter 0.27)
 

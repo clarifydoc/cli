@@ -17,4 +17,4 @@ sources = ["../../rust-reader/src"]
 [dependencies]
 reader_core = { package = "file-walk", path = "../file-walk" }
 tree-sitter = { workspace = true }
-tree-sitter-rust = "=0.24.0"
+rust_grammar = { workspace = true }

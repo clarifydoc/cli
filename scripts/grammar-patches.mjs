@@ -42,10 +42,69 @@ export function patchGoNew(source) {
   return source.replace(call, () => call + newCall).replace(list, () => values + list);
 }
 
+/**
+ * Rust's grammar with the foreign block of Rust 2024, `unsafe extern "C" { pub safe fn whistle(); unsafe static mut GOALS: u8; }`:
+ * npm's gives an error for `unsafe` before the block. The tree is the one of a plain `extern "C" { … }`, with an `unsafe`
+ * in front, and a `safe` stands where an `unsafe` of a function does. `safe` is a word of its own inside such a block
+ * only, and a name everywhere else.
+ */
+export function patchRustUnsafeExtern(source) {
+  const block = "    foreign_mod_item: $ => seq(\n      optional($.visibility_modifier),\n      $.extern_modifier,\n      choice(\n        ';',\n        field('body', $.declaration_list),\n      ),\n    ),\n";
+  const conflict = "    [$.visibility_modifier],\n";
+  if (source.split(block).length !== 2 || source.split(conflict).length !== 2) {
+    throw new Error("tree-sitter-rust's grammar changed — update patchRustUnsafeExtern in scripts/grammar-patches.mjs");
+  }
+  const rules = `    foreign_mod_item: $ => seq(
+      optional($.visibility_modifier),
+      choice(
+        seq($.extern_modifier, choice(';', field('body', $.declaration_list))),
+        seq('unsafe', $.extern_modifier, field('body', alias($.unsafe_foreign_list, $.declaration_list))),
+      ),
+    ),
+
+    unsafe_foreign_list: $ => seq(
+      '{',
+      repeat(choice(
+        $._declaration_statement,
+        alias($.safe_function_signature, $.function_signature_item),
+        alias($.qualified_static, $.static_item),
+      )),
+      '}',
+    ),
+
+    safe_modifier: _ => 'safe',
+
+    safe_function_signature: $ => seq(
+      optional($.visibility_modifier),
+      alias($.safe_modifier, $.function_modifiers),
+      'fn',
+      field('name', choice($.identifier, $.metavariable)),
+      field('type_parameters', optional($.type_parameters)),
+      field('parameters', $.parameters),
+      optional(seq('->', field('return_type', $._type))),
+      optional($.where_clause),
+      ';',
+    ),
+
+    qualified_static: $ => seq(
+      optional($.visibility_modifier),
+      choice('safe', 'unsafe'),
+      'static',
+      optional($.mutable_specifier),
+      field('name', $.identifier),
+      ':',
+      field('type', $._type),
+      ';',
+    ),
+`;
+  return source.replace(block, () => rules).replace(conflict, () => `${conflict}    // \`unsafe extern "C"\` begins a function and a foreign block.\n    [$.function_modifiers, $.foreign_mod_item],\n`);
+}
+
 /** Per package: the file to rewrite, relative to the package root, and how. */
 export const GRAMMAR_PATCHES = {
   "tree-sitter-swift": { "src/scanner.c": patchSwiftScanner },
   "tree-sitter-go": { "grammar.js": patchGoNew },
+  "tree-sitter-rust": { "grammar.js": patchRustUnsafeExtern },
 };
 
 /** Rewrites `dir`'s files as `pkg`'s patches say; a package with none is left alone. */

@@ -1,0 +1,14 @@
+[package]
+name = "rust_grammar"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+c-sources = ["../../grammars/tree-sitter-rust/src"]
+
+[dependencies]
+tree-sitter-language = "=0.1.9"
+
+[build-dependencies]
+grammar-build = { workspace = true }

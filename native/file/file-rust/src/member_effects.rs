@@ -34,8 +34,8 @@ const END: &str = r"(?:\[[^\]\n]*\])?\s*(?:<<|>>|[-+*/%^&|])?=(?![=>])";
 pub fn static_variables<'t>(forms: &Forms<'t>) -> Vec<Variable<'t>> {
     let lines = forms.raw.iter().zip(1..).filter(|(line, _)| line.text.contains("static"));
     let read = |(line, at): (&Line<'t>, u32)| {
-        // port: src/extractors/plugins/rust/member-effects.ts#STATIC_MUT_RE@870ddae480cd
-        let name = js_regex!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?static\s+mut\s+([A-Z_][A-Z0-9_]*)\s*:").first_group(line.text)?;
+        // port: src/extractors/plugins/rust/member-effects.ts#STATIC_MUT_RE@11d82dd39ef6
+        let name = js_regex!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:un)?safe\s+)?static\s+mut\s+([A-Z_][A-Z0-9_]*)\s*:").first_group(line.text)?;
         Some(Variable { name, line: at })
     };
     lines.filter_map(read).collect()

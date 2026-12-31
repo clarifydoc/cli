@@ -51,7 +51,7 @@ export const rustManifest: LanguagePluginManifest = {
   packageEcosystems: ["cargo"],
   parsing: "regex",
   readInRust: "file-rust",
-  // Read by the taint reader only (meta.regexTaint): the wasm tree-sitter-rust ships.
+  // Read by the taint reader only (meta.regexTaint): our copy of tree-sitter-rust (grammars/).
   grammar: { variants: { rust: { pkg: "tree-sitter-rust", wasm: "tree-sitter-rust.wasm" } } },
   extensions: [".rs"],
   // One type spans files here: `impl` blocks for a type can live in other files of its module.

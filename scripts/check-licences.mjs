@@ -16,7 +16,7 @@ import { CLI_ROOT, filesEndingWith, isMain, posixFrom } from "./lib/files.mjs";
 import { TARGET, cargoPath } from "./native-readers.mjs";
 
 /** The crates that come without the text of their licence, and the npm package of the same authors that has it. */
-const ELSEWHERE = { "tree-sitter": "web-tree-sitter", "tree-sitter-rust": "tree-sitter-rust" };
+const ELSEWHERE = { "tree-sitter": "web-tree-sitter" };
 
 const LICENCE = /(?:^|\/)(?:LICEN[CS]E|COPYING|UNLICENSE|NOTICE|COPYRIGHT)[^/]*(?<!\.rs)$/i;
 

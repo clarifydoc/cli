@@ -19,7 +19,7 @@ js_regex = { workspace = true }
 lookup = { workspace = true }
 model = { workspace = true }
 tree-sitter = { workspace = true }
-tree-sitter-rust = "=0.24.0"
+rust_grammar = { workspace = true }
 walk-rust = { path = "../walk-rust" }
 
 [dev-dependencies]

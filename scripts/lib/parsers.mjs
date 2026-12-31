@@ -24,4 +24,4 @@ function parserOf(wasm) {
 }
 
 export const typescriptParser = () => parserOf("tree-sitter-typescript/tree-sitter-typescript.wasm");
-export const rustParser = () => parserOf("tree-sitter-rust/tree-sitter-rust.wasm");
+export const rustParser = () => parserOf("../../grammars/tree-sitter-rust/tree-sitter-rust.wasm");

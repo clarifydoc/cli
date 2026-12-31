@@ -8,16 +8,14 @@ use crate::syntax::is_type_path;
 
 /// The path without its type arguments and blanks, and without the `::` that it begins with.
 ///
-// port: src/extractors/plugins/rust/qualified-self.ts#withoutGenerics@f73cd8f50b4a
+// port: src/extractors/plugins/rust/qualified-self.ts#withoutGenerics@21450427f7c8
 fn plain(text: &str) -> String {
     let mut depth = 0usize;
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
-            _ if depth == 0 && !is_space(c) => out.push(c),
-            _ => {}
+    for (at, c) in text.char_indices() {
+        match turn_of_angle(text.as_bytes(), at) {
+            0 if depth == 0 && !is_space(c) => out.push(c),
+            turn => depth = depth.saturating_add_signed(turn as isize),
         }
     }
     if out.starts_with("::") {
@@ -82,13 +80,14 @@ fn call<'t>(of: &str, as_trait: Option<&str>, leaf: &'t str) -> Option<FoundCall
 
 /// What stands between `<` and `>`: the type, and the trait behind ` as `.
 ///
-// port: src/extractors/plugins/rust/qualified-self.ts#splitQualifiedSelf@be0f9f12fb0b
+// port: src/extractors/plugins/rust/qualified-self.ts#splitQualifiedSelf@9895414b4db8
 fn parts(inside: &str) -> (&str, Option<&str>) {
     let mut depth = 0;
     for (at, byte) in inside.bytes().enumerate() {
         match byte {
-            b'<' | b'[' | b'(' => depth += 1,
-            b'>' | b']' | b')' => depth -= 1,
+            b'[' | b'(' => depth += 1,
+            b']' | b')' => depth -= 1,
+            b'<' | b'>' => depth += turn_of_angle(inside.as_bytes(), at),
             b' ' if depth == 0 && inside[at..].starts_with(" as ") => return (model::trim(&inside[..at]), Some(model::trim(&inside[at + 4..]))),
             _ => {}
         }
@@ -98,7 +97,7 @@ fn parts(inside: &str) -> (&str, Option<&str>) {
 
 /// Where the path opens that ends in the `>` at `close`. None where the `>` closes something else, like the arguments of a type.
 ///
-// port: src/extractors/plugins/rust/qualified-self.ts#qualifiedSelfOpen@0d20c61f140c
+// port: src/extractors/plugins/rust/qualified-self.ts#qualifiedSelfOpen@49ba899ee119
 fn opening(line: &str, close: usize) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut depth = 0;
@@ -148,7 +147,8 @@ mod tests {
         assert_eq!(read("<Club>::rank("), told("Club.rank", "Club - - -"));
         assert_eq!(read("<Club as std::fmt::Display>::rank("), told("std::fmt::Display::rank", "- Club.rank Club -"));
         assert_eq!(read("<[u8] as Ranked>::rank("), told("Ranked.rank", "Ranked - - -"));
-        for none in ["<fn() -> u8 as Ranked>::rank(", "<[u8]>::rank(", "Kit<Club>::rank(", "Kit::<Club>::rank(", "<(A, B)>::rank(", "a > b", "- Club>::rank("] {
+        assert_eq!(read("<fn() -> u8 as Ranked>::rank("), told("Ranked.rank", "Ranked - - -"));
+        for none in ["<[u8]>::rank(", "Kit<Club>::rank(", "Kit::<Club>::rank(", "<(A, B)>::rank(", "a > b", "- Club>::rank("] {
             assert_eq!(read(none), None, "{none}");
         }
         assert!(is_leaf("<Club>::rank(", 8));

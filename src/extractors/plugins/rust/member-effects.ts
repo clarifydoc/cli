@@ -3,7 +3,7 @@ import { EffectsCollector, addRegexReads, type Effects } from "../shared/member-
 import { extractRustImports } from "./imports.js";
 import { ownValue } from "../../shared/own-value.js";
 
-const STATIC_MUT_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?static\s+mut\s+([A-Z_][A-Z0-9_]*)\s*:/;
+const STATIC_MUT_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:un)?safe\s+)?static\s+mut\s+([A-Z_][A-Z0-9_]*)\s*:/;
 const OP = String.raw`(?:<<|>>|[-+*/%^&|])?`;
 const ELEMENT = String.raw`(?:\[[^\]\n]*\])?`;
 /** A statement that starts with an lvalue: the start of the line, after `;`, `{`, `}` or a match arm's `=>`. */

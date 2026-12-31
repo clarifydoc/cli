@@ -21,7 +21,7 @@ use tree_sitter::Node;
 /// `RUST_READER_VERSION` in `src/extractors/plugins/rust/tree-sitter.ts`.
 const READER_VERSION: u32 = 1;
 
-const GRAMMAR: Grammar = Grammar { language: || tree_sitter_rust::LANGUAGE.into(), comments: &["line_comment", "block_comment"], rewrite: Some(plain_raw) };
+const GRAMMAR: Grammar = Grammar { language: || rust_grammar::LANGUAGE.into(), comments: &["line_comment", "block_comment"], rewrite: Some(plain_raw) };
 
 export_reader!(GRAMMAR, READER_VERSION, file);
 

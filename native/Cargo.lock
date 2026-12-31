@@ -180,8 +180,8 @@ dependencies = [
  "js_regex",
  "lookup",
  "model",
+ "rust_grammar",
  "tree-sitter",
- "tree-sitter-rust",
  "walk-rust",
 ]
 
@@ -735,12 +735,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust_grammar"
+version = "0.1.0"
+dependencies = [
+ "grammar-build",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "rust_reader"
 version = "0.1.0"
 dependencies = [
  "reader_core",
+ "rust_grammar",
  "tree-sitter",
- "tree-sitter-rust",
 ]
 
 [[package]]
@@ -830,16 +838,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
 
 [[package]]
-name = "tree-sitter-rust"
-version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b9b18034c684a2420722be8b2a91c9c44f2546b631c039edf575ccba8c61be1"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -850,8 +848,8 @@ name = "walk-rust"
 version = "0.1.0"
 dependencies = [
  "file-walk",
+ "rust_grammar",
  "tree-sitter",
- "tree-sitter-rust",
 ]
 
 [[package]]

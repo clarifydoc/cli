@@ -99,6 +99,18 @@ describe("Rust qualified-self calls are no bare calls (E-587)", () => {
     }
   });
 
+  it("an arrow inside a type closes no angle bracket", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const { readRust } = await import("./antlr.js");
+    const { readRustTreeSitter } = await import("./tree-sitter.js");
+    const src = `fn f() { <fn() -> u8 as Ranked>::rank(1); <Kit<fn() -> u8> as Ranked<fn() -> Club>>::seed(2); <Kit<fn() -> u8>>::wash(3) }\n`;
+    for (const fn of [extractWithRegex(src, "src/league.rs", "rust").functions[0]!, readRust(src).functions[0]!, readRustTreeSitter(src).functions[0]!]) {
+      // The patterns take the `fn()` of a type for a call.
+      const calls = fn.calls.filter((c) => c.name !== "fn");
+      expect(calls.map(shape)).toEqual([["Ranked.rank", "Ranked", undefined, undefined], ["Ranked.seed", "Ranked", "Kit.seed", "Kit"], ["Kit.wash", "Kit", undefined, undefined]]);
+    }
+  });
+
   it("regex reading: an arrow inside the self type does not hide the path", async () => {
     const { extractWithRegex } = await import("../../../core/regex-extractor.js");
     const fn = extractWithRegex(`fn f() { <fn() -> u8>::helper(); }\n`, "src/league.rs", "rust").functions.find((x) => x.name === "f")!;

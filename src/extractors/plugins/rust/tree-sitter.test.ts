@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { readWithParser } from "../../../core/file-analyzer.js";
+import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { ensureLanguagesLoaded } from "../../registry.js";
 import { readRust } from "./antlr.js";
 import { RUST_READER_VERSION, readRustTreeSitter } from "./tree-sitter.js";
@@ -195,15 +196,39 @@ describe("Rust through tree-sitter (WebAssembly)", () => {
   });
 
   it("reports syntax errors for a form the grammar does not parse, so the ANTLR reader reads the file", async () => {
-    const source = `unsafe extern "C" {
-    fn whistle(loud: u8);
-}
-fn stop() { unsafe { whistle(1) } }
+    const source = `unsafe mod pitch {}
+fn stop() { whistle(1) }
 `;
     expect(readRustTreeSitter(source).syntaxErrors).toBeGreaterThan(0);
     const read = await readWithParser("rust", source, "src/referee.rs");
     expect(read?.frontEnd).toEqual({ parser: "antlr", grammar: "rust" });
     expect(read?.parsed).toEqual(readRust(source));
+  });
+
+  // The foreign block of Rust 2024: a rule of our copy of the grammar.
+  it("reads a foreign block marked `unsafe` as one that is not", () => {
+    const block = (head: string, [safe, unsafe]: [string, string]) => {
+      const source = `${head}{
+    #[link_name = "kick_v2"]
+    pub ${safe}fn kick(ball: *const u8, ...) -> i32;
+    pub(crate) ${unsafe}fn pass(to: Player);
+    ${safe}fn safe(kit: u8) -> Safe;
+    ${safe}static LEAGUE: u32;
+    pub ${unsafe}static mut GOALS: u8;
+    type Club;
+}
+pub unsafe extern "C" fn whistle(safe: Kit) { unsafe { kick(1) }; safe.wash(); safe(2); safe::run(); let safe = safe!(3); pass(safe) }
+`;
+      return extractWithRegex(source, "src/pitch.rs", "rust", undefined, readRustTreeSitter(source));
+    };
+    const plain = block('extern "C" ', ["", ""]);
+    expect(plain.functions.find((f) => f.name === "whistle")!.calls.map((c) => c.name)).toEqual(expect.arrayContaining(["kick", "safe.wash", "safe", "safe::run", "pass"]));
+    expect(plain.packageVariables).toEqual([{ name: "GOALS", line: 7 }]);
+    for (const head of ['unsafe extern "C" ', "unsafe extern ", 'pub unsafe extern "system" ']) {
+      expect(readRustTreeSitter(`${head}{ safe fn kick(); }`).syntaxErrors).toBe(0);
+      expect(block(head, ["", ""])).toEqual(plain);
+      expect(block(head, ["safe ", "unsafe "])).toEqual(plain);
+    }
   });
 
   it("reads the next file after one nested deeper than the stack", () => {

@@ -286,13 +286,16 @@ pub fn initializer_call(rhs: &str) -> Option<String> {
 fn clean(text: &str) -> String {
     let mut depth = 0usize;
     let mut out = String::with_capacity(text.len());
+    let mut before = ' ';
     for c in text.chars() {
         match c {
             '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
+            // The `>` of an arrow (`Box<fn() -> u8>`) closes nothing.
+            '>' if before != '-' => depth = depth.saturating_sub(1),
             c if depth == 0 && !c.is_whitespace() => out.push(c),
             _ => {}
         }
+        before = c;
     }
     out.strip_prefix("::").map(str::to_string).unwrap_or(out)
 }

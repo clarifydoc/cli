@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["lookup", "grammar-build", "reader-core", "go-grammar", "go-reader", "rust-reader", "js-regex", "model", "model-output", "link/*", "pass/*", "linker", "file/*", "file-reader", "file-reader-trial"]
+members = ["lookup", "grammar-build", "reader-core", "go-grammar", "go-reader", "rust-grammar", "rust-reader", "js-regex", "model", "model-output", "link/*", "pass/*", "linker", "file/*", "file-reader", "file-reader-trial"]
 
 [workspace.dependencies]
 file-core = { path = "file/file-core" }
@@ -53,6 +53,7 @@ pass-classes = { path = "pass/pass-classes" }
 pass-edges = { path = "pass/pass-edges" }
 pass-graph = { path = "pass/pass-graph" }
 reader_core = { path = "reader-core" }
+rust_grammar = { path = "rust-grammar" }
 tree-sitter = "=0.27.2"
 
 # What of native/ belongs to one language: its plugin folder in src/extractors/plugins/, and the crates, or files and
@@ -93,7 +94,7 @@ qml = ["link/link-qml"]
 r = ["link/link-r"]
 raku = ["link/link-import-keys/src/raku.rs"]
 ruby = ["link/link-ruby"]
-rust = ["file/file-rust", "file/walk-rust", "rust-reader", "link/link-rust"]
+rust = ["file/file-rust", "file/walk-rust", "rust-grammar", "rust-reader", "link/link-rust"]
 scala = ["link/link-scala"]
 sfmarkup = ["link/link-sfmarkup"]
 springxml = ["link/link-springxml"]
