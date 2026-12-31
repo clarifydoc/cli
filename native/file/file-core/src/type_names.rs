@@ -63,7 +63,7 @@ fn collect<'t>(raw: &'t str, builtin: &[&str], place: Place, found: &mut Vec<Typ
 }
 
 /// The type without what makes it a list, a reference or one that may be missing.
-// port: src/extractors/shared/type-parser.ts#stripDecoration@67c01a9c32ec
+// port: src/extractors/shared/type-parser.ts#stripDecoration@36e4f3b5fa14
 pub fn undecorated(text: &str) -> &str {
     let mut text = trim(text);
     while let Some(less) = without_one(text) {
@@ -90,7 +90,7 @@ fn without_one(text: &str) -> Option<&str> {
     if let Some(rest) = text.strip_prefix('*').filter(|rest| rest.starts_with(begins_name)) {
         return Some(rest);
     }
-    if let Some(rest) = text.strip_suffix('?').or_else(|| text.strip_suffix("[]")) {
+    if let Some(rest) = text.strip_suffix(['?', '!']).or_else(|| text.strip_suffix("[]")) {
         return Some(rest);
     }
     if text.ends_with(['*', '&']) {
@@ -174,6 +174,9 @@ mod tests {
             assert_eq!(names(text), ["Club"], "{text}");
         }
         assert_eq!(names("::league::Club"), ["league"]);
+        for text in ["[Club]!", "[Club!]!", "[[Club!]!]!"] {
+            assert_eq!(names(text), ["<Club"], "{text}");
+        }
     }
 
     #[test]
@@ -193,7 +196,7 @@ mod tests {
 
     #[test]
     fn what_is_no_type_gives_what_looks_like_a_name() {
-        for text in ["", "  ", "string", "9", "()", "[Club!", "[Club]!", "*", "{ goal: 1 }", "<>", "Club!\nPlayer"] {
+        for text in ["", "  ", "string", "9", "()", "[Club!", "!", "*", "{ goal: 1 }", "<>", "Club!\nPlayer"] {
             assert_eq!(names(text), [""; 0], "{text}");
         }
         assert_eq!(names("[Club!]"), ["<Club"]);

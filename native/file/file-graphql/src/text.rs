@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 
 use js_regex::js_regex;
-use model::{trim_end, LINE_ENDS};
 
 /// The text with each `"""description"""` blanked: a space for each UTF-16 unit, so that columns stay, and its line feeds.
 pub fn without_descriptions(text: &str) -> Cow<'_, str> {
@@ -15,35 +14,64 @@ pub fn without_descriptions(text: &str) -> Cow<'_, str> {
     js_regex!(r#""""[\s\S]*?""""#, "g").replace_with(text, |found| blank(found.as_str())).into()
 }
 
-/// The text without its comments. One that has a line to itself takes the line along, and the blank lines before it; one
-/// behind something else stays.
-// port: src/extractors/plugins/shared/graphql-sdl.ts#stripComments@7e506c37f3fe
-// port: src/extractors/plugins/shared/graphql-sdl.ts#stripHashLines@fd0a3f28f811
-pub fn without_comment_lines(text: &str) -> Cow<'_, str> {
-    let mut out = String::new();
-    // Behind the last comment that was taken out.
-    let mut kept = 0;
-    let mut from = 0;
-    while let Some(hash) = text[from..].find('#').map(|at| from + at) {
-        from = text[hash..].find(LINE_ENDS).map_or(text.len(), |at| hash + at);
-        let blank = kept + trim_end(&text[kept..hash]).len();
-        let start =
-            if blank == 0 { Some(0) } else { text[blank..hash].char_indices().find(|(_, c)| LINE_ENDS.contains(c)).map(|(at, c)| blank + at + c.len_utf8()) };
-        if let Some(start) = start {
-            out.push_str(&text[kept..start]);
+/// The text of a schema with its comments blanked, so that every line stays. A `#` in a string (`"Kit #9"`) or a
+/// description opens none.
+// port: src/extractors/plugins/shared/graphql-sdl.ts#blankSdlComments@a3588bed7f4f
+pub fn without_comments(text: &str) -> Cow<'_, str> {
+    if !text.contains('#') {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let (mut kept, mut from) = (0, 0);
+    while let Some(at) = text[from..].find(['"', '#']).map(|at| from + at) {
+        if text.as_bytes()[at] == b'"' {
+            from = string_end(text, at);
+        } else {
+            from = line_end(text, at);
+            out.push_str(&text[kept..at]);
+            out.extend(std::iter::repeat_n(' ', from - at));
             kept = from;
         }
-    }
-    if kept == 0 {
-        return text.into();
     }
     out.push_str(&text[kept..]);
     out.into()
 }
 
+/// Where the line of `at` ends.
+// port: src/extractors/plugins/shared/graphql-sdl.ts#lineEnd@338179790bae
+fn line_end(text: &str, at: usize) -> usize {
+    text[at..].find('\n').map_or(text.len(), |length| at + length)
+}
+
+/// Behind the string or the description that opens at `at`. A string that nothing closes ends with its line, such a
+/// description with the text.
+// port: src/extractors/plugins/shared/graphql-sdl.ts#stringEnd@43c8d100031f
+pub fn string_end(text: &str, at: usize) -> usize {
+    let bytes = text.as_bytes();
+    if text[at..].starts_with("\"\"\"") {
+        let mut from = at + 3;
+        while let Some(close) = text[from..].find("\"\"\"").map(|close| from + close) {
+            if bytes[close - 1] != b'\\' {
+                return close + 3;
+            }
+            from = close + 1;
+        }
+        return text.len();
+    }
+    let mut next = at + 1;
+    while let Some(byte) = bytes.get(next).filter(|byte| **byte != b'\n') {
+        match byte {
+            b'"' => return next + 1,
+            b'\\' if bytes.get(next + 1) != Some(&b'\n') => next += 2,
+            _ => next += 1,
+        }
+    }
+    line_end(text, at)
+}
+
 /// The text without what stands behind a `#` in each line.
 // port: src/extractors/plugins/shared/graphql-operations.ts#stripGqlComments@bd1ed2a3ff63
-pub fn without_comments(text: &str) -> Cow<'_, str> {
+pub fn without_hashes(text: &str) -> Cow<'_, str> {
     if text.contains('#') {
         text.split('\n').map(|line| line.split('#').next().unwrap_or(line)).collect::<Vec<_>>().join("\n").into()
     } else {

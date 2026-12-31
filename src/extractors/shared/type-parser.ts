@@ -504,6 +504,9 @@ function stripDecoration(input: string, _language: Language): string {
     // Trailing `?` (nullable)
     if (s.endsWith("?")) { s = s.slice(0, -1).trim(); continue; }
 
+    // Trailing `!`: never null in GraphQL (`[Player!]!`), unwrapped by itself in Swift (`[Player]!`)
+    if (s.endsWith("!")) { s = s.slice(0, -1).trim(); continue; }
+
     // Trailing array brackets `[]`
     if (s.endsWith("[]")) { s = s.slice(0, -2).trim(); continue; }
 

@@ -6,7 +6,7 @@ use lookup::LookupSet;
 use model::type_text::closing_bracket;
 use model::{begins_name, is_space, is_word_byte, trim_start, Writer};
 
-use crate::text::without_comments;
+use crate::text::without_hashes;
 
 const OPERATIONS: [&str; 3] = ["query", "mutation", "subscription"];
 
@@ -30,7 +30,7 @@ impl Record for Request {
 /// What the operations of a text, already without its descriptions, ask for: one request for each field.
 // port: src/extractors/plugins/shared/graphql-operations.ts#extractGqlDocumentCalls@f4f9e41d2659
 pub fn requests(text: &str) -> Vec<Request> {
-    let text = &*without_comments(text);
+    let text = &*without_hashes(text);
     let mut requests = Vec::new();
     let mut depth = 0usize;
     let (mut line, mut line_start) = (1, 0);

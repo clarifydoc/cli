@@ -17,6 +17,12 @@ describe("the types a declaration names", () => {
     expect(names("Clubé?", "csharp")).toEqual(["Clubé"]);
   });
 
+  it("reads a list whose `!` says that it is never null", () => {
+    for (const type of ["[Club]!", "[Club!]!", "[[Club!]!]!"]) expect(names(type, "graphql"), type).toEqual(["Club"]);
+    expect(names("[Club]!", "swift")).toEqual(["Club"]);
+    expect(names("!", "graphql")).toEqual([]);
+  });
+
   describe("in a tuple", () => {
     beforeAll(() => ensureLanguagesLoaded(["swift", "csharp"]));
 

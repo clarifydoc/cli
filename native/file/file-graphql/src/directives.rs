@@ -13,21 +13,13 @@ pub struct Directives {
 }
 
 impl Directives {
-    // port: src/extractors/plugins/shared/graphql-sdl.ts#parseDirectives@85f2431a4892
+    /// One more, `@name` or `@name(arguments)`.
     // port: src/extractors/plugins/shared/graphql-sdl.ts#guardsOf@9bda48586446
-    pub fn of(text: &str) -> Directives {
-        let mut directives = Directives::default();
-        if !text.contains('@') {
-            return directives;
+    pub fn add(&mut self, name: &str, text: String) {
+        self.guards.extend(guard(&text));
+        if name == "deprecated" {
+            self.deprecated.push(text);
         }
-        for found in js_regex!(r#"@([A-Za-z_]\w*)(\((?:[^()"]|"[^"]*"|\([^)]*\))*\))?"#, "g").match_all(text) {
-            let directive = js_regex!(r"\s+", "g").replace(found.as_str(), " ");
-            directives.guards.extend(guard(&directive));
-            if found.get(1) == Some("deprecated") {
-                directives.deprecated.push(directive);
-            }
-        }
-        directives
     }
 }
 

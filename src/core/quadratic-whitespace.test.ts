@@ -8,7 +8,6 @@ import { splitLines, MAX_READ_LINE, MAX_READ_RUN } from "../extractors/shared/so
 import { stripHashComment } from "../extractors/plugins/shared/text-scan.js";
 import { parseSource } from "../parsers/parser-manager.js";
 import { negatedGuard } from "../extractors/plugins/shared/handler-taint.js";
-import { stripHashLines } from "../extractors/plugins/shared/graphql-sdl.js";
 import { extractCFamilyLocalTypes, keepTypeScopes } from "../extractors/plugins/shared/c-family-locals.js";
 
 /**
@@ -113,13 +112,6 @@ describe("the linear readings equal the patterns they replace", () => {
     for (let i = 0; i < 4000; i++) {
       const s = sample();
       expect(stripHashComment(s), JSON.stringify(s)).toBe(s.replace(/\s+#.*$/, ""));
-    }
-  });
-
-  it("stripHashLines is replace(/^\\s*#.*$/gm)", () => {
-    for (let i = 0; i < 4000; i++) {
-      const s = sample();
-      expect(stripHashLines(s), JSON.stringify(s)).toBe(s.replace(/^\s*#.*$/gm, ""));
     }
   });
 

@@ -1,5 +1,5 @@
 import type { LanguagePluginMeta } from "../../../types/language-plugin.js";
-import { graphqlSpec } from "./index.js";
+import { BUILTIN_SCALARS, graphqlSpec } from "./index.js";
 import { graphqlManifest } from "./manifest.js";
 import { graphqlRequestSchema } from "./request-schema.js";
 
@@ -12,5 +12,6 @@ export const graphqlMeta: LanguagePluginMeta = {
   ...graphqlManifest,
   regexSpec: graphqlSpec,
   requestSchema: graphqlRequestSchema,
+  builtinTypes: BUILTIN_SCALARS,
   skipSecurityScan: true,
 };

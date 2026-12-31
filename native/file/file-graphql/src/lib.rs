@@ -6,6 +6,7 @@ mod document;
 mod records;
 mod schema;
 mod text;
+mod tokens;
 
 use file_core::{Facts, Reading, Relation, SaidBy, Spec};
 use lookup::LookupSet;

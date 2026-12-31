@@ -1,5 +1,4 @@
 import type { ClassInfo, EntityRelation, PropertyInfo, RouteInfo, RouteParamInfo } from "../../../types/analysis.js";
-import { splitLines } from "../../shared/source-lines.js";
 import { applyRouteMeta, type GuardAttr } from "../../shared/route-metadata.js";
 import { splitBracketedArgs } from "./regex-base.js";
 
@@ -41,7 +40,8 @@ import { splitBracketedArgs } from "./regex-base.js";
  */
 
 const ROOT_TYPES = new Set(["Query", "Mutation", "Subscription"]);
-const BUILTIN_SCALARS = new Set(["ID", "String", "Int", "Float", "Boolean"]);
+/** The types that every schema has without declaring them. */
+export const BUILTIN_SCALARS = new Set(["ID", "String", "Int", "Float", "Boolean"]);
 
 interface GqlArg {
   name: string;
@@ -73,67 +73,74 @@ interface GqlType {
   line: number;
 }
 
-/** Strip `#` line comments and `"""…"""` / `"…"` descriptions. */
-function stripComments(text: string): string {
-  return stripHashLines(text.replace(/"""[\s\S]*?"""/g, (m) => m.replace(/[^\n]/g, " ")));
-}
-
 /**
- * `^\s*#.*$` (multiline) read from the `#`: a comment line takes the blank lines before it along, and the pattern
- * itself would read every blank line of a long run to its end. The match starts at the first line start inside the
- * whitespace run before the `#` (or at the text start), and only where the `#` opens its line.
+ * The text with its `#` comments blanked, a space for each character, so that every line and column stays. A `#` in a
+ * string (`"Kit #9"`) or a description (`"""…"""`) opens none. A `"` that no other closes ends with its line.
  */
-const HASH_LINE = /#.*/g;
-const TERMINATOR = /[\n\r\u2028\u2029]/;
-export function stripHashLines(text: string): string {
+export function blankSdlComments(text: string): string {
+  if (!text.includes("#")) return text;
   let out = "";
   let from = 0;
-  let consumed = 0;
-  for (const m of text.matchAll(HASH_LINE)) {
-    const hash = m.index!;
-    if (hash < consumed) continue;
-    let run = hash;
-    while (run > consumed && /\s/.test(text[run - 1]!)) run--;
-    let start = -1;
-    if (run === 0) start = 0;
-    for (let i = Math.max(run, 1); start < 0 && i <= hash; i++) if (TERMINATOR.test(text[i - 1]!)) start = i;
-    if (start < 0) continue;
-    out += text.slice(from, start);
-    from = consumed = hash + m[0].length;
+  for (let i = 0; i < text.length; ) {
+    if (text[i] === '"') {
+      i = stringEnd(text, i);
+    } else if (text[i] === "#") {
+      const end = lineEnd(text, i);
+      out += text.slice(from, i) + " ".repeat(end - i);
+      from = i = end;
+    } else i++;
   }
   return out + text.slice(from);
 }
 
+/** Where the line of `at` ends. */
+function lineEnd(text: string, at: number): number {
+  const end = text.indexOf("\n", at);
+  return end < 0 ? text.length : end;
+}
+
+/** Behind the string or the description that opens at `at`. */
+function stringEnd(text: string, at: number): number {
+  if (text.startsWith('"""', at)) {
+    for (let close = text.indexOf('"""', at + 3); close >= 0; close = text.indexOf('"""', close + 1)) {
+      if (text[close - 1] !== "\\") return close + 3;
+    }
+    // One that nothing closes says nothing of what is behind it, up to the end.
+    return text.length;
+  }
+  for (let i = at + 1; i < text.length && text[i] !== "\n"; i++) {
+    if (text[i] === '"') return i + 1;
+    if (text[i] === "\\" && text[i + 1] !== "\n") i++;
+  }
+  return lineEnd(text, at);
+}
+
+/** A word of the schema language: a name, a value, a string or one sign. */
+interface Token {
+  text: string;
+  at: number;
+  line: number;
+}
+
+const TOKEN = /[A-Za-z_]\w*|-?\d[\w.+-]*|"|[^\s,]/gu;
+const IS_NAME = /^[A-Za-z_]/;
+
+/** The words of a text without comments. A comma means nothing between them. */
+function tokensOf(text: string): Token[] {
+  const tokens: Token[] = [];
+  let line = 1;
+  let feed = text.indexOf("\n");
+  TOKEN.lastIndex = 0;
+  for (let m = TOKEN.exec(text); m; m = TOKEN.exec(text)) {
+    const at = m.index;
+    for (; feed >= 0 && feed < at; feed = text.indexOf("\n", feed + 1)) line++;
+    if (m[0] === '"') TOKEN.lastIndex = stringEnd(text, at);
+    tokens.push({ text: m[0] === '"' ? text.slice(at, TOKEN.lastIndex) : m[0], at, line });
+  }
+  return tokens;
+}
+
 const NAMED_TYPE_RE = /([A-Za-z_]\w*)/;
-
-/** `[Order!]!` → { typeName: "Order", isList: true, isRequired: true }; `String` → { "String", false, false }. */
-function parseFieldType(raw: string): { typeName: string; rawType: string; isList: boolean; isRequired: boolean } | null {
-  const rawType = raw.trim();
-  const isList = rawType.includes("[");
-  const isRequired = rawType.endsWith("!");
-  const m = NAMED_TYPE_RE.exec(rawType);
-  if (!m) return null;
-  return { typeName: m[1]!, rawType, isList, isRequired };
-}
-
-/** `@auth(requires: ADMIN) @deprecated(reason: "x")` → ["auth(requires: ADMIN)", 'deprecated(reason: "x")']. */
-function parseDirectives(text: string): string[] {
-  const out: string[] = [];
-  for (const m of text.matchAll(/@([A-Za-z_]\w*)(\((?:[^()"]|"[^"]*"|\([^)]*\))*\))?/g)) {
-    out.push((m[1]! + (m[2] ?? "")).replace(/\s+/g, " "));
-  }
-  return out;
-}
-
-/** `id: ID!, filter: UserFilter = {}` → [{ id, ID! }, { filter, UserFilter }]. */
-function parseArgs(text: string): GqlArg[] {
-  const out: GqlArg[] = [];
-  for (const part of splitBracketedArgs(text)) {
-    const m = /^\s*([A-Za-z_]\w*)\s*:\s*([^=@]+)/.exec(part);
-    if (m) out.push({ name: m[1]!, type: m[2]!.trim() });
-  }
-  return out;
-}
 
 const PARSE_CACHE = new WeakMap<string[], GqlType[]>();
 
@@ -146,61 +153,155 @@ function parsedOf(lines: string[]): GqlType[] {
   return types;
 }
 
+/** The words that declare a type. */
+const TYPE_KINDS = new Set(["type", "interface", "input", "enum", "scalar", "union"]);
+
+/**
+ * The types a schema declares, read by its grammar and not by its lines: a type on one line, a brace on the line below
+ * and arguments on lines of their own are all the same to it.
+ */
 function parseSchema(lines: string[]): GqlType[] {
-  const src = stripComments(lines.join("\n"));
-  const srcLines = splitLines(src);
-  const types: GqlType[] = [];
-  const headerRe = /^\s*(?:extend\s+)?(type|interface|input|enum|scalar|union)\s+([A-Za-z_]\w*)(.*)$/;
-  const fieldRe = /^\s*([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*:\s*([\[\]A-Za-z_!\s]+?)\s*(@.*|=.*)?$/;
+  return new SchemaReader(blankSdlComments(lines.join("\n"))).types();
+}
 
-  const braceDelta = (s: string) => (s.match(/\{/g)?.length ?? 0) - (s.match(/\}/g)?.length ?? 0);
+class SchemaReader {
+  private readonly tokens: Token[];
+  private i = 0;
 
-  let current: GqlType | null = null;
-  let depth = 0;
-  for (let i = 0; i < srcLines.length; i++) {
-    let line = srcLines[i]!;
-    const startLine = i + 1;
-    // An argument list may wrap (`user(\n  id: ID!\n): User`): join it onto
-    // its opening line so the inner `name: Type` lines never read as fields.
-    if (current && line.includes("(") && !line.includes(")")) {
-      let j = i + 1;
-      while (j < srcLines.length && !line.includes(")")) line += " " + srcLines[j++]!.trim();
-      i = j - 1;
+  constructor(private readonly text: string) {
+    this.tokens = tokensOf(text);
+  }
+
+  types(): GqlType[] {
+    const types: GqlType[] = [];
+    while (this.i < this.tokens.length) {
+      if (this.startsType()) types.push(this.type());
+      // The selection of an operation, a `schema { … }`, the arguments of a directive.
+      else if (this.is("{") || this.is("(")) this.skipBrackets();
+      // `fragment type on Club` declares no type.
+      else this.i += this.is("fragment") ? 2 : 1;
     }
-    if (!current) {
-      const h = headerRe.exec(line);
-      if (!h) continue;
-      const t: GqlType = { kind: h[1]!, name: h[2]!, fields: [], directives: parseDirectives(h[3] ?? ""), line: startLine };
-      types.push(t);
-      // Scalars/unions have no field block; a header with no `{` opens no block
-      // (brace-on-next-line SDL is uncommon and treated as fieldless).
-      if (h[1] === "scalar" || h[1] === "union" || !line.includes("{")) continue;
-      current = t;
-      depth = braceDelta(line);
-      if (depth <= 0) current = null;
-      continue;
+    return types;
+  }
+
+  private is(text: string, ahead = 0): boolean {
+    return this.tokens[this.i + ahead]?.text === text;
+  }
+
+  private isName(ahead = 0): boolean {
+    return IS_NAME.test(this.tokens[this.i + ahead]?.text ?? "");
+  }
+
+  /** `type Club`. A field or an argument named `type` has a `:` or a `(` behind it. */
+  private startsType(): boolean {
+    return TYPE_KINDS.has(this.tokens[this.i]?.text ?? "") && this.isName(1);
+  }
+
+  private type(): GqlType {
+    const { text: kind, line } = this.tokens[this.i]!;
+    const type: GqlType = { kind, name: this.tokens[this.i + 1]!.text, fields: [], directives: [], line };
+    this.i += 2;
+    // `implements Named & Dated`.
+    if (this.is("implements")) while ((this.isName() || this.is("&")) && !this.startsType()) this.i++;
+    type.directives = this.directives();
+    if (kind === "scalar" || kind === "union" || !this.is("{")) return type;
+    if (kind === "enum") {
+      this.skipBrackets();
+      return type;
     }
-    // Inside a type block: track brace depth, capture field declarations.
-    depth += braceDelta(line);
-    const f = fieldRe.exec(line);
-    if (f && current.kind !== "enum") {
-      const ft = parseFieldType(f[3]!);
-      if (ft) {
-        current.fields.push({
-          name: f[1]!,
-          typeName: ft.typeName,
-          rawType: ft.rawType,
-          isList: ft.isList,
-          isRequired: ft.isRequired,
-          args: f[2] ? parseArgs(f[2]) : [],
-          directives: parseDirectives(f[4] ?? ""),
-          line: startLine,
-        });
+    this.i++;
+    while (this.i < this.tokens.length && !this.is("}")) {
+      // A body that nothing closes ends where the next type begins.
+      if (this.startsType()) return type;
+      if (this.is("{")) this.skipBrackets();
+      else {
+        const field = this.field();
+        if (field) type.fields.push(field);
       }
     }
-    if (depth <= 0) current = null;
+    this.i++;
+    return type;
   }
-  return types;
+
+  /** `player(id: ID!): Player @auth`; null, and one word on, where none stands. */
+  private field(): GqlField | null {
+    const { text: name, line } = this.tokens[this.i++]!;
+    if (!IS_NAME.test(name)) return null;
+    const args = this.is("(") ? this.args() : [];
+    const rawType = this.typeText();
+    if (!rawType) return null;
+    this.skipDefault();
+    const typeName = NAMED_TYPE_RE.exec(rawType)![1]!;
+    return { name, typeName, rawType, isList: rawType.includes("["), isRequired: rawType.endsWith("!"), args, directives: this.directives(), line };
+  }
+
+  /** `(id: ID!, filter: UserFilter = {})` → [{ id, ID! }, { filter, UserFilter }]. */
+  private args(): GqlArg[] {
+    const args: GqlArg[] = [];
+    this.i++;
+    while (this.i < this.tokens.length && !this.is(")") && !this.is("}")) {
+      const name = this.tokens[this.i++]!.text;
+      const type = IS_NAME.test(name) ? this.typeText() : null;
+      if (!type) continue;
+      args.push({ name, type });
+      this.skipDefault();
+      this.directives();
+    }
+    if (this.is(")")) this.i++;
+    return args;
+  }
+
+  /** `: [Order!]!` → `[Order!]!`; null, and no word read but the `:`, where no type stands. */
+  private typeText(): string | null {
+    if (!this.is(":")) return null;
+    this.i++;
+    let end = this.i;
+    while (this.tokens[end]?.text === "[") end++;
+    if (!IS_NAME.test(this.tokens[end]?.text ?? "")) return null;
+    end++;
+    // `club: player: Player`: the type of `club` is missing (an interpolation of a template), and `player` is a field.
+    if (this.tokens[end]?.text === ":" || this.tokens[end]?.text === "(") return null;
+    while (this.tokens[end]?.text === "!" || this.tokens[end]?.text === "]") end++;
+    const text = this.tokens.slice(this.i, end).map((token) => token.text).join("");
+    this.i = end;
+    return text;
+  }
+
+  /** `= {}`, `= [LEFT]`, `= 9`. */
+  private skipDefault(): void {
+    if (!this.is("=")) return;
+    this.i++;
+    if (this.is("{") || this.is("[")) this.skipBrackets();
+    else if (!this.is(")") && !this.is("}")) this.i++;
+  }
+
+  /** The directives that stand here, as they are written but for the `@` and the white space. */
+  private directives(): string[] {
+    const directives: string[] = [];
+    while (this.is("@") && this.isName(1)) {
+      let text = this.tokens[this.i + 1]!.text;
+      this.i += 2;
+      if (this.is("(")) {
+        const from = this.tokens[this.i]!.at;
+        this.skipBrackets();
+        const last = this.tokens[this.i - 1]!;
+        // Arguments that nothing closes are none.
+        if (last.text === ")") text += this.text.slice(from, last.at + 1).replace(/\s+/g, " ");
+      }
+      directives.push(text);
+    }
+    return directives;
+  }
+
+  /** From a bracket to behind the one that closes it, whatever kinds are in it. */
+  private skipBrackets(): void {
+    let depth = 0;
+    do {
+      const { text } = this.tokens[this.i++]!;
+      if (text === "{" || text === "(" || text === "[") depth++;
+      else if (text === "}" || text === ")" || text === "]") depth--;
+    } while (depth > 0 && this.i < this.tokens.length);
+  }
 }
 
 // ─── Directives → guards ───────────────────────────────────────────────────────
