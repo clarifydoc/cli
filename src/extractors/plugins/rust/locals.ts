@@ -21,6 +21,8 @@ const PATTERN_BINDINGS: RegExp[] = [
 ];
 /** An initializer that is another name's value: the name, a reference to it, its clone or its handle (`Arc::clone(&club)`). */
 const ALIASED = /^(?:(?:&\s*(?:mut\s+)?)?([a-z_]\w*)(?:\.clone\(\))?|(?:std::(?:sync|rc)::)?(?:Arc|Rc)::(?:clone|downgrade)\(\s*&?\s*([a-z_]\w*)\s*\))\s*$/;
+/** A value of the type its place asks for (`Default::default()`, in a wrapper or borrowed as well): it says none. */
+const TYPED_BY_PLACE = /^(?:&\s*(?:mut\s+)?)?(?:(?:std::(?:sync|rc|boxed)::)?(?:Arc|Rc|Box)::new\(\s*)?(?:(?:std|core)::default::)?Default::default\s*\(/;
 /** Wrappers whose `::new(x)` is a value of x's type as far as member calls go (auto-deref). */
 const DEREF_WRAPPERS = /^(?:std::(?:sync|rc)::|std::boxed::)?(?:Arc|Rc|Box)::new\((.*)\)$/s;
 
@@ -76,9 +78,10 @@ export function extractRustLocalTypes(bodyLines: string[], params: readonly Para
       const upto = (i: number): void => { flow.advance(statement.slice(advanced, i)); advanced = i; };
       if (m) upto(m.index);
       if (m && !/\b(?:if|while)\s+let\b/.test(statement.slice(0, m.index + 3))) {
-        const stated = m[2] ? m[2].trim() : m[3] !== undefined ? initializerType(m[3]) : null;
-        const call = !stated && m[3] !== undefined ? initializerCall(m[3]) : null;
-        const alias = ended && !stated && m[3] !== undefined ? ALIASED.exec(m[3])?.slice(1).find(Boolean) : undefined;
+        const value = m[3] !== undefined && !TYPED_BY_PLACE.test(m[3]) ? m[3] : undefined;
+        const stated = m[2] ? m[2].trim() : value !== undefined ? initializerType(value) : null;
+        const call = !stated && value !== undefined ? initializerCall(value) : null;
+        const alias = ended && !stated && value !== undefined ? ALIASED.exec(value)?.slice(1).find(Boolean) : undefined;
         if (alias && alias !== m[1] && !RUST_VALUE_WORDS.has(alias)) {
           (aliasFroms.get(m[1]!) ?? aliasFroms.set(m[1]!, new Set()).get(m[1]!)!).add(alias);
           aliasBinds.set(m[1]!, (aliasBinds.get(m[1]!) ?? 0) + 1);
@@ -101,7 +104,7 @@ export function extractRustLocalTypes(bodyLines: string[], params: readonly Para
       }
       if (write) {
         upto(write.index + write[0].indexOf(write[1]!));
-        flow.bind(write[1]!, write[2] ? null : initializerType(write[3]!));
+        flow.bind(write[1]!, write[2] || TYPED_BY_PLACE.test(write[3]!) ? null : initializerType(write[3]!));
       }
       upto(statement.length);
       if (ended) flow.terminate();

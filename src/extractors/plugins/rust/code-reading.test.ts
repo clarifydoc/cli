@@ -99,6 +99,24 @@ describe("a Rust function with type parameters", () => {
   });
 });
 
+describe("A Rust value that says no type", () => {
+  const run = (body: string, head = "fn run(club: &Club)") => fn(`${head} {\n    ${body}\n}`, "run");
+
+  // `Default::default()` is of the type that its place asks for, and no value of a type named `Default`.
+  it("is the default of whatever is asked for", () => {
+    for (const path of ["Default", "std::default::Default", "core::default::Default"]) {
+      expect(run(`let mut kit = ${path}::default();`).localTypes ?? []).toEqual([]);
+      expect(run(`let kit = Arc::new(${path}::default()); let ball = &${path}::default();`).localTypes ?? []).toEqual([]);
+    }
+    expect(run("let kit = Kit::new(); let own = kit; kit = Default::default(); let last = kit;").localTypes?.map((l) => l.name)).not.toContain("last");
+  });
+
+  it("is not one that names its type", () => {
+    expect(run("let kit: Kit = Default::default();").localTypes).toEqual([{ name: "kit", type: "Kit" }]);
+    expect(run("let kit = Kit::default(); let ball = league::Default { size: 1 };").localTypes).toEqual([{ name: "kit", type: "Kit" }, { name: "ball", type: "league::Default" }]);
+  });
+});
+
 describe("What stands behind a `//` in a string of a Rust line", () => {
   const locals = (body: string[], head = "fn run(club: &mut Club)") => (fn([`${head} {`, ...body, "}"].join("\n"), "run").localTypes ?? []).map((l) => `${l.name}: ${l.type || l.from || l.aliasOf}`);
 

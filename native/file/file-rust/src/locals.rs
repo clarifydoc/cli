@@ -64,6 +64,7 @@ impl<'t> Bindings<'t> {
 
     /// `let name: of = value`.
     fn bind_let(&mut self, name: &'t str, of: Option<&'t str>, value: Option<&'t str>, is_ended: bool) {
+        let value = value.filter(|value| !is_typed_by_place(value));
         let stated = of.map(trim).or_else(|| value.and_then(initializer_type));
         let value = value.filter(|_| stated.is_none_or(str::is_empty));
         // A value whose statement goes on below can be more than the name that it begins with.
@@ -101,7 +102,7 @@ impl<'t> Bindings<'t> {
             self.flow.advance(statement.get(advanced..name.start).unwrap_or(""));
             advanced = name.start;
             let is_plain = write.as_ref().and_then(|write| write.get(2)).is_none_or(str::is_empty);
-            let of = if is_plain { initializer_type(value) } else { None };
+            let of = if is_plain && !is_typed_by_place(value) { initializer_type(value) } else { None };
             self.flow.bind(&statement[name], of.map(Into::into), false);
         }
         self.flow.advance(&statement[advanced..]);
@@ -112,6 +113,15 @@ impl<'t> Bindings<'t> {
             self.bind_pattern(pattern);
         }
     }
+}
+
+/// Whether a value is of the type that its place asks for (`Default::default()`, in a wrapper or borrowed as well): it says none.
+///
+// port: src/extractors/plugins/rust/locals.ts#TYPED_BY_PLACE@69326081a2c2
+fn is_typed_by_place(value: &str) -> bool {
+    value.contains("Default::default")
+        && js_regex!(r"^(?:&\s*(?:mut\s+)?)?(?:(?:std::(?:sync|rc|boxed)::)?(?:Arc|Rc|Box)::new\(\s*)?(?:(?:std|core)::default::)?Default::default\s*\(")
+            .test(value)
 }
 
 /// A word that names no value of the body.
@@ -134,7 +144,7 @@ fn other_name(value: &str) -> Option<&str> {
 /// The names of a body whose type it says. One that is bound to two types has none, nor one that is bound to something unknown
 /// as well.
 ///
-// port: src/extractors/plugins/rust/locals.ts#extractRustLocalTypes@a1617e8afc4b
+// port: src/extractors/plugins/rust/locals.ts#extractRustLocalTypes@c5025a1ccf67
 // port: src/extractors/plugins/rust/locals.ts#LET_RE@d991a9918417
 pub fn locals<'t>(forms: &'t Forms<'t>, body: &Body<'t>, params: &[Param<'t>]) -> Vec<Local<'t>> {
     let mut bindings = Bindings::default();
@@ -256,6 +266,17 @@ mod tests {
     fn a_head_that_is_bound_again_gives_its_nearest_type() {
         let text = "let club = Kit::new();\nlet a = club;\nif won { club = load; }\nlet b = club;";
         assert_eq!(read(text, &[param("club", "Club")]), r#"{"name":"a","type":"Kit"}"#);
+    }
+
+    #[test]
+    fn a_default_says_no_type() {
+        for path in ["Default", "std::default::Default", "core::default::Default"] {
+            assert_eq!(read(&format!("let a = {path}::default(); let b = Arc::new({path}::default());\nlet c = &{path}::default();"), &[]), "", "{path}");
+        }
+        assert_eq!(read("let a: Kit = Default::default();", &[]), r#"{"name":"a","type":"Kit"}"#);
+        assert_eq!(read("let a = league::Default { size: 1 };", &[]), r#"{"name":"a","type":"league::Default"}"#);
+        let read = read("let a = Kit::new(); let b = a; a = Default::default(); let c = a;", &[]);
+        assert_eq!(read, "{\"name\":\"b\",\"type\":\"Kit\"}\n{\"name\":\"a\",\"type\":\"Kit\"}");
     }
 
     #[test]
