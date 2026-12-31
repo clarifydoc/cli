@@ -1,8 +1,6 @@
 import type { RouteFact, RouteInfo, RouteParamInfo } from "../../../types/analysis.js";
 import { buildAuth, inferredParam, pathParamNames, type GuardAttr } from "../../shared/route-metadata.js";
-import { extractParamsFromDeclaration } from "../shared/regex-base.js";
-import { splitRustList } from "./lexicon.js";
-import { PARAM_LINES, parseRustParam } from "./params.js";
+import { rustParamsAt } from "./params.js";
 import { classifyRustParamType } from "./request-schema.js";
 import { isAuthGuard } from "../../shared/route-metadata.js";
 import { joinTrimmedPath } from "../../shared/route-paths.js";
@@ -266,7 +264,7 @@ function attributeParams(
   path: string,
   attrRest: string,
 ): { params: RouteParamInfo[]; guards: GuardAttr[] } {
-  const raw = extractParamsFromDeclaration(lines, fn.line, fn.name, parseRustParam, false, false, PARAM_LINES, splitRustList);
+  const raw = rustParamsAt(lines, fn.line, fn.name);
   const dataName = attrRest.match(/\bdata\s*=\s*"<(\w+)>"/)?.[1] ?? null;
   const queryNames = new Set<string>();
   const q = path.indexOf("?");

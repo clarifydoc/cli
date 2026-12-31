@@ -21,7 +21,20 @@ pub fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<Param<'t>
 
 /// The list of its parameters, without the comments between them.
 fn list_at<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Option<&'t str> {
-    param_list(&Line::new(forms.kept(row)), forms.kept_from(row + 1).take(PARAM_LINES - 1), name).map(|list| forms.keep(list))
+    let list = param_list(&Line::new(forms.kept(row)), forms.kept_from(row + 1).take(PARAM_LINES - 1), name)?;
+    (!has_statement(&list)).then(|| forms.keep(list))
+}
+
+/// A list whose `)` is missing runs on into the body, where a `;` stands outside of `[Kit; 4]`.
+///
+// port: src/extractors/plugins/rust/params.ts#splitRustParams@85a25f05da97
+// port: src/extractors/plugins/rust/params.ts#rustParamsAt@8286afcb4736
+fn has_statement(list: &str) -> bool {
+    let mut open = 0i32;
+    list.bytes().any(|byte| {
+        open += i32::from(byte == b'[') - i32::from(byte == b']');
+        byte == b';' && open <= 0
+    })
 }
 
 /// The same, each with its name and its type.
@@ -33,7 +46,7 @@ pub fn names_and_types<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<
 /// The same of a declaration that is a part of a line.
 pub fn params_in<'t>(text: &'t str, name: &str) -> Vec<Param<'t>> {
     match param_list(&Line::new(text), iter::empty(), name) {
-        Some(Cow::Borrowed(list)) => of_list(list),
+        Some(Cow::Borrowed(list)) if !has_statement(list) => of_list(list),
         _ => Vec::new(),
     }
 }
@@ -137,6 +150,8 @@ mod tests {
             let text = format!("fn play({list}{end} {{\n    let kit: Kit = wash(club: Club);\n    fold(kit);\n}}\n\nfn stop(kit: Kit) {{}}");
             assert_eq!(read(&text), [""; 0], "{text}");
         }
+        assert_eq!(read("fn play(club: &Club {\n    let kit = 1;\n    fold(kit));\n}"), [""; 0]);
+        assert_eq!(read("fn play(kits: [[Kit; 4]; 2], ball: Ball) {}"), ["kits [[Kit; 4]; 2]", "ball Ball"]);
     }
 
     #[test]

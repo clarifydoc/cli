@@ -104,6 +104,11 @@ describe("the parameters of a Rust function", () => {
     expect(read(`fn play() {${body}`)).toEqual([["play"]]);
     expect(read(`fn play(\n) {${body}`)).toEqual([["play"]]);
     expect(read(`fn play(club: &Club {${body}\nfn stop(kit: Kit) {}`)).toEqual([["play"], ["stop", "kit: Kit"]]);
+    // A `)` too many further on.
+    expect(read(`fn play(club: &Club {\n    let kit = 1;\n    fold(kit));\n}\n`)).toEqual([["play"]]);
+    expect(read("fn play(kits: [[Kit; 4]; 2], ball: Ball) {}")).toEqual([["play", "kits: [[Kit; 4]; 2]", "ball: Ball"]]);
+    const [club] = extractWithRegex("struct Club;\nimpl Club { fn play(&self, kit: Kit /* ball: Ball, */) {} fn stop(a: Kit { b; c) } }\n", "src/club.rs", "rust").classes;
+    expect(club!.methods.map((m) => m.params.map((p) => p.name))).toEqual([["kit"], []]);
   });
 });
 

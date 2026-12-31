@@ -50,7 +50,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         Program { texts, once: Once::new(texts.forms), source: file.text, plain: text::plain(texts.forms), is_root: matches!(name, Some("main.rs" | "lib.rs")) }
     }
 
-    // port: src/extractors/plugins/rust/index.ts#rustSpec@fbe2fd4dd103
+    // port: src/extractors/plugins/rust/index.ts#rustSpec@5b514babbb50
     fn declared(&self, row: usize) -> Option<Declared<'t>> {
         let line = &self.texts.forms.raw[row];
         let (name, at) = declared_name(line.text)?;

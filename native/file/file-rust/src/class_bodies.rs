@@ -41,7 +41,8 @@ pub fn declared<'t>(forms: &'t Forms<'t>, program: &Program<'t>) -> Vec<Class<'t
         if methods.is_empty() && end == row + 1 {
             let open = line.text[found.start()..].find('{').map(|at| found.start() + at + 1);
             let close = open.and_then(|open| body_end(line, open));
-            methods = methods_in(&line.text[..close.unwrap_or(line.text.len())], row);
+            let close = close.unwrap_or(line.text.len());
+            methods = methods_in(&line.text[..close], &forms.kept(row)[..close], row);
         }
         let open = (row..end.max(row + 1)).find(|row| forms.raw[*row].text.contains('{')).unwrap_or(row);
         classes.push(Class {
@@ -83,10 +84,10 @@ fn body_end(line: &Line, from: usize) -> Option<usize> {
     close.map(|at| from + at + 1)
 }
 
-/// The functions that a line declares behind its first `{`, each up to the next one.
+/// The functions that a line declares behind its first `{`, each up to the next one; `kept` is the line without comments.
 ///
 // port: src/extractors/plugins/shared/regex-base.ts#headerLineMethods@c8589a5037c6
-pub fn methods_in(line: &str, row: usize) -> Vec<Function<'_>> {
+pub fn methods_in<'t>(line: &'t str, kept: &'t str, row: usize) -> Vec<Function<'t>> {
     let mut starts = Vec::new();
     let mut from = line.find('{').map_or(line.len(), |open| open + 1);
     while let Some(found) = js_regex!(r"(?:pub\s+)?(?:async\s+)?fn\s+([a-zA-Z_]\w*)\s*[<(]").exec(&line[from..], 0) {
@@ -95,12 +96,12 @@ pub fn methods_in(line: &str, row: usize) -> Vec<Function<'_>> {
         from += found.end();
     }
     let ends = starts.iter().skip(1).map(|(at, _)| *at).chain([line.len()]).collect::<Vec<_>>();
-    starts.into_iter().zip(ends).map(|((at, name), end)| method_of(&line[at..end], name, row as u32 + 1)).collect()
+    starts.into_iter().zip(ends).map(|((at, name), end)| method_of(&line[at..end], &kept[at..end], name, row as u32 + 1)).collect()
 }
 
-fn method_of<'t>(text: &'t str, name: &'t str, line: u32) -> Function<'t> {
+fn method_of<'t>(text: &'t str, kept: &'t str, name: &'t str, line: u32) -> Function<'t> {
     let mut function = Function::new(name, line, line);
-    function.params = params::params_in(text, name);
+    function.params = params::params_in(kept, name);
     function.return_type = params::return_type(text, 0).map(Into::into);
     function.is_async = text.contains("async ") && declared_name(text).is_some();
     function.is_exported = is_open(text);
@@ -195,7 +196,8 @@ mod tests {
             let fields = fields_in(forms, 0);
             assert_eq!(fields.iter().map(|field| (&*field.name, field.of.as_deref())).collect::<Vec<_>>(), [("size", Some("u8")), ("of", Some("Club"))]);
         });
-        let methods = methods_in("impl Kit { fn wash(&self) { self.go(); } pub async fn wear(&self, by: Player) -> u8 { by.on() } }", 4);
+        let line = "impl Kit { fn wash(&self) { self.go(); } pub async fn wear(&self, by: Player) -> u8 { by.on() } }";
+        let methods = methods_in(line, line, 4);
         assert_eq!(
             methods.iter().map(|of| (&*of.name, of.line, of.is_async, of.is_exported, of.calls.len())).collect::<Vec<_>>(),
             [("wash", 5, false, false, 1), ("wear", 5, true, true, 1)]

@@ -3,7 +3,7 @@ import { withStructLiteralCalls } from "../shared/struct-literals.js";
 import { markRustTests } from "./inline-tests.js";
 import type { FunctionInfo, PropertyInfo } from "../../../types/analysis.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
-import { PARAM_LINES, parseRustParam, stripRustTypeModifiers } from "./params.js";
+import { PARAM_LINES, parseRustParam, rustParamsAt, splitRustParams, stripRustTypeModifiers } from "./params.js";
 import { collectRocketFacts } from "./rocket-mounts.js";
 import { rustTestModules, RUST_TEST_MODS_FACT } from "./test-modules.js";
 import { extractRustRoutes } from "./routes.js";
@@ -16,7 +16,7 @@ import { extractRustImports } from "./imports.js";
 import { extractRustLocalTypes } from "./locals.js";
 import { extractRustTypeAliases } from "./type-aliases.js";
 import { braceCodeHooks } from "../shared/brace-code.js";
-import { RUST_LEXICON, splitRustList } from "./lexicon.js";
+import { RUST_LEXICON } from "./lexicon.js";
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isLibraryTypePath, qualifiedSelfCall, qualifiedSelfLeafAt, qualifiedSelfOpen, splitQualifiedSelf } from "./qualified-self.js";
 
@@ -116,7 +116,9 @@ export const rustSpec: RegexLangSpec = {
   },
 
   parseParam: parseRustParam,
-  splitParams: splitRustList,
+  extractParams: (lines, i, name) => rustParamsAt(RUST_CODE.commentFreeLines(lines), i, name),
+  // For a second function on a line, whose list the hook above is not asked for.
+  splitParams: splitRustParams,
   paramComments: true,
   paramLines: PARAM_LINES,
   parseReturnType: parseRustReturnType,

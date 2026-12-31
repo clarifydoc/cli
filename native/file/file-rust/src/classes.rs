@@ -247,7 +247,7 @@ impl<'t> Reader<'t, '_> {
             // A line of a file without a tree gives one function, and a block on one line can have several.
             if end == line {
                 let on_line = in_order[first..].iter().take_while(|at| functions[**at].line == line).count();
-                let mut split = methods_in(self.forms.raw[row].text, row);
+                let mut split = methods_in(self.forms.raw[row].text, self.forms.kept(row), row);
                 if split.len() > on_line {
                     in_order[first..first + on_line].iter().for_each(|at| is_attached[*at] = true);
                     split.iter_mut().for_each(|function| self.read_member(function, &block));
