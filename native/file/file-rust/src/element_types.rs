@@ -235,7 +235,7 @@ pub fn add<'t>(function: &mut Function<'t>, raw: &[Line], plain: &Code<'t>, stat
     path_receivers::add(function, raw, text);
 }
 
-// port: src/extractors/plugins/rust/element-types.ts#addTypesOfValues@3248d42e662a
+// port: src/extractors/plugins/rust/element-types.ts#addTypesOfValues@23fe5d152951
 fn add_types<'t>(function: &mut Function<'t>, raw: &[Line], text: &'t str, stated: &Stated<'t>, own: Option<&'t str>) {
     if !js_regex!(r"\bfor\b|\|[^|]*\||\blet\b|\bmatch\b|\[|\.unwrap|\.lock").test(text) {
         return;
@@ -288,7 +288,10 @@ fn type_receivers<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, nam
         }
         let row = (call.line - first) as usize;
         let at = starts[row] + byte_of(&raw[row], call.column as usize);
-        let mut of = names.of_head(head, owner_before(text, at).as_deref(), has_self);
+        // A line is cut at a `//`, the one of a URL as well: of a call behind it nothing is known.
+        let end = starts.get(row + 1).map_or(text.len(), |next| next - 1);
+        let owner = if at > end { None } else { owner_before(text, at) };
+        let mut of = names.of_head(head, owner.as_deref(), has_self);
         for step in steps {
             of = of.filter(|of| !of.is_empty()).and_then(|of| step_from(of, step.trim_end_matches("()")));
         }
@@ -468,6 +471,17 @@ mod tests {
             add(&mut function, &forms.raw, &plain(forms), &stated(), Some("League"));
             let calls: Vec<_> = function.calls.iter().map(|call| (&*call.name, call.line, call.column, call.receiver_type().unwrap_or(""))).collect();
             assert_eq!(calls, [("clubs.first().unwrap().play", 2, 1, "Club"), ("clubs[].play", 2, 15, "Club"), ("clubs[].play", 3, 2, "Club")]);
+        });
+    }
+
+    #[test]
+    fn a_call_behind_the_place_where_a_line_is_cut_is_typed_by_its_name() {
+        with_forms("fn rank() {\n  let a = clubs; kick(\"é://club\", clubs.first().unwrap().play()); }", |forms| {
+            let mut function = Function::new("rank", 1, 2);
+            function.params = vec![Param { name: "clubs".into(), of: Some("Vec<Club>".into()), ..Param::default() }];
+            function.calls.push(Call::new("clubs.first().unwrap().play", 2, 34));
+            add(&mut function, &forms.raw, &plain(forms), &stated(), Some("League"));
+            assert_eq!(function.calls.iter().next().and_then(|call| call.receiver_type()), Some("Club"));
         });
     }
 

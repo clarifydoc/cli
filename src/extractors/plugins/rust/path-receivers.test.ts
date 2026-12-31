@@ -59,6 +59,8 @@ impl Club {
         let spare = scouted();
         spare.unwrap().wash();
     }
+    fn behind_a_url(&self) {
+        let a = 1; kick("https://league.example/kits", self.spare.unwrap().wash()); }
     fn chain(&self, spare: Option<Shirt>) {
         self.spare.unwrap().wash();
     }
@@ -115,5 +117,6 @@ describe("Rust calls on a field that shares its name with a parameter or a local
   it("type a chain by the name that begins it", () => {
     expect(targets("hidden")).toEqual([]);
     expect(targets("chain")).toEqual(["Kit.wash"]);
+    expect(targets("behind_a_url")).toEqual(["Kit.wash"]);
   });
 });

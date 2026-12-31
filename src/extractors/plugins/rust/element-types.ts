@@ -381,7 +381,11 @@ function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], code: stri
     if (call.receiverType || call.receiverUntyped) continue;
     const parts = call.name.split(".");
     if (parts.length < 3 || !parts.slice(1, -1).every((p) => /^[a-z_]\w*\(\)$/.test(p))) continue;
-    let t = typeOfHead(parts[0]!, ownerBefore(code, starts[call.line - fn.line]! + (call.column ?? 0)));
+    const row = call.line - fn.line;
+    const column = call.column ?? 0;
+    // A line is cut at a `//`, the one of a URL as well: of a call behind it nothing is known.
+    const owner = column > clean[row]!.length ? null : ownerBefore(code, starts[row]! + column);
+    let t = typeOfHead(parts[0]!, owner);
     for (const step of parts.slice(1, -1)) {
       if (!t) break;
       t = stepType(t, step.replace(/\(\)$/, ""));
