@@ -1,7 +1,9 @@
 //! What the tests of a language use: its JSON of a text, and texts put together at random, to compare code with the pattern
 //! it stands for.
 
-use crate::{read, Answer, File, FrameworkHints, Spec};
+use model::Writer;
+
+use crate::{read, write_record, Answer, File, FrameworkHints, Record, Spec};
 
 /// A file of the project `root`.
 pub fn file<'a>(language: &'a str, path: &'a str, text: &'a str) -> File<'a> {
@@ -15,6 +17,11 @@ pub fn json_of(languages: &[(&str, &Spec)], language: &str, text: &str) -> Strin
         Answer::Json(json) => json,
         other => panic!("{other:?}"),
     }
+}
+
+/// A record in JSON.
+pub fn json(record: &impl Record) -> String {
+    Writer::text_of(|out| write_record(out, record))
 }
 
 /// The values of a key in the order of the text.

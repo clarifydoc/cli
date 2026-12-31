@@ -2,10 +2,10 @@
 
 use std::borrow::Cow;
 
+use file_core::facts::keys::{names, text, text_list, whole};
+use file_core::facts::CallList;
 use file_core::{write_record, Auth, Record, RouteParam};
 use model::Writer;
-
-use crate::call::{names, text, text_list, whole, CallList};
 
 /// A route (`RouteInfo`).
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -118,7 +118,7 @@ impl Record for RouteFact<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pieces::json;
+    use file_core::pieces::json;
 
     #[test]
     fn a_route_says_what_it_has() {

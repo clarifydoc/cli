@@ -3,12 +3,12 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use file_core::facts::{Call, CallFacts, CallList, ReceiverSource};
 use file_core::{is_keyword, is_keyword_as_written, is_noise, Blanked, Line};
 use js_regex::js_regex;
 use lookup::LookupMap;
 use model::{is_space, is_word, trim_end, trim_start};
 
-use crate::call::{Call, CallList, ReceiverSource};
 use crate::forms::Forms;
 use crate::program::Language;
 
@@ -113,7 +113,7 @@ impl<'t> Recorder<'t> {
             call.facts_mut().fallback_name = fallback_name;
         }
         if let Some(receiver) = receiver {
-            call.facts_mut().say_receiver(*receiver, name_parts);
+            say_receiver(call.facts_mut(), *receiver, name_parts);
         }
         let is_held = !is_stated && !keeps_noise && is_noise(&leaf);
         self.seen.insert(key, (!is_held).then_some(self.calls.len()));
@@ -126,6 +126,25 @@ impl<'t> Recorder<'t> {
 
     pub fn finish(self) -> CallList<'t> {
         self.calls
+    }
+}
+
+/// A call takes over what is said of its receiver. Its name has some parts.
+///
+// port: src/extractors/shared/call-graph.ts#stateNearerReceiver@6c4ee475c579
+fn say_receiver<'t>(facts: &mut CallFacts<'t>, said: Receiver<'t>, name_parts: usize) {
+    facts.is_type_written = said.of.is_some();
+    facts.receiver_type = said.of;
+    facts.fallback_of = said.fallback_of;
+    facts.fallback_trait = said.fallback_trait;
+    let Some(Nearest { of, source }) = said.nearest else { return };
+    facts.receiver_untyped = true;
+    // A type with a point goes the way of a declared one: a module or a package can stand before it.
+    let is_plain = of.as_deref().is_some_and(|of| !of.is_empty() && !of.contains('.'));
+    if is_plain && !source.is_element && !source.is_awaited && name_parts == 2 {
+        facts.receiver_type = of;
+    } else if of.is_some() || source.from.is_some() {
+        facts.receiver_from = Some(ReceiverSource { of, ..source });
     }
 }
 
@@ -408,6 +427,8 @@ mod tests {
     use super::*;
     use crate::forms::tests::blankings;
     use crate::tests::Pitch;
+    use file_core::facts::Handed;
+    use file_core::pieces::json;
 
     fn told(calls: &CallList) -> Vec<String> {
         let tell = |call: &Call, held: &str| format!("{held}{}{} {}:{}", call.name, if call.receiver_cut { "*" } else { "" }, call.line, call.column);
@@ -522,5 +543,26 @@ mod tests {
         let said: Vec<_> =
             list.iter().map(|call| (call.column, call.receiver_type(), call.facts().receiver_from.is_some(), call.facts().receiver_untyped)).collect();
         assert_eq!(said, [(0, Some("Club"), false, true), (2, None, true, true), (3, None, true, true), (4, None, false, true)]);
+    }
+
+    #[test]
+    fn what_a_path_says_of_a_receiver_stands_first() {
+        let mut call = Call::new("Ranked.rank", 2, 4);
+        let said = Receiver { of: Some("Ranked".into()), fallback_of: Some("Club".into()), fallback_trait: Some("Ranked".into()), nearest: None };
+        say_receiver(call.facts_mut(), said, 2);
+        call.facts_mut().fallback_name = Some("Club.rank".into());
+        assert!(
+            json(&call).ends_with(r#""column":4,"receiverType":"Ranked","fallbackName":"Club.rank","fallbackReceiverType":"Club","fallbackTrait":"Ranked"}"#)
+        );
+    }
+
+    #[test]
+    fn where_a_receiver_comes_from_is_written() {
+        let mut call = Call::new("club.kick", 2, 4);
+        let source =
+            ReceiverSource { is_element: true, is_dereferenced: true, handed: Some(Handed { line: 1, argument: 0, param: 2 }), ..ReceiverSource::default() };
+        say_receiver(call.facts_mut(), Receiver { nearest: Some(Nearest { of: Some("Club".into()), source }), ..Receiver::default() }, 2);
+        let told = r#""receiverFrom":{"from":"","type":"Club","handed":{"line":1,"arg":0,"param":2},"element":true,"iterator":"dereferenced"}}"#;
+        assert!(json(&call).ends_with(told), "{}", json(&call));
     }
 }

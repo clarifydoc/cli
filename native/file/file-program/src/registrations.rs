@@ -2,11 +2,11 @@
 
 use std::borrow::Cow;
 
+use file_core::facts::keys::{flag, names, text};
 use file_core::Record;
 use js_regex::js_regex;
 use model::Writer;
 
-use crate::call::{flag, names, text};
 use crate::data::BaseRef;
 
 /// The type that stands for an interface (`DiBinding`).
@@ -183,7 +183,7 @@ impl Record for Job<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pieces::json;
+    use file_core::pieces::json;
 
     #[test]
     fn each_says_what_it_sets_up() {

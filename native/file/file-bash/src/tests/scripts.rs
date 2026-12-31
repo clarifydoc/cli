@@ -12,7 +12,7 @@ fn found<T>(text: &str, look: impl FnOnce(&Found) -> T) -> T {
 
 /// Each function with the calls in it, the first those outside of every one.
 fn calls(text: &str) -> Vec<(String, String)> {
-    let joined = |calls: &file_core::Calls| calls.iter().map(|call| format!("{}@{}:{}", call.name, call.line, call.column)).collect::<Vec<_>>().join(" ");
+    let joined = |calls: &file_core::CallList| calls.iter().map(|call| format!("{}@{}:{}", call.name, call.line, call.column)).collect::<Vec<_>>().join(" ");
     found(text, |found| {
         let functions = found.functions.iter().map(|function| (function.name.to_string(), joined(&function.calls)));
         [(String::new(), joined(&found.outside))].into_iter().chain(functions).collect()
@@ -21,9 +21,7 @@ fn calls(text: &str) -> Vec<(String, String)> {
 
 /// Each import with its line; `!` stands before one that is run.
 fn imports(text: &str) -> Vec<String> {
-    found(text, |found| {
-        found.imports.iter().map(|import| format!("{}{}@{}", if import.runs.is_some() { "!" } else { "" }, import.source, import.line)).collect()
-    })
+    found(text, |found| found.imports.iter().map(|import| format!("{}{}@{}", if import.runs { "!" } else { "" }, import.source, import.line)).collect())
 }
 
 /// Each source with its line, and the variable that a request has for its base.

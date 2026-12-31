@@ -2,9 +2,8 @@
 
 use std::borrow::Cow;
 
+use file_core::facts::FieldUse;
 use model::{is_word_byte, trim_start};
-
-use crate::function::FieldUse;
 
 /// How many of them are told of one function.
 // port: src/extractors/plugins/shared/member-effects-kit.ts#MAX_FACTS@379517d52833

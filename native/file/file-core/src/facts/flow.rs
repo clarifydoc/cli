@@ -2,10 +2,10 @@
 
 use std::borrow::Cow;
 
-use file_core::Record;
 use model::Writer;
 
-use crate::call::text;
+use super::keys::{flag, text};
+use crate::records::Record;
 
 /// A place that holds a value: a name, or a member of one.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -44,7 +44,7 @@ fn cell(out: &mut Writer, key: &str, cell: &Cell) {
         out.key("name").text(&cell.name);
         text(out, "member", cell.member.as_deref());
         for (key, holds) in [("package", cell.package), ("module", cell.module), ("into", cell.into)] {
-            crate::call::flag(out, key, holds);
+            flag(out, key, holds);
         }
     });
 }

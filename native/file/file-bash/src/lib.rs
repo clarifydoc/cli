@@ -57,15 +57,16 @@ struct Around {
     /// Where the function ends, and its body, by the places of nodes.
     end: usize,
     body: std::ops::Range<usize>,
-    /// Which one it is of those found. None: it is part of what the grammar could not read, and is no function of the file.
-    function: Option<usize>,
+    /// Its place in the list of calls. None: it is part of what the grammar could not read, and is no function of the file.
+    calls: Option<usize>,
 }
 
 // port: src/extractors/plugins/bash/functions.ts#BashFunctionExtractor.collectFunctions@2461b298138a
 fn read<'t>(tree: &'t Tree<'t>) -> Found<'t> {
     let kinds = kinds();
     let mut functions: Vec<Function> = Vec::new();
-    let mut outside = Calls::default();
+    // Those outside of every function, and those of each.
+    let mut calls = vec![Calls::default()];
     let mut imports = Imports::default();
     let mut sources = Sources::default();
     let mut places = Places::default();
@@ -92,12 +93,9 @@ fn read<'t>(tree: &'t Tree<'t>) -> Found<'t> {
             }
             let place = places.of(tree.text(), node);
             sources.command(node, program, place, kinds);
-            let calls = match around.last() {
-                None => Some(&mut outside),
-                Some(function) => function.function.filter(|_| function.body.contains(&at)).map(|n| &mut functions[n].calls),
-            };
-            if let (Some(calls), Some(name)) = (calls, program.filter(|program| is_call(program))) {
-                take_call(calls, name, place);
+            let of = around.last().map_or(Some(0), |function| function.calls.filter(|_| function.body.contains(&at)));
+            if let (Some(of), Some(name)) = (of, program.filter(|program| is_call(program))) {
+                take_call(&mut calls[of], name, place);
             }
         } else if kind == kinds.heredoc_body {
             sources.text(node);
@@ -105,13 +103,17 @@ fn read<'t>(tree: &'t Tree<'t>) -> Found<'t> {
             sources.redirected(node);
         } else if kind == kinds.function_definition {
             let body = node.child(kinds.body).map_or(0..0, |body| body.index()..body.end_index());
-            around.push(Around { end: node.end_index(), body, function: is_seen.then_some(functions.len()) });
+            around.push(Around { end: node.end_index(), body, calls: is_seen.then_some(calls.len()) });
             if is_seen {
                 let name = node.child(kinds.name).map_or("anonymous", |name| name.text());
                 functions.push(Function::new(name, node.row() as u32 + 1, node.end_row() as u32 + 1));
+                calls.push(Calls::default());
             }
         }
     }
+    let mut calls = calls.into_iter().map(Calls::finish);
+    let outside = calls.next().unwrap_or_default();
+    functions.iter_mut().zip(calls).for_each(|(function, calls)| function.calls = calls);
     // The last sign of a string is taken for its quote. Where the quote is missing that is another sign, and TypeScript
     // leaves half of one that takes two units: no text here can hold that.
     let is_cut = |node: Node| node.kind() == kinds.string && node.text().ends_with(|sign: char| sign.len_utf16() == 2);

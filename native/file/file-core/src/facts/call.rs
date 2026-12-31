@@ -2,10 +2,10 @@
 
 use std::borrow::Cow;
 
-use file_core::Record;
 use model::Writer;
 
-use crate::recorder::{Nearest, Receiver};
+use super::keys::{flag, names, text, whole};
+use crate::records::Record;
 
 /// A call. What only few of them have lies in `more`.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -49,10 +49,23 @@ pub struct CallFacts<'t> {
     pub receiver_untyped: bool,
     /// Where the value comes from that this binding holds.
     pub receiver_from: Option<ReceiverSource<'t>>,
-    /// The file or the module that it is a call of, as an import or a path of the text names it.
-    pub target: Option<Cow<'t, str>>,
-    /// The function of `target`, where the name of the call has a path before it.
+    pub reaches: Reaches<'t>,
+    /// The function of the module that it reaches, where the name of the call has a path before it.
     pub member: Option<Cow<'t, str>>,
+}
+
+/// What a call reaches.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub enum Reaches<'t> {
+    /// Something of the file, or nothing that is known.
+    #[default]
+    Internal,
+    /// A file or a module, as an import or a path of the text names it, and how sure that is.
+    CrossFile {
+        target: Cow<'t, str>,
+        confidence: &'static str,
+    },
+    Request,
 }
 
 /// Where the value of a receiver comes from (`CallInfo.receiverFrom`).
@@ -111,27 +124,6 @@ pub struct ArgumentSource<'t> {
     pub builds: Option<Cow<'t, str>>,
 }
 
-impl<'t> CallFacts<'t> {
-    /// Takes over what is said of the receiver of a call whose name has some parts.
-    ///
-    // port: src/extractors/shared/call-graph.ts#stateNearerReceiver@6c4ee475c579
-    pub(crate) fn say_receiver(&mut self, said: Receiver<'t>, name_parts: usize) {
-        self.is_type_written = said.of.is_some();
-        self.receiver_type = said.of;
-        self.fallback_of = said.fallback_of;
-        self.fallback_trait = said.fallback_trait;
-        let Some(Nearest { of, source }) = said.nearest else { return };
-        self.receiver_untyped = true;
-        // A type with a point goes the way of a declared one: a module or a package can stand before it.
-        let is_plain = of.as_deref().is_some_and(|of| !of.is_empty() && !of.contains('.'));
-        if is_plain && !source.is_element && !source.is_awaited && name_parts == 2 {
-            self.receiver_type = of;
-        } else if of.is_some() || source.from.is_some() {
-            self.receiver_from = Some(ReceiverSource { of, ..source });
-        }
-    }
-}
-
 impl<'t> Call<'t> {
     pub fn new(name: impl Into<Cow<'t, str>>, line: u32, column: u32) -> Self {
         Call { name: name.into(), line, column, ..Call::default() }
@@ -154,7 +146,7 @@ impl<'t> Call<'t> {
             argument_sources: Vec::new(),
             receiver_untyped: false,
             receiver_from: None,
-            target: None,
+            reaches: Reaches::Internal,
             member: None,
         };
         self.more.as_deref().unwrap_or(NONE)
@@ -181,33 +173,15 @@ impl<'t> Call<'t> {
     pub fn receiver_type(&self) -> Option<&str> {
         self.facts().receiver_type.as_deref()
     }
-}
 
-/// Writes a key that is there only where it is true.
-pub(crate) fn flag(out: &mut Writer, key: &str, value: bool) {
-    if value {
-        out.key(key).boolean(true);
+    /// The file or the module that it reaches.
+    pub fn target(&self) -> Option<&Cow<'t, str>> {
+        if let Reaches::CrossFile { target, .. } = &self.facts().reaches {
+            Some(target)
+        } else {
+            None
+        }
     }
-}
-
-pub(crate) fn text(out: &mut Writer, key: &str, value: Option<&str>) {
-    if let Some(value) = value {
-        out.key(key).text(value);
-    }
-}
-
-pub(crate) fn whole(out: &mut Writer, key: &str, value: Option<u32>) {
-    if let Some(value) = value {
-        out.key(key).whole(value.into());
-    }
-}
-
-pub(crate) fn names<S: AsRef<str>>(out: &mut Writer, key: &str, values: &[S]) {
-    out.some_list(key, values, |out, value| out.text(value.as_ref()));
-}
-
-pub(crate) fn text_list(out: &mut Writer, values: &[Cow<str>]) {
-    out.list(values, |out, value| out.text(value));
 }
 
 impl Origin<'_> {
@@ -241,9 +215,14 @@ impl ReceiverSource<'_> {
 impl Record for Call<'_> {
     fn write(&self, out: &mut Writer) {
         let more = self.facts();
+        let (kind, target, confidence) = match &more.reaches {
+            Reaches::Internal => ("internal", None, None),
+            Reaches::CrossFile { target, confidence } => ("cross-file", Some(&**target), Some(*confidence)),
+            Reaches::Request => ("api-call", None, Some("EXTRACTED")),
+        };
         out.key("name").text(&self.name);
-        out.key("kind").text(if more.target.is_some() { "cross-file" } else { "internal" });
-        out.key("target").text_or_null(more.target.as_deref());
+        out.key("kind").text(kind);
+        out.key("target").text_or_null(target);
         out.key("line").whole(self.line.into());
         out.key("column").whole(self.column.into());
         if more.constructs {
@@ -294,7 +273,7 @@ impl Record for Call<'_> {
         });
         text(out, "member", more.member.as_deref());
         flag(out, "moduleMember", more.member.is_some());
-        text(out, "confidence", more.target.is_some().then_some("EXTRACTED"));
+        text(out, "confidence", confidence);
     }
 }
 
@@ -424,31 +403,11 @@ mod tests {
     }
 
     #[test]
-    fn what_a_path_says_of_a_receiver_stands_first() {
-        let mut call = Call::new("Ranked.rank", 2, 4);
-        let said = Receiver { of: Some("Ranked".into()), fallback_of: Some("Club".into()), fallback_trait: Some("Ranked".into()), nearest: None };
-        call.facts_mut().say_receiver(said, 2);
-        call.facts_mut().fallback_name = Some("Club.rank".into());
-        assert!(
-            json(&call).ends_with(r#""column":4,"receiverType":"Ranked","fallbackName":"Club.rank","fallbackReceiverType":"Club","fallbackTrait":"Ranked"}"#)
-        );
-    }
-
-    #[test]
     fn a_call_of_another_file_says_which() {
         let mut call = Call::new("squad::pick", 2, 4);
-        (call.facts_mut().target, call.facts_mut().member) = (Some("crate::squad".into()), Some("pick".into()));
+        call.facts_mut().reaches = Reaches::CrossFile { target: "crate::squad".into(), confidence: "EXTRACTED" };
+        call.facts_mut().member = Some("pick".into());
         let told = r#"{"name":"squad::pick","kind":"cross-file","target":"crate::squad","line":2,"column":4,"member":"pick","moduleMember":true,"confidence":"EXTRACTED"}"#;
         assert_eq!(json(&call), told);
-    }
-
-    #[test]
-    fn where_a_receiver_comes_from_is_written() {
-        let mut call = Call::new("club.kick", 2, 4);
-        let source =
-            ReceiverSource { is_element: true, is_dereferenced: true, handed: Some(Handed { line: 1, argument: 0, param: 2 }), ..ReceiverSource::default() };
-        call.facts_mut().say_receiver(Receiver { nearest: Some(Nearest { of: Some("Club".into()), source }), ..Receiver::default() }, 2);
-        let told = r#""receiverFrom":{"from":"","type":"Club","handed":{"line":1,"arg":0,"param":2},"element":true,"iterator":"dereferenced"}}"#;
-        assert!(json(&call).ends_with(told), "{}", json(&call));
     }
 }

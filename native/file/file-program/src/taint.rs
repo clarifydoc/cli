@@ -2,10 +2,9 @@
 
 use std::borrow::Cow;
 
+use file_core::facts::keys::whole;
 use file_core::Tainted;
 use model::{SecurityCategory, Value, Writer};
-
-use crate::call::whole;
 
 /// What a walk of a file's tree finds.
 #[derive(Debug, Default)]

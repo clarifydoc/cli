@@ -6,7 +6,7 @@ use lookup::LookupSet;
 use model::is_word_byte;
 
 use crate::code::Blanked;
-use crate::facts::{Call, Reaches};
+use crate::facts::{Call, CallList};
 use crate::lines::Line;
 use crate::spec::CallPattern;
 
@@ -150,18 +150,11 @@ pub fn is_type_shaped(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_uppercase()) && name.bytes().all(is_word_byte) && name.bytes().any(|b| b.is_ascii_lowercase())
 }
 
-/// The calls of one body, each name once: where it stands first.
+/// Takes the calls of one body, each name once: where it stands first.
 #[derive(Default)]
 pub struct Calls<'t> {
-    list: Vec<Taken<'t>>,
+    list: CallList<'t>,
     seen: Seen<'t>,
-}
-
-struct Taken<'t> {
-    call: Call<'t>,
-    /// It is one of a member whose name says nothing. What stands before that name can still say that it is one of the
-    /// project, and until that is asked it does not count.
-    is_held: bool,
 }
 
 impl<'t> Calls<'t> {
@@ -169,35 +162,27 @@ impl<'t> Calls<'t> {
     // port: src/extractors/shared/call-graph.ts#holdNoiseCall@dc861765ee99
     pub fn take(&mut self, name: impl Into<Cow<'t, str>>, (line, column): (u32, u32), is_noise: bool) {
         let name = name.into();
-        if self.seen.insert(&name) && (!is_noise || name.contains('.')) {
-            self.list.push(Taken { call: Call { name, line, column, reaches: Reaches::Internal }, is_held: is_noise });
+        if !self.seen.insert(&name) {
+            return;
+        }
+        if !is_noise {
+            self.list.push(Call::new(name, line, column));
+        } else if name.contains('.') {
+            self.list.hold(Call::new(name, line, column));
         }
     }
 
-    /// Whether there is none but those that are held.
-    pub fn is_empty(&self) -> bool {
-        self.iter().next().is_none()
+    pub fn finish(self) -> CallList<'t> {
+        self.list
     }
+}
 
-    pub fn iter(&self) -> impl Iterator<Item = &Call<'t>> {
-        self.list.iter().filter(|taken| !taken.is_held).map(|taken| &taken.call)
-    }
-
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Call<'t>> {
-        self.list.iter_mut().filter(|taken| !taken.is_held).map(|taken| &mut taken.call)
-    }
-
-    pub fn retain(&mut self, mut keeps: impl FnMut(&Call<'t>) -> bool) {
-        self.list.retain(|taken| keeps(&taken.call));
-    }
-
-    /// Those that are held and called on a type count from now on, each where it stands. The others go.
+impl CallList<'_> {
+    /// Those that are held and called on a type count from now on. The others go.
     ///
     // port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@82f2765a73c6
-    // port: src/extractors/shared/call-graph.ts#restoreHeldCalls@79660cd37d2c
-    pub fn restore(&mut self) {
-        self.list.retain(|taken| !taken.is_held || type_receiver(&taken.call.name).is_some());
-        self.list.iter_mut().for_each(|taken| taken.is_held = false);
+    pub fn restore_on_types(&mut self) {
+        self.restore(|call| type_receiver(&call.name).is_some());
     }
 }
 
@@ -238,13 +223,14 @@ impl<'t> LineCalls<'t> {
 
     /// Whether a call was found that a name of every library does not hide.
     pub fn is_empty(&self) -> bool {
-        self.calls.is_empty()
+        self.calls.list.is_empty()
     }
 
     /// The calls, with those held back whose receiver is a type.
-    pub fn finish(mut self) -> Calls<'t> {
-        self.calls.restore();
-        self.calls
+    pub fn finish(self) -> CallList<'t> {
+        let mut calls = self.calls.finish();
+        calls.restore_on_types();
+        calls
     }
 }
 
@@ -278,7 +264,7 @@ mod tests {
     use super::*;
     use crate::pieces::each_text;
 
-    fn names(calls: &Calls) -> Vec<String> {
+    fn names(calls: &CallList) -> Vec<String> {
         calls.iter().map(|call| call.name.to_string()).collect()
     }
 
@@ -290,7 +276,7 @@ mod tests {
             calls.add(&line, name, name.rsplit('.').next().unwrap(), at);
         }
         let calls = calls.finish();
-        assert_eq!(calls.iter().next().unwrap().column, 2);
+        assert_eq!(calls[0].column, 2);
         assert_eq!(names(&calls), ["kit", "club.if", "synchronizedly"]);
     }
 
@@ -306,7 +292,7 @@ mod tests {
         for name in ["map", "Kit.map", "goal", "Kit.each", "kit.map", "KIT.map", "None.map", "Ki-t.map", "Club.kit.map"] {
             calls.add(&line, name, name.rsplit('.').next().unwrap(), 0);
         }
-        assert_eq!(names(&calls.calls), ["goal"]);
+        assert_eq!(names(&calls.calls.list), ["goal"]);
         assert_eq!(names(&calls.finish()), ["Kit.map", "goal", "Kit.each"]);
 
         let mut held = LineCalls::default();
@@ -320,7 +306,7 @@ mod tests {
         for name in (0..100).chain(0..100) {
             calls.add(&Line::new(""), format!("goal{name}"), "goal", 0);
         }
-        assert_eq!(calls.finish().iter().count(), 100);
+        assert_eq!(calls.finish().len(), 100);
     }
 
     #[test]

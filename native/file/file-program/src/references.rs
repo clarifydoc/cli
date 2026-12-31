@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use file_core::facts::Function;
 use file_core::{type_names, type_references, TypeReference};
 use lookup::{LookupMap, LookupSet};
 use model::type_text::bare_supertype_name;
@@ -9,7 +10,6 @@ use model::Writer;
 
 use crate::class::Class;
 use crate::entities::Relation;
-use crate::function::Function;
 use crate::program::Draft;
 
 /// Names that stand for no type of the project where they are declared.

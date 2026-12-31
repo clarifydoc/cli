@@ -161,7 +161,7 @@ impl<'t> Program<'t> for Reading<'t> {
 
     /// The calls are settled by now.
     fn settle(&self, draft: &mut Draft<'t>, imports: &[Import<'t>], _: &mut Facts) {
-        let targets = draft.members().flat_map(|function| function.calls.iter()).filter(|call| call.facts().target.is_some()).count();
+        let targets = draft.members().flat_map(|function| function.calls.iter()).filter(|call| call.target().is_some()).count();
         if !imports.is_empty() && targets > 0 {
             draft.functions.iter_mut().for_each(|function| function.is_async = true);
         }

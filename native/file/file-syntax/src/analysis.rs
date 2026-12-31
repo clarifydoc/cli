@@ -57,9 +57,9 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     }
     if !found.outside.is_empty() {
         let calls = std::mem::take(&mut found.outside);
-        found.functions.insert(0, Function { calls, ..Function::new(SETUP, 1, 1) });
+        found.functions.insert(0, Function::setup(calls));
     }
-    found.functions.iter_mut().for_each(|function| function.calls.restore());
+    found.functions.iter_mut().for_each(|function| function.calls.restore_on_types());
     classify(&mut found.functions, &found.imports, syntax.request_roots);
     let frameworks = hints.of(found.imports.iter().map(|import| &*import.source));
     if let Some(finish) = finish {
@@ -69,7 +69,7 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     if let Some(docs) = syntax.docs {
         // Of the file as it is written: a language that changes the text leaves the lines where they are.
         let docs = Docs::new(file.text, docs);
-        for function in found.functions.iter_mut().filter(|function| !function.called().starts_with('<')) {
+        for function in found.functions.iter_mut().filter(|function| !function.name.starts_with('<')) {
             function.doc = docs.above(function.line);
         }
     }
@@ -94,11 +94,11 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
         write_errors(&mut out, &tree, units(text));
     }
     of_text.write_flags(&mut out);
-    let measured: Vec<&Function> = found.functions.iter().filter(|function| is_measured(function.called())).collect();
+    let measured: Vec<&Function> = found.functions.iter().filter(|function| is_measured(&function.name)).collect();
     out.some_list("complexities", &measured, |out, function| {
         let measured = syntax.complexity.of(&tree, function.line, function.end_line);
         out.object(|out| {
-            out.key("functionName").text(function.called());
+            out.key("functionName").text(&function.name);
             out.key("complexity").whole(1 + measured.branches);
             out.key("line").whole(function.line.into());
             out.key("endLine").whole(function.end_line.into());
@@ -110,7 +110,7 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     of_text.write_issues(&mut out, file.path);
     // port: src/core/file-analyzer.ts#mergeTypeRefs@5c2a59d395a9
     let references = type_references(
-        found.functions.iter().map(|function| (function.called(), function.calls.iter().map(|call| (&*call.name, call.line)))),
+        found.functions.iter().map(|function| (&*function.name, function.calls.iter().map(|call| (&*call.name, call.line)))),
         file.builtin_types,
     );
     let mut seen = LookupSet::default();

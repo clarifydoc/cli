@@ -61,7 +61,8 @@ pub fn list_from<'t>(first: &'t str, below: impl Iterator<Item = &'t str>) -> Op
 
 impl Param<'_> {
     fn into_owned<'o>(self) -> Param<'o> {
-        Param { name: Cow::Owned(self.name.into_owned()), default: self.default.map(|text| Cow::Owned(text.into_owned())) }
+        let own = |text: Cow<str>| Cow::Owned(text.into_owned());
+        Param { name: own(self.name), of: self.of.map(own), is_part: self.is_part, default: self.default.map(own) }
     }
 }
 
@@ -117,7 +118,7 @@ mod tests {
 
     fn read(text: &str, name: &str) -> Vec<String> {
         let lines: Vec<Line> = text.split('\n').map(Line::new).collect();
-        params(&lines, name, |raw| Some(Param { name: trim(raw).into(), default: None })).into_iter().map(|p| p.name.into_owned()).collect()
+        params(&lines, name, |raw| Some(Param { name: trim(raw).into(), ..Param::default() })).into_iter().map(|p| p.name.into_owned()).collect()
     }
 
     #[test]

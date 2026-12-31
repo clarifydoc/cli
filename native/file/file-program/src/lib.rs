@@ -8,19 +8,15 @@ mod alias_flow;
 mod analysis;
 mod attributes;
 mod body;
-mod call;
 mod class;
 mod code;
 mod core_type;
 mod data;
 mod declared;
 mod entities;
-mod flow;
 mod forms;
-mod function;
 mod functions;
 mod http_status;
-mod import;
 mod inflection;
 mod made;
 mod members;
@@ -28,8 +24,6 @@ mod messages;
 mod metrics;
 mod names;
 mod parsed;
-#[cfg(test)]
-mod pieces;
 mod program;
 mod receivers;
 mod recorder;
@@ -44,23 +38,24 @@ mod tests;
 mod uses;
 mod verbs;
 
+pub use file_core::facts::{
+    ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, Cell, FieldUse, Flow, Function, Generic, Handed, Import, Local, Origin, Param, Reaches,
+    ReceiverSource, RequestAccess, Response, Test,
+};
+
 pub use alias_flow::{AliasFlow, Flowed};
 pub use analysis::read;
 pub use attributes::attributes_above;
 pub use body::{inline_body_column, Body};
-pub use call::{ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, Handed, Origin, ReceiverSource};
 pub use class::{Class, ClassKind, Field, Layout};
 pub use code::Code;
 pub use core_type::core_type;
 pub use data::{BaseRef, DataSource, WhereField, WhereObject};
 pub use declared::{Named, Variable};
 pub use entities::{Entities, Relation, Said};
-pub use flow::{Cell, Flow};
 pub use forms::{blank_group_word, blank_range, blanked_text, character_literal, code_of, cover, cover_word, spans_of, Blankings, Forms, Lexicon, Quoted};
-pub use function::{FieldUse, Function, Generic, Local, Param, RequestAccess, Response, Test};
 pub use functions::{adopt_made, by_place, of_line, place_of_name, tell, tell_made};
 pub use http_status::status_code;
-pub use import::Import;
 pub use inflection::underscore;
 pub use made::{LiteralRules, Made};
 pub use members::{members, Member};

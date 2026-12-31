@@ -117,7 +117,7 @@ pub fn param(text: &str) -> Option<Param<'_>> {
     let (name, of, pattern) = named(text)?;
     // `State(Clubs { db, .. }): State<Clubs>` names a part of the value, and `State(clubs)` all of it.
     let is_part = name != pattern && !js_regex!(r"^[\w:]+\(\s*(?:ref\s+)?(?:mut\s+)?\w+\s*\)$").test(pattern);
-    Some(Param { name: name.into(), of: Some(of.into()), is_part })
+    Some(Param { name: name.into(), of: Some(of.into()), is_part, ..Param::default() })
 }
 
 /// The name, the type and the pattern that names it.

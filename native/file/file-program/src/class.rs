@@ -2,11 +2,10 @@
 
 use std::borrow::Cow;
 
+use file_core::facts::keys::{flag, names, text, text_list};
+use file_core::facts::Function;
 use file_core::{write_record, Record};
 use model::Writer;
-
-use crate::call::{flag, names, text, text_list};
-use crate::function::Function;
 
 /// What a type is, where the TypeScript says it (`ClassInfo.kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -21,7 +21,7 @@ pub fn dapr<'t>(is_publish: bool, method: &str, topic: Cow<'t, str>, line: u32) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pieces::json;
+    use file_core::pieces::json;
 
     #[test]
     fn both_ends_name_the_topic() {

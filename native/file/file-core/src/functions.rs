@@ -3,7 +3,7 @@
 use crate::blocks::inline_body;
 use crate::calls::{is_keyword, LineCalls};
 use crate::code::Blanked;
-use crate::facts::{Function, SETUP};
+use crate::facts::Function;
 use crate::lines::Line;
 use crate::params::params;
 use crate::spec::Spec;
@@ -58,5 +58,5 @@ pub fn setup<'t>(lines: &[Line<'t>], functions: &[Function<'t>], spec: &Spec, bl
         from = from.max(function.end_line as usize);
     }
     read_calls(&mut calls, lines, from..lines.len(), spec, blanked);
-    (!calls.is_empty()).then(|| Function { calls: calls.finish(), ..Function::new(SETUP, 1, 1) })
+    (!calls.is_empty()).then(|| Function::setup(calls.finish()))
 }

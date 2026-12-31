@@ -10,7 +10,7 @@ use js_regex::js_regex;
 // port: src/extractors/plugins/stylesheet/index.ts#parseStyleParam@e7759cb293f4
 pub fn param(raw: &str) -> Option<Param<'_>> {
     let found = js_regex!(r"^\s*[$@]([\w-]+)(?:\.\.\.)?\s*(?::\s*(.+?))?\s*$").exec(raw, 0)?;
-    Some(Param { name: found.get(1)?.into(), default: found.get(2).map(Cow::Borrowed) })
+    Some(Param { name: found.get(1)?.into(), default: found.get(2).map(Cow::Borrowed), ..Param::default() })
 }
 
 /// A path as the source of an import: a relative path or a package (`~kit/colors`). None of a module of the language, a

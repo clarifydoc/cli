@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use file_core::docs::one_spaced;
-use file_core::{File, Import, Runs, TestCase};
+use file_core::{File, Import, Test};
 use file_syntax::{Found, Prepared};
 use js_regex::{js_regex, units};
 use lookup::LookupMap;
@@ -102,7 +102,7 @@ impl<'t> Tests<'t> {
 }
 
 fn runs(source: String, line: u32) -> Import<'static> {
-    Import { runs: Some(Runs::BeforeTheLine), ..Import::new(source, line) }
+    Import { runs: true, runs_first: true, ..Import::new(source, line) }
 }
 
 fn title(written: &str) -> String {
@@ -124,12 +124,15 @@ fn name_tests(found: &mut Found, titles: LookupMap<String, String>, runs: Vec<Im
     found.imports.extend(runs);
     for function in &mut found.functions {
         // A test that could not be read as a function is still a command of the file.
-        function.calls.retain(|call| !js_regex!(r"^__bats_test_\d+$").test(&*call.name));
-        if let Some(title) = titles.get(function.name).filter(|title| !title.is_empty()) {
-            function.title = Some(title.clone());
-            function.test = Some(TestCase::Case);
-        } else if matches!(function.name, "setup" | "teardown" | "setup_file" | "teardown_file" | "setup_suite" | "teardown_suite") {
-            function.test = Some(TestCase::Hook);
-        }
+        function.calls.list.retain(|call| !js_regex!(r"^__bats_test_\d+$").test(&*call.name));
+        let kind = if let Some(title) = titles.get(&*function.name).filter(|title| !title.is_empty()) {
+            function.name = title.clone().into();
+            "case"
+        } else if matches!(&*function.name, "setup" | "teardown" | "setup_file" | "teardown_file" | "setup_suite" | "teardown_suite") {
+            "hook"
+        } else {
+            continue;
+        };
+        function.test = Some(Test { title: function.name.clone(), kind, ..Test::default() });
     }
 }

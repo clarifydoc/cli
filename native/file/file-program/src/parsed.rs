@@ -3,10 +3,9 @@
 
 use std::borrow::Cow;
 
+use file_core::facts::{Cell, Flow, Handed};
 use model::{Kind, Read, Reader};
 
-use crate::call::Handed;
-use crate::flow::{Cell, Flow};
 use crate::recorder::{FoundCall, Nearest, Receiver};
 
 /// What the tree says of a file.

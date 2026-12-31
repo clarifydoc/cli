@@ -2,10 +2,10 @@
 
 use std::borrow::Cow;
 
+use file_core::facts::keys::{flag, names, text, whole};
+use file_core::facts::Origin;
 use file_core::Record;
 use model::Writer;
-
-use crate::call::{flag, names, text, whole, Origin};
 
 /// A request, a statement, a message (`DataSourceInfo`).
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -135,7 +135,7 @@ impl Record for DataSource<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pieces::json;
+    use file_core::pieces::json;
 
     #[test]
     fn a_statement_says_what_it_filters_on() {

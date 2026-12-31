@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use file_core::{is_noise, Facts, Record};
-use file_program::{Call, Draft, Forms, Function, Import};
+use file_program::{Call, Draft, Forms, Function, Import, Reaches};
 use js_regex::js_regex;
 use lookup::LookupMap;
 use model::Writer;
@@ -108,7 +108,7 @@ pub fn follow<'t>(forms: &Forms<'t>, is_root: bool, draft: &mut Draft<'t>, impor
 
 /// Whether nothing says yet which file a call goes to, and its name is a path.
 fn is_path_call(call: &Call) -> bool {
-    call.name.contains("::") && !call.name.contains('.') && call.facts().target.is_none()
+    call.name.contains("::") && !call.name.contains('.') && call.target().is_none()
 }
 
 impl Modules<'_, '_> {
@@ -186,7 +186,7 @@ impl Modules<'_, '_> {
         });
         let member = member.to_owned();
         let facts = call.facts_mut();
-        facts.target = Some(target.into());
+        facts.reaches = Reaches::CrossFile { target: target.into(), confidence: "EXTRACTED" };
         facts.member = Some(member.into());
     }
 
@@ -264,7 +264,7 @@ impl Modules<'_, '_> {
         }
         let globs = self.globs(forms);
         let rename = |function: &mut Function| {
-            for call in function.calls.iter_mut().filter(|call| call.facts().target.is_none() && !call.name.contains([':', '.'])) {
+            for call in function.calls.iter_mut().filter(|call| call.target().is_none() && !call.name.contains([':', '.'])) {
                 let Some(module) = self.around(call.line) else { continue };
                 let of =
                     |path: &str| self.inline.iter().find(|module| module.path == path).and_then(|module| renamed.get(&(&*module.path, call.name.to_string())));
@@ -330,7 +330,7 @@ mod tests {
             facts.after();
             follow(forms, true, &mut draft, imports, &mut facts);
             let calls = draft.functions.iter().flat_map(|function| function.calls.iter());
-            let told = calls.map(|call| call.facts().target.as_ref().map_or(call.name.to_string(), |target| format!("{} -> {target}", call.name))).collect();
+            let told = calls.map(|call| call.target().map_or(call.name.to_string(), |target| format!("{} -> {target}", call.name))).collect();
             (draft.functions.iter().map(|function| function.name.to_string()).collect(), told)
         })
     }

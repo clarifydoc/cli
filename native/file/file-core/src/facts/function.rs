@@ -2,11 +2,15 @@
 
 use std::borrow::Cow;
 
-use file_core::{write_record, Record, SETUP};
 use model::Writer;
 
-use crate::call::{flag, names, text, text_list, CallList};
-use crate::flow::Flow;
+use super::call::CallList;
+use super::flow::Flow;
+use super::keys::{flag, names, text, text_list};
+use crate::records::{write_record, Record};
+
+/// The name of the function that stands for what a file runs outside of its functions.
+pub const SETUP: &str = "<setup>";
 
 /// A parameter.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -15,6 +19,7 @@ pub struct Param<'t> {
     pub of: Option<Cow<'t, str>>,
     /// The name is only a part of the value that has the type. The analysis does not say it.
     pub is_part: bool,
+    pub default: Option<Cow<'t, str>>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -161,7 +166,7 @@ impl Record for Param<'_> {
     fn write(&self, out: &mut Writer) {
         out.key("name").text(&self.name);
         out.key("type").text_or_null(self.of.as_deref());
-        out.key("defaultValue").null();
+        out.key("defaultValue").text_or_null(self.default.as_deref());
     }
 }
 

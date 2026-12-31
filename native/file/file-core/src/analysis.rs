@@ -133,7 +133,7 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     out.key("projectId").text(file.project);
     out.key("imports").list(&imports, write_record);
     out.key("exports").open(Kind::List);
-    functions[exported..].iter().for_each(|function| write_export(&mut out, function.name, "function", function.line));
+    functions[exported..].iter().for_each(|function| write_export(&mut out, &function.name, "function", function.line));
     write_items(&mut out, &std::mem::take(&mut facts.exports).finish());
     out.close(Kind::List);
     out.key("functions").list(&functions, write_record);
@@ -143,7 +143,7 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     of_text.write_flags(&mut out);
     of_text.write_issues(&mut out, file.path);
     let references =
-        type_references(functions.iter().map(|function| (function.name, function.calls.iter().map(|call| (&*call.name, call.line)))), file.builtin_types);
+        type_references(functions.iter().map(|function| (&*function.name, function.calls.iter().map(|call| (&*call.name, call.line)))), file.builtin_types);
     if !(references.is_empty() && of_classes.is_empty()) {
         out.key("typeReferences").open(Kind::List);
         write_items(&mut out, &of_classes);
@@ -153,7 +153,7 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     let measured: Vec<_> = functions[exported..].iter().zip(complexities).collect();
     out.some_list("complexities", &measured, |out, (function, complexity)| {
         out.open(Kind::Object);
-        out.key("functionName").text(function.name);
+        out.key("functionName").text(&function.name);
         out.key("complexity").whole((*complexity).into());
         out.key("line").whole(function.line.into());
         out.key("endLine").whole(function.end_line.into());

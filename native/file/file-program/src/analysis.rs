@@ -3,16 +3,15 @@
 use std::borrow::Cow;
 
 use file_core::docs::Docs;
+use file_core::facts::{CallList, Import, Reaches};
 use file_core::{complexity, is_test, write_export, write_record, Answer, Blanked, Facts, File, FrameworkHints, OfText, Source, Spec, SETUP};
 use js_regex::{js_regex, units};
 use lookup::LookupMap;
 use model::{is_space, Kind, Writer};
 
-use crate::call::CallList;
 use crate::entities::merge;
 use crate::forms::{Blankings, Forms};
 use crate::functions::{of_lines, of_tree, setup, structure};
-use crate::import::Import;
 use crate::metrics;
 use crate::parsed::{decode, Tree};
 use crate::program::{Draft, Language, Program, Texts};
@@ -234,10 +233,10 @@ fn follow_imports<'t>(draft: &mut Draft<'t>, imports: &[Import<'t>]) {
         return;
     }
     let follow = |calls: &mut CallList<'t>| {
-        for call in calls.iter_mut().filter(|call| call.facts().target.is_none()) {
+        for call in calls.iter_mut().filter(|call| call.target().is_none()) {
             // An import of nothing names no file.
             if let Some(source) = imported.get(&call.name).filter(|source| !source.is_empty()) {
-                call.facts_mut().target = Some(source.clone());
+                call.facts_mut().reaches = Reaches::CrossFile { target: source.clone(), confidence: "EXTRACTED" };
             }
         }
     };

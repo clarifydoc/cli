@@ -130,7 +130,7 @@ fn drop_relation_fields(classes: &mut [Class], relations: &[Relation]) {
 mod tests {
     use super::*;
     use crate::class::{Field, Layout};
-    use crate::pieces::json;
+    use file_core::pieces::json;
 
     fn class(name: &'static str, line: u32, fields: &[&'static str]) -> Class<'static> {
         let fields = fields.iter().map(|&name| Field { name: name.into(), is_public: true, ..Field::default() }).collect();

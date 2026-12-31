@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::{Import, Runs};
+use file_core::Import;
 use file_tree::Node;
 use js_regex::js_regex;
 use model::trim;
@@ -106,7 +106,7 @@ impl<'t> Imports<'t> {
             word.map(|word| unquoted(word, word)).filter(|word| js_regex!(r"^[$`]|^[.~]?\/|^[\w.-]+\/").test(&**word))
         };
         let path = run.and_then(|run| self.path(run)).filter(|path| is_script(path));
-        self.found.extend(path.map(|path| Import { runs: Some(Runs::BehindTheLine), ..Import::new(path, line) }));
+        self.found.extend(path.map(|path| Import { runs: true, ..Import::new(path, line) }));
     }
 
     /// Where a path leads: from the folder of the script (`./lib/kit.sh`) where it says so, else from the folder the script
