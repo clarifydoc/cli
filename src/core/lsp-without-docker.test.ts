@@ -21,6 +21,7 @@ class Referee {
     }
     fun whistle(home: String, away: String) {
         startMatch(2u)
+        startMatch(3u)
     }
 }
 `,
@@ -49,6 +50,10 @@ async function run(engine: string, lsp: boolean, files: Record<string, string> =
 /** What stands among the lines, in their order. */
 const among = (said: readonly string[], parts: readonly string[]): string[] => said.flatMap((line) => parts.filter((part) => line.includes(part)));
 
+/** Two methods of one name are two callers. One that calls the function twice has one link, on the first of its lines. */
+const BRIDGES = ["7 Referee.whistle(UInt)", "10 Referee.whistle(String,String)"];
+const told = (link: SymbolLink): string => `${link.sourceLine} ${link.sourceSymbol}`;
+
 const STEP = "Running LSP enhancement...";
 const WARNING = "Docker is not available. LSP enhancement will be skipped.";
 const IN_TYPESCRIPT = "Edges of the links: worked out in TypeScript";
@@ -64,15 +69,14 @@ describe("a run with LSP and without Docker", () => {
     const lines = ["Calls through generated bindings: 2", STEP, WARNING, "Enriching graphs", IN_TYPESCRIPT];
     expect(among(said, lines)).toEqual(lines.slice(0, 4));
     expect(lspStats).toMatchObject({ serversUsed: [], lspResolvedCount: 0, referenceLinksCount: 0 });
-    // Two calls of one name to one function are one link.
-    expect(bridges.map((link) => link.sourceLine)).toEqual([7]);
+    expect(bridges.map(told)).toEqual(BRIDGES);
   });
 
-  it("without LSP says nothing of it, and lists both calls", async () => {
+  it("without LSP says nothing of it, and lists the same calls", async () => {
     const { said, lspStats, bridges } = await run("rust", false);
     expect(among(said, [STEP, WARNING, IN_TYPESCRIPT])).toEqual([]);
     expect(lspStats).toBeUndefined();
-    expect(bridges.map((link) => link.sourceLine)).toEqual([7, 10]);
+    expect(bridges.map(told)).toEqual(BRIDGES);
   });
 
   it("asks nobody where no language has a server", async () => {

@@ -4,7 +4,7 @@ use super::call_columns::columns;
 use super::folded::{fold_into, rank_of, same_overload, CallNames, LinkKey};
 use crate::calls::Usage;
 use crate::tail::{LinkId, Links, Tail};
-use crate::{Calls, Link, Res};
+use crate::{Calls, Cx, Link, Res};
 use link_api::{is_said, NumberMap};
 
 /// Folds the links that differ only in how a name is spelled, the pending ones behind those of the list.
@@ -19,21 +19,35 @@ pub(in crate::tail) fn appended(tail: &mut Tail) -> Res<()> {
     Ok(())
 }
 
-/// Folds the links of the list and, behind them, those of [`Tail::pending`], and says which links those are now. A row keeps
-/// the place where it was seen first.
+/// The same for links that come behind the linker.
+pub fn folded_links(cx: Cx, made: impl Iterator<Item = Link>) -> Vec<Link> {
+    let mut links = Links::default();
+    let ids: Vec<LinkId> = made.map(|link| links.keep(link, None)).collect();
+    fold(cx, &mut links, ids).into_iter().map(|link| *links.get(link)).collect()
+}
+
+/// Folds the links of the list and, behind them, those of [`Tail::pending`], and says which links those are now.
+fn folded_behind(tail: &mut Tail) -> Vec<LinkId> {
+    let pending = std::mem::take(&mut tail.pending);
+    let pending = tail.list(pending);
+    let list = tail.links.replace(Vec::new());
+    let rows = fold(tail.cx, &mut tail.links, list.into_iter().chain(pending.iter().copied()));
+    tail.links.replace(rows);
+    pending
+}
+
+/// One link for those that are one row, at the place where the first of them was seen.
 // port: src/core/symbol-dedup.ts#dedupSymbolLinks@185422dab8a7
 // port: src/core/symbol-dedup.ts#dedupSymbolLinksAppend@11074e97d68c
 // port: src/core/symbol-dedup.ts#remembered@322067d2d3d3
 // port: src/core/symbol-dedup.ts#dedupInto@01fc8920effb
-fn folded_behind(tail: &mut Tail) -> Vec<LinkId> {
-    let pending = std::mem::take(&mut tail.pending);
-    let pending = tail.list(pending);
-    let (texts, calls) = (&tail.cx.run.texts, &tail.cx.caches.calls);
-    let links = &mut tail.links;
+fn fold(cx: Cx, links: &mut Links, list: impl IntoIterator<Item = LinkId>) -> Vec<LinkId> {
+    let (texts, calls) = (&cx.run.texts, &cx.caches.calls);
+    let list = list.into_iter();
     let mut names = CallNames::default();
     let mut seen: NumberMap<LinkKey, u32> = NumberMap::default();
-    let mut rows: Vec<LinkId> = Vec::with_capacity(links.len());
-    for link in links.replace(Vec::new()).into_iter().chain(pending.iter().copied()) {
+    let mut rows: Vec<LinkId> = Vec::with_capacity(list.size_hint().0);
+    for link in list {
         let next = rows.len() as u32;
         let row = *seen.entry(LinkKey::of(texts, &mut names, links.get(link))).or_insert(next);
         if row == next {
@@ -43,8 +57,7 @@ fn folded_behind(tail: &mut Tail) -> Vec<LinkId> {
             *row = joined(links, calls, *row, link);
         }
     }
-    links.replace(rows);
-    pending
+    rows
 }
 
 /// The link that stands for both.

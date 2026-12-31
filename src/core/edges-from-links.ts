@@ -117,8 +117,7 @@ function checkSession(session: LinkerSession, { analyses, links }: EdgesFromLink
 }
 
 function withBridges({ analyses, links }: EdgesFromLinks, rules: readonly ForeignBindingRule[]): { links: SymbolLink[]; bridges: number } {
-  const bridges = foreignBindingLinks(analyses, rules);
-  return { links: withForeignBindingLinks(links, bridges), bridges: bridges.length };
+  return withForeignBindingLinks(links, foreignBindingLinks(analyses, rules));
 }
 
 function joined({ analyses, classes }: EdgesFromLinks, known: SymbolLink[], { componentGraph, linkGraph, embedded }: JoinInput): Omit<JoinedEdges, "bridges"> {

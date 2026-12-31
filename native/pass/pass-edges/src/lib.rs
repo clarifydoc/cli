@@ -15,7 +15,7 @@ pub use rules::Rules;
 
 use graph::Graph;
 use link_api::{NumberSet, Res};
-use link_core::{Cx, Link};
+use link_core::{folded_links, Cx, Link};
 use link_shared::launch::{Called, Launch, LaunchCx, LaunchRule};
 
 /// What the steps read beside the facts and the links.
@@ -55,6 +55,8 @@ pub fn edges_from_links(cx: Cx, links: &[&Link], input: Input, launch_rules: &[L
     kept.retain(|(at, _)| collisions.binary_search(at).is_err());
     gone.extend(collisions);
     gone.sort_unstable();
+    // Every call was asked for what it stands instead of, so two of them may be one link now.
+    let bridge = folded_links(cx, bridge.into_iter());
 
     let links: Vec<&Link> = kept.into_iter().map(|(_, link)| link).chain(&bridge).collect();
     let mut graph = Graph::new(component_graph);
@@ -74,7 +76,7 @@ pub fn edges_from_links(cx: Cx, links: &[&Link], input: Input, launch_rules: &[L
 }
 
 /// The call that a link stands for: a generated module states what it runs, so what the linker guessed for it goes.
-// port: src/core/foreign-bindings.ts#withForeignBindingLinks@c1ae2a35ce3b
+// port: src/core/foreign-bindings.ts#withForeignBindingLinks@9a94b654a6ff
 fn call_of(link: &Link) -> (model::FileId, u32, link_api::Text) {
     (link.source_file, link.source_line, link.call_name)
 }

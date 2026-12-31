@@ -1504,7 +1504,6 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
     return better;
   };
   // Step 4c: what the final links say to the graphs, on the session the linker left where it ran in Rust.
-  let bridges = 0;
   const joined = await edgesFromLinks({
     analyses: allAnalyses,
     links,
@@ -1516,7 +1515,6 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
     onDisk: diskFileExists(projectRoot),
     ...(hasServers ? { enhanced } : {}),
     bridged: (count) => {
-      bridges = count;
       if (count > 0) progress.detail(`  Calls through generated bindings: ${count}`);
     },
     joining: () => {
@@ -1534,8 +1532,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   });
   const { importsOnly } = joined;
   const componentLaunches = [...joined.launches, ...projectPassResult.launches];
-  // Two calls through generated bindings may be one link (two methods of one name that both call `sell`). Those of the linker never are.
-  let symbolLinks = lspStats === withoutServers && bridges > 0 ? dedupSymbolLinks(joined.links) : joined.links;
+  let symbolLinks = joined.links;
 
   // Step 2d (after the files): deployment topology from compose, Kubernetes, Terraform and Dockerfiles,
   // plus the infrastructure code declares (FileAnalysis.deployedResources — CDK stacks).

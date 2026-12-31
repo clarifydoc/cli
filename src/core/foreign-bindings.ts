@@ -4,6 +4,8 @@ import { FOREIGN_BINDING_READERS } from "../extractors/registry.js";
 import type { ClassInfo, FileAnalysis, ForeignBindingRule, FunctionInfo, SubProject, SymbolLink } from "../types/analysis.js";
 import { ownValue } from "../extractors/shared/own-value.js";
 import { cutText } from "./cut-text.js";
+import { ownerIndex, type OwnerIndex } from "./owner-paths.js";
+import { dedupSymbolLinks, markTwinCaller } from "./symbol-dedup.js";
 
 /**
  * Calls across a generated language bridge: a module a code generator writes
@@ -424,11 +426,15 @@ export function foreignBindingLinks(analyses: readonly FileAnalysis[], rules: re
       ...a.functions.map((fn) => ({ symbol: fn.name, fn, owner: null })),
       ...a.classes.flatMap((c) => c.methods.map((fn) => ({ symbol: `${c.name}.${fn.name}`, fn, owner: c }))),
     ];
+    const seen = new Set<string>();
+    const twice = new Set<string>();
+    for (const { symbol } of callers) (seen.has(symbol) ? twice : seen).add(symbol);
+    let ids: OwnerIndex | undefined;
     for (const { symbol, fn, owner } of callers) {
       for (const call of fn.calls) {
         const hit = loaded(call) ?? target(call.name, fn, owner);
         if (!hit) continue;
-        links.push({
+        const link: SymbolLink = {
           sourceFile: a.filePath,
           sourceSymbol: symbol,
           sourceLine: call.line,
@@ -439,7 +445,11 @@ export function foreignBindingLinks(analyses: readonly FileAnalysis[], rules: re
           confidence: "EXTRACTED",
           strategy: FOREIGN_BINDING_STRATEGY,
           relation: "calls",
-        });
+        };
+        // Two methods of one name are two callers: the id that the link gets last tells them apart.
+        const id = twice.has(symbol) ? (ids ??= ownerIndex(a)).functionContaining(symbol, call.line) : symbol;
+        if (id !== symbol) markTwinCaller(link, id);
+        links.push(link);
       }
     }
   }
@@ -448,11 +458,15 @@ export function foreignBindingLinks(analyses: readonly FileAnalysis[], rules: re
 
 /**
  * `links` with the bridge's links in place of what the linker guessed for the same calls (a namesake method of
- * an unrelated class, a same-named function elsewhere): the generated module states what each call runs.
+ * an unrelated class, a same-named function elsewhere): the generated module states what each call runs. Like the
+ * linker's own, they are one link for each caller, callee and call name; `bridges` says how many that are.
  */
-export function withForeignBindingLinks(links: SymbolLink[], bridged: readonly SymbolLink[]): SymbolLink[] {
-  if (bridged.length === 0) return links;
+export function withForeignBindingLinks(links: SymbolLink[], bridged: SymbolLink[]): { links: SymbolLink[]; bridges: number } {
+  if (bridged.length === 0) return { links, bridges: 0 };
   const key = (l: SymbolLink) => `${l.sourceFile}\0${l.sourceLine}\0${l.callName}`;
   const calls = new Set(bridged.map(key));
-  return [...links.filter((l) => !calls.has(key(l))), ...bridged];
+  // Asked of every call, before two of them are one link.
+  const rest = links.filter((l) => !calls.has(key(l)));
+  const folded = dedupSymbolLinks(bridged);
+  return { links: [...rest, ...folded], bridges: folded.length };
 }

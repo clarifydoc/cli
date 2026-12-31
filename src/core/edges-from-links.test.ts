@@ -397,6 +397,23 @@ describe("the calls through generated bindings", () => {
     expect(said(links, "ios/Kit/Sources/LeagueKit/Wrapper.swift")).toEqual(["2 startMatch → league/src/lib.rs::start_match"]);
     for (const decoy of ["android/Decoy.kt", "ios/Kit/Sources/Away/Decoy.swift"]) expect(said(links, decoy)).toEqual([]);
   });
+
+  it("are one for each caller, of two methods of one name one each, and take the place of every guess", async () => {
+    const analyses = await analysesOf({
+      ...WASM_FILES,
+      "android/Referee.kt": "import com.example.kit.sell_club\n\nclass Referee {\n    fun whistle(id: Int) {\n        sell_club()\n    }\n    fun whistle(home: String) {\n        sell_club()\n    }\n    fun rest() {\n        sell_club()\n    }\n}\n",
+    });
+    // One caller that calls it once more, and what the linker guessed for both calls.
+    const rest = analyses.find((a) => a.filePath === "android/Referee.kt")!.classes[0]!.methods[2]!;
+    rest.calls.push({ ...rest.calls[0]!, line: 13 });
+    const guesses = [11, 13].map((sourceLine) => link("android/Referee.kt", "Referee.rest", "web/own.ts", "listClubs", { sourceLine, callName: "sell_club" }));
+    const { links } = await agreed(analyses, { rules: [{ ...WASM, importModule: "com.example.kit", importerExtensions: [".kt"] }], pendingLinks: guesses });
+    expect(links.filter((l) => l.sourceFile === "android/Referee.kt").map((l) => [l.sourceSymbol, l.sourceLine, l.targetFile, l.twin, l.alsoAt?.map((at) => at.line)])).toEqual([
+      ["Referee.whistle", 5, "squad/src/lib.rs", "Referee.whistle(Int)", undefined],
+      ["Referee.whistle", 8, "squad/src/lib.rs", "Referee.whistle(String)", undefined],
+      ["Referee.rest", 11, "squad/src/lib.rs", undefined, [13]],
+    ]);
+  });
 });
 
 describe("the links that only a name makes", () => {

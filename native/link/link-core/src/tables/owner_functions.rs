@@ -123,7 +123,7 @@ impl<'r> Cx<'r, '_> {
     /// The final id of the innermost function of the name that holds the place, else that of the first class of the name around
     /// it, else the name.
     /// It is `functionContaining` of `ownerIndex`.
-    pub(crate) fn function_containing(self, file: FileId, name: Text, line: u32, column: Option<u32>) -> Text {
+    pub fn function_containing(self, file: FileId, name: Text, line: u32, column: Option<u32>) -> Text {
         let Some(owners) = self.owner_functions(file) else { return name };
         let around = owners.named(name).filter(|own| own.line <= line && line <= own.end_line);
         let inner = |best: Option<&Declared>, own: &Declared| best.is_none_or(|best| own.start() > best.start());

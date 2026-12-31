@@ -14,4 +14,5 @@ mod type_arguments;
 
 pub(super) use dedupe::rows;
 pub(super) use live::live;
+pub use merged::folded_links;
 pub(super) use merged::{appended, merged};

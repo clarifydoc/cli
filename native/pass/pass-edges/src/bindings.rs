@@ -383,10 +383,37 @@ impl<'x, 'r, 'm> Importer<'x, 'r, 'm> {
         only(self.scopes.iter().filter(|(_, scope)| is_open(*scope)).filter_map(|(module, _)| self.modules.name(*module, name)))
     }
 
-    fn links_of(&self, function: &FunctionInfo, symbol: Text, owner: Option<&ClassInfo>, links: &mut Vec<Link>) {
+    /// The functions and the methods of the file, by the name that each has as a caller.
+    fn callers(&self) -> Vec<(Text, &'m FunctionInfo, Option<&'m ClassInfo>)> {
+        let (run, model) = (self.cx.run, self.cx.run.model());
+        let functions = self.file.functions.of(model).iter().map(|function| (function.name.into(), function, None));
+        let methods = self.file.classes.of(model).iter().flat_map(|class| {
+            let named = move |method: &'m FunctionInfo| (run.texts.member(run.class_name(class), method.name), method, Some(class));
+            class.methods.of(model).iter().map(named)
+        });
+        functions.chain(methods).collect()
+    }
+
+    fn add_links(&self, links: &mut Vec<Link>) {
+        let callers = self.callers();
+        let (mut seen, mut twice) = (NumberSet::default(), NumberSet::default());
+        for (symbol, ..) in &callers {
+            if !seen.insert(*symbol) {
+                twice.insert(*symbol);
+            }
+        }
+        for (symbol, function, owner) in callers {
+            self.links_of(function, symbol, owner, twice.contains(&symbol), links);
+        }
+    }
+
+    fn links_of(&self, function: &FunctionInfo, symbol: Text, owner: Option<&ClassInfo>, has_twin: bool, links: &mut Vec<Link>) {
         for call in function.calls.of(self.cx.run.model()) {
             let Some(hit) = self.loaded(call).or_else(|| self.target(self.cx.run.text(call.name), function, owner)) else { continue };
+            // Two methods of one name are two callers: the id that the link gets last tells them apart.
+            let id = has_twin.then(|| self.cx.function_containing(self.file.file_path, symbol, call.line, None));
             links.push(Link {
+                twin: id.filter(|id| *id != symbol),
                 source_symbol: symbol,
                 source_line: call.line,
                 call_name: call.name.into(),
@@ -404,23 +431,15 @@ impl<'x, 'r, 'm> Importer<'x, 'r, 'm> {
 
 /// The links from each call through a generated module to the function that it runs. A name that two files bind in one module
 /// means neither.
-// port: src/core/foreign-bindings.ts#foreignBindingLinks@1dad091662e5
+// port: src/core/foreign-bindings.ts#foreignBindingLinks@706738c6c91d
 pub(crate) fn foreign_binding_links(cx: Cx, rules: &Rules) -> Vec<Link> {
     let mut links = Vec::new();
     let modules = Modules::new(cx, rules);
     if modules.all.is_empty() {
         return links;
     }
-    let (run, model) = (cx.run, cx.run.model());
-    for importer in run.files().iter().filter_map(|file| Importer::new(cx, &modules, file)) {
-        for function in importer.file.functions.of(model) {
-            importer.links_of(function, function.name.into(), None, &mut links);
-        }
-        for class in importer.file.classes.of(model) {
-            for method in class.methods.of(model) {
-                importer.links_of(method, run.texts.member(run.class_name(class), method.name), Some(class), &mut links);
-            }
-        }
+    for importer in cx.run.files().iter().filter_map(|file| Importer::new(cx, &modules, file)) {
+        importer.add_links(&mut links);
     }
     links
 }

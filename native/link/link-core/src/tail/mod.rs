@@ -27,6 +27,7 @@ pub use fanouts::{Instances, LoneBody};
 pub use links::{LinkId, LinkSet, Links};
 pub use needs::{CallSiteKey, HandedNeed, NeedSite};
 pub use overloads::{pick_overloads, OverloadQuestions, ProjectGroups, RankedParams, Ties, VariadicTail};
+pub use rows::folded_links;
 pub use solve::{solve_value_flow, FlowLink, FlowQuestions, SolveOptions};
 pub use values::FlowHost;
 
