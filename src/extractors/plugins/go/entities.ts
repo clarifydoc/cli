@@ -398,7 +398,7 @@ export class GoEntityExtractor extends EntityExtractor {
 
       // Map each logical statement's 0-based offset back to a 1-based file line.
       const logical = this.logicalLines(physical, { lineComment: GO_LINE_COMMENT });
-      const body = logical.map((ll) => ({ text: ll.text, line: startLine + 1 + ll.line }));
+      const body = logical.flatMap((ll) => splitGoStatements(ll.text).map((text) => ({ text, line: startLine + 1 + ll.line })));
 
       structs.push({ name, startLine, endLine, body, unterminated });
       i = Math.max(i, j - 1);
@@ -860,9 +860,9 @@ export class GoEntityExtractor extends EntityExtractor {
     // Flatten to a single string (chains routinely span physical lines).
     const text = body.replace(/\r?\n/g, " ");
     const starts: number[] = [];
-    const re = new RegExp(`\\b${prefix}\\.`, "g");
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) starts.push(m.index);
+    // A string is passed over: what it holds calls nothing.
+    const re = new RegExp(`"(?:[^"\\\\]|\\\\.)*"|\`[^\`]*\`|\\b${prefix}\\.`, "g");
+    for (const m of text.matchAll(re)) if (m[0].startsWith(prefix)) starts.push(m.index);
     const segs: string[] = [];
     for (let i = 0; i < starts.length; i++) {
       const end = i + 1 < starts.length ? starts[i + 1]! : text.length;

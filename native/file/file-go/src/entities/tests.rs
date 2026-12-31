@@ -37,7 +37,7 @@ fn a_struct_with_tags_of_a_mapper_is_an_entity() {
     let text = "type Club struct {\n\tgorm.Model\n\tName, City string\n\tOpened sql.NullTime `json:\"x\" gorm:\"index\"` // {}\n\tScores map[string]*int; Kick func(int)\n\tOwner interface{} `gorm:\"polymorphic:Owner\"`\n\tBays [3]*kit.Bay[int]\n}\n\ntype Plain struct { ID int }\n";
     let (entities, relations) = told(text);
     // A line with two fields is one member of the text that is behind the first name.
-    assert_eq!(entities, ["gorm Club 1-8 -: Opened sql.NullTime, Scores int; Kick func(int), Bays kit.Bay[int] -> Owner"]);
+    assert_eq!(entities, ["gorm Club 1-8 -: Opened sql.NullTime, Scores int, Bays kit.Bay[int] -> Owner"]);
     assert_eq!(
         relations,
         [r#"{"fromEntity":"Club","fromField":"Owner","toEntity":"Owner","cardinality":"many-to-one","orm":"gorm","confidence":"AMBIGUOUS"}"#]
@@ -150,7 +150,7 @@ fn a_model_names_its_table() {
 
 #[test]
 fn a_schema_of_ent_has_its_columns_and_edges_in_methods() {
-    let text = "type Club struct {\n\tent.Schema\n}\nfunc (Club) Fields() []ent.Field {\n\treturn []ent.Field{\n\t\tfield.String(\"na\nme\").Optional(),\n\t\tfield.Int( \"goals\"), field.Any(name),\n\t}\n}\n\
+    let text = "type Club struct {\n\tent.Schema\n}\nfunc (Club) Fields() []ent.Field {\n\treturn []ent.Field{\n\t\tfield.String(\"na\nme\").Optional(),\n\t\tfield.Int( \"goals\").Comment(`field.Any(\"ghost\")`), field.Any(name),\n\t}\n}\n\
         func (c *Club) Edges() []ent.Edge {\n\treturn []ent.Edge{ edge.To(\"players\", kit.Player.Type),\n\t\tedge.To(\"coach\", (*Coach).Type).\n\t\t\tUnique(),\n\
         \t\tedge.From(\"league\", League.Type).Unique().Inverse( \"clubs\"), edge.From(\"fans\", Player.Type), edge.From(\"x\", Fan) }\n}\ntype Bay struct{}\n";
     let (entities, relations) = told(text);

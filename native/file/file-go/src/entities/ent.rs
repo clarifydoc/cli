@@ -69,10 +69,11 @@ fn bodies<'t>(text: &Text<'t>, name: &str) -> LookupMap<&'t str, Vec<&'t str>> {
 
 /// Each call of a body, with all that is called on it: up to where the next one begins.
 ///
-// port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.splitEntCalls@e11a3c746abd
+// port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.splitEntCalls@a243c5404e4b
 fn calls<'t>(body: &'t str, name: &str) -> Vec<&'t str> {
-    let begin = js_regex::dynamic(&format!(r"\b{name}\."), "g").expect("a name is a pattern");
-    let begins: Vec<usize> = begin.match_all(body).map(|call| call.start()).collect();
+    // A string is passed over: what it holds calls nothing.
+    let begin = js_regex::dynamic(&format!(r#""(?:[^"\\]|\\.)*"|`[^`]*`|\b{name}\."#), "g").expect("a name is a pattern");
+    let begins: Vec<usize> = begin.match_all(body).filter(|call| call.as_str().starts_with(name)).map(|call| call.start()).collect();
     let ends = begins.iter().skip(1).copied().chain([body.len()]);
     begins.iter().zip(ends).map(|(&begin, end)| &body[begin..end]).collect()
 }

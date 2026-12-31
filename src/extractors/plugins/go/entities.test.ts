@@ -94,6 +94,25 @@ func (Club) Hooks() []ent.Hook { return hook(field.String("no")) }
 `)).toEqual(["Player 1-3: name String, caps Int", "Club 7-9: title String"]);
   });
 
+  it("reads no column or edge that a string of a schema spells", () => {
+    expect(read(`type Player struct {
+	ent.Schema
+}
+
+func (Player) Fields() []ent.Field {
+	return []ent.Field{
+		field.String("name").Comment("not field.String("),
+		field.Int("caps").Comment(\`field.String("ghost")
+			field.String("phantom")\`),
+	}
+}
+`)).toEqual(["Player 1-3: name String, caps Int"]);
+  });
+
+  it("reads each of the fields that share a line of a body", () => {
+    expect(read("type Seat struct {\n\tgorm.Model\n\tRow int; Gate string `gorm:\"default:'a;b'\"`; Tier int\n}")).toEqual(["Seat 1-4: Row int, Gate string, Tier int"]);
+  });
+
   it("reads every model that a function registers, and none that another call takes", () => {
     const types = ["Player", "Club", "Bench", "Seat"].map((name) => `type ${name} struct { ID int }\n`).join("");
     const names = (body: string) => read(types + body).map((e) => e.split(" ")[0]);

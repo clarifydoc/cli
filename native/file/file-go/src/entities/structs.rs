@@ -40,7 +40,7 @@ fn opened<'t>(text: &Text<'t>, row: usize) -> Option<(&'t str, &'t str)> {
 
 /// Every `type Club struct { … }`. One that is not closed ends before the next one, or before the next function.
 ///
-// port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.findStructs@274b17023aff
+// port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.findStructs@eeefbb98beeb
 pub fn structs<'t>(text: &Text<'t>) -> Vec<Struct<'t>> {
     let count = text.count();
     let mut all = Vec::new();
@@ -78,7 +78,7 @@ pub fn structs<'t>(text: &Text<'t>) -> Vec<Struct<'t>> {
             }
             at += 1;
         }
-        let body = statements(lines, COMMENTS).into_iter().map(|statement| text.forms.keep(statement.text)).collect();
+        let body = statements(lines, COMMENTS).into_iter().flat_map(|statement| crate::syntax::statements(text.forms.keep(statement.text))).collect();
         // A line that ends it without a brace of its own is read again.
         next = next.max(at);
         all.push(Struct { name, line, end_line: at as u32, is_closed: place.is_closed, body });
