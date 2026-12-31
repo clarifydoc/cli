@@ -1,0 +1,15 @@
+[package]
+name = "tsx_grammar"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+c-sources = ["../../../../../node_modules/tree-sitter-typescript/tsx/src"]
+sources = ["../../../../../node_modules/tree-sitter-typescript/common"]
+
+[dependencies]
+tree-sitter-language = "=0.1.9"
+
+[build-dependencies]
+grammar-build = { workspace = true }

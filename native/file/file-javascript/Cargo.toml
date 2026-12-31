@@ -1,0 +1,19 @@
+[package]
+name = "file_javascript"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+faults = ["file-module/faults"]
+
+[dependencies]
+file-core = { workspace = true }
+file-module = { workspace = true }
+file-tree = { workspace = true }
+javascript_grammar = { path = "grammars/javascript" }
+tsx_grammar = { path = "grammars/tsx" }
+typescript_grammar = { path = "grammars/typescript" }

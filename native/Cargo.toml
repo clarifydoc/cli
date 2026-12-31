@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["lookup", "grammar-build", "reader-core", "go-grammar", "go-reader", "rust-grammar", "rust-reader", "js-regex", "model", "model-output", "link/*", "pass/*", "linker", "file/*", "file-reader", "file-reader-trial"]
+members = ["lookup", "grammar-build", "reader-core", "go-grammar", "go-reader", "rust-grammar", "rust-reader", "js-regex", "model", "model-output", "link/*", "pass/*", "linker", "file/*", "file/file-javascript/grammars/*", "file-reader", "file-reader-trial"]
 
 [workspace.dependencies]
 file-core = { path = "file/file-core" }
@@ -76,7 +76,7 @@ groovy = ["link/link-groovy"]
 haskell = ["link/link-import-keys/src/haskell.rs"]
 haxe = ["link/link-import-keys/src/haxe.rs"]
 java-kotlin = ["link/link-java-kotlin"]
-javascript = ["link/link-javascript"]
+javascript = ["file/file-javascript", "link/link-javascript"]
 jcl = ["link/link-jcl"]
 julia = ["link/link-import-keys/src/julia.rs"]
 lisp = ["link/link-import-keys/src/lisp.rs"]

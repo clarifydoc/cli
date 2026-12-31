@@ -131,6 +131,7 @@ jobs:
             native/file-reader.wasm
             native/file-bash.wasm
             native/file-go.wasm
+            native/file-javascript.wasm
           if-no-files-found: error
           retention-days: 7
 
