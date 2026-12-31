@@ -203,6 +203,12 @@ const FILES: Record<string, string> = {
     "for KIT in /opt/*; do $KIT/none.sh; done", "KIT=${0%/*}; read -r KIT", "$KIT/none.sh", "KIT=${0%/*}", "unset KIT", "$KIT/none.sh", "$(dirname ${BASH_SOURCE[1]})/none.sh",
     '$(dirname "$0" | xargs dirname)/none.sh', "'${0%/*}/none.sh'", '"$(dirname "${0%/*}")/b4.sh"', "${0%/x}/none.sh", "",
   ].join("\n"),
+  "garage/spelled.sh": [
+    'KITS="$(dirname "$0")/kits"', 'if wash; then KITS="$(realpath "$KITS")"; else KITS="${KITS%/}/"; fi', 'source "$KITS/a1.sh"', '"${KITS}a2.sh"', 'KITS=$( cd "$KITS" || exit 1 ; pwd -P )', 'bash "$KITS/a3.sh"',
+    "HERE=`dirname $0`", "HERE=`cd $HERE && pwd || exit 1`", 'SCRIPT="$HERE/b1.sh"', "sh $SCRIPT --fast", "`dirname $0`/b2.sh", '. "$(dirname "${BASH_SOURCE[@]}")/b3.sh"', ". `dirname $0)/none.sh",
+    '[ -d /opt ] && HERE=/opt && . "$HERE/none.sh" && wash || . "$HERE/c1.sh"', 'wash || HERE=/opt && . "$HERE/c2.sh"',
+    "case $1 in a) HERE=/opt ;; b) HERE=/srv ;; esac", "$HERE/d1.sh", "case $1 in a) HERE=/opt ;; b|*) HERE=/srv ;; esac", "$HERE/none.sh", "",
+  ].join("\n"),
   "garage/tables.sh": 'psql -c "DELETE FROM \\"Laps\\""\npsql <<SQL\nUPDATE "Players" SET cups = 1;\nSQL\n',
   "garage/requests.sh": 'curl -X POST -d x "$API_URL/clubs/$ID"\nwget --method=delete https://league.example/a\nhttp PUT /b\ncurl -sS "${api:-http://x}/v1/${B}"\n',
   "garage/statements.sh": 'psql -c "SELECT * FROM clubs JOIN players ON 1 = 1; DELETE FROM kits"\ncat <<SQL | mysql -e "INSERT INTO shirts VALUES (1)"\nUPDATE clubs\n  SET a = 1;\nSELECT 1 FROM kits k, shirts;\nSQL\nsqlite3 x.db "CALL train(1)"\n',

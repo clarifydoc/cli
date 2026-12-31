@@ -139,6 +139,48 @@ describe("a variable for the folder of a script", () => {
     expect(await loads("DIR=${0%/*}", "if wash; then DIR=/opt; $DIR/a.sh; else $DIR/b.sh; fi")).toBe("./b.sh");
   });
 
+  it("keeps a folder that is only written in another way", async () => {
+    const sames = [
+      'KITS="$(realpath "$KITS")"', 'KITS="$(cd "$KITS" && pwd)" || exit 1', "KITS=$KITS/", 'KITS="${KITS%/}"', "KITS=`cd $KITS && pwd`", 'KITS=$(cd "$KITS" || exit 1; pwd)',
+      'KITS=$( cd "$KITS" || exit ; pwd -P )', 'KITS=$(cd "$KITS" >/dev/null 2>&1 || return 1; pwd || exit 1)',
+    ];
+    for (const same of sames) {
+      for (const set of [same, `if wash; then ${same}; fi`, `if wash; then ${same}; else KITS=$KITS/; fi`, `for k in a b; do ${same}; done`, `case "$KITS" in /*) ;; *) ${same} ;; esac`, `wash && ${same}`]) {
+        expect(await loads('KITS="$(dirname "$0")/kits"', set, 'source "$KITS/fold.sh"', '"$KITS/wash.sh"'), set).toBe("./kits/fold.sh ./kits/wash.sh");
+      }
+    }
+    expect(await loads('ROOT="${0%/*}/.."', 'if [ -d "$ROOT" ]; then ROOT="$(cd "$ROOT" && pwd)"; fi', '. "$ROOT/kit.sh"')).toBe("../kit.sh");
+    expect(await loads("SELF=$0", 'if [ -L "$0" ]; then SELF=$(readlink -f "$0"); fi', '. "$(dirname "$SELF")/kit.sh"')).toBe("./kit.sh");
+    expect(await loads("DIR=${0%/*}", "case $DIR in */) ;; *) DIR=$DIR/ ;; esac", ". ${DIR}kit.sh")).toBe("./kit.sh");
+    expect(await loads("DIR=${0%/*}/..", "if wash; then DIR=${0%/*}/kits; fi", ". $DIR/kit.sh")).toBe("");
+  });
+
+  it("is that of the script where all of `BASH_SOURCE` is named, and where the command stands in backticks", async () => {
+    for (const own of ['$(dirname "${BASH_SOURCE[@]}")', '$(cd "$(dirname "${BASH_SOURCE[*]}")" && pwd)', "`dirname $0`", '`cd "$(dirname "$0")" && pwd`']) {
+      expect(await loads(`DIR=${own}`, '. "$DIR/kit.sh"'), own).toBe("./kit.sh");
+    }
+    expect(await loads(". `dirname $0`/kit.sh", "`dirname $0`/wash.sh", ". `dirname $0)/none.sh")).toBe("./kit.sh ./wash.sh");
+  });
+
+  it("is what the commands before it in a chain made it", async () => {
+    const chain = (...lines: string[]) => loads('DIR=$(dirname "$0")', ...lines);
+    expect(await chain('[ -d /opt/league ] && DIR=/opt/league && . "$DIR/none.sh"', '. "$DIR/kit.sh"')).toBe("./kit.sh");
+    expect(await chain('wash && dry && # shine', 'DIR=/opt && dry && . "$DIR/none.sh" && . "$DIR/none.sh" || . "$DIR/kit.sh"')).toBe("./kit.sh");
+    expect(await chain('wash || DIR=/opt && . "$DIR/kit.sh"')).toBe("./kit.sh");
+    expect(await chain('wash && DIR=$DIR/kits && . "$DIR/kit.sh"', '. "$DIR/none.sh"')).toBe("./kits/kit.sh");
+  });
+
+  it("loses it behind a case that sets another value whatever comes", async () => {
+    const behind = (cases: string) => loads("DIR=${0%/*}", `case $1 in ${cases} esac`, '. "$DIR/kit.sh"');
+    for (const all of ["a) DIR=/opt ;; *) DIR=/srv ;;", "*) DIR=/opt ;;", "a) DIR=/opt ;; b|*) DIR=/srv ;;", "(*) DIR=/opt ;;"]) expect(await behind(all), all).toBe("");
+    for (const some of ["a) DIR=/opt ;; b) DIR=/srv ;;", "a) DIR=/opt ;; *) wash ;;", 'a) DIR=/opt ;; "*") DIR=/srv ;;']) expect(await behind(some), some).toBe("./kit.sh");
+    expect(await behind("a) DIR=$DIR/kits ;; *) DIR=$DIR/kits/ ;;")).toBe("./kits/kit.sh");
+  });
+
+  it("is run by a shell through a variable for the file", async () => {
+    expect(await loads("DIR=${0%/*}", 'SCRIPT="$DIR/wash.sh"', 'bash "$SCRIPT"', "sh $SCRIPT --fast", 'bash "$DIR"', 'bash "$1"', "bash $0", "bash tools/dry.sh")).toBe("./wash.sh ./wash.sh tools/dry.sh");
+  });
+
   it("is found through a variable for the script itself", async () => {
     expect(await loads("SCRIPT=$0", 'DIR=$(cd "$(dirname "$SCRIPT")" && pwd)', 'source "$DIR/kit.sh"')).toBe("./kit.sh");
     expect(await loads(

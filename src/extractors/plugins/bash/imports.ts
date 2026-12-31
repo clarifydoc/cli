@@ -7,7 +7,7 @@ import { Folders, joined, type ScopeKind } from "./folders.js";
 /** The parts of a script whose variables are gone behind them, and those that may not run. */
 const SCOPES: Readonly<Record<string, ScopeKind>> = {
   subshell: "own", command_substitution: "own", process_substitution: "own",
-  if_statement: "choice", case_statement: "choice", do_group: "maybe", function_definition: "function",
+  if_statement: "choice", case_statement: "cases", do_group: "maybe", function_definition: "function",
 };
 const WAYS: ReadonlySet<string> = new Set(["elif_clause", "else_clause", "case_item"]);
 
@@ -25,23 +25,48 @@ export class BashImportExtractor extends ImportExportExtractor {
 
   protected collectImports(root: Node, imports: ImportInfo[]): void {
     const folders = new Folders();
-    const walk = (node: Node, mayRun: boolean) => {
+    const walk = (node: Node): void => {
+      if (node.type === "list") {
+        const [first, ...others] = chainOf(node);
+        if (first) walk(first);
+        folders.enter("maybe");
+        others.forEach(walk);
+        folders.leave();
+        return;
+      }
       const scope = SCOPES[node.type];
-      if (mayRun) folders.enter("maybe");
       if (scope) folders.enter(scope);
-      if (WAYS.has(node.type)) folders.nextWay(node.type === "else_clause");
+      if (WAYS.has(node.type)) folders.nextWay(isForTheRest(node));
       changeFolders(node, folders);
       if (node.type === "command") collectCommand(node, folders, imports);
-      // `a && b`: whether the second one runs is up to the first.
-      node.namedChildren.forEach((child, i) => walk(child, i > 0 && node.type === "list"));
+      node.namedChildren.forEach(walk);
       if (scope) folders.leave();
-      if (mayRun) folders.leave();
     };
-    walk(root, false);
+    walk(root);
   }
 
   protected collectExports(_node: Node, _exports: ExportInfo[]): void {}
 }
+
+/**
+ * The commands of `a && b && c`, which the grammar reads as `(a && b) && c`: where one runs, all before it have run. Behind
+ * `||` that is not so, and `a || b` is two whatever `a` is.
+ */
+function chainOf(list: Node): Node[] {
+  const fromLast: Node[] = [];
+  for (let at = list; ; ) {
+    const members = at.namedChildren;
+    const first = members[0];
+    if (first?.type !== "list" || !isAnd(at) || !isAnd(first)) return [...members, ...fromLast.reverse()];
+    fromLast.push(...members.slice(1).reverse());
+    at = first;
+  }
+}
+
+const isAnd = (list: Node): boolean => list.children.some((child) => child.type === "&&");
+
+/** `else`, `*)`: the way for all that no other way is for. */
+const isForTheRest = (way: Node): boolean => way.type === "else_clause" || way.childrenForFieldName("value").some((pattern) => pattern.text === "*");
 
 /** Takes in what a statement does to the variables. */
 function changeFolders(node: Node, folders: Folders): void {
@@ -83,13 +108,11 @@ function collectCommand(node: Node, folders: Folders, imports: ImportInfo[]): vo
   if ((name === "source" || name === ".") && operand) {
     const path = scriptPath(first, folders);
     if (path) imports.push(imp(path, line));
-  } else if (/^(?:bash|sh|zsh|dash|ksh)$/.test(name) && /\.(?:sh|bash)$/.test(first)) {
-    const path = scriptPath(first, folders);
-    if (path) imports.push({ ...imp(path, line), executes: true });
   } else {
-    const run = unquoted(commandWord(node) ?? "");
+    const isShell = /^(?:bash|sh|zsh|dash|ksh)$/.test(name);
+    const run = isShell ? first : unquoted(commandWord(node) ?? "");
     // `$DIR/wash.sh`, `./wash.sh`, `tools/wash.sh`: a name alone is looked for in the `PATH`.
-    if (!/^\$|^[.~]?\/|^[\w.-]+\//.test(run)) return;
+    if (!isShell && !/^[$`]|^[.~]?\/|^[\w.-]+\//.test(run)) return;
     const path = scriptPath(run, folders);
     if (path && /\.(?:sh|bash)$/.test(path)) imports.push({ ...imp(path, line), executes: true });
   }

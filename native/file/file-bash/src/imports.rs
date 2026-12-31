@@ -23,31 +23,32 @@ pub struct Imports<'t> {
 
 impl<'t> Imports<'t> {
     /// Takes in what a node does to the variables, and the scopes that begin and end before it.
-    // port: src/extractors/plugins/bash/imports.ts#BashImportExtractor.collectImports@99e70b772892
-    // port: src/extractors/plugins/bash/imports.ts#SCOPES@a115dee4de4d
+    // port: src/extractors/plugins/bash/imports.ts#BashImportExtractor.collectImports@4cd2cea0a103
+    // port: src/extractors/plugins/bash/imports.ts#SCOPES@c2c25855b1db
     // port: src/extractors/plugins/bash/imports.ts#WAYS@a7a2c8c18e6b
     pub fn statement(&mut self, node: Node<'t>, kinds: &Kinds) {
         while self.scopes.pop_if(|end| *end <= node.index()).is_some() {
             self.folders.leave();
         }
         let kind = node.kind();
-        // `a && b`: whether the second one runs is up to the first.
-        let is_second = node.parent().filter(|parent| parent.kind() == kinds.list).is_some_and(|list| list.named_children().next() != Some(node));
         let scope = if [kinds.subshell, kinds.command_substitution, kinds.process_substitution].contains(&kind) {
             Some(Kind::Own)
-        } else if kind == kinds.if_statement || kind == kinds.case_statement {
+        } else if kind == kinds.if_statement {
             Some(Kind::Choice)
+        } else if kind == kinds.case_statement {
+            Some(Kind::Cases)
         } else if kind == kinds.do_group {
             Some(Kind::Maybe)
         } else {
             (kind == kinds.function_definition).then_some(Kind::Function)
         };
-        for scope in is_second.then_some(Kind::Maybe).into_iter().chain(scope) {
-            self.scopes.push(node.end_index());
+        let chain = chain_end(node, kinds).map(|end| (end, Kind::Maybe));
+        for (end, scope) in chain.into_iter().chain(scope.map(|scope| (node.end_index(), scope))) {
+            self.scopes.push(end);
             self.folders.enter(scope);
         }
         if [kinds.elif_clause, kinds.else_clause, kinds.case_item].contains(&kind) {
-            self.folders.next_way(kind == kinds.else_clause);
+            self.folders.next_way(is_for_the_rest(node, kinds));
         }
         self.change_folders(node, kinds);
     }
@@ -89,7 +90,7 @@ impl<'t> Imports<'t> {
     }
 
     /// `word` is what the command runs, as it is written.
-    // port: src/extractors/plugins/bash/imports.ts#collectCommand@5ab95151c4a6
+    // port: src/extractors/plugins/bash/imports.ts#collectCommand@1d66e7686eaf
     pub fn command(&mut self, node: Node<'t>, word: Option<&'t str>, kinds: &Kinds) {
         let name = node.child(kinds.name).map_or("", Node::text);
         let line = node.row() as u32 + 1;
@@ -98,14 +99,13 @@ impl<'t> Imports<'t> {
             self.found.extend(self.path(path).map(|path| Import::new(path, line)));
             return;
         }
-        let path = match first().filter(|_| matches!(name, "bash" | "sh" | "zsh" | "dash" | "ksh")).filter(|path| is_script(path)) {
-            Some(path) => self.path(path),
+        let run = if matches!(name, "bash" | "sh" | "zsh" | "dash" | "ksh") {
+            first()
+        } else {
             // `$DIR/wash.sh`, `./wash.sh`, `tools/wash.sh`: a name alone is looked for in the `PATH`.
-            None => {
-                let word = word.map(|word| unquoted(word, word)).filter(|word| js_regex!(r"^\$|^[.~]?\/|^[\w.-]+\/").test(&**word));
-                word.and_then(|word| self.path(word)).filter(|path| is_script(path))
-            }
+            word.map(|word| unquoted(word, word)).filter(|word| js_regex!(r"^[$`]|^[.~]?\/|^[\w.-]+\/").test(&**word))
         };
+        let path = run.and_then(|run| self.path(run)).filter(|path| is_script(path));
         self.found.extend(path.map(|path| Import { runs: Some(Runs::BehindTheLine), ..Import::new(path, line) }));
     }
 
@@ -129,6 +129,37 @@ impl<'t> Imports<'t> {
         };
         Some(path).filter(|path| !path.is_empty())
     }
+}
+
+/// For the second command of a chain: where the chain ends. `a && b && c` is one, which the grammar reads as `(a && b) && c`:
+/// where one runs, all before it have run. Behind `||` that is not so, and `a || b` is two whatever `a` is.
+// port: src/extractors/plugins/bash/imports.ts#chainOf@5f15e5aa979c
+fn chain_end(node: Node, kinds: &Kinds) -> Option<usize> {
+    let list = node.parent().filter(|parent| parent.kind() == kinds.list)?;
+    let mut members = list.named_children();
+    let first = members.next()?;
+    let has_begun = is_and(list) && first.kind() == kinds.list && is_and(first);
+    if has_begun || members.next() != Some(node) {
+        return None;
+    }
+    let mut chain = list;
+    while is_and(chain) {
+        let longer = chain.parent().filter(|parent| parent.kind() == kinds.list && is_and(*parent));
+        let Some(longer) = longer.filter(|longer| longer.named_children().next() == Some(chain)) else { break };
+        chain = longer;
+    }
+    Some(chain.end_index())
+}
+
+// port: src/extractors/plugins/bash/imports.ts#isAnd@f1db440cbe75
+fn is_and(list: Node) -> bool {
+    list.children().any(|child| child.text() == "&&")
+}
+
+/// `else`, `*)`: the way for all that no other way is for.
+// port: src/extractors/plugins/bash/imports.ts#isForTheRest@dc59c8ddf4c1
+fn is_for_the_rest(way: Node, kinds: &Kinds) -> bool {
+    way.kind() == kinds.else_clause || way.children().any(|child| child.field() == kinds.value && child.text() == "*")
 }
 
 /// An operand as the shell joins it: `"${DIR}"/wash.sh` is one path. Nothing where a `$` in single quotes is no variable.

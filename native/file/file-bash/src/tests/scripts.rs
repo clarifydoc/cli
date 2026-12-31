@@ -138,6 +138,60 @@ fn a_folder_is_known_as_far_as_the_script_always_sets_it() {
 }
 
 #[test]
+fn a_folder_can_be_written_in_several_ways() {
+    let sames = [
+        "KITS=$(realpath $KITS)",
+        "KITS=$KITS/",
+        "KITS=${KITS%/}",
+        "KITS=`cd $KITS && pwd`",
+        "KITS=$(cd \"$KITS\" || exit 1; pwd)",
+        "KITS=$( cd $KITS || exit ; pwd -P )",
+        "KITS=$(cd $KITS || return 1; pwd || exit 1)",
+    ];
+    for same in sames {
+        for (before, behind) in [("", ""), ("if wash; then ", "; fi"), ("case $KITS in /*) ;; *) ", " ;; esac"), ("wash && ", "")] {
+            let text = ["KITS=${0%/*}/kits\n", before, same, behind, "\n. $KITS/fold.sh"].concat();
+            assert_eq!(imports(&text), ["./kits/fold.sh@3"], "{text}");
+        }
+    }
+    let of = |lines: &[&str]| imports(&lines.join("\n")).join(" ");
+    assert_eq!(of(&["DIR=${0%/*}/..", "if wash; then DIR=$(cd $DIR && pwd); fi", ". $DIR/kit.sh"]), "../kit.sh@3");
+    assert_eq!(of(&["SELF=$0", "if wash; then SELF=$(readlink -f $0); fi", ". $(dirname $SELF)/kit.sh"]), "./kit.sh@3");
+    assert_eq!(of(&["DIR=${0%/*}", "wash && DIR=$DIR/", ". ${DIR}kit.sh"]), "./kit.sh@3");
+    assert_eq!(of(&["DIR=${0%/*}/..", "wash && DIR=${0%/*}/kits", ". $DIR/kit.sh", "wash && DIR=.", ". $DIR/kit.sh"]), "");
+    assert_eq!(
+        of(&[". $(dirname ${BASH_SOURCE[@]})/a.sh", ". `dirname ${BASH_SOURCE[*]}`/b.sh", "`dirname $0`/c.sh", ". `dirname $0)/d.sh"]),
+        "./a.sh@1 ./b.sh@2 !./c.sh@3"
+    );
+}
+
+#[test]
+fn a_command_in_a_chain_runs_behind_all_before_it() {
+    let of = |lines: &str| imports(&["DIR=${0%/*}\n", lines].concat()).join(" ");
+    assert_eq!(of("wash && DIR=/opt && . $DIR/none.sh\n. $DIR/kit.sh"), "./kit.sh@3");
+    assert_eq!(of("wash && dry && # shine\nDIR=/opt && dry && . $DIR/none.sh || . $DIR/kit.sh"), "./kit.sh@3");
+    assert_eq!(of("wash || DIR=/opt && . $DIR/kit.sh"), "./kit.sh@2");
+    assert_eq!(of("wash && DIR=$DIR/kits && . $DIR/kit.sh"), "./kits/kit.sh@2");
+}
+
+#[test]
+fn a_case_can_be_for_all_the_rest() {
+    let of = |cases: &str| imports(&["DIR=${0%/*}\ncase $1 in ", cases, " esac\n. $DIR/kit.sh"].concat()).join(" ");
+    for all in ["a) DIR=/opt ;; *) DIR=/srv ;;", "*) DIR=/opt ;;", "a) DIR=/opt ;; b|*) DIR=/srv ;;", "(*) DIR=/opt ;;"] {
+        assert_eq!(of(all), "", "{all}");
+    }
+    for some in ["a) DIR=/opt ;; b) DIR=/srv ;;", "a) DIR=/opt ;; *) wash ;;", "a) DIR=/opt ;; \"*\") DIR=/srv ;;"] {
+        assert_eq!(of(some), "./kit.sh@3", "{some}");
+    }
+}
+
+#[test]
+fn a_shell_runs_the_file_that_a_variable_names() {
+    let text = "SCRIPT=${0%/*}/wash.sh\nbash \"$SCRIPT\"\nsh $SCRIPT --fast\nbash $1\nbash $0\nbash tools/dry.sh";
+    assert_eq!(imports(text), ["!./wash.sh@2", "!./wash.sh@3", "!tools/dry.sh@6"]);
+}
+
+#[test]
 fn a_folder_is_told_by_its_level() {
     let of = |folder: &str| imports(&["DIR=", folder, "\n. $DIR/kit.sh"].concat()).join(" ");
     for own in

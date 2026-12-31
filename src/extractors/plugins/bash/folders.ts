@@ -7,10 +7,12 @@ const SEVERAL = "";
 /** How many commands may stand in one another in a value. */
 const MAX_DEPTH = 8;
 
-const OPENING_RE = /^\$\(\s*(dirname|cd(?:\s+-P)?|readlink\s+-f|realpath)\s+(?:--\s+)?/;
-const CLOSING_RE = /^\s*(?:[&\d]?>\s*(?:\/dev\/null|&\d)\s*)*((?:&&|;)\s*pwd(?:\s+-P)?\s*)?\)/;
-/** `$DIR`, `${DIR}`, `${DIR%/*}`, `${BASH_SOURCE[0]:-$0}`. Groups: the variable, the variable in braces, what follows it. */
-const VARIABLE_RE = /^\$(?:BASH_SOURCE\[0\]|(\w+)|\{(\w+)(?:\[0\])?(%\/\*|:?-(?:\$\{\w+\}|[^(){}])*)?\})/;
+/** `$(dirname `, `` `cd ``. Groups: how it opens, the command. */
+const OPENING_RE = /^(\$\(|`)\s*(dirname|cd(?:\s+-P)?|readlink\s+-f|realpath)\s+(?:--\s+)?/;
+/** `)`, ` && pwd)`, ` || exit 1; pwd -P)`. Groups: what says where `cd` went, how it closes. */
+const CLOSING_RE = /^\s*(?:[&\d]?>\s*(?:\/dev\/null|&\d)\s*)*((?:&&|(?:\|\|\s*(?:exit|return)(?:\s+\d+)?\s*)?;)\s*pwd(?:\s+-P)?\s*(?:\|\|\s*(?:exit|return)(?:\s+\d+)?\s*)?)?([)`])/;
+/** `$DIR`, `${DIR}`, `${DIR%/*}`, `${DIR%/}`, `${BASH_SOURCE[0]:-$0}`. Groups: the variable, the variable in braces, what follows it. */
+const VARIABLE_RE = /^\$(?:BASH_SOURCE\[0\]|(\w+)|\{(\w+)(?:\[[0@*]\])?(%\/\*?|:?-(?:\$\{\w+\}|[^(){}])*)?\})/;
 /** The part of a path that names no further value. */
 const PLAIN_RE = /^(?:\/[\w.-]+)*\/?/;
 
@@ -32,8 +34,11 @@ interface Scope {
   locals: Set<string>;
 }
 
-/** `own`: what is set there is gone behind it. `choice`: one of its ways runs. `maybe` and `function`: it runs or it does not. */
-export type ScopeKind = "own" | "choice" | "maybe" | "function";
+/**
+ * `own`: what is set there is gone behind it. `choice` and `cases`: one of its ways runs; those of `cases` begin behind its
+ * head. `maybe` and `function`: it runs or it does not.
+ */
+export type ScopeKind = "own" | "choice" | "cases" | "maybe" | "function";
 
 /**
  * The variables of a script that hold a path known from the script's own folder: `.` is that folder, `./kits` one below
@@ -64,15 +69,15 @@ export class Folders {
   }
 
   enter(kind: ScopeKind): void {
-    this.scopes.push({ kind, start: this.changes.length, ways: 0, ends: new Map(), isWhole: false, locals: new Set() });
+    this.scopes.push({ kind, start: this.changes.length, ways: kind === "cases" ? -1 : 0, ends: new Map(), isWhole: false, locals: new Set() });
   }
 
   /** The next way through a choice begins (`elif`, `else`, a case). */
-  nextWay(isLast: boolean): void {
+  nextWay(isForTheRest: boolean): void {
     const scope = this.scopes.at(-1);
-    if (scope?.kind !== "choice") return;
+    if (scope?.kind !== "choice" && scope?.kind !== "cases") return;
     this.endWay(scope);
-    scope.isWhole = isLast;
+    scope.isWhole ||= isForTheRest;
   }
 
   leave(): void {
@@ -94,17 +99,20 @@ export class Folders {
       if (!inner) return null;
       const end = opening[0].length + inner.end;
       const closing = CLOSING_RE.exec(text.slice(end));
-      const isCd = opening[1]!.startsWith("cd");
-      if (!closing || (closing[1] !== undefined) !== isCd || (isCd && inner.path.includes("$"))) return null;
+      const isCd = opening[2]!.startsWith("cd");
+      if (!closing || (closing[2] === "`") !== (opening[1] === "`")) return null;
+      if ((closing[1] !== undefined) !== isCd || (isCd && inner.path.includes("$"))) return null;
       const path = inner.path.replace(/\/$/, "");
-      return { path: opening[1] === "dirname" ? folderOf(path) : posix.normalize(path), end: end + closing[0].length };
+      return { path: opening[2] === "dirname" ? folderOf(path) : posix.normalize(path), end: end + closing[0].length };
     }
     const variable = VARIABLE_RE.exec(text);
     const path = variable && this.known.get(variable[1] ?? variable[2] ?? "BASH_SOURCE");
     if (!path) return null;
+    const end = variable[0].length;
+    if (!variable[3]?.startsWith("%")) return { path, end };
     // `${DIR%/*}` takes no more than the slash from `./kits/`.
-    const folder = path.endsWith("/") ? path.slice(0, -1) : folderOf(path);
-    return { path: variable[3] === "%/*" ? folder : path, end: variable[0].length };
+    if (path.endsWith("/")) return { path: path.slice(0, -1), end };
+    return { path: variable[3] === "%/*" ? folderOf(path) : path, end };
   }
 
   /** A known value and the plain path behind it. Behind a file there is none. */
@@ -147,7 +155,12 @@ export class Folders {
 /** What a variable holds behind two ways. One that sets it to something unknown is the way out for a rare case. */
 function either(one: string | undefined, other: string | undefined): string | undefined {
   if (one === undefined || one === other) return other;
-  return other === undefined ? one : SEVERAL;
+  if (other === undefined) return one;
+  if (one === SEVERAL || other === SEVERAL) return SEVERAL;
+  // `./..` as it is written is the `..` that `cd … && pwd` finds.
+  const folder = posix.normalize(`${one}/`);
+  if (folder !== posix.normalize(`${other}/`)) return SEVERAL;
+  return one.endsWith("/") || other.endsWith("/") ? folder : folder.slice(0, -1);
 }
 
 /** Two parts of a path with one slash between them, where the second one begins with it. */

@@ -20,6 +20,8 @@ pub enum Kind {
     Own,
     /// One of its ways runs.
     Choice,
+    /// A choice whose ways begin behind its head.
+    Cases,
     /// It runs or it does not.
     Maybe,
     Function,
@@ -31,9 +33,9 @@ struct Scope<'t> {
     /// Where its changes begin in the list of all.
     start: usize,
     /// The ways through it that are read.
-    ways: usize,
+    ways: i32,
     /// What each changed variable holds at the end of the ways that change it, and how many these are.
-    ends: Vec<(&'t str, usize, Option<String>)>,
+    ends: Vec<(&'t str, i32, Option<String>)>,
     places: LookupMap<&'t str, usize>,
     /// One of the ways is always taken.
     is_whole: bool,
@@ -80,19 +82,19 @@ impl<'t> Folders<'t> {
         function.map(|function| function.locals.push(name)).is_some()
     }
 
-    // port: src/extractors/plugins/bash/folders.ts#Folders.enter@5803f7a6778e
+    // port: src/extractors/plugins/bash/folders.ts#Folders.enter@f5f8bc2580fd
     pub fn enter(&mut self, kind: Kind) {
-        let start = self.changes.len();
-        self.scopes.push(Scope { kind, start, ways: 0, ends: Vec::new(), places: LookupMap::new(), is_whole: false, locals: Vec::new() });
+        let (start, ways) = (self.changes.len(), if kind == Kind::Cases { -1 } else { 0 });
+        self.scopes.push(Scope { kind, start, ways, ends: Vec::new(), places: LookupMap::new(), is_whole: false, locals: Vec::new() });
     }
 
     /// The next way through a choice begins (`elif`, `else`, a case).
-    // port: src/extractors/plugins/bash/folders.ts#Folders.nextWay@9bd2512e0544
-    pub fn next_way(&mut self, is_last: bool) {
+    // port: src/extractors/plugins/bash/folders.ts#Folders.nextWay@dccf9362d1fe
+    pub fn next_way(&mut self, is_for_the_rest: bool) {
         let Some(mut scope) = self.scopes.pop() else { return };
-        if scope.kind == Kind::Choice {
+        if matches!(scope.kind, Kind::Choice | Kind::Cases) {
             self.end_way(&mut scope);
-            scope.is_whole = is_last;
+            scope.is_whole |= is_for_the_rest;
         }
         self.scopes.push(scope);
     }
@@ -115,22 +117,28 @@ impl<'t> Folders<'t> {
     }
 
     /// The path that `text` starts with, as far as it is a known value, and where that ends.
-    // port: src/extractors/plugins/bash/folders.ts#Folders.valueAt@4fca97a4907d
-    // port: src/extractors/plugins/bash/folders.ts#OPENING_RE@cf4a5f3adbac
-    // port: src/extractors/plugins/bash/folders.ts#CLOSING_RE@bc9b27ada2ef
-    // port: src/extractors/plugins/bash/folders.ts#VARIABLE_RE@59c507ab0201
+    // port: src/extractors/plugins/bash/folders.ts#Folders.valueAt@0fc333e78af3
+    // port: src/extractors/plugins/bash/folders.ts#OPENING_RE@bb78d8385538
+    // port: src/extractors/plugins/bash/folders.ts#CLOSING_RE@aa652625a1a1
+    // port: src/extractors/plugins/bash/folders.ts#VARIABLE_RE@f55bc8748063
     pub fn value_at(&self, text: &str, depth: usize) -> Option<(String, usize)> {
-        if !text.starts_with('$') {
+        if !text.starts_with(['$', '`']) {
             return None;
         }
-        if let Some(opening) = js_regex!(r"^\$\(\s*(dirname|cd(?:\s+-P)?|readlink\s+-f|realpath)\s+(?:--\s+)?").exec(text, 0) {
+        if let Some(opening) = js_regex!(r"^(\$\(|`)\s*(dirname|cd(?:\s+-P)?|readlink\s+-f|realpath)\s+(?:--\s+)?").exec(text, 0) {
             if depth >= MAX_DEPTH {
                 return None;
             }
-            let program = opening.get(1).unwrap_or_default();
+            let program = opening.get(2).unwrap_or_default();
             let (path, end) = self.path_at(&text[opening.end()..], depth + 1)?;
             let end = opening.end() + end;
-            let closing = js_regex!(r"^\s*(?:[&\d]?>\s*(?:\/dev\/null|&\d)\s*)*((?:&&|;)\s*pwd(?:\s+-P)?\s*)?\)").exec(&text[end..], 0)?;
+            let closing = js_regex!(
+                r"^\s*(?:[&\d]?>\s*(?:\/dev\/null|&\d)\s*)*((?:&&|(?:\|\|\s*(?:exit|return)(?:\s+\d+)?\s*)?;)\s*pwd(?:\s+-P)?\s*(?:\|\|\s*(?:exit|return)(?:\s+\d+)?\s*)?)?([)`])"
+            );
+            let closing = closing.exec(&text[end..], 0)?;
+            if (closing.get(2) == Some("`")) != text.starts_with('`') {
+                return None;
+            }
             let is_cd = program.starts_with("cd");
             if closing.get(1).is_some() != is_cd || is_cd && path.contains('$') {
                 return None;
@@ -139,12 +147,15 @@ impl<'t> Folders<'t> {
             let path = if program == "dirname" { folder_of(path) } else { posix::normalize(path) };
             return Some((path, end + closing.end()));
         }
-        // `$DIR`, `${DIR}`, `${DIR%/*}`, `${BASH_SOURCE[0]:-$0}`.
-        let variable = js_regex!(r"^\$(?:BASH_SOURCE\[0\]|(\w+)|\{(\w+)(?:\[0\])?(%\/\*|:?-(?:\$\{\w+\}|[^(){}])*)?\})").exec(text, 0)?;
+        // `$DIR`, `${DIR}`, `${DIR%/*}`, `${DIR%/}`, `${BASH_SOURCE[0]:-$0}`.
+        let variable = js_regex!(r"^\$(?:BASH_SOURCE\[0\]|(\w+)|\{(\w+)(?:\[[0@*]\])?(%\/\*?|:?-(?:\$\{\w+\}|[^(){}])*)?\})").exec(text, 0)?;
         let path = self.known.get(variable.first_of(1..=2).unwrap_or("BASH_SOURCE")).filter(|path| *path != SEVERAL)?;
-        // `${DIR%/*}` takes no more than the slash from `./kits/`.
-        let folder = || path.strip_suffix('/').map_or_else(|| folder_of(path), str::to_string);
-        let path = if variable.get(3) == Some("%/*") { folder() } else { path.clone() };
+        let path = match (variable.get(3), path.strip_suffix('/')) {
+            // `${DIR%/*}` takes no more than the slash from `./kits/`.
+            (Some("%/*" | "%/"), Some(folder)) => folder.to_string(),
+            (Some("%/*"), None) => folder_of(path),
+            _ => path.clone(),
+        };
         Some((path, variable.end()))
     }
 
@@ -205,12 +216,27 @@ impl<'t> Folders<'t> {
 }
 
 /// What a variable holds behind two ways. One that sets it to something unknown is the way out for a rare case.
-// port: src/extractors/plugins/bash/folders.ts#either@dfbf3b5bf990
+// port: src/extractors/plugins/bash/folders.ts#either@535131984a5f
 fn either(one: Option<String>, other: Option<String>) -> Option<String> {
     match (one, other) {
-        (Some(one), Some(other)) if one != other => Some(SEVERAL.to_string()),
+        (Some(one), Some(other)) if one != other => Some(same_folder(&one, &other).unwrap_or_else(|| SEVERAL.to_string())),
         (one, other) => one.or(other),
     }
+}
+
+/// The folder that both are: `./..` as it is written is the `..` that `cd … && pwd` finds.
+fn same_folder(one: &str, other: &str) -> Option<String> {
+    if one == SEVERAL || other == SEVERAL {
+        return None;
+    }
+    let mut folder = posix::normalize(&[one, "/"].concat());
+    if folder != posix::normalize(&[other, "/"].concat()) {
+        return None;
+    }
+    if !one.ends_with('/') && !other.ends_with('/') {
+        folder.pop();
+    }
+    Some(folder)
 }
 
 /// Two parts of a path with one slash between them, where the second one begins with it.
