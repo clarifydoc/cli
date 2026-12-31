@@ -56,11 +56,13 @@ fn closes_at_end(text: &str, open: usize, brackets: &str) -> bool {
     closing(text, open, Hidden::NONE, brackets).is_none_or(|end| trim(&text[end + 1..]).is_empty())
 }
 
-/// The call that a value is: `load(id)?`, `repo.find(id).await?`, `Store::open(&path).unwrap()`.
+/// The call that a value is: `load(id)?`, `repo.find(id).await?`, `Store::open(&path).unwrap()`. A borrow of the result
+/// (`&mut open_garage()`) answers as the result.
 ///
-// port: src/extractors/plugins/rust/locals.ts#initializerCall@c0ada08b2679
+// port: src/extractors/plugins/rust/locals.ts#initializerCall@9bedba3b50f2
 pub fn initializer_call(value: &str) -> Option<SourceCall> {
     let text = statement_text(value);
+    let text = &text[js_regex!(r"^&\s*(?:mut\s+)?").exec(text, 0).map_or(0, |borrow| borrow.end())..];
     let taken = taken_out(text);
     let text = taken.unwrap_or(text);
     let text = trim(text.strip_suffix(".await").unwrap_or(text));
@@ -110,6 +112,9 @@ mod tests {
         assert_eq!(read("load(id)?;"), told("load(id)", true));
         assert_eq!(read("repo.find( id ).await?"), told("repo.find( id )", true));
         assert_eq!(read("Store::open(\"   \", &b)"), told("Store::open(\"\", &b)", false));
+        assert_eq!(read("&mut league::open(a)?"), told("league::open(a)", true));
+        assert_eq!(read("& load(a)"), told("load(a)", false));
+        assert_eq!(read("&mut club"), None);
         assert_eq!(read("load(a).then(b)"), None);
         assert_eq!(read("Html(body)"), None);
         assert_eq!(read("load!(a)"), None);

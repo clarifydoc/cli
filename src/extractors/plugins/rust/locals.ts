@@ -187,10 +187,11 @@ function closesAtEndOrNever(text: string, open: string, close: string): boolean 
  * An initializer that is a call, for `localTypes[].from`: `upgrade_manager(x)?`,
  * `repo.find(id).await?`, `Store::open(&path).unwrap()`. The call is spelled
  * with its arguments (core reads it as a receiver chain); `awaited` when `?`,
- * `.unwrap()` or `.expect(…)` takes the `Ok`/`Some` value out.
+ * `.unwrap()` or `.expect(…)` takes the `Ok`/`Some` value out. A borrow of the
+ * result (`&mut open_garage()`) answers as the result.
  */
 export function initializerCall(rhs: string): { from: string; awaited: boolean } | null {
-  let text = statementText(rhs);
+  let text = statementText(rhs).replace(/^&\s*(?:mut\s+)?/, "");
   const unwrap = /(?:\?|\.unwrap\(\)|\.expect\([^()]*\))$/.exec(text);
   if (unwrap) text = text.slice(0, unwrap.index).trim();
   text = text.replace(/\.await$/, "").trim();

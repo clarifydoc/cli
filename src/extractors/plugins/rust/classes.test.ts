@@ -277,6 +277,16 @@ describe("Rust typed locals", () => {
     ]);
   });
 
+  it("types a borrow of a call's result as the result", () => {
+    expect(locals(`
+    let a = &mut crate::league::open_garage();
+    let b = &load(id)?;
+`)).toEqual([
+      { name: "a", type: "", from: "crate::league::open_garage()" },
+      { name: "b", type: "", from: "load(id)", awaited: true },
+    ]);
+  });
+
   it("does not type what is not plainly a construction, but keeps a call initializer for the linker", () => {
     expect(locals(`
     let a = make_repo();
