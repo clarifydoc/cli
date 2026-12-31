@@ -187,24 +187,34 @@ pub fn adopt_made<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t
 
 /// What `adopt_made` does, and the functions stay. Gives for each whether a method is made of it.
 pub fn tell_made<'t>(classes: &mut [Class<'t>], functions: &[Function<'t>]) -> Vec<bool> {
-    let mut by_place: LookupMap<(u32, Cow<str>), usize> = LookupMap::new();
-    for (at, function) in functions.iter().enumerate() {
-        by_place.insert((function.line, function.name.clone()), at);
-    }
+    let by_place = by_place(functions);
     let mut taken = vec![false; functions.len()];
     for method in classes.iter_mut().flat_map(|class| &mut class.methods) {
         let Some(at) = by_place.get(&(method.line, method.name.clone())) else { continue };
-        let function = &functions[*at];
         taken[*at] = true;
-        method.calls = function.calls.clone();
-        method.end_line = function.end_line;
-        method.flow = function.flow.clone();
-        method.flow_last = true;
-        method.locals_last = method.locals.is_empty();
-        method.locals = function.locals.clone();
-        method.request_access = function.request_access.clone();
+        tell(method, &functions[*at]);
     }
     taken
+}
+
+/// Where the function of a line and a name stands: the last one of several.
+pub fn by_place<'t>(functions: &[Function<'t>]) -> LookupMap<(u32, Cow<'t, str>), usize> {
+    let mut out = LookupMap::new();
+    for (at, function) in functions.iter().enumerate() {
+        out.insert((function.line, function.name.clone()), at);
+    }
+    out
+}
+
+/// A method takes over what a tree says of the function that it is. A part that it had none of stands at its end.
+pub fn tell<'t>(method: &mut Function<'t>, function: &Function<'t>) {
+    method.calls = function.calls.clone();
+    method.end_line = function.end_line;
+    method.flow_last = method.flow.is_empty();
+    method.flow = function.flow.clone();
+    method.locals_last = method.locals.is_empty();
+    method.locals = function.locals.clone();
+    method.request_access = function.request_access.clone();
 }
 
 /// What the file runs outside of its functions, as a function of its own. None where it calls nothing there and `data`, the

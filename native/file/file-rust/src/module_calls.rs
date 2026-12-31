@@ -88,10 +88,7 @@ pub fn follow<'t>(forms: &Forms<'t>, is_root: bool, draft: &mut Draft<'t>, impor
             if import.source.starts_with('.') {
                 modules.files.insert(name.clone(), import.source.clone());
             }
-            modules.imported.entry(name.clone()).or_insert_with(|| {
-                let own = import.aliases.iter().find(|(alias, _)| alias == name).map_or(name, |(_, own)| own);
-                [&*import.source, "::", own].concat()
-            });
+            modules.imported.entry(name.clone()).or_insert_with(|| [&*import.source, "::", import.own_name(name)].concat());
         }
     }
     modules.name_namesakes(forms, draft);

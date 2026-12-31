@@ -58,7 +58,7 @@ pub use entities::{Entities, Relation, Said};
 pub use flow::{Cell, Flow};
 pub use forms::{blank_group_word, blank_word, blanked_text, code_of, Blankings, Forms, Lexicon, Quoted};
 pub use function::{FieldUse, Function, Generic, Local, Param, RequestAccess, Response, Test};
-pub use functions::{adopt_made, of_line, place_of_name, tell_made};
+pub use functions::{adopt_made, by_place, of_line, place_of_name, tell, tell_made};
 pub use http_status::status_code;
 pub use import::Import;
 pub use inflection::underscore;

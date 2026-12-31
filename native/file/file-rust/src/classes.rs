@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use file_core::split_list;
-use file_program::{adopt_made, tell_made, Class, ClassKind, Code, Forms, Function, Layout};
+use file_program::{by_place, tell, tell_made, Class, ClassKind, Code, Forms, Function, Layout};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{trim, trim_start};
@@ -458,13 +458,22 @@ pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>
 
 /// Moves each function into its class. What a tree says of a function is so of the method that was made of its lines.
 fn move_methods<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t>>, moves: &[(usize, usize)], is_parsed: bool) {
-    let mut places = LookupSet::new();
-    if is_parsed && functions.iter().any(|function| !places.insert((function.line, &*function.name))) {
+    let mut taken = if is_parsed { tell_made(classes, functions) } else { vec![false; functions.len()] };
+    let last = if is_parsed { by_place(functions) } else { LookupMap::new() };
+    if is_parsed && last.len() < functions.len() {
         // Of two with one name on a line the last one counts for both, and the first one is a function as well.
-        moves.iter().for_each(|(at, owner)| classes[*owner].methods.push(functions[*at].clone()));
-        adopt_made(classes, functions);
+        for (at, owner) in moves {
+            let counts = last.get(&(functions[*at].line, functions[*at].name.clone())).copied().unwrap_or(*at);
+            taken[counts] = true;
+            if counts != *at {
+                let function = functions[counts].clone();
+                tell(&mut functions[*at], &function);
+            }
+            classes[*owner].methods.push(functions[*at].clone());
+        }
+        let mut taken = taken.into_iter();
+        functions.retain(|_| !taken.next().unwrap_or_default());
     } else {
-        let taken = if is_parsed { tell_made(classes, functions) } else { vec![false; functions.len()] };
         let mut all: Vec<Option<Function>> = std::mem::take(functions).into_iter().map(Some).collect();
         for (at, owner) in moves {
             classes[*owner].methods.extend(all[*at].take());
@@ -492,6 +501,18 @@ mod tests {
             assert_eq!((club.methods[0].implements.as_deref(), club.methods[1].implements.as_deref()), (None, Some("fmt::Display")));
             assert_eq!(functions.iter().map(|function| &*function.name).collect::<Vec<_>>(), ["inner", "alone"]);
         });
+    }
+
+    #[test]
+    fn of_two_with_one_name_on_a_line_the_last_one_counts() {
+        let function = |name: &'static str, end_line| Function { name: name.into(), line: 1, end_line, ..Function::default() };
+        let mut functions = vec![function("sign", 2), function("sign", 3), function("rest", 4)];
+        let mut classes = [Class::default()];
+        move_methods(&mut classes, &mut functions, &[(0, 0), (2, 0)], true);
+        let read =
+            |functions: &[Function]| functions.iter().map(|function| (function.name.to_string(), function.end_line, function.flow_last)).collect::<Vec<_>>();
+        assert_eq!(read(&classes[0].methods), [("sign".into(), 3, true), ("rest".into(), 4, false)]);
+        assert_eq!(read(&functions), [("sign".into(), 3, true)]);
     }
 
     #[test]
