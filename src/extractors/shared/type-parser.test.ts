@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { ensureLanguagesLoaded } from "../registry.js";
-import { parseTypeRefs } from "./type-parser.js";
+import { parseTypeRefs, stripTypeModifiers } from "./type-parser.js";
 
 describe("the types a declaration names", () => {
   const names = (type: string, language: Parameters<typeof parseTypeRefs>[1]): string[] => parseTypeRefs(type, language).map((r) => r.typeName);
@@ -21,6 +21,8 @@ describe("the types a declaration names", () => {
     for (const type of ["[Club]!", "[Club!]!", "[[Club!]!]!"]) expect(names(type, "graphql"), type).toEqual(["Club"]);
     expect(names("[Club]!", "swift")).toEqual(["Club"]);
     expect(names("!", "graphql")).toEqual([]);
+    // The type of what does not return.
+    expect(stripTypeModifiers("!", "rust")).toBe("!");
   });
 
   describe("in a tuple", () => {
