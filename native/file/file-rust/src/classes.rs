@@ -458,7 +458,7 @@ fn condition(decorators: &[Cow<str>]) -> Option<String> {
 // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@332528cbea06
 pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>, functions: &mut [Function<'t>]) -> (Vec<Class<'t>>, Vec<(usize, usize)>) {
     let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default(), used: program.once.used() };
-    let mut classes = declared(forms, program);
+    let mut classes = declared(forms, program, functions);
     classes.iter_mut().for_each(|class| reader.read_declaration(class));
     reader.read_stated(&classes, functions);
 

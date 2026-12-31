@@ -3,6 +3,7 @@
 use file_core::{is_keyword, undecorated, Blanked, Line};
 use file_program::{attributes_above, calls_of_lines, inline_body_column, of_line, Class, ClassKind, Field, Forms, Function, Program as _};
 use js_regex::js_regex;
+use lookup::LookupMap;
 use model::trim;
 
 use crate::params::{self, split_list};
@@ -24,7 +25,11 @@ fn declared_type(line: &str) -> Option<(js_regex::Match<'_>, Option<ClassKind>)>
 
 // port: src/extractors/plugins/shared/regex-base.ts#extractClassesWithSpec@e15b599b7d09
 // port: src/extractors/plugins/shared/regex-base.ts#linesInside@7bfbfd882266
-pub fn declared<'t>(forms: &'t Forms<'t>, program: &Program<'t>) -> Vec<Class<'t>> {
+pub fn declared<'t>(forms: &'t Forms<'t>, program: &Program<'t>, functions: &[Function<'t>]) -> Vec<Class<'t>> {
+    let mut read: LookupMap<(u32, &str), &Function> = LookupMap::new();
+    for function in functions {
+        read.insert((function.line, &*function.name), function);
+    }
     let mut classes: Vec<Class<'t>> = Vec::new();
     for (row, line) in forms.raw.iter().enumerate() {
         if line.is_comment() {
@@ -35,7 +40,11 @@ pub fn declared<'t>(forms: &'t Forms<'t>, program: &Program<'t>) -> Vec<Class<'t
         let mut methods: Vec<Function> = Vec::new();
         for row in row + 1..end {
             if !forms.raw[row].is_comment() {
-                methods.extend(program.declared(row).map(|declared| of_line::<Rust>(forms, program, row, declared)));
+                methods.extend(program.declared(row).map(|declared| match read.get(&(row as u32 + 1, declared.name)) {
+                    // It is read already. One that the tree ends elsewhere has other names in its lines.
+                    Some(known) if known.end_line as usize == forms.block_end(row) => Function { flow: Vec::new(), ..(*known).clone() },
+                    _ => of_line::<Rust>(forms, program, row, declared),
+                }));
             }
         }
         if methods.is_empty() && end == row + 1 {
@@ -212,7 +221,11 @@ mod tests {
         with_forms(text, |forms| {
             let program = Program::new(file_program::Texts { forms, written: forms, text }, &file_core::File { text, ..file_core::File::default() });
             let told = |class: &Class| format!("{} {}", class.name, class.methods.iter().map(|method| &*method.name).collect::<Vec<_>>().join(","));
-            assert_eq!(declared(forms, &program).iter().map(told).collect::<Vec<_>>(), ["League play", "Kit ", "Bay wash"]);
+            assert_eq!(declared(forms, &program, &[]).iter().map(told).collect::<Vec<_>>(), ["League play", "Kit ", "Bay wash"]);
+            // A function that is read already is taken as it is, if it ends where its lines do.
+            let read = |end_line| Function { returns_text: Some("read".into()), ..Function::new("wash", 8, end_line) };
+            let taken = |end_line| declared(forms, &program, &[read(end_line)])[2].methods[0].returns_text.is_some();
+            assert_eq!((taken(8), taken(9)), (true, false));
         });
     }
 
