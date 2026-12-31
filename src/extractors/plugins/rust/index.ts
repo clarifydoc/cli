@@ -93,8 +93,7 @@ export const rustSpec: RegexLangSpec = {
   ],
   blockEnds: RUST_CODE.blockEnds,
   callSourceLines: RUST_CODE.callSourceLines,
-  // A name before a list is taken out of these lines.
-  ownBlocks: /\b(?:fn\s+[;A-Za-z_]|(?:struct|enum|trait)\s+[;A-Z])/,
+  ownBlocks: { starts: /\b(?:fn\s+[A-Za-z_]|(?:struct|enum|trait)\s+[A-Z])/g, lines: RUST_CODE.codeLines },
   // Both post-passes mark tests and add struct-literal calls, never a function of their own.
   postProcessKeepsStructure: true,
   // `#[test]` functions and the helpers of a `#[cfg(test)]` module are test code (inline-tests.ts).

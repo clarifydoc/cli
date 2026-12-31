@@ -105,6 +105,23 @@ describe("Go source is read as code before braces are counted and calls read", (
     );
   });
 
+  it("reads the call below a line that ends with a number", () => {
+    const src = [
+      "package league",
+      "func Play(x float64) {",
+      "\ty := x * 2.",
+      "\tRank(1)",
+      "\tconst goals = 9.",
+      "\tKeep(1)",
+      "\tz := 2 * 1_3. // half",
+      "\tTotal(4)",
+      "\tb.x2.",
+      "\t\tDrop(3)",
+      "}",
+    ].join("\n");
+    expect(callNames(src, "Play")).toEqual(["Rank", "Keep", "Total", "x2.Drop"]);
+  });
+
   it("reads no call in the type of a function or an interface", () => {
     const src = [
       "package league",

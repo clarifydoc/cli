@@ -24,6 +24,22 @@ function angleTurn(text: string, at: number): number {
   return text[at] === "<" ? 1 : text[at] === ">" && text[at - 1] !== "-" ? -1 : 0;
 }
 
+/** The line with each turbofish `::<T, Vec<(u8, u8)>>` blanked, so that `x.parse::<T>(` reads as the call `x.parse(`. */
+export function withoutTurbofish(line: string): string {
+  let out = "";
+  let from = 0;
+  for (let open = line.indexOf("::<"); open >= 0; open = line.indexOf("::<", from)) {
+    let depth = 1;
+    let end = open + 3;
+    for (; end < line.length && depth > 0; end++) depth += angleTurn(line, end);
+    // One that goes on below this line.
+    if (depth > 0) break;
+    out += line.slice(from, open) + " ".repeat(end - open);
+    from = end;
+  }
+  return out + line.slice(from);
+}
+
 /** `Vec<u8>` → `Vec`: generic arguments (any nesting) are no part of the owner's name. */
 function withoutGenerics(text: string): string {
   let out = "";

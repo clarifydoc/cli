@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use file_core::{Blanked, Line};
+use file_core::Line;
 use js_regex::{escape, js_regex};
 use lookup::{LookupMap, LookupSet};
 
@@ -11,7 +11,7 @@ use crate::attributes::attributes_above;
 use crate::call::{Call, CallList};
 use crate::class::Class;
 use crate::flow::Flow;
-use crate::forms::Forms;
+use crate::forms::{blanked_text, Forms};
 use crate::function::Function;
 use crate::parsed::Span;
 use crate::program::{Declared, Draft, Language, Program};
@@ -106,7 +106,7 @@ fn mark_references<L: Language>(forms: &Forms, function: &mut Function) {
 /// The functions that the lines declare, each with the calls of its body.
 ///
 // port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@170c7109d5eb
-pub fn of_lines<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>) -> Vec<Function<'t>> {
+pub fn of_lines<'t, L: Language>(forms: &'t Forms<'t>, program: &L::Reading<'t>) -> Vec<Function<'t>> {
     let mut functions = Vec::new();
     for (row, line) in forms.raw.iter().enumerate() {
         if line.is_comment() {
@@ -119,7 +119,7 @@ pub fn of_lines<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>) ->
 }
 
 /// The function that a line declares, with all that its lines say.
-pub fn of_line<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, row: usize, declared: Declared<'t>) -> Function<'t> {
+pub fn of_line<'t, L: Language>(forms: &'t Forms<'t>, program: &L::Reading<'t>, row: usize, declared: Declared<'t>) -> Function<'t> {
     let end = forms.block_end(row);
     let body = program.body_column(row, declared.at + declared.name.len());
     let mut function = of_head::<L>(forms, program, row, Some(declared.at), declared.name.into(), end as u32);
@@ -130,30 +130,57 @@ pub fn of_line<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, row
 
 /// The calls of a body without the ones of the functions and types that it declares.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#callLinesOfBody@036e4d67cb9c
-fn calls_of_body<'t, L: Language>(forms: &Forms<'t>, inline: Option<(usize, usize)>, rows: Range<usize>) -> CallList<'t> {
+// port: src/extractors/plugins/shared/regex-base.ts#callLinesOfBody@59d1451fc5d9
+fn calls_of_body<'t, L: Language>(forms: &'t Forms<'t>, inline: Option<(usize, usize)>, rows: Range<usize>) -> CallList<'t> {
     let rows = rows.start..rows.end.min(forms.count()).max(rows.start);
-    let mut own: Vec<(Range<usize>, Line)> = Vec::new();
-    let mut blanked = Blanked::default();
-    let mut row = rows.start;
+    // The rows that hold a part of what is declared, each with its line without that part.
+    let mut rest: Vec<(usize, String)> = Vec::new();
+    let (mut row, mut from) = (rows.start, 0);
     while row < rows.end {
-        let line = forms.call_line(row);
-        let at = if line.is_comment() { None } else { L::own_block(blanked.line(&line)) };
-        let end = at.map_or(row + 1, |_| forms.block_end(row).max(row + 1));
-        own.extend(at.map(|at| (row..end, Line::new(&line.text[..at]))));
-        row = end;
+        let Some(at) = L::own_block(forms.code[row].text, from) else {
+            (row, from) = (row + 1, 0);
+            continue;
+        };
+        let end = item_end(&forms.code[..rows.end], row, at).unwrap_or_else(|| (forms.block_end(row).max(row + 1).min(rows.end), 0));
+        for (held, from) in (row..=end.0.min(rows.end - 1)).zip(std::iter::once(at).chain(std::iter::repeat(0))) {
+            if rest.last().is_none_or(|(last, _)| *last != held) {
+                rest.push((held, forms.call_line(held).text.to_string()));
+            }
+            let Some((_, line)) = rest.last_mut() else { continue };
+            let to = if held == end.0 { end.1 } else { line.len() };
+            let blank = blanked_text(&line[from..to]);
+            line.replace_range(from..to, &blank);
+        }
+        (row, from) = end;
     }
-    let line_at = |row: usize| match own.iter().find(|(rows, _)| rows.contains(&row)) {
-        Some((rows, head)) => {
-            if rows.start == row {
-                *head
-            } else {
-                Line::new("")
+    let rest: Vec<(usize, Line)> = rest.into_iter().map(|(row, line)| (row, Line::new(forms.hold(line)))).collect();
+    let line_at = |row: usize| rest.binary_search_by_key(&row, |(held, _)| *held).map_or_else(|_| forms.call_line(row), |at| rest[at].1);
+    calls_in::<L>(&line_at, inline, rows)
+}
+
+/// The row and the place where what is declared at a place ends: behind its `}` or its `;`, or before the bracket around it.
+///
+// port: src/extractors/plugins/shared/regex-base.ts#itemEnd@c0b3dd75cefa
+fn item_end(code: &[Line], row: usize, at: usize) -> Option<(usize, usize)> {
+    let mut depth = 0;
+    for (n, line) in code.iter().enumerate().skip(row) {
+        let from = if n == row { at } else { 0 };
+        for (place, sign) in line.text.bytes().enumerate().skip(from) {
+            match sign {
+                b'{' | b'(' | b'[' => depth += 1,
+                b'}' | b')' | b']' if depth == 0 => return Some((n, place)),
+                b'}' | b')' | b']' => {
+                    depth -= 1;
+                    if depth == 0 && sign == b'}' {
+                        return Some((n, place + 1));
+                    }
+                }
+                b';' if depth == 0 => return Some((n, place + 1)),
+                _ => {}
             }
         }
-        None => forms.call_line(row),
-    };
-    calls_in::<L>(&line_at, inline, rows)
+    }
+    None
 }
 
 /// The types of a file, with the functions that are methods in them.

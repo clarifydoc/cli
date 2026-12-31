@@ -1,8 +1,32 @@
 //! A call through a type in angle brackets: `<Club as Ranked>::rank(x)` is the trait's member, `<Club>::rank(x)` the type's.
 
+use file_program::blanked_text;
 use file_program::{FoundCall, Receiver};
 use js_regex::{built, js_regex, JsRegex};
 use model::{is_space, turn_of_angle};
+
+/// Blanks the types that a call is given: `parse::<Vec<(u8, u8)>>(` is a call of `parse`.
+///
+// port: src/extractors/plugins/rust/qualified-self.ts#withoutTurbofish@4b4202048913
+pub fn blank_turbofish(line: &mut [u8]) {
+    let written = std::str::from_utf8(line).unwrap_or_default();
+    let mut blanks: Vec<(usize, String)> = Vec::new();
+    let mut from = 0;
+    while let Some(open) = written[from..].find("::<").map(|at| from + at) {
+        let mut depth = 1;
+        let close = (open + 3..written.len()).find(|at| {
+            depth += turn_of_angle(written.as_bytes(), *at);
+            depth <= 0
+        });
+        // One that goes on below this line.
+        let Some(close) = close else { break };
+        blanks.push((open, blanked_text(&written[open..=close])));
+        from = close + 1;
+    }
+    for (at, blank) in blanks {
+        line[at..at + blank.len()].copy_from_slice(blank.as_bytes());
+    }
+}
 
 use crate::syntax::is_type_path;
 

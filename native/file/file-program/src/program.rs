@@ -80,9 +80,9 @@ pub trait Language {
     /// that it is.
     fn own_calls<'t>(_line: CallLine<'t, '_>, _add: &mut dyn FnMut(Range<usize>, FoundCall<'t>)) {}
 
-    /// Where in a line a function or a type is declared, inside of a function, whose lines are its own (`ownBlocks`). The strings of
-    /// the line are blanked.
-    fn own_block(_code: &str) -> Option<usize> {
+    /// Where in a line, from a place on, a function or a type is declared inside of a function (`ownBlocks`): what it holds up to
+    /// its own `}` or `;` is no part of the function around it. The line has no comments and no strings.
+    fn own_block(_code: &str, _from: usize) -> Option<usize> {
         None
     }
 

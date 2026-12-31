@@ -1,6 +1,7 @@
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 import { braceCodeHooks, type BraceLexicon } from "../shared/brace-code.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
+import { withoutTurbofish } from "./qualified-self.js";
 
 const RAW_STRING = /(?:b|c)?r(#*)"/y;
 
@@ -21,8 +22,8 @@ export const RUST_LEXICON: BraceLexicon = {
   charLiterals: true,
 };
 
-/** A turbofish `::<T, Vec<u8>>`, blanked so `x.parse::<T>(` reads as the call `x.parse(`. */
-const TURBOFISH = /::<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>/g;
+/** A path from the root, `::league::rank(1)`: its first `::` is no part of its name. What stands before it ends no path. */
+const ROOT_PATH = /(^|[^\w\s>)\]:]|[=-]>|\s>(?=\s)|:(?=\s)|\b(?:return|break|yield|in|if|while|match|mut)\b)(\s*)::(?=[A-Za-z_$])/g;
 /** Keywords and closure-trait types that read like a call: `let (a, b)`, `match (x, y)`, `impl Fn(u8)`. */
 const KEYWORD_PAREN = /\b(?:let|match|in|as|mut|ref|move|unsafe|loop|where|else|dyn|impl|Fn|FnMut|FnOnce)(?=\s*\()/g;
 
@@ -35,21 +36,25 @@ const LET_PATTERN = /\blet\s[^=;]*=(?!=)/g;
 const TAKEN_APART = /\b[A-Z]\w*\s*\((?:[^()]|\([^()]*\))*\)\s*(?::(?!:)|=>|\|(?!\|)|if\b)/g;
 /** The names before a list, taken out of a pattern: it builds nothing. */
 const withoutNames = (pattern: string): string => pattern.replace(/[A-Za-z_]\w*(?=\s*\()/g, (name) => ";".repeat(name.length));
+/** A function that is called: no pattern holds one, so `Kit(rank(1)) | Kit(2)` is a value. */
+const CALLED = /\b[a-z_]\w*\s*\(/;
 
 /**
  * Block ends counted over code only; the call scan reads code with raw and
  * multi-line strings, comments, attribute lines (`#[cfg(test)]`), keyword
- * parentheses, turbofish generics and the name a declaration gives (`fn rest(`, `struct Cup(`) taken out. A metavariable
- * is a name of its own, spelled as the parser reads it (`$club.rest()` is `_club.rest()`).
+ * parentheses, turbofish generics, the `::` that a path starts with and the name a declaration gives (`fn rest(`,
+ * `struct Cup(`) taken out. A metavariable is a name of its own, spelled as the parser reads it (`$club.rest()` is `_club.rest()`).
  */
 export const RUST_CODE = braceCodeHooks(RUST_LEXICON, (line) => {
   if (/^\s*#!?\[/.test(line)) return " ".repeat(line.length);
-  let out = line.includes("::<") ? line.replace(TURBOFISH, (t) => " ".repeat(t.length)) : line;
+  let out = line.includes("::") ? line.replace(ROOT_PATH, (_m, before: string, gap: string) => `${before}${gap}  `) : line;
+  if (out.includes("::<")) out = withoutTurbofish(out);
   if (out.includes("$")) out = out.replace(/\$(?=[A-Za-z_])(?!crate\b)/g, "_");
   out = out.replace(DECLARED_NAME, (_m, word: string, gap: string, name: string) => word + gap + ";".repeat(name.length));
   if (out.includes("let")) out = out.replace(LET_PATTERN, withoutNames);
-  if (/\)\s*(?:[:|=]|if\b)/.test(out)) out = out.replace(TAKEN_APART, withoutNames);
-  return out.replace(KEYWORD_PAREN, (k) => ";".repeat(k.length));
+  out = out.replace(KEYWORD_PAREN, (k) => ";".repeat(k.length));
+  if (/\)\s*(?:[:|=]|if\b)/.test(out)) out = out.replace(TAKEN_APART, (pattern) => (CALLED.test(pattern) ? pattern : withoutNames(pattern)));
+  return out;
 }, undefined, true);
 
 /**

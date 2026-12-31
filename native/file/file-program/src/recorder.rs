@@ -237,7 +237,7 @@ impl<'t> Scan<'t, '_> {
         if code.is_empty() {
             return;
         }
-        let goes_on = ends_with_point(code);
+        let goes_on = goes_on(code);
         if let Some(text) = self.pending.as_mut().filter(|text| text.parts.len() < JOINED_LINES && (text.goes_on || begins_with_point(&code[head..]))) {
             let (written, read) = text.joined.get_or_insert_with(|| {
                 let first = Line::new(&text.parts[0].line.text[text.parts[0].from..]);
@@ -275,8 +275,22 @@ fn begins_with_point(code: &str) -> bool {
     code.starts_with('.') && !code.starts_with("..")
 }
 
+/// The same at the end.
 fn ends_with_point(code: &str) -> bool {
     code.ends_with('.') && !code.ends_with("..")
+}
+
+/// Whether a member goes on behind the text. The point of a number (`2.`) selects none, the one behind a field of a tuple does
+/// (`pair.0.`).
+///
+// port: src/extractors/plugins/shared/regex-base.ts#endsWithDot@64548f900485
+fn goes_on(code: &str) -> bool {
+    if !ends_with_point(code) {
+        return false;
+    }
+    let before = &code[..code.len() - 1];
+    let head = before.trim_end_matches(is_word);
+    !before[head.len()..].starts_with(|sign: char| sign.is_ascii_digit()) || ends_with_point(head)
 }
 
 /// The point that the name at a place is a member behind.
@@ -300,7 +314,10 @@ fn literal_type<'t>(line_at: &dyn Fn(usize) -> Line<'t>, row: usize, to: usize) 
                     depth -= 1;
                     if depth == 0 {
                         let name = js_regex!(r"\b([A-Z]\w*)$").exec(trim_end(&code[..at]), 0)?.span(1)?;
-                        return Some(&line.text[name]);
+                        // `match KIND {` opens a block and makes nothing.
+                        // port: src/extractors/plugins/shared/regex-base.ts#BLOCK_HEAD@fe5aacd3d7a0
+                        let is_block = js_regex!(r"\b(?:match|if|while|for)\b[^(\[{};]*$").test(&code[..name.start]);
+                        return (!is_block).then(|| &line.text[name]);
                     }
                 }
                 _ if depth == 0 && !is_space(sign) => return None,
@@ -427,8 +444,11 @@ mod tests {
             calls("squad()\n  // the coach\n\n  .train(3).\n  rest()\n..kick()", None),
             ["squad().train 1:0", "squad().train().rest 1:0", "squad 1:0", "kick 6:2"]
         );
+        // Not the one of a number, but the one behind the field of a tuple.
+        assert_eq!(calls("a = 2.\nkick(1)\n1_3. // half\npass(1)\npair.0.\ngoal(1)\n[0..2.\nrest(1)", None), ["kick 2:0", "pass 4:0", "rest 8:0"]);
         assert_eq!(calls("league::(a)::kick(1); pass(\"é goal(\")\n\"lap\".wash()", None), ["pass 1:22"]);
         assert_eq!(calls("a[0]\n .kick();\nKit {\n  size,\n}.wash()", None), ["Kit.wash 5:2"]);
+        assert_eq!(calls("match KIND { }.wash(); if a == LIMIT { }.rest(); if (Kit { a }.dry()) {}", None), ["Kit.dry 1:63"]);
     }
 
     #[test]

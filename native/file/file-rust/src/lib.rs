@@ -131,8 +131,8 @@ impl Language for Rust {
         calls::own_calls(line, add);
     }
 
-    fn own_block(code: &str) -> Option<usize> {
-        calls::own_block(code)
+    fn own_block(code: &str, from: usize) -> Option<usize> {
+        calls::own_block(code, from)
     }
 
     fn claims_leaf(code: &str, at: usize) -> bool {

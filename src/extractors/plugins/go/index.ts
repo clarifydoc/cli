@@ -156,7 +156,7 @@ export const goSpec: RegexLangSpec = {
   blockEnds: GO_CODE.blockEnds,
   callSourceLines: GO_CODE.callSourceLines,
   // The methods of an interface that a function declares for itself.
-  ownBlocks: /^\s*(?:type\s+)?[A-Za-z_]\w*\s+interface\s*\{\s*$/,
+  ownBlocks: { starts: /^\s*(?:type\s+)?[A-Za-z_]\w*\s+interface\s*\{\s*$/g, lines: GO_CODE.codeLines },
   parseReturnType: goReturnType,
 
   /**

@@ -216,10 +216,11 @@ export interface RegexLangSpec {
    */
   callSourceLines?: (lines: readonly string[]) => readonly string[];
   /**
-   * What declares, inside of a body, a function or a type of its own (Rust's nested `fn`, Go's `type Keeper interface`): the
-   * lines of that block are no part of the calls of the body around it. Matched where strings are blanked.
+   * What declares, inside of a body, a function or a type of its own (Rust's nested `fn`, Go's `type Keeper interface`): that
+   * item, up to its own `}` or `;`, is no part of the calls of the body around it. `starts` (a global pattern) finds it in
+   * `lines`, the file's lines without comments and strings.
    */
-  ownBlocks?: RegExp;
+  ownBlocks?: { starts: RegExp; lines: (lines: readonly string[]) => readonly string[] };
   /**
    * The lines the file's declarations and the ends of their blocks are read from: the same lines, each as long, where a
    * line of text that starts like a declaration is no longer one (`<li>Class schedule` in a VB string of several lines).
@@ -720,20 +721,49 @@ function stateVisibility(fn: FunctionInfo, visibility: FnPattern["visibility"], 
   if (v) fn.visibility = v;
 }
 
-/** The lines the calls of a body are read from (`callSourceLines`), without the blocks that are their own (`ownBlocks`). */
+/**
+ * Where the item that starts at `column` of line `row` ends: behind its `}` or its `;`, or before the bracket around it.
+ * Undefined where that is not above line `stop`.
+ */
+function itemEnd(code: readonly string[], row: number, column: number, stop: number): { row: number; column: number } | undefined {
+  let depth = 0;
+  for (let i = row; i < stop; i++) {
+    const line = code[i]!;
+    for (let k = i === row ? column : 0; k < line.length; k++) {
+      const sign = line[k]!;
+      if (sign === "{" || sign === "(" || sign === "[") depth++;
+      else if (sign === "}" || sign === ")" || sign === "]") {
+        if (depth === 0) return { row: i, column: k };
+        if (--depth === 0 && sign === "}") return { row: i, column: k + 1 };
+      } else if (sign === ";" && depth === 0) return { row: i, column: k + 1 };
+    }
+  }
+  return undefined;
+}
+
+/** The lines the calls of a body are read from (`callSourceLines`), without the items that are their own (`ownBlocks`). */
 function callLinesOfBody(lines: string[], from: number, to: number, spec: RegexLangSpec): string[] {
   const all = (spec.callSourceLines?.(lines) ?? lines) as string[];
   if (!spec.ownBlocks) return all;
+  const { starts } = spec.ownBlocks;
+  const code = spec.ownBlocks.lines(lines);
+  const stop = Math.min(to, all.length);
   let out = all;
-  for (let i = from; i < Math.min(to, all.length); i++) {
-    if (isCommentLine(all[i]!, spec.lineCommentPrefixes)) continue;
-    const m = spec.ownBlocks.exec(blankStringLiterals(all[i]!, spec.lineCommentPrefixes));
-    if (!m) continue;
+  for (let row = from, column = 0; row < stop; ) {
+    starts.lastIndex = column;
+    const m = starts.exec(code[row]!);
+    if (!m) {
+      row++;
+      column = 0;
+      continue;
+    }
     if (out === all) out = all.slice();
-    const end = blockEndLine(lines, i, spec);
-    out[i] = all[i]!.slice(0, m.index);
-    out.fill("", i + 1, end);
-    i = Math.max(i, end - 1);
+    const end = itemEnd(code, row, m.index, stop) ?? { row: Math.min(stop, Math.max(row + 1, blockEndLine(lines, row, spec))), column: 0 };
+    for (let i = row; i <= end.row && i < stop; i++) {
+      const [a, b] = [i === row ? m.index : 0, i === end.row ? end.column : out[i]!.length];
+      out[i] = out[i]!.slice(0, a) + " ".repeat(b - a) + out[i]!.slice(b);
+    }
+    ({ row, column } = end);
   }
   return out;
 }
@@ -1811,15 +1841,21 @@ function memberDot(line: string, at: number): number {
   return k >= 0 && line[k] === "." && line[k - 1] !== "." ? k : -1;
 }
 
-/** Whether a member goes on behind the text: its last sign is a `.` that is no range. */
+/** Whether a member goes on behind the text: its last sign is a `.` that is no range and ends no number (`2.`, but `pair.0.`). */
 function endsWithDot(code: string): boolean {
   let k = code.length - 1;
   while (k >= 0 && code[k]!.trim() === "") k--;
-  return k >= 0 && code[k] === "." && code[k - 1] !== ".";
+  if (k < 0 || code[k] !== "." || code[k - 1] === ".") return false;
+  let head = k;
+  while (head > 0 && /\w/.test(code[head - 1]!)) head--;
+  return !/\d/.test(code[head]!) || (code[head - 1] === "." && code[head - 2] !== ".");
 }
 
 /** How many lines a struct literal before a `.` is looked for in. */
 const LITERAL_LINES = 1000;
+
+/** What opens a block after a value, as the text before that value: `match KIND {`, `if size == LIMIT {`. */
+const BLOCK_HEAD = /\b(?:match|if|while|for)\b[^(\[{};]*$/;
 
 /** The type of the struct literal that ends right before column `to` of line `row` (`Kit {⏎size: 3⏎}`), if one does. */
 function literalTypeBefore(lines: readonly string[], row: number, to: number, commentPrefixes: readonly string[]): string | undefined {
@@ -1828,7 +1864,10 @@ function literalTypeBefore(lines: readonly string[], row: number, to: number, co
     const line = blankStringLiterals(lines[i]!, commentPrefixes);
     for (let k = (i === row ? to : line.length) - 1; k >= 0; k--) {
       if (line[k] === "}") depth++;
-      else if (line[k] === "{" && --depth === 0) return /\b([A-Z]\w*)$/.exec(line.slice(0, k).trimEnd())?.[1];
+      else if (line[k] === "{" && --depth === 0) {
+        const name = /\b([A-Z]\w*)$/.exec(line.slice(0, k).trimEnd());
+        return name && !BLOCK_HEAD.test(line.slice(0, name.index)) ? name[1] : undefined;
+      }
       else if (depth === 0 && line[k]!.trim() !== "") return undefined;
     }
   }

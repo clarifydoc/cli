@@ -8,13 +8,13 @@ use file_program::{blanked_text, CallLine, FoundCall, Receiver, CHAIN_END, CHAIN
 use js_regex::{built, js_regex, JsRegex};
 use model::{is_space, trim_start, without_space};
 
-use crate::qualified_self::{call_at, is_library_path};
+use crate::qualified_self::{blank_turbofish, call_at, is_library_path};
 
 type Add<'a, 't> = dyn FnMut(Range<usize>, FoundCall<'t>) + 'a;
 
 /// Reads the calls of a line, one way to write them after the other. A path has blanks where type arguments stood.
 ///
-// port: src/extractors/plugins/rust/index.ts#rustSpec@e82a1abc4845
+// port: src/extractors/plugins/rust/index.ts#rustSpec@bee65107c101
 pub fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut Add<'_, 't>) {
     let CallLine { text, code } = line;
     if !code.contains("::") {
@@ -79,12 +79,12 @@ pub fn chain_head(written: &str) -> Cow<'_, str> {
 }
 
 /// Blanks a line that is an attribute, the types that a call is given (`parse::<Club>(`), and what reads like a call:
-/// `let (a, b)`, `match (a, b)`, `impl Fn(u8)`. The name that a declaration gives (`fn rest(`) is taken out of the line, and `$`
+/// `let (a, b)`, `match (a, b)`, `impl Fn(u8)`. So is the `::` that a path begins with. The name that a declaration gives (`fn rest(`) is taken out of the line, and `$`
 /// before a metavariable is a part of its name. What `let`, a
 /// parameter or an arm takes apart (`State(club): State<Club>`) builds nothing.
 ///
-// port: src/extractors/plugins/rust/lexicon.ts#RUST_CODE@3fa0dfe5aa2f
-// port: src/extractors/plugins/rust/lexicon.ts#TURBOFISH@0397c3a7a99f
+// port: src/extractors/plugins/rust/lexicon.ts#RUST_CODE@9902ae559626
+// port: src/extractors/plugins/rust/lexicon.ts#ROOT_PATH@65b9db4716ca
 // port: src/extractors/plugins/rust/lexicon.ts#KEYWORD_PAREN@65be4bd6f753
 // port: src/extractors/plugins/rust/lexicon.ts#LET_PATTERN@42f420dba2c7
 // port: src/extractors/plugins/rust/lexicon.ts#TAKEN_APART@3c64b63e2ac1
@@ -100,8 +100,11 @@ pub fn call_code(line: &mut [u8]) {
     if !written.contains('(') {
         return;
     }
-    if written.contains("::<") {
-        blank_each(line, js_regex!(r"::<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>", "g"));
+    if written.contains("::") {
+        let root = js_regex!(r"(^|[^\w\s>)\]:]|[=-]>|\s>(?=\s)|:(?=\s)|\b(?:return|break|yield|in|if|while|match|mut)\b)(\s*)::(?=[A-Za-z_$])", "g");
+        let ends: Vec<_> = root.match_all(written).map(|found| found.range().end).collect();
+        ends.into_iter().for_each(|end| line[end - 2..end].fill(b' '));
+        blank_turbofish(line);
     }
     if line.contains(&b'$') {
         let written = std::str::from_utf8(line).unwrap_or_default();
@@ -113,28 +116,32 @@ pub fn call_code(line: &mut [u8]) {
     names.into_iter().for_each(|at| line[at].fill(b';'));
     let written = std::str::from_utf8(line).unwrap_or_default();
     if written.contains("let") {
-        cover_listed(line, js_regex!(r"\blet\s[^=;]*=(?!=)", "g"));
-    }
-    if js_regex!(r"\)\s*(?:[:|=]|if\b)").test(std::str::from_utf8(line).unwrap_or_default()) {
-        cover_listed(line, js_regex!(r"\b[A-Z]\w*\s*\((?:[^()]|\([^()]*\))*\)\s*(?::(?!:)|=>|\|(?!\|)|if\b)", "g"));
+        cover_listed(line, js_regex!(r"\blet\s[^=;]*=(?!=)", "g"), |_| true);
     }
     cover_each(line, js_regex!(r"\b(?:let|match|in|as|mut|ref|move|unsafe|loop|where|else|dyn|impl|Fn|FnMut|FnOnce)(?=\s*\()", "g"));
+    if js_regex!(r"\)\s*(?:[:|=]|if\b)").test(std::str::from_utf8(line).unwrap_or_default()) {
+        cover_listed(line, js_regex!(r"\b[A-Z]\w*\s*\((?:[^()]|\([^()]*\))*\)\s*(?::(?!:)|=>|\|(?!\|)|if\b)", "g"), |taken| {
+            // No pattern holds a function that is called: `Kit(rank(1)) | Kit(2)` is a value.
+            // port: src/extractors/plugins/rust/index.ts#CALLED@60c29d8f8ca4
+            !js_regex!(r"\b[a-z_]\w*\s*\(").test(taken)
+        });
+    }
 }
 
-/// What declares a function or a type inside of a function. A name before a list is taken out of these lines.
+/// Where a function or a type is declared inside of a function.
 ///
-// port: src/extractors/plugins/rust/index.ts#rustSpec@e82a1abc4845
-pub fn own_block(code: &str) -> Option<usize> {
-    js_regex!(r"\b(?:fn\s+[;A-Za-z_]|(?:struct|enum|trait)\s+[;A-Z])").exec(code, 0).map(|found| found.start())
+// port: src/extractors/plugins/rust/index.ts#rustSpec@bee65107c101
+pub fn own_block(code: &str, from: usize) -> Option<usize> {
+    js_regex!(r"\b(?:fn\s+[A-Za-z_]|(?:struct|enum|trait)\s+[A-Z])").exec(code, from).map(|found| found.start())
 }
 
-/// Takes the names before a list out of what a pattern matches: it builds nothing.
+/// Takes the names before a list out of what a pattern matches, where that is one that builds nothing.
 ///
 // port: src/extractors/plugins/rust/index.ts#withoutNames@166aacba5475
-fn cover_listed(line: &mut [u8], pattern: &JsRegex) {
+fn cover_listed(line: &mut [u8], pattern: &JsRegex, builds_nothing: impl Fn(&str) -> bool) {
     let written = std::str::from_utf8(line).unwrap_or_default();
     let mut names: Vec<Range<usize>> = Vec::new();
-    for found in pattern.match_all(written) {
+    for found in pattern.match_all(written).filter(|found| builds_nothing(found.as_str())) {
         let listed = js_regex!(r"[A-Za-z_]\w*(?=\s*\()", "g").match_all(found.as_str());
         names.extend(listed.map(|name| found.start() + name.start()..found.start() + name.start() + name.as_str().len()));
     }
@@ -145,14 +152,6 @@ fn cover_each(line: &mut [u8], pattern: &JsRegex) {
     let written = std::str::from_utf8(line).unwrap_or_default();
     let words: Vec<_> = pattern.match_all(written).map(|found| found.range()).collect();
     words.into_iter().for_each(|at| line[at].fill(b';'));
-}
-
-fn blank_each(line: &mut [u8], pattern: &JsRegex) {
-    let written = std::str::from_utf8(line).unwrap_or_default();
-    let blanks: Vec<_> = pattern.match_all(written).map(|found| (found.start(), blanked_text(found.as_str()))).collect();
-    for (at, blank) in blanks {
-        line[at..at + blank.len()].copy_from_slice(blank.as_bytes());
-    }
 }
 
 #[cfg(test)]
@@ -223,8 +222,8 @@ mod tests {
     #[test]
     fn what_a_declaration_names_is_not_called() {
         assert_eq!(read("fn lift(cup: Cup) { polish(cup) }\nstruct Cup(u32);"), ["polish"]);
-        for (line, at) in [("    fn ;;;;(cup: Cup) {", Some(4)), ("pub struct Cup {", Some(4)), ("enum Card {", Some(0)), ("let trait_of = kick();", None)] {
-            assert_eq!(super::own_block(line), at, "{line}");
+        for (line, at) in [("    fn lift(cup: Cup) {", Some(4)), ("pub struct Cup {", Some(4)), ("enum Card {", Some(0)), ("let trait_of = kick();", None)] {
+            assert_eq!(super::own_block(line, 0), at, "{line}");
         }
     }
 
@@ -239,6 +238,56 @@ mod tests {
             read("for i in (0..goals(3)).rev() {}\nrun(\"select count(*) from squad(1) ${bench(2)}\");\nrest(&laps[..cup::rounds(1)]);"),
             ["goals", "run", "rest"]
         );
+    }
+
+    #[test]
+    fn a_path_from_the_root_is_named_without_its_first_sign() {
+        assert_eq!(
+            placed("{ ::rank(1); }\nx(&mut ::league::cup::draw(1), a > ::cup::laps());\nmatch a { _ => ::squad::read(&a) }\n::league::Club::sign(1);\nreturn ::league::rest(2);"),
+            ["rank 1:4", "league::cup::draw 2:9", "cup::laps 2:37", "x 2:0", "squad::read 3:17", "Club.sign 4:2", "league::rest 5:9"]
+        );
+        assert_eq!(read("Vec<Kit>::wash(1); (a)::rest(2);"), [""; 0]);
+    }
+
+    #[test]
+    fn type_arguments_may_have_brackets() {
+        assert_eq!(
+            read("HashMap::<u8, Vec<(u8, u8)>>::with_capacity(1);\nSquad::<fn(\u{e9}) -> u8>::fresh();\npick::<(u8, u8)>(1); pick::<a"),
+            ["HashMap.with_capacity HashMap", "Squad.fresh Squad", "pick"]
+        );
+    }
+
+    #[test]
+    fn a_value_with_a_call_in_it_is_no_pattern() {
+        assert_eq!(
+            read("let f = Kit(rank(1)) | Kit(2); keep(Cup(total(1)) | Cup(2));\nmatch a { Card(Red(n)) | Card(ref (n)) => show(n), _ => {} }"),
+            ["Kit", "rank", "keep", "Cup", "total", "show"]
+        );
+    }
+
+    #[test]
+    fn the_calls_go_on_behind_what_is_declared_in_a_body() {
+        let text = "fn play() {
+    fn quick() -> u8 { lap(1) } rank(1);
+    struct Cup { goals: u8 } total(2); struct Card(u8); fn slow<F>(f: F) where F: Fn(u8) -> u8 {
+        lap(2)
+    } fn calm() {
+        lap(3)
+    } finish(3);
+    keep(4);
+}
+fn rest() {
+    lap(); fn open(
+    lap(5)
+}";
+        let calls = |name: &str| {
+            crate::testkit::with_classes(text, |_, functions| {
+                let function = functions.iter().find(|function| function.name == name).unwrap();
+                function.calls.iter().map(|call| format!("{} {}:{}", call.name, call.line, call.column)).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(calls("play"), ["rank 2:32", "total 3:29", "finish 7:6", "keep 8:4"]);
+        assert_eq!(calls("rest"), ["lap 11:4"]);
     }
 
     #[test]

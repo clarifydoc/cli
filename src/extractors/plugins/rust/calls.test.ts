@@ -100,6 +100,47 @@ describe("Rust members by the patterns", () => {
     ].join("\n"))).toEqual(["pick 2:29", "won 3:29", "polish 3:37", "show 4:43", "routes 5:4", "kick 5:33", "goals 6:17", "run 7:4", "rest 8:4"]);
   });
 
+  it("reads a path from the root without its leading `::`", async () => {
+    expect(await read([
+      "    { ::rank(1); }",
+      "    let g = (::league::goals(2));",
+      "    let m = x(&mut ::league::cup::draw(1), a > ::cup::laps());",
+      "    match club { _ => ::serde_json::from_str(&a) }",
+      "    ::league::Club::sign(1);",
+      "    return ::league::rest(2);",
+    ].join("\n"))).toEqual(["rank 2:8", "league::goals 3:15", "league::cup::draw 4:21", "cup::laps 4:49", "x 4:12", "serde_json::from_str 5:24", "Club.sign 6:6", "league::rest 7:13"]);
+    // What stands behind the end of a type is a part of its path.
+    expect(await read("    Vec<Kit>::wash(1);\n    (a)::rest(2);")).toEqual([]);
+  });
+
+  it("reads a call behind type arguments with brackets of their own", async () => {
+    expect(await read("    HashMap::<u8, Vec<(u8, u8)>>::with_capacity(1);\n    Squad::<fn(u8) -> u8>::fresh();\n    pick::<(u8, u8)>(1);")).toEqual(["HashMap.with_capacity 2:4", "Squad.fresh 3:4", "pick 4:4"]);
+  });
+
+  it("takes an expression with a call in it for no pattern", async () => {
+    expect(await read("    let f = Kit(rank(1)) | Kit(2);\n    keep(Cup(total(1)) | Cup(2));\n    match club { Card(Red(n)) | Card(ref (n)) => show(n), _ => {} }")).toEqual(["Kit 2:12", "rank 2:16", "keep 3:4", "Cup 3:9", "total 3:13", "show 4:49"]);
+  });
+
+  it("goes on behind the block of a nested item", async () => {
+    expect(await read([
+      "    fn quick() -> u8 { lap(1) } rank(1);",
+      "    struct Cup { goals: u8 } total(2); struct Card(u8); fn slow<F>(f: F) where F: Fn(u8) -> u8 {",
+      "        lap(2)",
+      "    } fn calm() {",
+      "        lap(3)",
+      "    } finish(3);",
+      "    keep(4);",
+    ].join("\n"))).toEqual(["rank 2:32", "total 3:29", "finish 7:6", "keep 8:4"]);
+  });
+
+  it("takes the block of a `match` for no struct literal", async () => {
+    expect(await read("    match KIND { _ => 1 }.wash();\n    if n == league::LIMIT { a }.rest();\n    if ready(Kit { size: 1 }.dry()) {}")).toEqual(["ready 4:7", "Kit.dry 4:29", "Kit 4:13"]);
+  });
+
+  it("joins the member of a tuple's field, and nothing to a number", async () => {
+    expect(await read("    let t = x.0.\n        train(3);\n    laps! { 2.\n        rank(3), 0..3.\n        total(4) }")).toEqual(["rank 5:8", "total 6:8"]);
+  });
+
   it("spells a metavariable as the parser does", async () => {
     expect(await read("    macro_rules! rest { ($club:ident) => { $club.sleep(); $crate::league::pause(); struct $club(u8); } }")).toEqual(["crate::league::pause 2:59", "_club.sleep 2:43"]);
   });

@@ -160,9 +160,9 @@ impl Language for Go {
         ]
     }
 
-    // port: src/extractors/plugins/go/index.ts#goSpec@c7757ff13cd1
-    fn own_block(code: &str) -> Option<usize> {
-        js_regex!(r"^\s*(?:type\s+)?[A-Za-z_]\w*\s+interface\s*\{\s*$").test(code).then_some(0)
+    // port: src/extractors/plugins/go/index.ts#goSpec@d6b26cb5bfa5
+    fn own_block(code: &str, from: usize) -> Option<usize> {
+        js_regex!(r"^\s*(?:type\s+)?[A-Za-z_]\w*\s+interface\s*\{\s*$").exec(code, from).map(|found| found.start())
     }
 
     fn reference(name: &str) -> std::rc::Rc<JsRegex> {
@@ -197,9 +197,10 @@ mod tests {
         };
         assert_eq!(read("var pass func(int) error\ngo func(n int) { count(n) }(1)\nkeeper, ok := ball.(interface{ Save(n int) error })"), ["count"]);
         assert_eq!(read("db.Run(`INSERT INTO squad(name) VALUES ($1)`, []byte(name(1)))\nkeep([]league.Badge(nil))"), ["db.Run", "name", "keep"]);
+        assert_eq!(read("y := x * 2.\nRank(1)\nz := 3. // half\nTotal(4)"), ["Rank", "Total"]);
         assert_eq!(read("c.store.\n\tRank(1)\nc.Squad().\n\tTrain(2)"), ["store.Rank", "c.Squad().Train", "c.Squad"]);
-        assert_eq!(Go::own_block("\ttype referee interface {"), Some(0));
-        assert_eq!(Go::own_block("\tvar referee interface{}"), None);
+        assert_eq!(Go::own_block("\ttype referee interface {", 0), Some(0));
+        assert_eq!(Go::own_block("\tvar referee interface{}", 0), None);
     }
 
     /// The type stands where it was read first: with the method, or once all are there.
