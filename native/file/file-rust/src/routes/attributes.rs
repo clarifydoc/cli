@@ -66,7 +66,7 @@ fn of_handler<'t>(forms: &'t Forms<'t>, row: usize, attribute: Attribute<'t>, me
 // port: src/extractors/plugins/rust/routes.ts#FN_RE@e24b635e7750
 fn function_below<'t>(forms: &'t Forms<'t>, row: usize) -> Option<(usize, &'t str)> {
     for (row, line) in forms.kept.iter().enumerate().skip(row + 1).take(6) {
-        if js_regex!(r"^\s*(?:#\[|\/\/)").test(line.text) {
+        if js_regex!(r"^\s*#\[").test(line.text) || js_regex!(r"^\s*\/\/").test(line.text) {
             continue;
         }
         if let Some(name) = js_regex!(r"\bfn\s+(\w+)").first_group(line.text) {

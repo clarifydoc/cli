@@ -4,6 +4,7 @@ import { CALL_NOISE, CONTROL_FLOW_KEYWORDS } from "../extractors/plugins/shared/
 import { REGISTERED_LANGUAGES, manifestFor, pluginFor, regexSpecFor } from "../extractors/registry.js";
 import type { RegexLangSpec } from "../extractors/plugins/shared/regex-base.js";
 import { REGEX_COMPLEXITY_DEFAULT } from "../extractors/shared/complexity-defaults.js";
+import { rustTaintSpec } from "../extractors/plugins/rust/taint.js";
 import { createEmptyAnalysis } from "../types/analysis.js";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -17,9 +18,9 @@ interface Pattern { file: string; pattern: string; flags: string }
 
 /** Every Rust file under native/file. */
 const rust = readdirSync(new URL(RUST, import.meta.url), { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".rs")).map((file) => ({ file, text: read(RUST + file) }));
-/** Every pattern of these files, those in their tests too. */
+/** Every pattern of these files, those in their tests too. One that is looked for at a place (`exec_at`) is that of the TypeScript for the rest of the text, which begins with `^`. */
 const patterns: Pattern[] = rust.flatMap(({ file, text }) =>
-  [...text.matchAll(/js_regex!\(\s*r(#*)"([\s\S]*?)"\1\s*(?:,\s*"(\w*)"\s*)?\)/g)].map(([, , pattern, flags = ""]) => ({ file, pattern: `/${plain(pattern!)}/`, flags: which(flags) })),
+  [...text.matchAll(/js_regex!\(\s*r(#*)"([\s\S]*?)"\1\s*(?:,\s*"(\w*)"\s*)?\)(\.exec_at\()?/g)].map(([, , pattern, flags = "", at]) => ({ file, pattern: `/${at ? "^" : ""}${plain(pattern!)}/`, flags: which(flags) })),
 );
 /** The TypeScript files that something in Rust is said to be the port of. */
 const ported = [...new Set(rust.flatMap(({ text }) => [...text.matchAll(/^\s*\/\/ port: (src\/[^#\s]+)#/gm)].map(([, path]) => `../../${path}`)))].sort();
@@ -38,9 +39,12 @@ function composed(source: string): string[] {
 const patternsOf = (spec: RegexLangSpec): RegExp[] => [spec.functionPatterns, spec.importPatterns, spec.callPatterns ?? []].flat().map(({ pattern }) => pattern);
 const readInRust = REGISTERED_LANGUAGES.filter((language) => manifestFor(language)?.readInRust);
 
+/** The patterns that a file of Rust is searched with for what a request reaches, some of them put together: with `reqwest` in the file and without it. */
+const taint = [true, false].map((usesReqwest) => rustTaintSpec([], usesReqwest, true)).flatMap(({ sanitizer, sinks }) => [sanitizer, ...sinks.map(({ callee }) => callee)]).map(String);
+
 /** The patterns that no TypeScript source has with the same flags, nor makes for a language. */
 function strangers(): Pattern[] {
-  const made = readInRust.flatMap((language) => regexSpecFor(language) ?? []).flatMap(patternsOf).map(String);
+  const made = readInRust.flatMap((language) => regexSpecFor(language) ?? []).flatMap(patternsOf).map(String).concat(taint);
   const ours = plain([...ported.map(read).flatMap((source) => [source, ...composed(source)]), ...made].join("\n"));
   const flagsOf = (pattern: string) => ours.split(pattern).slice(1).map((rest) => which(/^\w*/.exec(rest)![0]));
   return patterns.filter(({ pattern, flags }) => !flagsOf(pattern).includes(flags));
@@ -69,8 +73,8 @@ describe("the patterns and words of what Rust reads of a file", () => {
   });
 
   it("are those of the TypeScript, from the first sign to the flags", () => {
-    /** `closers` behind its `end`, and the run of blanks that is one longer than what is read of it. */
-    const made = [`/^${REGEX_COMPLEXITY_DEFAULT.closers.source.replace("\\bend", "")}/`, `/\\s{${Number(/= (\d+)/.exec(constant("../extractors/shared/source-lines.ts", "MAX_READ_RUN"))![1]) + 1},}/`];
+    /** `closers` behind its `end`, the run of blanks that is one longer than what is read of it, what stands for no name at all, and a module of any name, where the TypeScript looks for one. */
+    const made = ["/(?!)/", "/\\bmod\\s+(\\w+)\\s*\\{/", `/^${REGEX_COMPLEXITY_DEFAULT.closers.source.replace("\\bend", "")}/`, `/\\s{${Number(/= (\d+)/.exec(constant("../extractors/shared/source-lines.ts", "MAX_READ_RUN"))![1]) + 1},}/`];
     expect(strangers().map(({ pattern }) => pattern).sort()).toEqual(made.sort());
   });
 

@@ -10,7 +10,7 @@ use tree_sitter::{Parser, Tree};
 /// Where the values of requests go in a text with `\n` at the end of each line. None: it names no framework, or a part of it
 /// is no code.
 ///
-// port: src/extractors/plugins/rust/taint.ts#rustTaint@afe49bb6c76f
+// port: src/extractors/plugins/rust/taint.ts#rustTaint@5a8bebb36684
 pub fn taint(text: &str) -> Option<Taint<'_>> {
     // port: src/extractors/plugins/rust/meta.ts#rustMeta@8ec1e62055e3
     if !js_regex!(r"\b(?:axum|actix_web|rocket|poem)\b").test(text) {
@@ -265,7 +265,7 @@ struct RustTaint<'t> {
 }
 
 impl<'t> RustTaint<'t> {
-    // port: src/extractors/plugins/rust/taint.ts#buildSpec@ecbf8e76e4fd
+    // port: src/extractors/plugins/rust/taint.ts#rustTaintSpec@612883d7e3c0
     fn new(root: Part<'t>, text: &str) -> Self {
         let requests = request_names(root);
         let any = requests.iter().map(|name| escape(name)).collect::<Vec<_>>().join("|");

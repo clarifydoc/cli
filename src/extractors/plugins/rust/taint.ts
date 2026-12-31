@@ -199,7 +199,7 @@ function requestObjects(root: Node): string[] {
 }
 
 /** The identifiers a `let` or `if let` pattern binds. */
-function buildSpec(requests: readonly string[], usesReqwest: boolean, usesAxum: boolean): TaintSpec {
+export function rustTaintSpec(requests: readonly string[], usesReqwest: boolean, usesAxum: boolean): TaintSpec {
   const recv = requests.length ? `(?:${requests.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})` : "(?!)";
   const source = new RegExp(`(?<![\\w.])${recv}\\.(?:query_string|match_info|uri|path|headers|cookie|cookies|query)\\b`);
   const clientCall = usesReqwest ? "|(?:^|\\.)(?:http_?client|client|reqwest_client|http)\\.(?:get|post|put|delete|head|patch)$|^reqwest::(?:blocking::)?Client::new\\(\\)\\.(?:get|post|put|delete|head|patch)$" : "";
@@ -311,5 +311,5 @@ function buildSpec(requests: readonly string[], usesReqwest: boolean, usesAxum: 
  * fire. Precision first: the reference Rust repositories give zero findings.
  */
 export function rustTaint(tree: Tree, sourceText: string, filePath: string, facts?: TaintFacts): SecurityIssue[] {
-  return handlerTaint(tree, buildSpec(requestObjects(tree.rootNode), /\breqwest\b/.test(sourceText), /\buse\s+axum\b|\baxum::/.test(sourceText)), filePath, facts);
+  return handlerTaint(tree, rustTaintSpec(requestObjects(tree.rootNode), /\breqwest\b/.test(sourceText), /\buse\s+axum\b|\baxum::/.test(sourceText)), filePath, facts);
 }

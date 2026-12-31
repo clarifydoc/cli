@@ -118,10 +118,10 @@ mod tests {
 
     #[test]
     fn an_attribute_declares_the_routes_of_the_function_below() {
-        let text = "#[get(\"/clubs/{id}\")]\n#[instrument]\n// a kit\npub async fn club(\n    id: web::Path<u32>,\n    kit: web::Query<Kit>,\n) {}\n#[rocket::post(\"/clubs/<id>/<rest..>?<page>&<all..>\", data = \"<form>\")]\nfn add(id: u32, rest: PathBuf, page: u8, form: Form<Kit>, who: AdminToken) {}\n#[route(\"/any\", method = \"GET\", method = \"put\")]\nfn any() {}\n#[route(\"/none\")]\nlet a;\nfn far() {}";
+        let text = "#[get(\"/clubs/{id}\")]\n#[instrument]\n// a kit\npub async fn club(\n    id: web::Path<u32>,\n    kit: web::Query<Kit>,\n) {}\n#[rocket::post(\"/clubs/<id>/<rest..>?<page>&<all..>\", data = \"<form>\")]\nfn add(id: u32, rest: PathBuf, page: u8, form: Form<Kit>, who: CoachToken) {}\n#[route(\"/any\", method = \"GET\", method = \"put\")]\nfn any() {}\n#[route(\"/none\")]\nlet a;\nfn far() {}";
         let all = [
             "GET /clubs/{id} club ( id:route, kit:query",
-            "POST /clubs/{id}/{rest} add | AdminToken ( id:route~, rest:?, page:query, form:form, who:services~ !",
+            "POST /clubs/{id}/{rest} add | CoachToken ( id:route~, rest:?, page:query, form:form, who:services~ !",
             "GET /any any",
             "PUT /any any",
             "any /none -",

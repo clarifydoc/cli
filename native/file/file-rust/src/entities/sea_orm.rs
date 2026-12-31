@@ -112,7 +112,7 @@ fn clean_type(written: &str) -> Option<String> {
     if of.is_empty() {
         return None;
     }
-    let is_name = js_regex!("^[A-Za-z_][A-Za-z0-9_]*$").test(of);
+    let is_name = js_regex!(r"^[A-Za-z_][A-Za-z0-9_]*$").test(of);
     Some(if is_name { None } else { core_type(of) }.unwrap_or_else(|| of.to_string()))
 }
 
@@ -131,7 +131,7 @@ fn variants(body: &[&str]) -> Vec<Variant> {
 }
 
 fn variant(member: &Member) -> Option<Variant> {
-    let name = js_regex!("^([A-Za-z_][A-Za-z0-9_]*)").first_group(member.declaration).filter(|name| !matches!(*name, "enum" | "pub"))?;
+    let name = js_regex!(r"^([A-Za-z_][A-Za-z0-9_]*)").first_group(member.declaration).filter(|name| !matches!(*name, "enum" | "pub"))?;
     let said = member.attributes.iter().copied().filter(|attribute| attribute.contains("sea_orm")).collect::<Vec<_>>().join(" ");
     let ways = [
         ("many-to-one", js_regex!(r#"belongs_to\s*=\s*"([^"]+)""#)),

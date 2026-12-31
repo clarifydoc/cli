@@ -6,8 +6,8 @@ use js_regex::js_regex;
 ///
 // port: src/extractors/plugins/shared/inflection.ts#underscore@33fec7da8d61
 pub fn underscore(name: &str) -> String {
-    let parted = js_regex!("([a-z0-9])([A-Z])", "g").replace(name, "$1_$2");
-    js_regex!("([A-Z]+)([A-Z][a-z])", "g").replace(&*parted, "$1_$2").to_lowercase()
+    let parted = js_regex!(r"([a-z0-9])([A-Z])", "g").replace(name, "$1_$2");
+    js_regex!(r"([A-Z]+)([A-Z][a-z])", "g").replace(&*parted, "$1_$2").to_lowercase()
 }
 
 #[cfg(test)]
