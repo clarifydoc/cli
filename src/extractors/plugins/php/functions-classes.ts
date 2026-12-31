@@ -20,9 +20,26 @@ function mayHoldCallable(p: ParamInfo): boolean {
   return !p.type || p.type.split("|").some((t) => CALLABLE_TYPE.test(t.trim().replace(/^\\/, "")));
 }
 
-/** `writtenTypePath` of a native type node; null for an intersection. */
+/** `writtenTypePath` of a native type node, from the root where it is relative (`namespace\Club`); null for an intersection. */
 function typePathOf(n: Node): string | null {
-  return n.type === "intersection_type" || n.type === "disjunctive_normal_form_type" ? null : writtenTypePath(n.text);
+  if (n.type === "intersection_type" || n.type === "disjunctive_normal_form_type") return null;
+  const path = writtenTypePath(n.text);
+  if (!path || !/^namespace\\/i.test(path)) return path;
+  const space = namespaceAround(n);
+  return `${space && "\\"}${space}${path.slice("namespace".length)}`;
+}
+
+/** The namespace the node stands in: the block's around it, else the last one opened before it; "" for the global one. */
+function namespaceAround(n: Node): string {
+  let top = n;
+  for (; top.parent && top.parent.type !== "program"; top = top.parent) if (top.type === "namespace_definition") break;
+  for (let at: Node | null = top; at; at = at.previousNamedSibling) if (at.type === "namespace_definition") return namespaceName(at);
+  return "";
+}
+
+/** The name of a `namespace_definition`; "" for the unnamed block. */
+function namespaceName(n: Node): string {
+  return n.childForFieldName("name")?.text ?? n.namedChildren.find((c) => c.type === "namespace_name")?.text ?? "";
 }
 
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
@@ -103,7 +120,7 @@ export class PhpExtractor extends FunctionClassExtractor {
         functions.push(fn);
       } else if (child.type === "namespace_definition") {
         // `namespace X { … }` — the braced form nests declarations one level down.
-        const name = child.childForFieldName("name")?.text ?? child.namedChildren.find((c) => c.type === "namespace_name")?.text ?? "";
+        const name = namespaceName(child);
         const block = child.childForFieldName("body") ?? this.findChildByType(child, "compound_statement");
         if (block) {
           const outer = this.functionNamespace;

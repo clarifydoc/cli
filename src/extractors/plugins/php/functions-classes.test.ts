@@ -317,4 +317,13 @@ class Season {
       bare: undefined, pathed: "\\League\\Away\\Club", maybe: "Away\\Club", told: "\\League\\Away\\Club", unsure: undefined, declared: undefined,
     });
   });
+
+  it("starts at the root for a name written from the namespace around it", async () => {
+    const paths = async (source: string) => (await classesOf(source)).map((c) => c.methods.map((m) => [m.returnTypePath, m.params[0]?.typePath]));
+    const season = "class Season { public function of(NAMESPACE\\Club $c): ?namespace\\Sub\\Kit {} }";
+    expect(await paths(`<?php\nnamespace League\\Home;\n${season}`)).toEqual([[["\\League\\Home\\Sub\\Kit", "\\League\\Home\\Club"]]]);
+    expect(await paths(`<?php\n${season}`)).toEqual([[["\\Sub\\Kit", "\\Club"]]]);
+    expect(await paths(`<?php\nnamespace A;\nclass X {}\nnamespace B;\n${season}`)).toEqual([[], [["\\B\\Sub\\Kit", "\\B\\Club"]]]);
+    expect(await paths(`<?php\nnamespace A { class X {} }\nnamespace { ${season} }`)).toEqual([[], [["\\Sub\\Kit", "\\Club"]]]);
+  });
 });
