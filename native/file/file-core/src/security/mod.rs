@@ -67,7 +67,7 @@ pub fn merge(findings: &mut Vec<Finding>, tainted: Tainted, lines: &[&str]) {
 const SNIPPET: usize = 100;
 
 /// The findings of the text of the file at `path`. In test code only the notes count and the rules that say so.
-// port: src/core/security-scanner.ts#scanSecurity@202447267d10
+// port: src/core/security-scanner.ts#scanSecurity@8835c87e6a6c
 pub fn scan(source: &Source, marks: &Marks, flags: &Flags, search: &Search, path: &str, in_test: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
     if flags.minified {

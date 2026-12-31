@@ -1,6 +1,7 @@
 import { isSuppressed } from "./security-rules.js";
 import type { SecurityIssue, Language } from "../types/analysis.js";
 import { splitAllLines } from "../extractors/shared/source-lines.js";
+import { lineOfOffset } from "../extractors/plugins/shared/text-scan.js";
 import type { SecurityRule } from "../types/language-plugin.js";
 import { pluginFor, securityRulesFor } from "../extractors/registry.js";
 import { isTestFile } from "./test-file-detector.js";
@@ -418,18 +419,6 @@ function startsOfLines(text: string): number[] {
   return out;
 }
 
-/** The 0-based line holding `offset` (binary search over `startsOfLines`). */
-function lineIndexAt(starts: readonly number[], offset: number): number {
-  let lo = 0;
-  let hi = starts.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (starts[mid]! <= offset) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo;
-}
-
 /** Merged generic + plugin rules per language, sorted by priority (cached). */
 const mergedRulesCache = new Map<Language, readonly SecurityRule[]>();
 
@@ -566,7 +555,7 @@ export function scanSecurity(
       lineStarts ??= startsOfLines(effectiveSource);
       const re = new RegExp(rule.pattern.source, rule.pattern.flags.includes("g") ? rule.pattern.flags : `${rule.pattern.flags}g`);
       for (let m = re.exec(effectiveSource); m; m = re.exec(effectiveSource)) {
-        const i = lineIndexAt(lineStarts, m.index);
+        const i = lineOfOffset(lineStarts, m.index) - 1;
         report(rule, i, m.index - lineStarts[i]!, m[0]);
         if (m[0].length === 0) re.lastIndex++;
       }
