@@ -2,7 +2,7 @@
 
 use js_regex::js_regex;
 use lookup::LookupMap;
-use model::{outside, Hidden};
+use model::{closing, outside, Hidden};
 
 use crate::functions::braces;
 use crate::syntax::without_literals;
@@ -96,11 +96,7 @@ impl Braces {
 pub fn returned_types<'t>(text: &Text<'t>, row: usize, open: usize) -> Vec<&'t str> {
     let (lines, _) = text.served.rows(row, row + 40);
     let literal = &lines[open..];
-    let mut depth = 0i32;
-    let end = literal.bytes().position(|byte| {
-        depth += i32::from(byte == b'{') - i32::from(byte == b'}');
-        byte == b'}' && depth == 0
-    });
+    let end = closing(literal, 0, Hidden::NONE, "{}");
     let mut types = Vec::new();
     for found in js_regex!(r"\breturn\s+&?([A-Za-z_][\w.]*)\s*\{", "g").match_all(&literal[..end.unwrap_or(literal.len())]) {
         types.extend(found.get(1).filter(|name| !types.contains(name)));

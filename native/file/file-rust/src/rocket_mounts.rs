@@ -108,7 +108,7 @@ impl<'t> Giver<'t> {
 ///
 // port: src/extractors/plugins/rust/rocket-mounts.ts#blockAt@7a2800f1ab30
 fn block(text: &str, open: usize) -> &str {
-    &text[open + 1..closing(text, open, Hidden::strings("", ""), "{}").unwrap_or(text.len())]
+    &text[open + 1..closing(text, open, Hidden::NONE, "{}").unwrap_or(text.len())]
 }
 
 /// The new names that a file gives to what it hands on, each with the path it stands for.

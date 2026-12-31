@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_program::{FoundCall, Receiver};
 use js_regex::{built, js_regex, JsRegex};
-use model::is_space;
+use model::{is_space, turn_of_angle};
 
 /// The path without its type arguments and blanks, and without the `::` that it begins with.
 ///
@@ -110,17 +110,11 @@ fn opening(line: &str, close: usize) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut depth = 0;
     for at in (0..=close).rev() {
-        match bytes[at] {
-            // The `>` of an arrow closes nothing.
-            b'>' if at == close || at == 0 || bytes[at - 1] != b'-' => depth += 1,
-            b'<' => {
-                depth -= 1;
-                if depth == 0 {
-                    let before = line[..at].trim_end_matches(' ');
-                    return (!before.ends_with(|c| model::is_word(c) || matches!(c, '>' | ':'))).then_some(at);
-                }
-            }
-            _ => {}
+        let turn = if at == close { -1 } else { turn_of_angle(bytes, at) };
+        depth += turn;
+        if turn > 0 && depth == 0 {
+            let before = line[..at].trim_end_matches(' ');
+            return (!before.ends_with(|c| model::is_word(c) || matches!(c, '>' | ':'))).then_some(at);
         }
     }
     None

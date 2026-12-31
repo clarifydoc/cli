@@ -4,9 +4,9 @@ use std::borrow::Cow;
 
 use js_regex::js_regex;
 use lookup::LookupMap;
-use model::{closing, split_top_level, trim, trim_start, Hidden, Split};
+use model::{split_top_level, trim, trim_start, Split};
 
-const NOTHING: Hidden<'static> = Hidden::strings("", "");
+use crate::syntax::closing_in_code;
 
 /// `& 'a mut Vec<Club>` is a `Vec<Club>`.
 ///
@@ -193,7 +193,7 @@ impl<'t> Stated<'t> {
     pub fn of(&self, expression: &str, own: Option<&'t str>, of_name: impl FnOnce(&str) -> Option<Cow<'t, str>>) -> Option<Cow<'t, str>> {
         let text = trim(expression);
         let text = js_regex!(r"^(?:&\s*(?:mut\s+)?|\*)+").exec(text, 0).map_or(text, |marks| trim(&text[marks.end()..]));
-        let close = |open: usize| closing(text, open, NOTHING, model::BRACKETS);
+        let close = |open: usize| closing_in_code(text, open);
         let head = js_regex!(r"^[A-Za-z_]\w*").exec(text, 0)?;
         let mut at = head.end();
         let name = &text[..at];

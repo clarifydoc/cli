@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use file_program::Forms;
 use js_regex::{dynamic, js_regex};
-use model::{is_space, trim, trim_end};
+use model::{is_space, trim, trim_end, Hidden};
 
 use crate::format_text::render_format;
 use crate::syntax::{arguments, closing};
@@ -134,13 +134,12 @@ pub fn of_helper(text: &str, line: &str, verb_at: usize) -> Address {
     // A method of a type of the file.
     let is_method = is_on_self || path == "Self::";
     let modules: Vec<&str> = path.split("::").filter(|part| !part.is_empty() && *part != "self" && !(is_method && *part == "Self")).collect();
-    let rest = &given[call.end()..];
-    let Some(end) = list_end(rest) else { return Address::Unknown };
-    let mut written: Vec<&str> = arguments(&rest[..end]).into_iter().map(|argument| without_reference(trim(argument))).collect();
+    let Some(end) = model::closing(given, call.end() - 1, Hidden::NONE, "()") else { return Address::Unknown };
+    let mut written: Vec<&str> = arguments(&given[call.end()..end]).into_iter().map(|argument| without_reference(trim(argument))).collect();
     if is_method && !is_on_self && written.first() == Some(&"self") {
         written.remove(0);
     }
-    let is_all = js_regex!(r"^\s*\??\s*(?:[,)]|$)").test(&rest[end + 1..]);
+    let is_all = js_regex!(r"^\s*\??\s*(?:[,)]|$)").test(&given[end + 1..]);
     let is_text = |argument: &&str| js_regex!(r#"^"[^"]*"$"#).test(*argument) || js_regex!(r#"^format!\s*\(\s*""#).test(*argument);
     if is_method && !(is_all && written.iter().all(is_text)) {
         return Address::Other;
@@ -159,19 +158,6 @@ pub fn of_helper(text: &str, line: &str, verb_at: usize) -> Address {
         return Address::Unknown;
     }
     made_by(text, head.end(), &written, is_all).into()
-}
-
-/// Where the bracket is closed that stands before a text.
-fn list_end(rest: &str) -> Option<usize> {
-    let mut depth = 1;
-    rest.bytes().position(|byte| {
-        match byte {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            _ => {}
-        }
-        depth == 0
-    })
 }
 
 /// The address that a function makes whose parameters begin at `from`. `is_all`: the call is the whole argument.

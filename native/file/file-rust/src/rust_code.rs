@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_program::Forms;
 use js_regex::js_regex;
-use model::trim;
+use model::{trim, turn_of_angle};
 
 use crate::params::{param, single_colon};
 use crate::syntax::closing_in_code;
@@ -127,12 +127,11 @@ pub fn argument_spans<'t>(text: &'t str, code: &str, open: usize, close: usize, 
         match bytes[at] {
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => depth -= 1,
-            b'<' if angles => depth += 1,
-            b'>' if angles && bytes[at - 1] != b'-' => depth -= 1,
             b',' if depth == 0 => {
                 all.push(&text[start..at]);
                 start = at + 1;
             }
+            _ if angles => depth += turn_of_angle(bytes, at),
             _ => {}
         }
     }

@@ -1,6 +1,6 @@
 //! A list as written, cut where no bracket is open and no string is being read (`src/extractors/shared/split-top-level.ts`).
 
-use crate::outside::{outside, turn_of, Hidden, BRACKETS};
+use crate::outside::{outside, turn_of, Character, Hidden, BRACKETS};
 
 /// What becomes of the last piece where it is empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,8 +12,8 @@ pub enum Tail {
 }
 
 /// How a caller writes its list. Every character named here is ASCII. Of the options of the TypeScript the ones that no
-/// ported function sets are not here: `anyOf`, `charLiterals`, `clamp`, `stopAtCloser`, the tail `empty` and a separator of
-/// more than one character.
+/// ported function sets are not here: `anyOf`, `stopAtCloser`, the tail `empty` and a separator of more than
+/// one character.
 #[derive(Clone, Copy, Debug)]
 pub struct Split<'o> {
     pub separator: char,
@@ -44,11 +44,22 @@ impl Default for Split<'_> {
 // port: src/extractors/shared/split-top-level.ts#splitTopLevel@3f64ae9d4dc8
 // port: src/extractors/shared/split-top-level.ts#bracketSets@291038c0a396
 pub fn split_top_level<'t>(text: &'t str, by: Split) -> Vec<&'t str> {
+    split(text, by, None, false)
+}
+
+/// The same where a closing bracket that nothing opened counts for nothing (`clamp`). `character` says how long the one is that a
+/// `'` opens, for a language in which another `'` is code (`charLiterals`).
+pub fn split_clamped<'t>(text: &'t str, by: Split, character: Option<Character>) -> Vec<&'t str> {
+    split(text, by, character, true)
+}
+
+#[inline]
+fn split<'t>(text: &'t str, by: Split, character: Option<Character>, clamp: bool) -> Vec<&'t str> {
     let (mut pieces, mut start, mut depth) = (Vec::new(), 0, 0);
-    let hidden = Hidden { quotes: by.quotes, escapes: by.escapes, line_comment: by.line_comment };
+    let hidden = Hidden { quotes: by.quotes, escapes: by.escapes, line_comment: by.line_comment, character };
     for (at, byte) in outside(text, 0, hidden) {
         let turn = turn_of(byte, by.brackets);
-        depth += turn;
+        depth = if clamp { (depth + turn).max(0) } else { depth + turn };
         if turn == 0 && depth == 0 && char::from(byte) == by.separator {
             pieces.push(&text[start..at]);
             start = at + 1;
@@ -77,6 +88,7 @@ mod tests {
         assert_eq!(cut(r#"a, f(b, c), "d,e", [1, 2]"#), ["a", " f(b, c)", r#" "d,e""#, " [1, 2]"]);
         assert_eq!(cut(r#"a, "b, c"#), ["a", r#" "b, c"#]);
         assert_eq!(cut("a), b, (c, d"), ["a), b, (c", " d"]);
+        assert_eq!(split_clamped("a), b, (c, d", plain, None), ["a)", " b", " (c, d"]);
         assert_eq!(cut(""), [""; 0]);
         assert_eq!(cut("a, ,b, "), ["a", " ", "b"]);
     }

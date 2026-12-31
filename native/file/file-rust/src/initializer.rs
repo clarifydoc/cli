@@ -1,7 +1,7 @@
 //! What the value of a `let` says of the type of its name.
 
 use js_regex::js_regex;
-use model::{trim, trim_end};
+use model::{closing, trim, trim_end, Hidden};
 
 /// The call that a name takes its value from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,24 +41,19 @@ pub fn initializer_type(value: &str) -> Option<&str> {
     let tuple = || js_regex!(r"^((?:[a-z_]\w*::)*[A-Z]\w*)\s*\((.*)$", "s").exec(text, 0);
     let whole = |found: Option<js_regex::Match<'_>>, brackets| {
         let found = found?;
-        closes_at_end(&text[found.span(2)?], brackets).then(|| found.span(1).map(|name| &text[name]))?
+        closes_at_end(text, found.span(2)?.start - 1, brackets).then(|| found.span(1).map(|name| &text[name]))?
     };
-    whole(made, (b'(', b')'))
-        .or_else(|| whole(literal(), (b'{', b'}')))
-        .or_else(|| whole(tuple(), (b'(', b')')))
+    whole(made, "()")
+        .or_else(|| whole(literal(), "{}"))
+        .or_else(|| whole(tuple(), "()"))
         .or_else(|| js_regex!(r"^((?:[a-z_]\w*::)*[A-Z]\w*)(?:::[A-Z]\w*)?$").first_group(text))
 }
 
-/// Whether the bracket that `text` follows closes at its end, or not in it.
+/// Whether the bracket at `open` is closed at the end of the text, or not in it.
 ///
 // port: src/extractors/plugins/rust/locals.ts#closesAtEndOrNever@4e4ce5fbb477
-fn closes_at_end(text: &str, (open, close): (u8, u8)) -> bool {
-    let mut depth = 1;
-    let end = text.bytes().position(|byte| {
-        depth += i32::from(byte == open) - i32::from(byte == close);
-        depth == 0
-    });
-    end.is_none_or(|end| trim(&text[end + 1..]).is_empty())
+fn closes_at_end(text: &str, open: usize, brackets: &str) -> bool {
+    closing(text, open, Hidden::NONE, brackets).is_none_or(|end| trim(&text[end + 1..]).is_empty())
 }
 
 /// The call that a value is: `load(id)?`, `repo.find(id).await?`, `Store::open(&path).unwrap()`.
@@ -71,7 +66,7 @@ pub fn initializer_call(value: &str) -> Option<SourceCall> {
     let text = trim(text.strip_suffix(".await").unwrap_or(text));
     let call = js_regex!(r"^((?:[A-Za-z_]\w*(?:::<[^>]*>)?(?:::|\.))*[A-Za-z_]\w*)\s*\((.*)\)$", "s").exec(text, 0)?;
     let (name, arguments) = (call.get(1)?, call.get(2)?);
-    if !closes_at_end(&text[call.span(2)?.start..], (b'(', b')')) {
+    if !closes_at_end(text, call.span(2)?.start - 1, "()") {
         return None;
     }
     // A name with a capital alone makes a value.

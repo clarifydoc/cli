@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_program::{add_once, Forms, Import};
 use js_regex::js_regex;
-use model::{split_top_level, Split, Tail};
+use model::{closing, split_top_level, Hidden, Split, Tail};
 
 /// The imports of a file, of its whole text: a declaration can have several forms.
 ///
@@ -118,12 +118,7 @@ fn expand<'t>(body: Cow<'t, str>, all: &mut Vec<Cow<'t, str>>) {
         all.push(body);
         return;
     };
-    let mut depth = 0;
-    let close = body.bytes().enumerate().skip(open).find(|(_, byte)| {
-        depth += i32::from(*byte == b'{') - i32::from(*byte == b'}');
-        depth == 0
-    });
-    let Some((close, _)) = close else { return };
+    let Some(close) = closing(&body, open, Hidden::NONE, "{}") else { return };
     let prefix = &body[..open];
     let split = Split { brackets: "{}", quotes: "", tail: Tail::Keep, ..Split::default() };
     for part in split_top_level(&body[open + 1..close], split).into_iter().filter(|part| !part.is_empty()) {

@@ -13,7 +13,7 @@ pub fn closing(text: &str, open: usize) -> Option<usize> {
 ///
 // port: src/extractors/plugins/shared/text-scan.ts#matchingBracket@c5eb58ac48ef
 pub fn closing_in_code(code: &str, open: usize) -> Option<usize> {
-    closing_of(code, open, Hidden::strings("", ""), BRACKETS)
+    closing_of(code, open, Hidden::NONE, BRACKETS)
 }
 
 /// The arguments of a list, as they stand between its commas.

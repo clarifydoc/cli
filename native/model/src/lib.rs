@@ -67,11 +67,11 @@ pub use js::{
 };
 pub use keys::{ForwardedKey, ModuleMembersKey, ScopedNameKey};
 pub use ordered::Ordered;
-pub use outside::{closing, depth_of, outside, Hidden, BRACKETS};
+pub use outside::{closing, depth_of, outside, turn_of_angle, Hidden, BRACKETS};
 #[doc(hidden)]
 pub use rare::{widest, Rare, RareFields, RareRow, Slot};
 pub use read::{Kind, Problem, Read, Reader};
-pub use split_top_level::{split_top_level, Split, Tail};
+pub use split_top_level::{split_clamped, split_top_level, Split, Tail};
 pub use strings::{said, says, Slots, Str, Strings};
 pub use test_path::{has_folder, is_test_folder, is_test_path};
 #[doc(hidden)]

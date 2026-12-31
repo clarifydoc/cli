@@ -11,6 +11,7 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{closing, trim, trim_end, trim_start, Hidden, Ordered};
 
+use crate::syntax::closing_in_code;
 use crate::type_steps::{bare, class_of, payload, step_from, yield_of, Stated, Yield};
 
 /// A part of a body that ends at a `;`, a `{` or a `}` outside of brackets.
@@ -273,7 +274,7 @@ fn type_receivers<'t>(function: &mut Function<'t>, names: &Names<'t, '_>) {
 fn add_indexed_calls<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, names: &Names<'t, '_>) {
     for ((line, code), written) in (function.line..).zip(text.split('\n')).zip(raw).filter(|((_, code), _)| code.contains("].")) {
         for told in js_regex!(r"(?<![\w.)\]])((?:self\s*\.\s*)?[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", "g").match_all(code) {
-            let Some(end) = closing(code, told.end() - 1, Hidden::strings("", ""), model::BRACKETS) else { continue };
+            let Some(end) = closing_in_code(code, told.end() - 1) else { continue };
             let Some(member) = js_regex!(r"^\s*\.\s*([a-z_]\w*)\s*\(").first_group(&code[end + 1..]) else { continue };
             let Some(of) = names.of(&code[told.start()..=end]) else { continue };
             let Some(class) = class_of(&of) else { continue };
@@ -338,7 +339,7 @@ fn loop_source(expression: &str) -> Option<String> {
         rest = &rest[step..];
         if rest.starts_with('(') {
             out.push_str("()");
-            rest = &rest[closing(rest, 0, Hidden::strings("", ""), "()")? + 1..];
+            rest = &rest[closing(rest, 0, Hidden::NONE, "()")? + 1..];
         }
     }
     Some(out)

@@ -2,10 +2,10 @@
 
 use std::borrow::Cow;
 
-use file_core::{param_list, split_list_with, string_length, undecorated, Line, PARAM_LINES};
+use file_core::{param_list, undecorated, Line, PARAM_LINES};
 use file_program::{character_literal, Forms, Param};
 use js_regex::js_regex;
-use model::trim;
+use model::{split_clamped, trim, Split};
 
 /// The parameters of the function `name` that a line declares.
 ///
@@ -40,7 +40,7 @@ fn of_list(list: &str) -> Vec<Param<'_>> {
 ///
 // port: src/extractors/plugins/rust/lexicon.ts#splitRustList@04fa412806b5
 pub fn split_list(text: &str) -> Vec<&str> {
-    split_list_with(text, |rest| if rest.starts_with('"') { string_length(rest) } else { character_literal(rest).unwrap_or(1) })
+    split_clamped(text, Split { brackets: "()[]<>{}", quotes: "\"", ..Split::default() }, Some(character_literal))
 }
 
 /// `name: Type`, or a pattern in place of the name: `Json(club): Json<Club>`. The name of a pattern is the first one in it

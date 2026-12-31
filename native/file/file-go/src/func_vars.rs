@@ -68,7 +68,7 @@ fn func_var_at<'t>(text: &str, start: usize, line: &'t str) -> Option<&'t str> {
 
 // port: src/extractors/plugins/go/func-vars.ts#initializerEnd@39b9b0fa41af
 fn initializer_end(text: &str, from: usize) -> usize {
-    value_end(text, from, Hidden::strings("", ""))
+    value_end(text, from, Hidden::NONE)
 }
 
 /// Where the body begins on the line of a declaration: behind the `{` of the function that a variable holds.

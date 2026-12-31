@@ -6,7 +6,7 @@ use file_core::{line_without_comments_and_strings, one_space_a_unit};
 use file_program::Forms;
 use js_regex::{built, js_regex, JsRegex};
 use model::type_text::strip_angle_groups;
-use model::{is_word, trim};
+use model::{is_word, trim, turn_of_angle};
 
 use crate::params::split_list;
 
@@ -160,14 +160,13 @@ fn split_bounds(text: &str) -> Vec<&str> {
     };
     for (at, byte) in bytes.iter().enumerate() {
         match byte {
-            b'<' | b'(' => depth += 1,
-            b'>' if at == 0 || bytes[at - 1] != b'-' => depth -= 1,
+            b'(' => depth += 1,
             b')' => depth -= 1,
             b'+' if depth == 0 => {
                 add(&text[start..at]);
                 start = at + 1;
             }
-            _ => {}
+            _ => depth += turn_of_angle(bytes, at),
         }
     }
     add(&text[start..]);
@@ -179,15 +178,9 @@ fn close_angle(text: &str, open: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut depth = 0;
     (open..bytes.len()).find(|&at| {
-        match bytes[at] {
-            b'<' => depth += 1,
-            b'>' if at == 0 || bytes[at - 1] != b'-' => {
-                depth -= 1;
-                return depth == 0;
-            }
-            _ => {}
-        }
-        false
+        let turn = turn_of_angle(bytes, at);
+        depth += turn;
+        turn < 0 && depth == 0
     })
 }
 
@@ -200,11 +193,10 @@ fn top_level_word(text: &str, word: &str) -> Option<usize> {
     let mut depth = 0;
     for (at, byte) in bytes.iter().enumerate() {
         match byte {
-            b'<' | b'(' | b'[' => depth += 1,
+            b'(' | b'[' => depth += 1,
             b')' | b']' => depth -= 1,
-            b'>' if at == 0 || bytes[at - 1] != b'-' => depth -= 1,
             _ if depth == 0 && bytes[at..].starts_with(word.as_bytes()) && !is_part(at.checked_sub(1)) && !is_part(Some(at + word.len())) => return Some(at),
-            _ => {}
+            _ => depth += turn_of_angle(bytes, at),
         }
     }
     None
