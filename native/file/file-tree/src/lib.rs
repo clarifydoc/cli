@@ -3,11 +3,13 @@
 //! A language has its grammar in its own crate and says there which kinds and fields it reads ([`kinds!`]); this one names
 //! none.
 
+mod family;
 mod grammar;
 mod offsets;
 mod read;
 mod tree;
 
+pub use family::Family;
 pub use grammar::Names;
 pub use read::read;
 pub use tree::{Children, Node, Tree, Walk};

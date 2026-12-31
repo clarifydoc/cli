@@ -1,10 +1,11 @@
 //! A tree as one list of its nodes in the order of the text, a parent before its children (`src/parsers/flat-tree.ts`).
 //!
 //! A step in the runtime's own tree sums up lengths on its way; here it reads a number. Kinds and fields are the numbers the
-//! grammar gives them: a name is no more than what a language calls its constant.
+//! grammar or its family gives them: a name is no more than what a language calls its constant.
 
 use tree_sitter::TreeCursor;
 
+use crate::family::Numbers;
 use crate::offsets::Offsets;
 
 const NONE: u32 = u32::MAX;
@@ -33,13 +34,13 @@ pub struct Tree<'t> {
 }
 
 impl<'t> Tree<'t> {
-    pub(crate) fn copy(tree: &tree_sitter::Tree, text: &'t str, offsets: &Offsets) -> Self {
+    pub(crate) fn copy(tree: &tree_sitter::Tree, text: &'t str, offsets: &Offsets, numbers: Option<&Numbers>) -> Self {
         let mut entries = Vec::with_capacity(tree.root_node().descendant_count());
         let mut cursor = tree.walk();
         let mut parent = NONE;
         loop {
             let at = entries.len() as u32;
-            entries.push(entry(&cursor, parent, offsets));
+            entries.push(entry(&cursor, parent, offsets, numbers));
             if cursor.goto_first_child() {
                 parent = at;
                 continue;
@@ -82,8 +83,10 @@ impl<'t> Tree<'t> {
     }
 }
 
-fn entry(cursor: &TreeCursor, parent: u32, offsets: &Offsets) -> Entry {
+fn entry(cursor: &TreeCursor, parent: u32, offsets: &Offsets, numbers: Option<&Numbers>) -> Entry {
     let node = cursor.node();
+    let (kind, field) = (node.kind_id(), cursor.field_id().map_or(0, u16::from));
+    let (kind, field) = numbers.map_or((kind, field), |numbers| (numbers.kind(kind), numbers.field(field)));
     let flag = |is: bool, flag: u16| if is { flag } else { 0 };
     Entry {
         start: offsets.of(node.start_byte()),
@@ -92,8 +95,8 @@ fn entry(cursor: &TreeCursor, parent: u32, offsets: &Offsets) -> Entry {
         end_row: node.end_position().row as u32,
         parent,
         next: NONE,
-        kind: node.kind_id(),
-        field: cursor.field_id().map_or(0, u16::from),
+        kind,
+        field,
         flags: flag(node.is_named(), NAMED) | flag(node.is_missing(), MISSING) | flag(node.is_error(), ERROR) | flag(node.has_error(), HAS_ERROR),
     }
 }
