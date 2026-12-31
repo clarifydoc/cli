@@ -2,11 +2,7 @@
 //!
 //! A `'` opens a string here, as in the TypeScript: a lifetime hides the braces behind it on its line.
 
-use file_program::without_comments;
-use js_regex::js_regex;
 use model::{outside, Hidden};
-
-use super::COMMENTS;
 
 /// The lines of a block, from 0: the one that opens it and the one that closes it, or the last one of the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,14 +21,12 @@ impl Block {
 
     /// The block that is opened on a line.
     ///
-    // port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.blockAt@400fd74f31bc
+    // port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.blockAt@56ad2985e23c
     fn at(lines: &[&str], first: usize) -> Block {
         let mut depth = 0;
         let mut is_open = false;
-        let mut in_comment = false;
         for (row, line) in lines.iter().enumerate().skip(first) {
-            let turn = without_block_comments(line, in_comment).map_or(0, |text| brace_delta(&without_comments(&text, COMMENTS)));
-            in_comment = ends_in_comment(line, in_comment);
+            let turn = brace_delta(line);
             is_open |= turn != 0;
             depth += turn;
             if is_open && depth <= 0 {
@@ -58,11 +52,11 @@ impl Block {
     }
 }
 
-/// The first line from `row` on with a `{` that is in no comment.
+/// The first line from `row` on with a `{`.
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.findBraceOpen@6ca4059edb01
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.findBraceOpen@0c1f080b5ada
 fn opening_row(lines: &[&str], row: usize) -> Option<usize> {
-    (row..lines.len()).find(|&row| without_comments(lines[row], COMMENTS).contains('{'))
+    (row..lines.len()).find(|&row| lines[row].contains('{'))
 }
 
 /// How many more braces a line opens than it closes.
@@ -70,24 +64,4 @@ fn opening_row(lines: &[&str], row: usize) -> Option<usize> {
 // port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.braceDelta@09e09db29e1e
 fn brace_delta(line: &str) -> i32 {
     outside(line, 0, Hidden::ESCAPED).map(|(_, byte)| i32::from(byte == b'{') - i32::from(byte == b'}')).sum()
-}
-
-/// A line with a space for each comment that ends on it. None where all of it is in one that began before.
-///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.maskBlockComment@2116fb38c4f0
-fn without_block_comments(line: &str, in_comment: bool) -> Option<String> {
-    let line = if in_comment { line.split_once("*/")?.1 } else { line };
-    Some(js_regex!(r"\/\*[^]*?\*\/", "g").replace(line, " "))
-}
-
-/// Whether a comment goes on behind a line.
-///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.endsInsideBlockComment@8485982d5314
-fn ends_in_comment(line: &str, mut in_comment: bool) -> bool {
-    let mut rest = line;
-    while let Some((_, behind)) = rest.split_once(if in_comment { "*/" } else { "/*" }) {
-        in_comment = !in_comment;
-        rest = behind;
-    }
-    in_comment
 }

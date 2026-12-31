@@ -4,13 +4,7 @@ use super::*;
 use crate::testkit::with_forms;
 
 fn read(text: &str) -> Entities<'static> {
-    let texts_of = |lines: &[Line]| lines.iter().map(|line| line.text.to_owned()).collect::<Vec<_>>();
-    let (raw, code) = with_forms(text, |forms| (texts_of(&forms.raw), texts_of(&forms.code)));
-    find(&borrowed(&raw), &borrowed(&code))
-}
-
-fn borrowed(lines: &[String]) -> Vec<&str> {
-    lines.iter().map(String::as_str).collect()
+    with_forms(text, find)
 }
 
 /// `name first-last: column type, ..`
@@ -49,7 +43,7 @@ fn a_table_is_an_entity() {
 #[test]
 fn a_block_ends_with_its_brace() {
     let text = "table! { /* } */\n  clubs { /*\n } */ id -> Int4, // }\n    name -> \"}\", /* a */ }\n}\ntable! //\ncar {\n}";
-    assert_eq!(told(text), ["Club 1-5 diesel+diesel-table:clubs: name \"}\"", "Car 6-8 diesel+diesel-table:car: "]);
+    assert_eq!(told(text), ["Club 1-5 diesel+diesel-table:clubs: id Int4, name \"}\"", "Car 6-8 diesel+diesel-table:car: "]);
     // One that nothing closes goes on to the end, and a `table!` without a brace is none.
     assert_eq!(told("table! {\n  cars (id) {\n    id -> Int4,\n"), ["Car 1-4 diesel+diesel-table:cars: id Int4"]);
     assert_eq!(told("table!\ncars"), [""; 0]);

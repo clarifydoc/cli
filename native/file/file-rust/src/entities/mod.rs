@@ -7,28 +7,25 @@ mod sea_orm;
 #[cfg(test)]
 mod tests;
 
-use file_core::Line;
-use file_program::{statements, Class, Draft, Entities, Field, Texts};
+use file_program::{statements, Class, Draft, Entities, Field, Forms, Texts};
 use js_regex::js_regex;
-
-/// What begins a comment in the lines that are read here.
-const COMMENTS: &[&str] = &["//"];
 
 /// The tables of a file and how they belong to each other.
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extract@0869b1bdd76a
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extract@139669090a89
 pub fn entities<'t>(texts: &Texts<'t>, _draft: &Draft<'t>) -> Entities<'t> {
     // port: src/extractors/entities/index.ts#LANGUAGE_MARKERS@99efb6a39295
     if !js_regex!(r"\btable!\s*\{|\bdiesel\b|\bQueryable\b|\bInsertable\b|\bDeriveEntityModel\b|\bsea_orm\b").test(texts.text) {
         return Entities::default();
     }
-    let texts_of = |lines: &[Line<'t>]| lines.iter().map(|line| line.text).collect::<Vec<_>>();
-    find(&texts_of(&texts.forms.raw), &texts_of(&texts.forms.code))
+    find(texts.forms)
 }
 
-fn find<'t>(lines: &[&str], code: &[&str]) -> Entities<'t> {
-    let statements = statements(lines.iter().copied(), COMMENTS);
-    let mut found = Entities { entities: diesel::tables(lines, code), relations: diesel::relations(&statements) };
+/// They are read without comments: a macro, a model or a relation written in one declares nothing.
+fn find<'t>(forms: &Forms) -> Entities<'t> {
+    let lines = &*forms.kept_from(0).collect::<Vec<_>>();
+    let statements = statements(lines.iter().copied(), &[]);
+    let mut found = Entities { entities: diesel::tables(lines, &forms.code), relations: diesel::relations(&statements) };
     sea_orm::read(lines, &statements, &mut found);
     found
 }

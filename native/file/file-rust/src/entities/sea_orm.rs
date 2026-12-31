@@ -7,7 +7,7 @@ use model::{outside, trim, Hidden};
 
 use super::blocks::Block;
 use super::names::{column_of_path, entity_name, entity_of_path, lower_first, upper_first};
-use super::{column, entity, COMMENTS};
+use super::{column, entity};
 
 /// The bracket that an attribute begins with.
 const ATTRIBUTE: &str = "#[";
@@ -17,7 +17,7 @@ const NEAR: usize = 12;
 
 /// Adds the entities of the types and the relations of the variants. Those belong to the last entity of the file.
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractSeaOrm@4a2fcd8ddf1e
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractSeaOrm@a76b483d431f
 pub fn read(lines: &[&str], all: &[Statement], found: &mut Entities) {
     let mut last = None;
     for member in members(all, ATTRIBUTE) {
@@ -59,10 +59,10 @@ fn type_row(lines: &[&str], row: usize) -> usize {
 
 /// The columns of a type: its fields but for those that stand for another entity.
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.parseSeaOrmFields@4989cb1713f7
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.parseSeaOrmFields@cc4283581dab
 fn fields<'t>(body: &[&str]) -> Vec<Field<'t>> {
     let is_field = js_regex!(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^]+?)\s*,?\s*$");
-    let statements = statements(body.iter().copied(), COMMENTS);
+    let statements = statements(body.iter().copied(), &[]);
     let mut seen = LookupSet::new();
     let mut all = Vec::new();
     for member in members(&statements, ATTRIBUTE) {
@@ -125,9 +125,9 @@ struct Variant {
     is_optional: bool,
 }
 
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.parseSeaOrmRelations@0fb39968f3b0
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.parseSeaOrmRelations@06576704bd4f
 fn variants(body: &[&str]) -> Vec<Variant> {
-    members(&statements(body.iter().copied(), COMMENTS), ATTRIBUTE).iter().filter_map(variant).collect()
+    members(&statements(body.iter().copied(), &[]), ATTRIBUTE).iter().filter_map(variant).collect()
 }
 
 fn variant(member: &Member) -> Option<Variant> {

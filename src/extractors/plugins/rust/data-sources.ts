@@ -2,6 +2,7 @@ import type { DataSourceInfo } from "../../../types/analysis.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { fnAt, readRustCode, rustClientRequests, type RustCode } from "./request-wrappers.js";
 import { RUST_CODE } from "./lexicon.js";
+import { blockCommentEnd } from "./source.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 import { escapeRegex } from "../shared/path-utils.js";
 
@@ -19,8 +20,9 @@ import { escapeRegex } from "../shared/path-utils.js";
 /**
  * Rewrite `r#"..."#` / `r"..."` raw strings, and ordinary `"..."` strings that
  * run over several lines, into per-line `"..."` fragments
- * (`"DELETE FROM x⏎ WHERE …"` → `"DELETE FROM x"⏎"WHERE …"`). Comments and
- * char literals are stepped over, so a quote inside them opens nothing.
+ * (`"DELETE FROM x⏎ WHERE …"` → `"DELETE FROM x"⏎"WHERE …"`). A quote in a
+ * char literal opens nothing, and the text of a comment is dropped: a query
+ * written there is not run. Lines keep their numbers.
  */
 export function normalizeRawStrings(text: string): string {
   let out = "";
@@ -38,9 +40,14 @@ export function normalizeRawStrings(text: string): string {
       i = stop + close.length - 1;
     } else if (c === "/" && text[i + 1] === "/") {
       const end = text.indexOf("\n", i);
-      const stop = end < 0 ? text.length : end;
-      out += text.slice(i, stop);
-      i = stop - 1;
+      out += "//";
+      i = (end < 0 ? text.length : end) - 1;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const end = blockCommentEnd(text, i);
+      const newlines = text.slice(i, end).split("\n").length - 1;
+      // A line without code stays a comment, which the scanner steps over inside a statement.
+      out += "//\n".repeat(newlines) + (/^[^\S\n]*(?:\n|$)/.test(text.slice(end)) ? "//" : " ");
+      i = end - 1;
     } else if (c === "'") {
       const lit = /^'(?:\\.|[^\\'\n])'/u.exec(text.slice(i, i + 4))?.[0] ?? c;
       out += lit;

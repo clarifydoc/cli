@@ -7,12 +7,12 @@ import type { FileAnalysis, ClassInfo, EntityRelation, Language, PropertyInfo } 
  * Rust ORM entity extractor for Diesel and SeaORM.
  *
  * Rust is regex-parsed by the rest of the pipeline, so structs / macros do not
- * reliably appear in `analysis.classes`. This extractor therefore scans
- * `ctx.lines` directly, but relies on the shared multiline-aware primitives
- * (`logicalLines`, `matchBracket`, `stripLineComment`, `coreType`) so that
- * constructs spanning several physical lines — multiline `#[derive(...)]`,
- * `table!` blocks with `#[cfg(...)]` predicates, nested generic column types —
- * are handled as a single logical unit rather than scanned line-by-line.
+ * reliably appear in `analysis.classes`. This extractor therefore scans the
+ * comment-free lines of the file, but relies on the shared multiline-aware
+ * primitives (`logicalLines`, `matchBracket`, `coreType`) so that constructs
+ * spanning several physical lines — multiline `#[derive(...)]`, `table!` blocks
+ * with `#[cfg(...)]` predicates, nested generic column types — are handled as a
+ * single logical unit rather than scanned line-by-line.
  *
  * Recognized patterns:
  *   Diesel
@@ -104,15 +104,13 @@ export class RustEntityExtractor extends EntityExtractor {
 
   readonly languages: Language[] = ["rust"];
 
-  /** Rust uses C-style `//` (and `///` doc) line comments. */
-  private static readonly COMMENT: readonly string[] = ["//"];
-
   extract(ctx: EntityExtractContext): EntityExtractResult {
     const entities: ClassInfo[] = [];
     const relations: EntityRelation[] = [];
 
     try {
-      const lines = ctx.lines ?? [];
+      // Without comments: a macro, a model or a relation written in one declares nothing.
+      const lines = RUST_CODE.commentFreeLines(ctx.lines ?? []) as string[];
 
       this.extractDieselTables(lines, entities);
       this.extractDieselJoinables(lines, relations);
@@ -138,7 +136,7 @@ export class RustEntityExtractor extends EntityExtractor {
    */
   private extractDieselTables(lines: string[], out: ClassInfo[]): void {
     if (!lines.some((l) => l.includes("table!"))) return;
-    // One in a comment (the example of a doc comment) is no table, and has no block of its own.
+    // One in a text is no table, and has no block of its own.
     const code = RUST_CODE.codeLines(lines);
     for (let i = 0; i < lines.length; i++) {
       // Note: no trailing `\b` — `table!` is followed by `!` then whitespace,
@@ -157,8 +155,7 @@ export class RustEntityExtractor extends EntityExtractor {
       let tableName: string | null = null;
       let headerOffset = -1; // index within block.body of the header line
       for (let b = 0; b < block.body.length; b++) {
-        const line = this.stripLineComment(block.body[b] ?? "", RustEntityExtractor.COMMENT);
-        const trimmed = line.trim();
+        const trimmed = (block.body[b] ?? "").trim();
         if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("table!")) continue;
         const hm = header.exec(trimmed);
         if (hm) {
@@ -207,7 +204,7 @@ export class RustEntityExtractor extends EntityExtractor {
     const seen = new Set<string>();
     // Capture the full RHS up to the trailing comma; coreType handles generics.
     const colRe = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*->\s*([^,]+(?:<[^]*?>)?[^,]*?)\s*,?\s*$/;
-    for (const ll of this.logicalLines(body, { lineComment: RustEntityExtractor.COMMENT })) {
+    for (const ll of this.logicalLines(body)) {
       try {
         const text = ll.text.trim();
         const m = colRe.exec(text);
@@ -233,7 +230,7 @@ export class RustEntityExtractor extends EntityExtractor {
     const re =
       /\bjoinable!\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*->\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*\)/;
     // joinable! is single-statement but may wrap; use logical lines to be safe.
-    for (const ll of this.logicalLines(lines, { lineComment: RustEntityExtractor.COMMENT })) {
+    for (const ll of this.logicalLines(lines)) {
       const m = re.exec(ll.text);
       if (!m) continue;
       const child = this.entityName(m[1]);
@@ -265,7 +262,7 @@ export class RustEntityExtractor extends EntityExtractor {
     // Path-aware capture: allow `super::users::User`, `crate::User`, etc.
     const belongsRe = /#\[\s*belongs_to\s*\(\s*([A-Za-z_][A-Za-z0-9_:]*)\s*(?:,([^)]*))?\)/;
     const structRe = /\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)/;
-    const logical = this.logicalLines(lines, { lineComment: RustEntityExtractor.COMMENT });
+    const logical = this.logicalLines(lines);
 
     for (let k = 0; k < logical.length; k++) {
       const bm = belongsRe.exec(logical[k].text);
@@ -315,7 +312,7 @@ export class RustEntityExtractor extends EntityExtractor {
    */
   private extractDieselAllowSameQuery(lines: string[], out: EntityRelation[]): void {
     const re = /\ballow_tables_to_appear_in_same_query!\s*\(([^)]*)\)/;
-    for (const ll of this.logicalLines(lines, { lineComment: RustEntityExtractor.COMMENT })) {
+    for (const ll of this.logicalLines(lines)) {
       const m = re.exec(ll.text);
       if (!m) continue;
       const tables = m[1]
@@ -355,10 +352,7 @@ export class RustEntityExtractor extends EntityExtractor {
     // `decoratedMembers` groups stacked / multiline `#[…]` attributes with the
     // declaration they precede, so a multiline `#[derive(…)]` is collected in
     // full and a renamed struct is still seen with its annotations attached.
-    const members = this.decoratedMembers(lines, {
-      style: "hash-square",
-      lineComment: RustEntityExtractor.COMMENT,
-    });
+    const members = this.decoratedMembers(lines, { style: "hash-square" });
 
     // Track the entity name so a `Relation` enum can attribute its relations to
     // the right `fromEntity` even when declared after the struct.
@@ -431,10 +425,7 @@ export class RustEntityExtractor extends EntityExtractor {
 
     // Group field attributes with the field declaration via decoratedMembers so
     // a multiline `#[sea_orm(…)]` is attached to the field that follows it.
-    const members = this.decoratedMembers(body, {
-      style: "hash-square",
-      lineComment: RustEntityExtractor.COMMENT,
-    });
+    const members = this.decoratedMembers(body, { style: "hash-square" });
 
     const fieldRe = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^]+?)\s*,?\s*$/;
 
@@ -489,10 +480,7 @@ export class RustEntityExtractor extends EntityExtractor {
     const parsed: SeaOrmRelation[] = [];
 
     // Group each `#[sea_orm(...)]` attribute with the variant it precedes.
-    const members = this.decoratedMembers(body, {
-      style: "hash-square",
-      lineComment: RustEntityExtractor.COMMENT,
-    });
+    const members = this.decoratedMembers(body, { style: "hash-square" });
 
     for (const member of members) {
       try {
@@ -739,7 +727,7 @@ export class RustEntityExtractor extends EntityExtractor {
     return out;
   }
 
-  // ─── Brace tracking (comment / string aware) ──────────────────────────────
+  // ─── Brace tracking (string aware) ────────────────────────────────────────
 
   /**
    * From a starting index (often the first decorator line of a member), find
@@ -782,8 +770,7 @@ export class RustEntityExtractor extends EntityExtractor {
   /** Find the line index (>= from) of the first line containing `{`. */
   private findBraceOpen(lines: string[], from: number): number {
     for (let i = from; i < lines.length; i++) {
-      const cleaned = this.stripLineComment(lines[i] ?? "", RustEntityExtractor.COMMENT);
-      if (cleaned.includes("{")) return i;
+      if (lines[i]?.includes("{")) return i;
     }
     return -1;
   }
@@ -800,30 +787,15 @@ export class RustEntityExtractor extends EntityExtractor {
 
   /**
    * Given the index of a line containing the opening `{`, return the block up to
-   * its matching `}`. Brace counting ignores braces inside `//` line comments,
-   * C-style block comments, and string literals (via string-aware counting plus
-   * comment masking) — fixing the naive-counting hazard.
+   * its matching `}`. Braces inside string literals do not count.
    */
   private blockAt(lines: string[], openLine: number): BraceBlock | null {
     let depth = 0;
     let started = false;
-    let inBlockComment = false;
 
     for (let i = openLine; i < lines.length; i++) {
-      let line = lines[i] ?? "";
-
-      // Handle (possibly multi-line) C-style block comments so their braces
-      // don't perturb the depth counter.
-      line = this.maskBlockComment(line, { inBlockComment });
-      const wasInComment = inBlockComment;
-      inBlockComment = this.endsInsideBlockComment(lines[i] ?? "", wasInComment);
-
-      // Strip a trailing `//` line comment (string-aware) before counting.
-      const cleaned = this.stripLineComment(line, RustEntityExtractor.COMMENT);
-
-      // Count only `{` / `}` (bracketDelta also counts ()/[]; here we want
-      // brace balance specifically, so use a brace-only string-aware counter).
-      const delta = this.braceDelta(cleaned);
+      // Only `{` / `}`: `bracketDelta` also counts ()/[].
+      const delta = this.braceDelta(lines[i] ?? "");
       if (delta !== 0) started = true;
       depth += delta;
       if (started && depth <= 0) {
@@ -850,34 +822,5 @@ export class RustEntityExtractor extends EntityExtractor {
       else if (ch === "}") depth--;
     }
     return depth;
-  }
-
-  /**
-   * Blank out the contents of C-style block comments on a single line so any
-   * braces inside them are ignored. `inBlockComment` indicates the line begins
-   * already inside an unterminated block comment.
-   */
-  private maskBlockComment(line: string, opts: { inBlockComment: boolean }): string {
-    let s = line;
-    if (opts.inBlockComment) {
-      const end = s.indexOf("*/");
-      if (end < 0) return " ".repeat(s.length); // whole line still in comment
-      s = " ".repeat(end + 2) + s.slice(end + 2);
-    }
-    // Remove any self-contained block comment on the line.
-    return s.replace(/\/\*[^]*?\*\//g, (m) => " ".repeat(m.length));
-  }
-
-  /** Whether the line leaves us inside an unterminated C-style block comment. */
-  private endsInsideBlockComment(line: string, startInside: boolean): boolean {
-    let inside = startInside;
-    for (let i = 0; i < line.length; i++) {
-      if (inside) {
-        if (line[i] === "*" && line[i + 1] === "/") { inside = false; i++; }
-      } else {
-        if (line[i] === "/" && line[i + 1] === "*") { inside = true; i++; }
-      }
-    }
-    return inside;
   }
 }

@@ -29,6 +29,60 @@ table! {
   });
 });
 
+describe("relations and models in a comment", () => {
+  const relationsOf = (sourceText: string) =>
+    new RustEntityExtractor().extract({ analysis: { language: "rust", classes: [] } as never, sourceText, lines: sourceText.split("\n") })
+      .relations.map((r) => `${r.fromEntity}.${r.fromField} ${r.cardinality} ${r.toEntity}`);
+
+  it("say nothing of Diesel tables", () => {
+    expect(relationsOf(`
+/*
+joinable!(goals -> clubs (club_id));
+allow_tables_to_appear_in_same_query!(clubs, goals);
+*/
+joinable!(players -> clubs (club_id));
+/* #[belongs_to(Club)]
+struct Car; */
+#[belongs_to(Garage)]
+/* struct Van */
+struct Mechanic { id: i32 }
+`)).toEqual(["Player.club many-to-one Club", "Mechanic.garage many-to-one Garage"]);
+  });
+
+  it("say nothing of SeaORM models, and hide no field and no variant behind them", () => {
+    const source = `
+/*
+#[derive(DeriveEntityModel)]
+#[sea_orm(table_name = "old_kits")]
+pub struct Model { pub id: i32 }
+pub enum Relation {
+    #[sea_orm(has_many = "super::goal::Entity")]
+    Goal,
+}
+*/
+#[derive(DeriveEntityModel)]
+#[sea_orm(table_name = "kits")]
+/* was: struct Kit { */
+pub struct Model {
+    pub id: i32, /* pub number: i32, */
+    /*
+    pub shirt: String,
+    */
+    #[sea_orm(default_value = "https://league.example")] pub link: String,
+}
+pub enum Relation {
+    /* #[sea_orm(has_many = "super::shirt::Entity")]
+    Shirt,
+    */
+    #[sea_orm(belongs_to = "super::club::Entity", from = "Column::ClubId")]
+    Club,
+}
+`;
+    expect(entitiesOf(source)).toEqual(["Kit 14-20: id i32, link String"]);
+    expect(relationsOf(source)).toEqual(["Kit.club many-to-one Club"]);
+  });
+});
+
 describe("SeaORM models", () => {
   it("name the type behind a reference with a lifetime", () => {
     expect(entitiesOf(`use sea_orm::entity::prelude::*;

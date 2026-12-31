@@ -138,7 +138,7 @@ pub fn string_end(bytes: &[u8], open: usize) -> usize {
     at
 }
 
-fn line_end(text: &str, at: usize) -> usize {
+pub fn line_end(text: &str, at: usize) -> usize {
     text[at..].find('\n').map_or(text.len(), |end| at + end)
 }
 
@@ -183,7 +183,7 @@ fn group_end(text: &str, open: usize) -> Option<usize> {
 /// The place behind the comment that begins at `at`; another one can stand in it.
 ///
 // port: src/extractors/plugins/rust/source.ts#blockCommentEnd@548126a74724
-fn comment_end(text: &str, mut at: usize) -> usize {
+pub fn comment_end(text: &str, mut at: usize) -> usize {
     let bytes = text.as_bytes();
     let mut depth = 0;
     while at < bytes.len() {

@@ -42,6 +42,28 @@ fn load() {
 }`)).toEqual(["6 diesel club", "7 diesel player", "9 diesel player"]);
   });
 
+  it("are no query, and a comment inside a query or a text ends nothing", () => {
+    expect(rows(`async fn list(pool: &Pool) {
+    sqlx::query("SELECT id FROM clubs").fetch_all(pool).await; // was "SELECT id FROM old_clubs"
+/* The first version read
+   "SELECT id FROM first_clubs"
+   /* and "SELECT id FROM goals" */ or "SELECT id FROM kits"
+   and was slow. */ run("SELECT id FROM matches");
+    /// \`query("SELECT id FROM doc_clubs")\`
+    sqlx::query("SELECT id -- the key
+      FROM players /* all of them */
+      WHERE site = 'https://league.example' AND goals > 1").fetch_all(pool).await;
+    sqlx::query(r#"SELECT id /* "x" */ FROM cars -- "note" "#).execute(pool).await;
+    run("https://league.example", "DELETE FROM garages");
+    concat!("SELECT id ",
+        // "FROM bays",
+        /* one more */
+        /* and
+           "another" */
+        "FROM mechanics");
+}`)).toEqual(["2 SELECT clubs", "6 SELECT matches", "8 SELECT players", "11 SELECT cars", "12 DELETE FROM garages", "13 SELECT mechanics"]);
+  });
+
   it("are no request, no variable and no message", () => {
     expect(rows(`fn load(url: &str) {
     /*

@@ -1,25 +1,26 @@
 //! Diesel: the tables of `table!`, and what `joinable!`, `belongs_to` and `allow_tables_to_appear_in_same_query!` say of them.
 
-use file_program::{statements, without_comments, Class, Field, Relation, Said, Statement};
+use file_core::Line;
+use file_program::{statements, Class, Field, Relation, Said, Statement};
 use js_regex::js_regex;
 use lookup::LookupSet;
 use model::trim;
 
 use super::blocks::Block;
 use super::names::{entity_name, field_of_key, last_segment, lower_first, plural, snake};
-use super::{column, entity, COMMENTS};
+use super::{column, entity};
 
 /// How many statements the type of a `belongs_to` can stand behind it, with its own.
 const NEAR: usize = 8;
 
-/// The entities of the `table!` blocks. `code`: the lines without comments and strings, as one in a comment is no table.
+/// The entities of the `table!` blocks. `code`: the lines without strings, as one in a text is no table.
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselTables@3fca3419c22e
-pub fn tables<'t>(lines: &[&str], code: &[&str]) -> Vec<Class<'t>> {
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselTables@042a314f59a4
+pub fn tables<'t>(lines: &[&str], code: &[Line]) -> Vec<Class<'t>> {
     let mut all = Vec::new();
     let mut row = 0;
     while row < lines.len() {
-        let block = Some(row).filter(|&row| js_regex!(r"\btable!").test(code[row])).and_then(|row| Block::from(lines, row));
+        let block = Some(row).filter(|&row| js_regex!(r"\btable!").test(code[row].text)).and_then(|row| Block::from(lines, row));
         let Some(block) = block else {
             row += 1;
             continue;
@@ -38,16 +39,15 @@ pub fn tables<'t>(lines: &[&str], code: &[&str]) -> Vec<Class<'t>> {
 
 /// The name of the table that begins on a line: `clubs (id) {` or `clubs {`. `table! {` and an attribute begin none.
 fn table_name(line: &str) -> Option<String> {
-    let line = without_comments(line, COMMENTS);
-    js_regex!(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|\{)").first_group(trim(&line)).map(str::to_string)
+    js_regex!(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|\{)").first_group(trim(line)).map(str::to_string)
 }
 
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.parseDieselColumns@1ecae15def1d
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.parseDieselColumns@7541b028887e
 fn columns<'t>(body: &[&str]) -> Vec<Field<'t>> {
     let is_column = js_regex!(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*->\s*([^,]+(?:<[^]*?>)?[^,]*?)\s*,?\s*$");
     let mut seen = LookupSet::new();
     let mut all = Vec::new();
-    for statement in statements(body.iter().copied(), COMMENTS) {
+    for statement in statements(body.iter().copied(), &[]) {
         let Some(found) = is_column.exec(trim(&statement.text), 0) else { continue };
         let (name, of) = (found.get(1).unwrap_or_default(), trim(found.get(2).unwrap_or_default()));
         if seen.insert(name.to_string()) {
@@ -67,7 +67,7 @@ pub fn relations<'t>(statements: &[Statement]) -> Vec<Relation<'t>> {
 
 /// `joinable!(players -> clubs (club_id));`
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselJoinables@e20428a23f94
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselJoinables@3687defadba6
 fn joinable<'t>(text: &str) -> Option<Relation<'t>> {
     let found =
         js_regex!(r"\bjoinable!\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*->\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*\)").exec(text, 0)?;
@@ -86,7 +86,7 @@ fn joinable<'t>(text: &str) -> Option<Relation<'t>> {
 
 /// `#[belongs_to(Club, foreign_key = "home_id")]` on the first of some statements, with the first type from there on.
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselBelongsTo@fb9f7a480d75
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselBelongsTo@9182634522fd
 fn belongs_to<'t>(statements: &[Statement]) -> Option<Relation<'t>> {
     let found = js_regex!(r"#\[\s*belongs_to\s*\(\s*([A-Za-z_][A-Za-z0-9_:]*)\s*(?:,([^)]*))?\)").exec(&*statements.first()?.text, 0)?;
     let parent = last_segment(found.get(1)?)?;
@@ -107,7 +107,7 @@ fn belongs_to<'t>(statements: &[Statement]) -> Option<Relation<'t>> {
 
 /// `allow_tables_to_appear_in_same_query!(clubs, players);` with two tables. A list of more names the whole schema.
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselAllowSameQuery@f431d2e3695b
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselAllowSameQuery@8ed90e163c91
 fn same_query<'t>(text: &str) -> Option<Relation<'t>> {
     let tables = js_regex!(r"\ballow_tables_to_appear_in_same_query!\s*\(([^)]*)\)").first_group(text)?;
     let mut tables = tables.split(',').map(trim).filter(|table| !table.is_empty());

@@ -140,7 +140,7 @@ function isIdentChar(ch: string | undefined): boolean {
 }
 
 /** End offset of a (nesting) `/* … *\/` comment starting at `start`. */
-function blockCommentEnd(source: string, start: number): number {
+export function blockCommentEnd(source: string, start: number): number {
   let depth = 0;
   let i = start;
   while (i < source.length) {
