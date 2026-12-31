@@ -17,7 +17,7 @@ use std::cell::{OnceCell, RefCell};
 use file_program::{BaseRef, DataSource, Forms, PathCall};
 use js_regex::{built, dynamic, js_regex, JsRegex};
 use lookup::LookupMap;
-use model::{trim, trim_start};
+use model::{trim, trim_end, trim_start};
 
 use crate::bindings::{Binding, Names};
 use crate::format_text::render_format;
@@ -335,8 +335,9 @@ impl<'t> OwnServers<'t> {
         let head = js_regex!(r"^(?:axum::)?(?:routing::)?(?:get|post|put|patch|delete|head|options|trace|connect|any)\s*\(").exec(value, 0);
         let Some(head) = head.map(|head| head.as_str()) else { return false };
         let from = head.rfind(':').map_or(0, |colon| colon + 1);
+        let open = head.len() - 1;
         // Read as one more call of the chain.
-        let chain = [".", &value[from..]].concat();
+        let chain = [".", trim_end(&value[from..open]), &value[open..]].concat();
         calls_of(&chain).is_some_and(|calls| {
             calls.iter().all(|(name, given)| {
                 let is_method = matches!(*name, "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "trace" | "connect" | "any" | "fallback");
@@ -556,6 +557,8 @@ pub mod tests {
         assert!(is_own(&[OWN, ".with_state(seen).into_make_service()"].concat(), ""));
         assert!(is_own(&["axum::Router::new().nest(\"/cup\", ", OWN, ").merge(", OWN, ",)"].concat(), ""));
         assert!(is_own("Router::new().route(\"/a\", axum::routing::get(|| async { 1 }).post(|| async { 2 }))", ""));
+        // Blanks before a bracket count for nothing, however many there are.
+        assert!(is_own(&["Router::new().route(\"/a\", get", &" ".repeat(400), "(|| async { 1 }))"].concat(), ""));
         for other in [
             "league::app()",
             "build()",
