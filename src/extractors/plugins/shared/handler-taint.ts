@@ -84,10 +84,10 @@ export interface TaintSpec {
   interpolationTypes?: ReadonlySet<string>;
   /** A function's name (default: its `name` field). */
   functionName?(fn: Node): string | null;
-  /** The variable that holds a function without a name of its own (`const wash = (kit) => …`). Such a function is reached by a call of that name alone, never as a member (`service.wash(kit)`). */
+  /** What a function is called through where its own name does not do: a variable (`const wash = (kit) => …`), the property of an object. Only a call that `callsHeld` accepts reaches it. */
   heldBy?(fn: Node): Node | null;
-  /** Whether `fn`, or a function around it, declares `name` itself, so that a call in it means that one. */
-  redeclares?(fn: Node, name: string): boolean;
+  /** Whether a call of `callee` in `fn` is one of the function that `holder` holds. */
+  callsHeld?(fn: Node, callee: string, holder: Node): boolean;
   /** A function's parameter names in order (default: read off its parameter list). */
   paramNames?(fn: Node): string[];
   /** Return statement types (default: `return_statement`). */
@@ -518,8 +518,8 @@ function summarize(functions: readonly Node[], ctx: FileContext, facts: TaintFac
           const sinkNote = (steps[steps.length - 1] ?? start!).note;
           sinks.push({ param: index, line: issue.line, category: issue.category, cwe: issue.cwe ?? "", what: /reaches (.+?) of /.exec(sinkNote)?.[1] ?? "a sink", callee: /of (\S+)\(\)/.exec(sinkNote)?.[1] ?? "", path: onItsLine ? [{ line: start!.line, note: onItsLine }, ...steps] : steps });
         }
-        const variable = spec.heldBy?.(node);
-        if (sinks.length) facts.summaries.push({ name, line: (variable ?? node).startPosition.row + 1, ...(variable ? { exact: true as const } : {}), sinks });
+        const holder = spec.heldBy?.(node);
+        if (sinks.length) facts.summaries.push({ name, line: (holder ?? node).startPosition.row + 1, ...(holder ? { exact: true as const } : {}), sinks });
       }
     }
   }
@@ -535,10 +535,10 @@ interface FileContext {
   facts?: TaintFacts;
 }
 
-/** The name other functions call `fn` by: its own, else that of the variable that holds it. */
+/** The name other functions call `fn` by. */
 function functionNameOf(fn: Node, spec: TaintSpec): string | null {
   if (spec.functionName) return spec.functionName(fn);
-  return (fn.childForFieldName("name") ?? spec.heldBy?.(fn)?.childForFieldName("name"))?.text ?? null;
+  return fn.childForFieldName("name")?.text ?? null;
 }
 
 /** Parameter names in order, read off the parameter list whatever the grammar calls its parts. */
@@ -736,10 +736,10 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     if (depth >= MAX_DEPTH) return null;
     const leaf = call.callee.split(/[.:>\\]+/).pop() ?? "";
     const named = (ctx.byName.get(leaf) ?? []).filter((f) => f.id !== fn.id && !spec.handler(f));
-    // A bare name that the module's variable holds is that function, whatever method has the name too.
+    // What this very name holds is that function, whatever other one has the name too.
     const held = named.filter((f) => spec.heldBy?.(f));
-    const isHeld = held.length > 0 && call.callee === leaf && !spec.redeclares?.(fn, leaf);
-    const cands = isHeld ? held : named.filter((f) => !held.includes(f));
+    const called = held.filter((f) => spec.callsHeld?.(fn, call.callee, spec.heldBy!(f)!));
+    const cands = called.length ? called : named.filter((f) => !held.includes(f));
     if (cands.length !== 1) return null;
     const target = cands[0]!;
     const params = (spec.paramNames ?? defaultParamNames)(target);

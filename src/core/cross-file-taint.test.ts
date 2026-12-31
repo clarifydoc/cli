@@ -143,6 +143,112 @@ describe("request input followed into a JavaScript helper", () => {
   });
 });
 
+/** Helpers held by an object or a variable. The word after `exec("` names each. */
+const heldFiles: Record<string, string> = {
+  "package.json": JSON.stringify({ name: "garage", dependencies: { express: "^4.19.0" } }),
+  "service.ts": `import { exec } from "child_process";
+const service = {
+  wash(kit: string) { return exec("wash " + kit); },
+  dry: (kit: string) => exec("dry " + kit),
+  fold: function (kit: string) { return exec("fold " + kit); },
+  "iron-all": (kit: string) => exec("iron " + kit),
+  count: (kit: string) => kit.length,
+} as const;
+export default service;
+export const steam = function steamIt(kit: string) { return exec("steam " + kit); };
+`,
+  "routes.js": `import express from "express";
+import service, { steam } from "./service";
+const app = express();
+app.post("/wash", (req, res) => { service.wash(req.body.kit); });
+app.post("/dry", (req, res) => { service.dry(req.body.kit); });
+app.post("/fold", (req, res) => { service.fold(req.body.kit); });
+app.post("/count", (req, res) => { service.count(req.body.kit); });
+app.post("/steam", (req, res) => { steam(req.body.kit); });
+`,
+  "inside.js": `import express from "express";
+import { exec } from "child_process";
+const app = express();
+const rack = {
+  lift: (kit) => exec("lift " + kit),
+  lower(kit) { exec("lower " + kit); },
+  serve(req, res) { this.park(req.body.kit); },
+  park: (kit) => exec("park " + kit),
+};
+const polish = function polishIt(kit) { exec("polish " + kit); };
+module.exports = {
+  tow: async function (req, res) { this.pull(req.body.kit); garage.cars.push(req.body.kit); },
+  pull: (kit) => exec("pull " + kit),
+};
+const garage = { cars: { push(kit) { exec("push " + kit); } } };
+app.post("/lift", (req, res) => { rack.lift(req.body.kit); });
+app.post("/lower", (req, res) => { rack.lower(req.body.kit); });
+app.post("/polish", (req, res) => { polish(req.body.kit); });
+app.post("/buff", (req, res) => {
+  const buff = (kit) => exec("buff " + kit);
+  buff(req.body.kit);
+});
+export function mount(app) {
+  const wax = (kit) => exec("wax " + kit);
+  app.post("/wax", (req, res) => { wax(req.body.kit); });
+}
+export function mountOther(app) {
+  const wax = (kit) => exec("other " + kit);
+  app.post("/other", (req, res) => { wax("red"); });
+}
+`,
+  "decoys.js": `import express from "express";
+import { exec } from "child_process";
+const app = express();
+const rack = {
+  lift: (kit) => exec("liftOfRack " + kit),
+  lower(kit) { exec("lowerOfRack " + kit); },
+  serve: (req, res) => { this.lift(req.body.kit); },
+};
+const polish = function polishIt(kit) { exec("polishIt " + kit); };
+app.post("/other", (req, res) => { crane.lift(req.body.kit); });
+app.post("/lower", (req, res) => { crane.lower(req.body.kit); });
+app.post("/bare", (req, res) => { lift(req.body.kit); });
+app.post("/this", (req, res) => { this.lift(req.body.kit); });
+app.post("/own", (req, res) => { const rack = req.app.locals; rack.lift(req.body.kit); });
+app.post("/given", (req, res) => { all.forEach((rack) => rack.lift(req.body.kit)); });
+app.post("/name", (req, res) => { polishIt(req.body.kit); });
+function first() { const buff = (kit) => exec("buffOfFirst " + kit); return buff("a"); }
+app.post("/buff", (req, res) => { buff(req.body.kit); });
+app.post("/twice", (req, res) => {
+  const wax = (kit) => exec("waxOfTwice " + kit);
+  all.forEach((wax) => wax(req.body.kit));
+});
+`,
+};
+
+describe("request input followed into a function that an object or a variable holds", () => {
+  let dir: string;
+  let into: (rel: string) => string[];
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-xtaint-held-"));
+    await mkdir(join(dir, "src"));
+    for (const [rel, text] of Object.entries(heldFiles)) await writeFile(join(dir, "src", rel), text);
+    await analyze({ projectRoot: join(dir, "src"), outputDir: join(dir, "out"), lsp: false, gitHistory: false, stableOutput: true });
+    const s = await loadReportSummary(join(dir, "out"));
+    const found = (s.securityIssues ?? []).filter((i) => i.message.startsWith("Request input"));
+    into = (rel) => found.filter((i) => i.filePath === rel).map((i) => /exec\("(\w+)/.exec(heldFiles[rel]!.split("\n")[i.line - 1]!)![1]!).sort();
+  });
+  afterAll(() => rm(dir, { recursive: true, force: true }));
+
+  it("in another file, by the name of the property or of the variable", () => {
+    expect(into("service.ts")).toEqual(["dry", "fold", "steam", "wash"]);
+  });
+
+  it("in the file itself, by a call through that object or of that variable", () => {
+    expect(into("inside.js")).toEqual(["buff", "lift", "lower", "park", "polish", "pull", "push", "wax"]);
+  });
+
+  it("not by a call of another object, of a name declared again or of one that stands elsewhere", () => {
+    expect(into("decoys.js")).toEqual([]);
+  });
+});
+
 describe("request input followed into another file", () => {
   let dir: string;
   let out: string;

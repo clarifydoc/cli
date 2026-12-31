@@ -163,7 +163,7 @@ A wrapper's own routes and a callback written in place take the wrapper's mounts
 
 ## Tests, taint and commands
 
-- Taint: [taint.ts](taint.ts) is the plugin's `ast.taint` hook for the shared handler-taint walk ([../shared/handler-taint.ts](../shared/handler-taint.ts)). A helper is a named function or one that a variable of the module holds, never one of another function's variable; one that a variable holds is reached by its bare name alone, where the caller does not declare that name itself (`redeclares`); a pattern counts as one argument.
+- Taint: [taint.ts](taint.ts) is the plugin's `ast.taint` hook for the shared handler-taint walk ([../shared/handler-taint.ts](../shared/handler-taint.ts)). A helper is a named function or one that a variable or a property of an object holds. A held one is reached inside its file only by a call through that very variable (`wash(kit)`, `service.wash(kit)`, `this.wash(kit)` in the same object), where the variable is the module's or one around the caller and nothing there declares its name again (`callsHeld`), and from another file by the symbol link; a pattern counts as one argument.
 - Tests: [test-cases.ts](test-cases.ts), [test-mocks.ts](test-mocks.ts), [test-command.ts](test-command.ts) (`testCommand`) and [project-commands.ts](project-commands.ts) (`projectCommands`: how the project is built, tested and started from its root files); a double anywhere on a call path hides everything below it from that test.
 - Config reads: `meta.ast.filePathReads` states literal file paths ([file-path-reads.ts](file-path-reads.ts)); core resolves them.
 

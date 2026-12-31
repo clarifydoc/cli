@@ -7,13 +7,33 @@ import { jsBoundTemplateAt } from "./template-tags.js";
 /** The first parameter of an Express/Fastify/Koa handler, as it is usually named. */
 const REQUEST_PARAM = /^(?:req|request|ctx)$/;
 
-/** The module's variable that holds a function without a name of its own (`export const wash = (kit) => …`). One of another function is no name the file's other functions can call. */
-function moduleVariable(fn: Node): Node | null {
-  const variable = fn.parent?.type === "variable_declarator" && !fn.childForFieldName("name") ? fn.parent : null;
-  const holder = variable?.parent?.parent;
-  const isOfModule = holder?.type === "program" || (holder?.type === "export_statement" && holder.parent?.type === "program");
-  return isOfModule && variable!.childForFieldName("name")?.type === "identifier" ? variable : null;
+/** The variable whose value a function or an object is (`const wash = (kit) => …`, `const service = { … } as const`). */
+function variableOf(value: Node): Node | null {
+  let holder = value.parent;
+  while (holder && /^(?:as|satisfies)_expression$/.test(holder.type)) holder = holder.parent;
+  return holder?.type === "variable_declarator" && holder.childForFieldName("name")?.type === "identifier" ? holder : null;
 }
+
+/** What a function is called through: the variable that holds it, whatever name it has itself, or the property of an object. A method stands for itself, and only one of an object with a name has a holder: any call of a member may be of another. */
+function holderOf(fn: Node): Node | null {
+  if (fn.type === "method_definition") return fn.parent?.type === "object" && variableOf(fn.parent) ? fn : null;
+  return fn.parent?.type === "pair" && fn.parent.childForFieldName("key")?.type === "property_identifier" ? fn.parent : variableOf(fn);
+}
+
+/** The name of a holder: a variable's, else the property's. */
+function holderName(holder: Node): string {
+  return (holder.childForFieldName("name") ?? holder.childForFieldName("key"))!.text;
+}
+
+/** The object that `this` is in `fn`: an arrow has that of the function around it. */
+function objectOfThis(fn: Node): Node | null {
+  let own: Node | null = fn;
+  while (own && (own.type === "arrow_function" || !FUNCTION_TYPES.has(own.type))) own = own.parent;
+  const object = own?.parent?.type === "pair" ? own.parent.parent : own?.parent;
+  return object?.type === "object" ? object : null;
+}
+
+const isIn = (node: Node, outer: Node): boolean => outer.startIndex <= node.startIndex && node.endIndex <= outer.endIndex;
 
 const FUNCTION_TYPES: ReadonlySet<string> = new Set(["function_declaration", "function_expression", "arrow_function", "method_definition", "function"]);
 
@@ -29,21 +49,29 @@ const BINDING_FIELDS: ReadonlyMap<string, string> = new Map([
   ["arrow_function", "parameter"],
 ]);
 
-/** Whether `node` or a part of it declares `name`. The default of a parameter counts as declared too: a helper is rather not followed than the wrong one. */
-function declares(node: Node, name: string): boolean {
-  const field = BINDING_FIELDS.get(node.type);
+/** Whether `node` or a part of it declares `name`, other than `variable` does. The default of a parameter counts as declared too: a helper is rather not followed than the wrong one. */
+function declares(node: Node, name: string, variable: Node): boolean {
+  const field = node.id === variable.id ? undefined : BINDING_FIELDS.get(node.type);
   const bound = node.type === "formal_parameters" ? node : field ? node.childForFieldName(field) : null;
   if (bound?.type === "type_identifier" ? bound.text === name : boundIdentifiers(bound).includes(name)) return true;
-  return node.namedChildren.some((part) => declares(part, name));
+  return node.namedChildren.some((part) => declares(part, name, variable));
 }
 
-/** Whether the outermost function or block around `fn` declares `name` anywhere in it. */
-function redeclares(fn: Node, name: string): boolean {
+/** Whether a call of `callee` in `fn` is one of the function that `holder` holds: the variable is the module's or one of a function around `fn`, and nothing else there has its name. */
+function callsHeld(fn: Node, callee: string, holder: Node): boolean {
+  const object = holder.type === "variable_declarator" ? null : holder.parent!;
+  if (object && callee === `this.${holderName(holder)}`) return objectOfThis(fn)?.id === object.id;
+  const variable = object ? variableOf(object) : holder;
+  if (!variable) return false;
+  const name = holderName(variable);
+  if (callee !== (object ? `${name}.${holderName(holder)}` : name)) return false;
   let outermost = fn;
   for (let node = fn.parent; node; node = node.parent) {
     if (node.type === "statement_block" || node.childForFieldName("parameters") || node.childForFieldName("parameter")) outermost = node;
   }
-  return declares(outermost, name);
+  const around = variable.parent?.parent;
+  const isOfModule = around?.type === "program" || (around?.type === "export_statement" && around.parent?.type === "program");
+  return (isOfModule || isIn(variable, outermost)) && !declares(outermost, name, variable);
 }
 
 /** One entry per argument, a pattern (`{ kit }`) as written, so that the ones behind it keep their place. TypeScript's `this` takes no argument. */
@@ -72,8 +100,12 @@ const spec: TaintSpec = {
     if (name === "ctx" && params.length > 2) return null;
     return { taintedParams: [] };
   },
-  heldBy: moduleVariable,
-  redeclares,
+  functionName(fn) {
+    const holder = holderOf(fn);
+    return holder ? holderName(holder) : fn.childForFieldName("name")?.text ?? null;
+  },
+  heldBy: holderOf,
+  callsHeld,
   paramNames: helperParams,
   source: /\b(?:req|request)\.(?:query|body|params|headers|cookies)\b|\bctx\.(?:query|params|request\.(?:body|query))\b/,
   assignment(node) {

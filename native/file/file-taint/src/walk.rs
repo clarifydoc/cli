@@ -122,7 +122,7 @@ impl<'a> File<'a> {
         self.follow(function, ways, depth, false).reached
     }
 
-    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@0662079b1737
+    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@89bd8fe5a109
     fn follow(&mut self, function: Part<'a>, ways: Ways, depth: u32, is_result_asked: bool) -> Summary {
         let (spec, summary) = (self.spec, Summary::default());
         let mut follower = Follower { file: self, spec, function, depth, is_result_asked, summary, ways, row: 0, checked: Vec::new(), cleared: Vec::new() };
