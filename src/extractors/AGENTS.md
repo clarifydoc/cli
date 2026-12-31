@@ -123,11 +123,13 @@ Getting this wrong is not cosmetic: `dedupeRoutes` keys on method+path, so sever
 ## entities/ (ORM entities + relations)
 
 `entities/base.ts` defines `EntityExtractor`; each plugin subclasses it in
-`plugins/<lang>/entities.ts` and wires the instance as `meta.entities`. Two surfaces:
+`plugins/<lang>/entities.ts` and wires the instance as `meta.entities`. Three surfaces:
 
 - **`extract(ctx)`** — per file: emit entity `ClassInfo`s (merged into
   `analysis.classes` by name) + `EntityRelation`s. This is where the bulk of
   ORM detection lives.
+- **`settingsOf(entity)`** — optional: the properties of an entity that set up its mapper and are no columns.
+  Core drops those and no others, so a name that is a setting of one mapper stays a column of every other.
 - **`reconcileProject(analyses)`** — optional project-level pass run once over
   the whole file set (core calls `reconcileProjectEntities`, which invokes every
   extractor's pass). Use it for a join that genuinely needs both language
