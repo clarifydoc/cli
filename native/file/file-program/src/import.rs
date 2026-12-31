@@ -27,6 +27,18 @@ pub struct Import<'t> {
     pub rewritten: bool,
 }
 
+impl<'t> Import<'t> {
+    /// The aliases that the analysis has. An object of the TypeScript takes no text as its `__proto__`.
+    fn told_aliases(&self) -> impl Iterator<Item = &(Cow<'t, str>, Cow<'t, str>)> {
+        self.aliases.iter().filter(|(name, _)| name != "__proto__")
+    }
+
+    /// The name that the module has for a name of the file.
+    pub fn own_name<'a>(&'a self, name: &'a str) -> &'a str {
+        self.told_aliases().find(|(alias, _)| alias == name).map_or(name, |(_, own)| own)
+    }
+}
+
 impl Record for Import<'_> {
     fn write(&self, out: &mut Writer) {
         out.key("source").text(&self.source);
@@ -36,7 +48,7 @@ impl Record for Import<'_> {
         out.key("isType").boolean(false);
         out.key("line").whole(self.line.into());
         if !self.aliases.is_empty() {
-            out.key("aliases").object(|out| self.aliases.iter().for_each(|(name, own)| out.key(name).text(own)));
+            out.key("aliases").object(|out| self.told_aliases().for_each(|(name, own)| out.key(name).text(own)));
         }
         flag(out, "glob", self.is_glob);
         if self.in_scope {
@@ -62,5 +74,9 @@ mod tests {
         import.aliases = vec![("Keeper".into(), "Player".into())];
         import.is_glob = true;
         assert_eq!(json(&import), format!(r#"{head},"aliases":{{"Keeper":"Player"}},"glob":true}}"#));
+        assert_eq!((import.own_name("Keeper"), import.own_name("Player")), ("Player", "Player"));
+        import = Import { aliases: vec![("__proto__".into(), "Player".into())], is_glob: false, ..import };
+        assert_eq!(json(&import), format!(r#"{head},"aliases":{{}}}}"#));
+        assert_eq!(import.own_name("__proto__"), "__proto__");
     }
 }

@@ -153,7 +153,7 @@ impl<'t> Effects<'t> {
             return path.into();
         }
         match self.imports().iter().find(|import| import.specifiers.iter().any(|name| name == head)) {
-            Some(import) => [&*import.source, "::", own_name(import, head), rest].concat().into(),
+            Some(import) => [&*import.source, "::", import.own_name(head), rest].concat().into(),
             None => path.into(),
         }
     }
@@ -162,15 +162,10 @@ impl<'t> Effects<'t> {
     ///
     // port: src/extractors/plugins/rust/member-effects.ts#importedFrom@d4060ff45004
     fn module_of(&self, name: &str) -> Option<Cow<'t, str>> {
-        let brings = |import: &&Import| import.source != "self" && import.specifiers.iter().any(|known| known == name) && own_name(import, name) == name;
+        let brings = |import: &&Import| import.source != "self" && import.specifiers.iter().any(|known| known == name) && import.own_name(name) == name;
         // An empty path is no module.
         self.imports().iter().find(brings).map(|import| import.source.clone()).filter(|source| !source.is_empty())
     }
-}
-
-/// The name that a module has for what a file calls `name`.
-fn own_name<'i>(import: &'i Import, name: &'i str) -> &'i str {
-    import.aliases.iter().find(|(alias, _)| alias == name).map_or(name, |(_, own)| own)
 }
 
 #[cfg(test)]
