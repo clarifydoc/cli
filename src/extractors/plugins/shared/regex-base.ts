@@ -721,7 +721,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
         const calls = extractCallsFromBody(callLines, i + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: i, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
         const fn: FunctionInfo = {
           name: rename ? rename(m[1], line) : m[1],
-          params: spec.extractParams?.(lines, i, m[1]) ?? extractParamsFromDeclaration(lines, i, m[1], spec.parseParam, false, spec.paramComments, spec.paramLines, spec.splitParams),
+          params: spec.extractParams?.(lines, i, m[1]) ?? declaredParams(spec, lines, i, m[1]),
           returnType: spec.parseReturnType?.(line, line.indexOf(m[1], m.index ?? 0), lines, i) ?? null,
           isAsync: asyncCheck?.(line, lines, i) ?? false,
           isExported: isExported?.(line, m[1]) ?? true,
@@ -839,7 +839,7 @@ function functionsAfterHeaderLineClass(lines: string[], i: number, spec: RegexLa
       .map((c) => ({ ...c, line: c.line + i }));
     const fn: FunctionInfo = {
       name: rename ? rename(m[1], tail) : m[1],
-      params: extractParamsFromDeclaration(view, 0, m[1], spec.parseParam, false, spec.paramComments, spec.paramLines, spec.splitParams),
+      params: declaredParams(spec, view, 0, m[1]),
       returnType: spec.parseReturnType?.(tail, at, view, 0) ?? null,
       isAsync: asyncCheck?.(tail, view, 0) ?? false,
       isExported: isExported?.(tail, m[1]) ?? true,
@@ -875,7 +875,7 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
     const inline = at >= 0 ? (spec.inlineBodyColumn ?? inlineBodyColumn)(line, at + span.name.length) : -1;
     const fn: FunctionInfo = {
       name: span.name,
-      params: spec.extractParams?.(lines, i, span.name) ?? extractParamsFromDeclaration(lines, i, span.name, spec.parseParam, false, spec.paramComments, spec.paramLines, spec.splitParams),
+      params: spec.extractParams?.(lines, i, span.name) ?? declaredParams(spec, lines, i, span.name),
       returnType: spec.parseReturnType?.(line, at, lines, i) ?? null,
       isAsync: pattern?.isAsync?.(line, lines, i) ?? false,
       isExported: span.isExported ?? pattern?.isExported?.(line, span.name) ?? true,
@@ -1058,7 +1058,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
               const calls = extractCallsFromBody(callLines, methodStart + 1, methodEnd, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: methodStart, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
               const method: FunctionInfo = {
                 name: rename ? rename(fm[1], bodyLine) : fm[1],
-                params: spec.extractParams?.(lines, methodStart, fm[1]) ?? extractParamsFromDeclaration(lines, methodStart, fm[1], spec.parseParam, false, spec.paramComments, spec.paramLines, spec.splitParams),
+                params: spec.extractParams?.(lines, methodStart, fm[1]) ?? declaredParams(spec, lines, methodStart, fm[1]),
                 returnType: spec.parseReturnType?.(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0), lines, methodStart) ?? null,
                 isAsync: asyncCheck?.(bodyLine, lines, methodStart) ?? false,
                 isExported: isExported?.(bodyLine, fm[1]) ?? true,
@@ -1261,6 +1261,11 @@ export function extractParamsFromDeclaration(
 
 /** What stands between a declared name and its parameters, up to the `(`: the `]` of VB's `[name](`, blanks. */
 const LIST_AFTER_NAME = /\]?\s*\(/y;
+
+/** The same as the language of `spec` writes its lists. */
+function declaredParams(spec: RegexLangSpec, lines: string[], i: number, name: string): ParamInfo[] {
+  return extractParamsFromDeclaration(lines, i, name, spec.parseParam, false, spec.paramComments, spec.paramLines, spec.splitParams);
+}
 
 /** The parameters of the list `extractParamsFromDeclaration` finds at `lines[i]`; null for one still open after `maxLines` lines. */
 function readParamList(lines: string[], i: number, name: string | null, parseParam: ParamParser, groups: boolean, maxLines: number, split: (list: string) => string[]): ParamInfo[] | null {
