@@ -37,7 +37,6 @@ fn broker_of(protocol: &str) -> Option<Cow<'static, str>> {
 }
 
 /// A part of a reference without its `%` codes; as it is written where one of them begins no letter.
-// port: src/extractors/plugins/openapi/asyncapi.ts#decodedSegment@c641da88d10c
 fn decoded(text: &str) -> Cow<'_, str> {
     without_codes(text).map_or(text.into(), Cow::Owned)
 }
@@ -68,14 +67,19 @@ fn unescaped<'t>(text: Cow<'t, str>, escaped: &str, sign: &str) -> Cow<'t, str> 
     }
 }
 
+/// The key that a part of a reference names.
+// port: src/extractors/plugins/openapi/asyncapi.ts#keyOf@b31ee31ff609
+fn key_of(part: &str) -> Cow<'_, str> {
+    unescaped(unescaped(decoded(part), "~1", "/"), "~0", "~")
+}
+
 /// What a reference in the document is to.
-// port: src/extractors/plugins/openapi/asyncapi.ts#pointer@463a48c4080d
+// port: src/extractors/plugins/openapi/asyncapi.ts#pointer@8f9e21e135f1
 fn pointed<'d>(root: Node<'d>, to: Option<&str>) -> Option<Node<'d>> {
     let way = to?.strip_prefix("#/")?;
     let mut at = root;
     for part in way.split('/') {
-        let key = unescaped(unescaped(decoded(part), "~1", "/"), "~0", "~");
-        at = at.get(&key)?;
+        at = at.get(&key_of(part))?;
     }
     Some(at)
 }
@@ -94,10 +98,10 @@ fn resolved<'d>(root: Node<'d>, node: Node<'d>) -> Node<'d> {
 }
 
 /// The key that a reference ends with.
-// port: src/extractors/plugins/openapi/asyncapi.ts#refKey@f347463cecc4
+// port: src/extractors/plugins/openapi/asyncapi.ts#refKey@cd6f0aa189b9
 fn last_key(node: Node<'_>) -> Option<Cow<'_, str>> {
     let to = node.text("$ref").filter(|to| to.starts_with("#/"))?;
-    Some(unescaped(decoded(to.rsplit('/').next().unwrap_or_default()), "~1", "/"))
+    Some(key_of(to.rsplit('/').next().unwrap_or_default()))
 }
 
 /// A channel as code names it: what is filled in later is a hole.
@@ -289,7 +293,7 @@ fn once<'b, 'd: 'b>(brokers: impl Iterator<Item = &'b Option<Cow<'d, str>>>) -> 
 mod tests {
     use file_core::pieces::{json_of, list};
 
-    use super::{address_of, broker_of, decoded};
+    use super::{address_of, broker_of, decoded, key_of};
 
     #[test]
     fn a_reference_is_decoded_as_a_uri() {
@@ -298,6 +302,13 @@ mod tests {
         for bad in ["%", "goal%2", "%41goal%zz", "%C3", "%C3a", "%80", "%ED%A0%80", "%+1a"] {
             assert_eq!(decoded(bad), bad);
         }
+    }
+
+    #[test]
+    fn a_reference_names_a_key_with_its_signs() {
+        assert_eq!(key_of("club~1goal~0v2"), "club/goal~v2");
+        assert_eq!(key_of("club~01goal"), "club~1goal");
+        assert_eq!(key_of("club%7E1goal"), "club/goal");
     }
 
     #[test]

@@ -188,4 +188,20 @@ describe("AsyncAPI contracts on the data-access graph", () => {
     const routes = (result.routeMap ?? []).filter((r) => r.filePath === "docs/players.openapi.yaml");
     expect(routes.map((r) => `${r.httpMethod} ${r.path}`)).toEqual(["GET /players"]);
   });
+
+  it("reads `~1` and `~0` in the key a reference ends with", () => {
+    const facts = JSON.stringify(extractAsyncApi(`asyncapi: 2.6.0
+channels:
+  club.goals:
+    publish:
+      message:
+        $ref: '#/components/messages/club~1goal~0v2'
+components:
+  messages:
+    club/goal~v2:
+      payload: { type: object }
+`.split("\n")));
+    expect(facts).toContain("club/goal~v2");
+    expect(facts).not.toContain("~0");
+  });
 });
