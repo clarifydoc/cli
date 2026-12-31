@@ -16,8 +16,15 @@ import type { ClassInfo, EntityRelation, Language, PropertyInfo } from "../../..
 /** A plain Dart field declaration: `late String name;`, `final int id;`, `@HiveField(0) String? theme;`, `Id id = …`. */
 const DART_FIELD_RE = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:late\s+|final\s+)?([A-Z]\w*(?:<[^>]*>)?\??|int|double|bool|num)\s+(\w+)\s*(?:=|;)/;
 
+/** The getters of a Drift table that set the table up. */
+const DRIFT_SETTINGS = new Set(["tableName", "primaryKey", "uniqueKeys", "customConstraints", "withoutRowId", "isStrict", "dontWriteConstraints"]);
+
 export class DartEntityExtractor extends EntityExtractor {
   readonly languages: Language[] = ["dart"];
+
+  override settingsOf(entity: ClassInfo): ReadonlySet<string> | undefined {
+    return entity.markers?.includes("drift") ? DRIFT_SETTINGS : undefined;
+  }
 
   extract(ctx: EntityExtractContext): EntityExtractResult {
     const entities: ClassInfo[] = [];

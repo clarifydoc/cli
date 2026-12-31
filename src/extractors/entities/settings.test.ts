@@ -38,6 +38,28 @@ public class Club {
     expect(await columnsOf("Club.java", text)).toEqual({ Club: ["id", "hidden", "table"] });
   });
 
+  it("drops what sets up a Drift table, and keeps a column of such a name", async () => {
+    const text = `import 'package:drift/drift.dart';
+
+class Clubs extends Table {
+  TextColumn get id => text()();
+  BoolColumn get isStrict => boolean()();
+  String get homeGround => 'league';
+  @override
+  String get tableName => 'clubs';
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@collection
+class Cup {
+  Id id = Isar.autoIncrement;
+  late String primaryKey;
+}
+`;
+    expect(await columnsOf("clubs.dart", text)).toEqual({ Clubs: ["id", "isStrict", "homeGround"], Cup: ["id", "primaryKey"] });
+  });
+
   it("keeps them in a schema", async () => {
     expect(await columnsOf("club.graphql", "type Club {\n  hidden: Boolean\n  table: Int\n}\n")).toEqual({ Club: ["hidden", "table"] });
   });
