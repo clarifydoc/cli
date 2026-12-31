@@ -70,6 +70,22 @@ describe("handler taint — C# (ASP.NET)", () => {
   }
 }`, csharpTaint)).toEqual(["5 sql-injection", "10 path-traversal", "15 ssrf", "16 open-redirect"]);
   });
+
+  it("leaves a request and a redirect alone whose host the code states", async () => {
+    expect(await found("csharp", "C.cs", `public class ClubsController : ControllerBase {
+  [HttpGet("a")]
+  public async Task<IActionResult> A(string id, string host, string path) {
+    var kit = await _http.GetStringAsync($"api/kits/{id}");
+    var club = await _http.GetStringAsync($"{_base}/clubs/{id}");
+    var crest = await _http.GetStringAsync(_base + "/crests/" + id);
+    var match = await _http.GetStringAsync($"https://{host}/match");
+    var cup = await _http.GetStringAsync(host + "/cup");
+    var kept = $"/clubs/{id}";
+    if (club == null) return Redirect(kept);
+    return Redirect($"/{path}");
+  }
+}`, csharpTaint)).toEqual(["7 ssrf", "8 ssrf", "11 open-redirect"]);
+  });
 });
 
 describe("handler taint — PHP (Laravel, plain scripts)", () => {

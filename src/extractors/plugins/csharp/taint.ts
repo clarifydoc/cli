@@ -72,6 +72,16 @@ const spec: TaintSpec = {
   sanitizer: /^\s*(?:int|long|Guid|decimal|double|bool|DateTime)\.(?:Parse|TryParse)|^\s*(?:HtmlEncoder\.\w+\.Encode|WebUtility\.(?:HtmlEncode|UrlEncode)|HttpUtility\.(?:HtmlEncode|UrlEncode)|Uri\.EscapeDataString|Convert\.ToInt\d+)\s*\(/,
   fileNameSanitizers: [{ call: /^\s*Path\.GetFileName\s*\(/ }],
   propagator: /^(?:string\.(?:Format|Concat|Join)|String\.(?:Format|Concat|Join)|Path\.(?:Combine|Join|GetFullPath)|new Uri|.+\.(?:Trim|ToLower|ToUpper|ToLowerInvariant|ToUpperInvariant|Replace|Substring|ToString|Append|AppendFormat))$/,
+  leadingOperand(value) {
+    let n: Node | null = value;
+    while (n?.type === "binary_expression" && n.childForFieldName("operator")?.text === "+") n = n.childForFieldName("left");
+    // `$"api/clubs/{id}"`, `$"{base}/clubs/{id}"`: the text or the value the string opens with.
+    if (n?.type === "interpolated_string_expression") {
+      const first = n.namedChildren.find((c) => c.type !== "interpolation_start" && c.type !== "interpolation_quote");
+      return first?.type === "interpolation" ? (first.namedChildren.find((c) => c.type !== "interpolation_brace") ?? null) : (first ?? null);
+    }
+    return n?.id === value.id ? null : n;
+  },
   ifTypes: new Set(["if_statement"]),
   stringTypes: new Set(["string_literal", "verbatim_string_literal", "raw_string_literal", "interpolated_string_expression"]),
   interpolationTypes: new Set(["interpolation"]),
