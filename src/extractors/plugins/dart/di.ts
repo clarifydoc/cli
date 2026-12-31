@@ -76,6 +76,9 @@ function closeAngle(code: string, open: number): number {
 /** Nested generic arguments, as a regex fragment. */
 const GENERIC = String.raw`<[^<>()]*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>[^<>()]*)*>`;
 
+/** The head of a construction. A library-private class (`_SquadFixture()`) is constructed the same way. */
+const CONSTRUCTION_RE = new RegExp(String.raw`^\s*(?:const\s+|new\s+)?(?:([a-z_]\w*)\s*\.\s*)?(_?[A-Z]\w*)\s*(${GENERIC})?\s*(?:\.\s*new\s*)?\(`);
+
 /**
  * `PgRepo(…)` / `const PgRepo()` / `Repo<User>(…)` / `http.Client()` /
  * `PgRepo.new(…)`, optionally followed by cascades, and nothing else — the
@@ -84,8 +87,7 @@ const GENERIC = String.raw`<[^<>()]*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>[^<>()]*
  * returning something else.
  */
 export function constructionOf(text: string): { type: string; impl: string } | null {
-  // A library-private class (`_SquadFixture()`) is constructed the same way.
-  const head = text.match(new RegExp(String.raw`^\s*(?:const\s+|new\s+)?(?:([a-z_]\w*)\s*\.\s*)?(_?[A-Z]\w*)\s*(${GENERIC})?\s*(?:\.\s*new\s*)?\(`));
+  const head = text.match(CONSTRUCTION_RE);
   if (!head) return null;
   const end = closeOf(text, head[0].length - 1);
   if (end < 0) return null;
@@ -419,6 +421,7 @@ function lookupKey(rawArgs: string): string | undefined {
 const LOCATOR_LOOKUP_RE = new RegExp(String.raw`^(?:${LOCATOR})\s*(?:\.\s*(?:get|call|getAsync|find|resolve)\s*)?<\s*(${TYPE_ARG})\s*>\s*\(([^()]*)\)$`);
 const CONTEXT_LOOKUP_RE = new RegExp(String.raw`^[A-Za-z_$]\w*\s*\.\s*(?:read|watch)\s*<\s*(${TYPE_ARG})\s*>\s*\(\s*\)$`);
 const PROVIDER_OF_RE = new RegExp(String.raw`^Provider\s*\.\s*of\s*<\s*(${TYPE_ARG})\s*>\s*\([^()]*\)$`);
+const CAST_RE = new RegExp(String.raw`\bas\s+(${TYPE_ARG})$`);
 const GETX_PUT_RE = new RegExp(String.raw`^Get\s*\.\s*put\s*<\s*(${TYPE_ARG})\s*>\s*\(`);
 const RIVERPOD_READ_RE = /^[A-Za-z_$][\w$.]*\s*\.\s*(?:read|watch)\s*\(\s*([A-Za-z_$]\w*)\s*\)$/;
 
@@ -443,7 +446,7 @@ export function dartInitializerType(rhs: string): { type: string; qualifier?: st
   if (context) return { type: context[1]! };
   const riverpod = text.match(RIVERPOD_READ_RE);
   if (riverpod) return { type: "", qualifier: riverpod[1]! };
-  const cast = text.match(new RegExp(String.raw`\bas\s+(${TYPE_ARG})$`));
+  const cast = text.match(CAST_RE);
   if (cast) return { type: cast[1]! };
   const built = constructionOf(text);
   return built ? { type: built.type } : null;

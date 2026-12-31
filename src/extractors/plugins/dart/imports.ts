@@ -8,10 +8,8 @@ const BRANCH = /\bif\s*\([^)]*\)\s*['"]([^'"]+)['"]/g;
 /** The prefix an import gives its library's names (`as away`, `deferred as away`). */
 const PREFIX = /\bas\s+([A-Za-z_$]\w*)/;
 
-/** The name an `as` tail binds, else the names after `show` and `hide`. */
-function importSpecifiers(tail: string): string[] {
-  const prefix = PREFIX.exec(tail);
-  if (prefix) return [prefix[1]!];
+/** The names after `show` and `hide`. */
+function listedNames(tail: string): string[] {
   const specs: string[] = [];
   for (const c of tail.matchAll(/\b(?:show|hide)\s+([A-Za-z_$][\w$,\s]*)/g)) {
     for (const id of c[1]!.split(",")) {
@@ -62,9 +60,10 @@ function readDirectives(lines: string[]): { imports: ImportInfo[]; exports: Expo
     // The prefix, `show` and `hide` come after the last URI.
     const lastUri = branches.at(-1) ?? first[2]!;
     const tail = statement.slice(statement.lastIndexOf(lastUri) + lastUri.length + 1);
-    const specifiers = kind === "part" ? [] : importSpecifiers(tail);
+    const prefix = PREFIX.exec(tail)?.[1];
+    const specifiers = kind === "part" ? [] : prefix ? [prefix] : listedNames(tail);
     const show = /\bshow\s+([A-Za-z_$][\w$,\s]*)/.exec(tail)?.[1]?.split(",").map((s) => s.trim()).filter(Boolean);
-    const prefixed = kind === "import" && PREFIX.test(tail);
+    const prefixed = kind === "import" && prefix !== undefined;
     const base = { specifiers, isDefault: false, isNamespace: prefixed, isType: false, line: i + 1, ...(prefixed ? { namesOnly: true as const } : {}) };
     const scope: ImportInfo["inScope"] =
       kind === "part" ? { module: first[2]!, shared: true }
