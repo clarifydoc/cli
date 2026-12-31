@@ -5,6 +5,7 @@
 
 mod bats;
 mod commands;
+mod folders;
 mod imports;
 mod kinds;
 mod path;
@@ -80,6 +81,9 @@ fn read<'t>(tree: &'t Tree<'t>) -> Found<'t> {
         if at >= unnamed_until && !is_seen {
             unnamed_until = node.end_index();
         }
+        if is_seen {
+            imports.statement(node, kinds);
+        }
         if kind == kinds.command {
             let word = word(node, kinds);
             let program = word.and_then(program);
@@ -95,8 +99,6 @@ fn read<'t>(tree: &'t Tree<'t>) -> Found<'t> {
             if let (Some(calls), Some(name)) = (calls, program.filter(|program| is_call(program))) {
                 take_call(calls, name, place);
             }
-        } else if kind == kinds.variable_assignment && is_seen {
-            imports.assignment(node, kinds);
         } else if kind == kinds.heredoc_body {
             sources.text(node);
         } else if kind == kinds.redirected_statement {

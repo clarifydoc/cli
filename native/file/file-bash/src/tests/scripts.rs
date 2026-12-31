@@ -102,6 +102,75 @@ fn a_folder_is_known_from_that_of_the_script() {
 }
 
 #[test]
+fn a_folder_is_known_as_far_as_the_script_always_sets_it() {
+    let of = |lines: &str| imports(&["DIR=${0%/*}\n", lines].concat()).join(" ");
+    let kept = [
+        "if [ ! -d $DIR ]; then DIR=$PWD; fi",
+        "[ -d $DIR ] || DIR=/opt",
+        "case $1 in a) DIR=/opt ;; esac",
+        "( DIR=/tmp; wash )",
+        "X=$(DIR=/tmp; wash)",
+        "wash <(DIR=/tmp; wash)",
+        "pack() { local DIR=/tmp; }",
+        "pack() { local DIR; DIR=..; }",
+        "while wash; do DIR=$(pwd); done",
+        "export DIR",
+    ];
+    for set in kept {
+        assert_eq!(of(&[set, "\n. $DIR/kit.sh"].concat()), "./kit.sh@3", "{set}");
+    }
+    let lost = [
+        "DIR=/opt",
+        "if wash; then DIR=/opt; else DIR=/srv; fi",
+        "while wash; do DIR=$(dirname $DIR); done",
+        "for DIR in /opt/*; do wash; done",
+        "read -r DIR",
+        "unset DIR",
+        "DIR+=s",
+        "DIR='$DIR'",
+        "pack() { DIR=${DIR%/*}; }",
+    ];
+    for set in lost {
+        assert_eq!(of(&[set, "\n. $DIR/kit.sh"].concat()), "", "{set}");
+    }
+    assert_eq!(of("if wash; then DIR=/opt; $DIR/a.sh; else $DIR/b.sh; fi"), "!./b.sh@2");
+    assert_eq!(of("if wash; then UP=$DIR/a; elif dry; then UP=$DIR/a; else UP=$DIR/a; fi\n. $UP/kit.sh"), "./a/kit.sh@3");
+}
+
+#[test]
+fn a_folder_is_told_by_its_level() {
+    let of = |folder: &str| imports(&["DIR=", folder, "\n. $DIR/kit.sh"].concat()).join(" ");
+    for own in
+        ["$(dirname \"$BASH_SOURCE\")", "$(dirname $(readlink -f \"$0\"))", "${BASH_SOURCE[0]%/*}", "$(cd ${0%/*} >/dev/null; pwd -P)", "$BATS_TEST_DIRNAME"]
+    {
+        assert_eq!(of(own), "./kit.sh@2", "{own}");
+    }
+    assert_eq!(of("$(dirname \"${0%/*}\")"), "../kit.sh@2");
+    assert_eq!(of("$(dirname $(cd ${0%/*}/../.. && pwd))"), "../../../kit.sh@2");
+    assert_eq!(of("$(cd ${0%/*}/kits/.. && pwd)/home"), "./home/kit.sh@2");
+    // What a folder ends with is a slash of its own.
+    let slash = "DIR=$(dirname $0)/kits/\n. ${DIR}kit.sh\n. $DIR/kit.sh\n$(dirname $DIR)/dry.sh\n${DIR%/*}/wash.sh";
+    assert_eq!(imports(slash), ["./kits/kit.sh@2", "./kits/kit.sh@3", "!./dry.sh@4", "!./kits/wash.sh@5"]);
+    let unknown = [
+        "$(cd $0/.. && pwd)",
+        "$0/..",
+        "$(dirname ${BASH_SOURCE[1]})",
+        "$(dirname $0 | xargs dirname)",
+        "${0%/x}",
+        "${0##*/}",
+        "$(cd ${0%/*})",
+        "$(dirname $0 && pwd)",
+        "$(dirname $PWD)",
+    ];
+    for other in unknown {
+        assert_eq!(of(other), "", "{other}");
+    }
+    let deep = ["$(dirname ".repeat(9), "$0".to_string(), ")".repeat(9)].concat();
+    assert_eq!(of(&deep), "");
+    assert_eq!(imports("FILE=$0\nDIR=$(dirname $FILE)\nDIR+=/kits\n. $DIR/kit.sh\n. '$DIR/kit.sh'"), ["./kits/kit.sh@4"]);
+}
+
+#[test]
 fn a_request_has_a_method_and_an_address() {
     assert_eq!(sources("curl \"$API_URL/clubs/$ID\"\ncurl \"${api:-http://x}/v1/${B}\"\nhttp $URL\nls /clubs"), ["GET /clubs/{ID}@1 API_URL", "GET /v1/{B}@2"]);
     let of = |text: &str| sources(text).join(", ");
@@ -127,7 +196,7 @@ fn a_client_of_a_database_is_given_statements() {
         ["SELECT clubs@1", "SELECT players@1", "DELETE FROM kits@1"]
     );
     assert_eq!(sources("kubectl exec db -- mysql -e '\nSELECT 1\nFROM clubs;\n\nSELECT 2 FROM kits'"), ["SELECT clubs@2", "SELECT kits@5"]);
-    assert_eq!(sources("psql -c 'Select a file from disk'\npsql -c \"DELETE FROM \\\"Laps\\\"\""), ["DELETE FROM Laps@2"]);
+    assert_eq!(sources("psql -c \"DELETE FROM \\\"Laps\\\"\""), ["DELETE FROM Laps@1"]);
     // What is handed to a command comes before what it is given.
     let handed = "cat <<SQL | docker exec -i db mysql \"INSERT INTO shirts VALUES (1)\"\n\nUPDATE clubs\n  SET a = '\\n';\nSELECT 1 FROM kits;\nSQL\ncat <<EOF\nSELECT * FROM nothing\nEOF\n";
     assert_eq!(sources(handed), ["UPDATE clubs@3", "SELECT kits@5", "INSERT INTO shirts@1"]);

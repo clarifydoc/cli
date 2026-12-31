@@ -2,19 +2,14 @@ import type { Node } from "web-tree-sitter";
 import { ImportExportExtractor } from "../../imports-exports/base.js";
 import type { ImportInfo, ExportInfo, Language } from "../../../types/analysis.js";
 import { commandArgs, commandWord, operandText } from "./commands.js";
+import { Folders, joined, type ScopeKind } from "./folders.js";
 
-/** The folder of the script itself, without quotes. */
-const DIRNAME = String.raw`\$\(\s*dirname\s+(?:--\s+)?\$\{?(?:0|BASH_SOURCE)\b[^()]*\)`;
-/**
- * A folder that is worked out from the script's own, as scripts spell it: `$(dirname $0)`, `${BASH_SOURCE%/*}`,
- * `$(cd $(dirname $0)/.. && pwd)`, `$(cd $DIR/.. && pwd)`. Groups: the variable that `cd` starts from, the way it goes on.
- */
-const FOLDER_RE = new RegExp(
-  String.raw`^(?:\$\{?BATS_TEST_DIRNAME\b\}?|\$\{(?:0|BASH_SOURCE(?:\[0\])?)%\/\*\}|${DIRNAME}|\$\(\s*cd\s+(?:-P\s+)?(?:--\s+)?(?:${DIRNAME}|\$\{?(\w+)\}?)((?:\/[\w.-]+)*)\/?\s*(?:[&\d]?>\s*(?:\/dev\/null|&\d)\s*)*(?:&&|;)\s*pwd(?:\s+-P)?\s*\))`,
-  "",
-);
-/** The rest of a path that names no further value. */
-const PLAIN_REST = /^(?:\/[\w.-]+)*\/?$/;
+/** The parts of a script whose variables are gone behind them, and those that may not run. */
+const SCOPES: Readonly<Record<string, ScopeKind>> = {
+  subshell: "own", command_substitution: "own", process_substitution: "own",
+  if_statement: "choice", case_statement: "choice", do_group: "maybe", function_definition: "function",
+};
+const WAYS: ReadonlySet<string> = new Set(["elif_clause", "else_clause", "case_item"]);
 
 /**
  * Shell imports:
@@ -29,64 +24,82 @@ export class BashImportExtractor extends ImportExportExtractor {
   readonly languages: Language[] = ["bash"];
 
   protected collectImports(root: Node, imports: ImportInfo[]): void {
-    const folders = new Map<string, string>();
-    const walk = (node: Node) => {
-      if (node.type === "variable_assignment") {
-        const name = node.childForFieldName("name")?.text;
-        const value = node.childForFieldName("value");
-        // `DIR=/opt wash` sets it for that command alone. The grammar takes in a command that stands in the next line, too.
-        const before = node.parent?.type === "command" ? node.parent.childForFieldName("name") : null;
-        if (name && value && before?.startPosition.row !== node.endPosition.row) setFolder(folders, name, unquoted(operandText(value)));
-      }
-      if (node.type === "command") {
-        const line = node.startPosition.row + 1;
-        const name = node.childForFieldName("name")?.text ?? "";
-        const first = commandArgs(node)[0];
-        if ((name === "source" || name === ".") && first) {
-          const path = scriptPath(operandText(first), folders);
-          if (path) imports.push(imp(path, line));
-        } else if (/^(?:bash|sh|zsh|dash|ksh)$/.test(name) && first && /\.(?:sh|bash)$/.test(operandText(first))) {
-          const path = scriptPath(operandText(first), folders);
-          if (path) imports.push({ ...imp(path, line), executes: true });
-        } else {
-          const run = unquoted(commandWord(node) ?? "");
-          // `$DIR/wash.sh`, `./wash.sh`, `tools/wash.sh`: a name alone is looked for in the `PATH`.
-          if (/^\$|^[.~]?\/|^[\w.-]+\//.test(run)) {
-            const path = scriptPath(run, folders);
-            if (path && /\.(?:sh|bash)$/.test(path)) imports.push({ ...imp(path, line), executes: true });
-          }
-        }
-      }
-      for (const child of node.namedChildren) walk(child);
+    const folders = new Folders();
+    const walk = (node: Node, mayRun: boolean) => {
+      const scope = SCOPES[node.type];
+      if (mayRun) folders.enter("maybe");
+      if (scope) folders.enter(scope);
+      if (WAYS.has(node.type)) folders.nextWay(node.type === "else_clause");
+      changeFolders(node, folders);
+      if (node.type === "command") collectCommand(node, folders, imports);
+      // `a && b`: whether the second one runs is up to the first.
+      node.namedChildren.forEach((child, i) => walk(child, i > 0 && node.type === "list"));
+      if (scope) folders.leave();
+      if (mayRun) folders.leave();
     };
-    walk(root);
+    walk(root, false);
   }
 
   protected collectExports(_node: Node, _exports: ExportInfo[]): void {}
 }
 
-/** The text as the shell joins it: `"${DIR}"/wash.sh` is one path. */
-const unquoted = (text: string): string => text.trim().replace(/["']/g, "");
-
-/** The known folder a path starts with, from the script (`.`, `./..`), and where it ends. */
-function folderAt(path: string, folders: ReadonlyMap<string, string>): { folder: string; end: number } | null {
-  const spelled = FOLDER_RE.exec(path);
-  if (spelled) {
-    const from = spelled[1] === undefined ? "." : folders.get(spelled[1]);
-    return from === undefined ? null : { folder: from + (spelled[2] ?? ""), end: spelled[0].length };
+/** Takes in what a statement does to the variables. */
+function changeFolders(node: Node, folders: Folders): void {
+  switch (node.type) {
+    case "variable_assignment": {
+      const name = node.childForFieldName("name")?.text;
+      const value = node.childForFieldName("value");
+      // `DIR=/opt wash` sets it for that command alone. The grammar takes in a command that stands in the next line, too.
+      const before = node.parent?.type === "command" ? node.parent.childForFieldName("name") : null;
+      if (!name || before?.startPosition.row === node.endPosition.row) return;
+      const text = value ? unquoted(value.text, operandText(value)) : "";
+      folders.assign(name, node.text.startsWith(`${name}+=`) ? `$${name}${text}` : text);
+      return;
+    }
+    case "declaration_command":
+      if (!/^(?:local|declare|typeset)\b/.test(node.text)) return;
+      for (const child of node.namedChildren) {
+        const name = child.type === "variable_assignment" ? child.childForFieldName("name") : child.type === "variable_name" ? child : null;
+        if (name && folders.declareLocal(name.text) && name === child) folders.forget(name.text);
+      }
+      return;
+    case "for_statement":
+      folders.forget(node.childForFieldName("variable")?.text ?? "");
+      return;
+    case "unset_command":
+      for (const child of node.namedChildren) folders.forget(child.text);
+      return;
+    case "command":
+      if (node.childForFieldName("name")?.text === "read") for (const operand of commandArgs(node)) folders.forget(operand.text);
   }
-  const variable = /^\$\{?(\w+)\}?(?=\/|$)/.exec(path);
-  const folder = variable && folders.get(variable[1]!);
-  return folder ? { folder, end: variable[0].length } : null;
 }
 
-/** What a variable holds from here on. One that is set to something else is known no more, unless that is made from itself. */
-function setFolder(folders: Map<string, string>, name: string, value: string): void {
-  const at = folderAt(value, folders);
-  const rest = at ? value.slice(at.end) : "";
-  if (at && PLAIN_REST.test(rest)) folders.set(name, at.folder + rest.replace(/\/$/, ""));
-  else if (!value.includes(`$${name}`) && !value.includes(`\${${name}`)) folders.delete(name);
+/** The script that a command loads or runs. */
+function collectCommand(node: Node, folders: Folders, imports: ImportInfo[]): void {
+  const line = node.startPosition.row + 1;
+  const name = node.childForFieldName("name")?.text ?? "";
+  const operand = commandArgs(node)[0];
+  const first = operand ? unquoted(operand.text, operandText(operand)) : "";
+  if ((name === "source" || name === ".") && operand) {
+    const path = scriptPath(first, folders);
+    if (path) imports.push(imp(path, line));
+  } else if (/^(?:bash|sh|zsh|dash|ksh)$/.test(name) && /\.(?:sh|bash)$/.test(first)) {
+    const path = scriptPath(first, folders);
+    if (path) imports.push({ ...imp(path, line), executes: true });
+  } else {
+    const run = unquoted(commandWord(node) ?? "");
+    // `$DIR/wash.sh`, `./wash.sh`, `tools/wash.sh`: a name alone is looked for in the `PATH`.
+    if (!/^\$|^[.~]?\/|^[\w.-]+\//.test(run)) return;
+    const path = scriptPath(run, folders);
+    if (path && /\.(?:sh|bash)$/.test(path)) imports.push({ ...imp(path, line), executes: true });
+  }
 }
+
+/**
+ * An operand as the shell joins it: `"${DIR}"/wash.sh` is one path. Nothing where a `$` in single quotes is no variable.
+ * `inner` is the operand without the quotes around it.
+ */
+const unquoted = (text: string, inner = text): string => (/'[^'$`]*[$`][^']*'/.test(text) ? "" : inner.trim().replace(/["']/g, ""));
 
 /**
  * Where a path operand points. Anchored on the script's own directory
@@ -97,12 +110,13 @@ function setFolder(folders: Map<string, string>, name: string, value: string): v
  * from the project root or by file name. Null for an absolute path or one
  * still holding an expansion.
  */
-function scriptPath(raw: string, folders: ReadonlyMap<string, string>): string | null {
-  const written = unquoted(raw);
-  const at = folderAt(written, folders);
-  const path = at ? at.folder + written.slice(at.end) : written;
+function scriptPath(written: string, folders: Folders): string | null {
+  const folder = folders.valueAt(written);
+  const rest = folder ? written.slice(folder.end) : "";
+  const path = folder && (/^(?:\/|$)/.test(rest) || folder.path.endsWith("/")) ? joined(folder.path, rest) : written;
   if (/[$`*?]/.test(path) || path.startsWith("/") || path.startsWith("~") || path === "") return null;
-  return path.replace(at ? /^\.\/(?=\.\.\/)/ : /^\.\//, "");
+  if (path === written) return path.replace(/^\.\//, "");
+  return /^\.\.?(?:\/|$)/.test(path) ? path.replace(/^\.\/(?=\.\.\/)/, "") : `./${path}`;
 }
 
 const imp = (source: string, line: number): ImportInfo => ({ source, specifiers: [], isDefault: false, isNamespace: false, isType: false, line });

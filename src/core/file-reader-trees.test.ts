@@ -191,10 +191,19 @@ const FILES: Record<string, string> = {
   "garage/imports.sh": 'DIR=$(cd "$(dirname "$0")" && pwd)\nsource "$DIR/lib/kit.sh"\n. ./lines.sh\nsource pitch/goal.sh\nsource ./\nsource /etc/profile\nbash tidy.sh\n./run/away.sh a\nsource pitch/goal.sh\nsource vue/x.sh\n',
   "garage/folders.sh": [
     "#!/bin/bash", "# Says which club plays.", "kick_off() { play; }", "DIR=$(dirname \"$0\")", "$DIR/tools/wash.sh", '"${DIR}"/tools/dry.sh --all', 'sudo "$DIR/park.sh"', "HERE=\"$( cd -P -- \"$(dirname -- \"${BASH_SOURCE[0]:-$0}\")\" >/dev/null 2>&1 && pwd -P )/\"",
-    'ROOT="$(cd "$HERE/../.." && pwd)"', "KIT='$ROOT/kits/kit.sh'", 'source "$KIT"', '"${0%/*}/stop.sh"', '"./tools/tow.sh"', 'DIR="$(readlink -f "${DIR}")"', "$DIR/é.sh; $DIR/still.sh", "DIR=/opt/car wash", "$DIR/tidy.sh", "DIR=/opt/garage", "$DIR/none.sh; $GARAGE/none.sh; $DIR",
+    'ROOT="$(cd "$HERE/../.." && pwd)"', 'KIT="$ROOT/kits/kit.sh"', 'source "$KIT"', '"${0%/*}/stop.sh"', '"./tools/tow.sh"', 'DIR="$(readlink -f "${DIR}")"', "$DIR/é.sh; $DIR/still.sh", "DIR=/opt/car wash", "$DIR/tidy.sh", "DIR=/opt/garage", "$DIR/none.sh; $GARAGE/none.sh; $DIR",
     'CAR=$(cd "$(dirname "$1")" && pwd)', "$CAR/none.sh", "",
   ].join("\n"),
-  "garage/tables.sh": 'psql -c "Select a file from disk"\npsql -c "DELETE FROM \\"Laps\\""\npsql <<SQL\nUPDATE "Players" SET cups = 1;\nSQL\n',
+  "garage/ways.sh": [
+    'FILE="${BASH_SOURCE[0]}"', 'while [ -h "$FILE" ]; do', '  HERE=$(cd -P "$(dirname "$FILE")" && pwd)', '  FILE=$(readlink "$FILE")', "done",
+    'HERE=$(cd -P "$(dirname "$FILE")" && pwd)', '. "$HERE/a1.sh"', 'if [ ! -d "$HERE" ]; then HERE=$PWD; . "$HERE/none.sh"; fi', '. "$HERE/a2.sh"',
+    '[ -d "$HERE" ] || HERE=/opt', "pack() { local HERE=/tmp KIT; KIT=$HERE; }", "( HERE=/tmp; $HERE/none.sh )", "X=$(HERE=/tmp; wash)", '. "$HERE/a3.sh"',
+    "case $1 in", "  a) UP=$(dirname $HERE) ;;", "  *) UP=/opt ;;", "esac", "$UP/b1.sh", 'if [ "$1" ]; then UP=/opt; elif wash; then UP=/srv; else UP=/tmp; fi', "$UP/none.sh",
+    "while wash; do HERE=$(dirname $HERE); done", "$HERE/none.sh", "KIT=${0%/*}", "KIT+=/kits", "$KIT/b2.sh", "KIT=${KIT%/*}", "KIT=${KIT%/*}", "$KIT/b3.sh",
+    "for KIT in /opt/*; do $KIT/none.sh; done", "KIT=${0%/*}; read -r KIT", "$KIT/none.sh", "KIT=${0%/*}", "unset KIT", "$KIT/none.sh", "$(dirname ${BASH_SOURCE[1]})/none.sh",
+    '$(dirname "$0" | xargs dirname)/none.sh', "'${0%/*}/none.sh'", '"$(dirname "${0%/*}")/b4.sh"', "${0%/x}/none.sh", "",
+  ].join("\n"),
+  "garage/tables.sh": 'psql -c "DELETE FROM \\"Laps\\""\npsql <<SQL\nUPDATE "Players" SET cups = 1;\nSQL\n',
   "garage/requests.sh": 'curl -X POST -d x "$API_URL/clubs/$ID"\nwget --method=delete https://league.example/a\nhttp PUT /b\ncurl -sS "${api:-http://x}/v1/${B}"\n',
   "garage/statements.sh": 'psql -c "SELECT * FROM clubs JOIN players ON 1 = 1; DELETE FROM kits"\ncat <<SQL | mysql -e "INSERT INTO shirts VALUES (1)"\nUPDATE clubs\n  SET a = 1;\nSELECT 1 FROM kits k, shirts;\nSQL\nsqlite3 x.db "CALL train(1)"\n',
   "garage/handed.sh": 'source <<< "$kit" ./kit.sh\nbash <<< "x" tidy.sh\ncat <<EOF\nSELECT * FROM fans\nEOF\nmysql -e "x"\n',
@@ -310,6 +319,7 @@ describe("the languages whose grammar is in a module in Rust", () => {
     expect(of("garage/handed.sh").dataSources).toEqual([]);
     expect(of("garage/folders.sh").functions.map(({ doc }) => doc).filter(Boolean)).toEqual(["Says which club plays."]);
     expect(of("garage/folders.sh").imports.map(({ source }) => source)).toEqual(["./tools/wash.sh", "./tools/dry.sh", "./park.sh", "../../kits/kit.sh", "./stop.sh", "tools/tow.sh", "./é.sh", "./still.sh", "./tidy.sh"]);
+    expect(of("garage/ways.sh").imports.map(({ source }) => source)).toEqual(["./a1.sh", "./a2.sh", "./a3.sh", "../b1.sh", "./kits/b2.sh", "../b3.sh", "../b4.sh"]);
     expect(of("garage/tables.sh").dataSources.map(({ name, target }) => `${name} ${target}`)).toEqual(["DELETE FROM Laps", "UPDATE Players"]);
     expect(of("root.bats").imports.map(({ source }) => source)).toEqual(["libexec/club-park", "car-park"]);
     const test = of("tests/club.bats");

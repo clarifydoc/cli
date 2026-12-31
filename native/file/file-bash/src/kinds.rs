@@ -6,9 +6,10 @@ use crate::GRAMMAR;
 
 file_tree::kinds! {
     GRAMMAR;
-    kinds: command, file_redirect, function_definition, heredoc_body, herestring_redirect, raw_string, redirected_statement, string,
-        variable_assignment, word;
-    fields: body, name, value;
+    kinds: case_item, case_statement, command, command_substitution, declaration_command, do_group, elif_clause, else_clause, file_redirect,
+        for_statement, function_definition, heredoc_body, herestring_redirect, if_statement, list, process_substitution, raw_string,
+        redirected_statement, string, subshell, unset_command, variable_assignment, variable_name, word;
+    fields: body, name, value, variable;
 }
 
 // port: src/extractors/plugins/bash/meta.ts#bashMeta@489bfe186993

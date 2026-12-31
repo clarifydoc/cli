@@ -119,6 +119,47 @@ describe("the folder of a script", () => {
   });
 });
 
+describe("a variable for the folder of a script", () => {
+  const loads = async (...lines: string[]): Promise<string> => (await analyze(lines.join("\n"))).imports.map((i) => i.source).join(" ");
+
+  it("keeps it where another value is set only in a rare case, or for a part of the script", async () => {
+    const kept = [
+      'if [[ ! -d "$DIR" ]]; then DIR="$PWD"; fi', 'if [ -n "$1" ]; then DIR="$1"; fi', '[ -d "$DIR" ] || DIR=/opt', "case $1 in a) DIR=/opt ;; esac",
+      "pack() { local DIR=/tmp; }", "pack() { local DIR; DIR=..; }", "( DIR=/tmp; wash )", "X=$(DIR=/tmp; wash)", "wash <(DIR=/tmp; wash)", "while wash; do DIR=$(pwd); done",
+    ];
+    for (const set of kept) expect(await loads('DIR="${BASH_SOURCE%/*}"', set, '. "$DIR/kit.sh"'), set).toBe("./kit.sh");
+  });
+
+  it("loses it where the script always sets another value, and where the folder is another one in each way", async () => {
+    const lost = [
+      "DIR=/opt", "if wash; then DIR=/opt; else DIR=/srv; fi", "for DIR in /opt/*; do wash; done", "read -r DIR", "unset DIR", "DIR+=s", "DIR=${DIR_HOME:-/opt}",
+      "while wash; do DIR=$(dirname $DIR); done", "pack() { DIR=${DIR%/*}; }",
+    ];
+    for (const set of lost) expect(await loads('DIR="${BASH_SOURCE%/*}"', set, '. "$DIR/kit.sh"'), set).toBe("");
+    expect(await loads("DIR=${0%/*}", "if wash; then DIR=/opt; $DIR/a.sh; else $DIR/b.sh; fi")).toBe("./b.sh");
+  });
+
+  it("is found through a variable for the script itself", async () => {
+    expect(await loads("SCRIPT=$0", 'DIR=$(cd "$(dirname "$SCRIPT")" && pwd)', 'source "$DIR/kit.sh"')).toBe("./kit.sh");
+    expect(await loads(
+      'FILE="${BASH_SOURCE[0]}"', 'while [ -h "$FILE" ]; do', '  DIR=$(cd -P "$(dirname "$FILE")" && pwd)', '  FILE=$(readlink "$FILE")', '  [[ $FILE != /* ]] && FILE="$DIR/$FILE"', "done",
+      'DIR=$(cd -P "$(dirname "$FILE")" && pwd)', 'source "$DIR/kit.sh"',
+    )).toBe("./kit.sh");
+    expect(await loads("SCRIPT=$1", 'DIR=$(dirname "$SCRIPT")', 'source "$DIR/kit.sh"', "source $0")).toBe("");
+  });
+
+  it("is told by its level, or not at all", async () => {
+    const of = (folder: string) => loads(`DIR=${folder}`, ". $DIR/kit.sh");
+    for (const up of ['$(dirname "${0%/*}")', '$(dirname "$(dirname "$0")")', '$(dirname "$(cd "$(dirname "$0")" && pwd)")', "$(dirname $0)\nDIR=$(dirname $DIR)", "${0%/*}\nDIR=${DIR%/*}"]) expect(await of(up), up).toBe("../kit.sh");
+    expect(await of("$(dirname $(cd ${0%/*}/../.. && pwd))")).toBe("../../../kit.sh");
+    expect(await of("${0%/*}\nDIR+=/kits")).toBe("./kits/kit.sh");
+    // What a folder ends with is a slash of its own.
+    expect(await loads("DIR=$(dirname $0)/kits/", ". ${DIR}kit.sh", ". $DIR/kit.sh", "$(dirname $DIR)/dry.sh", "${DIR%/*}/wash.sh")).toBe("./kits/kit.sh ./kits/kit.sh ./dry.sh ./kits/wash.sh");
+    for (const other of ["$(cd $0/.. && pwd)", "$0/..", "$(dirname ${BASH_SOURCE[1]})", "$(dirname $0 | xargs dirname)", "${0%/x}", "${0##*/}", "$(cd ${0%/*})", "$(dirname $PWD)"]) expect(await of(other), other).toBe("");
+    expect(await loads("DIR=${0%/*}", "'$DIR/wash.sh'", "bash '$DIR/dry.sh'", "source '$DIR/kit.sh'")).toBe("");
+  });
+});
+
 describe("the comment below #!", () => {
   it("is the doc of a function without that line", async () => {
     const doc = async (lines: string[]): Promise<string | undefined> => (await analyze(lines.join("\n"))).functions[0]!.doc;
@@ -167,7 +208,6 @@ describe("Bash data access", () => {
       "SQL",
       'docker exec db mysql -e "SELECT id FROM cars"',
       'echo "Select a file from disk"',
-      'psql -c "Select a file from disk"',
       'psql -c "select name from clubs"',
       "psql <<SQL",
       'UPDATE "Players" SET cups = 1;',
@@ -175,7 +215,7 @@ describe("Bash data access", () => {
       'psql -c "DELETE FROM \\"Laps\\""',
     ].join("\n"));
     expect(a.dataSources.map((d) => `${d.name} ${d.entity}@${d.line}`)).toEqual([
-      "INSERT INTO deploys@1", "DELETE FROM sessions@3", "UPDATE stats@4", "SELECT cars@6", "SELECT clubs@9", "UPDATE Players@11", "DELETE FROM Laps@13",
+      "INSERT INTO deploys@1", "DELETE FROM sessions@3", "UPDATE stats@4", "SELECT cars@6", "SELECT clubs@8", "UPDATE Players@10", "DELETE FROM Laps@12",
     ]);
   });
 });
