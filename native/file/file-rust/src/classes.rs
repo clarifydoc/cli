@@ -19,7 +19,7 @@ use crate::params::{split_list, PARAM_LINES};
 use crate::program::Program;
 use crate::state_wrappers::Used;
 use crate::type_steps::Stated;
-use crate::{element_types, state_wrappers, text};
+use crate::{element_types, state_wrappers};
 
 /// How many lines the attributes above an `impl` can have, and the longest one of them.
 const ATTRIBUTES: usize = 12;
@@ -112,7 +112,7 @@ impl<'t> Reader<'t, '_> {
     /// Writes the bounds of type parameters for them, and the type for `Self`, in what a function says of types. Then the
     /// names get their types that only its body tells.
     ///
-    // port: src/extractors/plugins/rust/classes.ts#resolveGenerics@7208420e081a
+    // port: src/extractors/plugins/rust/classes.ts#resolveGenerics@2b8e971f2115
     fn resolve(&self, function: &mut Function<'t>, around: Around<'t, '_>) {
         let head = function_head(&head_of(self.forms, function.line as usize - 1).text, &function.name);
         let names = names_of(&head).into_iter();
@@ -152,7 +152,7 @@ impl<'t> Reader<'t, '_> {
         }
     }
 
-    // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@d6aebb44cd39
+    // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@332528cbea06
     fn read_declaration(&self, class: &mut Class<'t>) {
         let row = class.line as usize - 1;
         class.restricted_to = self.privacy.scope_of(class.line, &class.name, Item::Type).map(Into::into);
@@ -379,11 +379,11 @@ fn derived(decorators: &[Cow<str>]) -> Vec<String> {
 
 /// Whether a function of a trait has a body there.
 ///
-// port: src/extractors/plugins/rust/classes.ts#declaresBody@47646128a644
+// port: src/extractors/plugins/rust/classes.ts#declaresBody@56edd0701635
 fn has_body(forms: &Forms, row: usize) -> bool {
     let mut depth = 0u32;
-    for line in forms.raw.iter().skip(row).take(PARAM_LINES) {
-        for byte in text::before_slashes(line.text).bytes() {
+    for line in forms.code.iter().skip(row).take(PARAM_LINES) {
+        for byte in line.text.bytes() {
             match byte {
                 b'(' | b'[' => depth += 1,
                 b')' | b']' => depth = depth.saturating_sub(1),
@@ -454,7 +454,7 @@ fn condition(decorators: &[Cow<str>]) -> Option<String> {
 
 /// The types of a file. The functions that are methods of them move into them.
 ///
-// port: src/extractors/plugins/rust/classes.ts#extractRustClasses@d6aebb44cd39
+// port: src/extractors/plugins/rust/classes.ts#extractRustClasses@332528cbea06
 pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
     let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default(), used: program.once.used() };
     let mut classes = declared(forms, program);
@@ -466,7 +466,7 @@ pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>
     let Attached { moves, is_attached } = reader.attach(&mut classes, functions, &in_order);
     reader.read_free(&classes, functions, &is_attached);
 
-    let effects = Effects::of(&program.once);
+    let effects = Effects::of(&program.once, plain);
     let own = classes.iter_mut().filter(|class| class.kind != Some(ClassKind::Interface)).flat_map(|class| &mut class.methods);
     for function in functions.iter_mut().chain(own) {
         effects.add(function);

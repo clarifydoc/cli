@@ -1,6 +1,5 @@
 import type { UsedPaths } from "./state-wrappers.js";
 import type { CallInfo, FunctionInfo } from "../../../types/analysis.js";
-import { blankStringLiterals } from "../shared/regex-base.js";
 import { lineStarts } from "../shared/text-scan.js";
 import { addPathReceivers, headOf, ownerBefore } from "./path-receivers.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
@@ -19,6 +18,8 @@ export interface RustTypeEnv {
   returns: ReadonlyMap<string, string>;
   /** The lines of the file without comments and strings, each column where it was. */
   code: readonly string[];
+  /** The same lines as `rustBodyLines` reads them. */
+  body: readonly string[];
   /** What the file's `use` lines name, where it uses a framework that wraps shared state (state-wrappers.ts). */
   used?: UsedPaths | null;
 }
@@ -266,10 +267,10 @@ function closureNames(params: string): string[] {
  * Types for the bindings a loop, closure, pattern or std chain gives names in `fn`'s body, as `localTypes` entries
  * (`{ name, type }`), plus `receiverType` on calls whose chain ends on a known class.
  */
-export function addRustElementTypes(fn: FunctionInfo, bodyLines: readonly string[], env: RustTypeEnv, selfType: string | null): void {
+export function addRustElementTypes(fn: FunctionInfo, env: RustTypeEnv, selfType: string | null): void {
   const body = env.code.slice(fn.line - 1, fn.endLine).join("\n");
   const starts = lineStarts(body);
-  addTypesOfValues(fn, bodyLines.map((l) => blankStringLiterals(l.replace(/\/\/.*$/, ""))), body, starts, env, selfType);
+  addTypesOfValues(fn, env.body.slice(fn.line - 1, fn.endLine), body, starts, env, selfType);
   addPathReceivers(fn, body, starts);
 }
 

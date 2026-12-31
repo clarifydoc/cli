@@ -8,7 +8,7 @@ import type { ProjectAnalysis } from "../../../types/analysis.js";
 import { classOfType, exprType, stepType, yieldOf } from "./element-types.js";
 
 describe("Rust container types", () => {
-  const env = { fields: new Map([["League.clubs", "Vec<Club>"], ["League.shared", "Arc<Mutex<Club>>"]]), returns: new Map([["make", "Vec<Club>"]]), code: [] };
+  const env = { fields: new Map([["League.clubs", "Vec<Club>"], ["League.shared", "Arc<Mutex<Club>>"]]), returns: new Map([["make", "Vec<Club>"]]), code: [], body: [] };
   it("reads the item of an iteration and the type of a std step", () => {
     expect(yieldOf("Vec<Club>")).toEqual({ kind: "one", item: "Club" });
     expect(yieldOf("HashMap<String, Club>")).toEqual({ kind: "pair", item: "Club" });

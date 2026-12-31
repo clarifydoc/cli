@@ -92,3 +92,36 @@ describe("a Rust function with type parameters", () => {
     expect(gives("fn play<T>(kit: T) -> Vec<T> {}")).toBe("Vec<T>");
   });
 });
+
+describe("What stands behind a `//` in a string of a Rust line", () => {
+  const locals = (body: string[], head = "fn run(club: &mut Club)") => (fn([`${head} {`, ...body, "}"].join("\n"), "run").localTypes ?? []).map((l) => `${l.name}: ${l.type || l.from || l.aliasOf}`);
+
+  it("is read for the types of names", () => {
+    expect(locals(['    let url = "https://league.test"; let kit: Kit = pick();'])).toEqual(["kit: Kit"]);
+    expect(locals(['    let kit = load("https://league.test").await;'])).toEqual(['kit: load("")']);
+    expect(locals(['    let kit: Kit = pick("//"); let kit: Ball = pick("//");'])).toEqual([]);
+  });
+
+  it("is read for the blocks of the body", () => {
+    const body = ["    if on {", "        let ball: Ball = pick(); let ball: Kit = pick();", '        if url.starts_with("https://") {', "            kick();", "        }", "        let own = ball;", "    }"];
+    expect(locals(body)).toEqual(["own: Kit"]);
+  });
+
+  it("is read for what is stored and read", () => {
+    const stored = fn('fn run(club: &mut Club) {\n    log("https://league.test"); club.name = club.city;\n}', "run");
+    expect(stored.fieldWrites).toEqual([{ member: "name", receiver: "club", line: 2 }]);
+    expect(stored.fieldReads?.map((r) => r.member)).toEqual(["city"]);
+  });
+
+  it("is a body of a trait's function where it is one", () => {
+    const own = analyze('trait Club {\n    fn site(&self, at: [u8; "//".len()]) -> u8 { 1 }\n    fn name(&self) -> u8;\n}').classes[0]!.methods;
+    expect(own.map((m) => [m.name, m.defaultBody ?? false])).toEqual([["site", true], ["name", false]]);
+  });
+
+  it("is no code where the string or the comment goes on", () => {
+    expect(locals(["    /* let kit: Kit = pick();", "       let ball: Ball = pick(); */", "    let car: Car = pick(); // let bay: Bay = pick();"])).toEqual(["car: Car"]);
+    expect(locals(['    let text = "a', '        "; let kit: Kit = pick();'])).toEqual(["kit: Kit"]);
+    expect(locals(['    let text = r#"', "        let kit: Kit = pick();", '    "#;'])).toEqual([]);
+    expect(locals(["    let car = b\"kit\";", "    let ball = b'k';"])).toEqual([]);
+  });
+});

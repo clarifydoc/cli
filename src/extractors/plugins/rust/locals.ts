@@ -1,5 +1,5 @@
 import type { FunctionInfo, ParamInfo } from "../../../types/analysis.js";
-import { blankStringLiterals } from "../shared/regex-base.js";
+import { rustBodyLines } from "./lexicon.js";
 import { AliasFlow } from "../shared/alias-flow.js";
 
 type LocalTypes = NonNullable<FunctionInfo["localTypes"]>;
@@ -58,13 +58,13 @@ export function extractRustLocalTypes(bodyLines: string[], params: readonly Para
     set.add(type.replace(/\s+/g, " ").trim());
   };
 
-  for (const raw of bodyLines) {
-    if (!raw.includes("let") && !raw.includes("for") && !raw.includes("|") && !WRITE_LINE.test(raw)) {
+  const code = rustBodyLines(bodyLines);
+  for (const line of code) {
+    if (!line.includes("let") && !line.includes("for") && !line.includes("|") && !WRITE_LINE.test(line)) {
       // Binds nothing, but may open or close a block the alias flow follows.
-      if (raw.includes("{") || raw.includes("}")) flow.advance(blankStringLiterals(raw.replace(/\/\/.*$/, "")));
+      if (line.includes("{") || line.includes("}")) flow.advance(line);
       continue;
     }
-    const line = blankStringLiterals(raw.replace(/\/\/.*$/, ""));
     const statements = line.split(";");
     for (const [at, statement] of statements.entries()) {
       // A `;` ends it on this line; the last piece may go on below (`let club = league` / `.clubs.first()`).
@@ -118,7 +118,7 @@ export function extractRustLocalTypes(bodyLines: string[], params: readonly Para
     if (seen.has(name) || unknown.has(name)) continue;
     for (const c of calls.values()) out.push(c.awaited ? { name, type: "", from: c.from, awaited: true } : { name, type: "", from: c.from });
   }
-  const text = bodyLines.map((l) => blankStringLiterals(l.replace(/\/\/.*$/, ""))).join("\n");
+  const text = code.join("\n");
   for (const [name, heads] of aliasFroms) {
     if (heads.size !== 1 || seen.has(name) || unknown.has(name) || fromCalls.has(name) || params.some((p) => p.name === name)) continue;
     // Nothing assigns the name again (`q = other;`, `q += 1`); the only `name =` is its own `let`.

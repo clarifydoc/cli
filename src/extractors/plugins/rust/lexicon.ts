@@ -1,5 +1,6 @@
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 import { braceCodeHooks, type BraceLexicon } from "../shared/brace-code.js";
+import { blankStringLiterals } from "../shared/regex-base.js";
 
 const RAW_STRING = /(?:b|c)?r(#*)"/y;
 
@@ -36,6 +37,14 @@ export const RUST_CODE = braceCodeHooks(RUST_LEXICON, (line) => {
   out = out.replace(KEYWORD_PAREN, (k) => " ".repeat(k.length));
   return out;
 });
+
+/**
+ * The lines as a body is read for what it binds and stores in: without comments, the text of each string blanked. The quotes
+ * stay, and what stands behind `"https://…"`; the blanks a comment leaves at the end of its line do not.
+ */
+export function rustBodyLines(lines: readonly string[]): string[] {
+  return RUST_CODE.commentFreeLines(lines).map((line) => blankStringLiterals(line).trimEnd());
+}
 
 /** Split on commas outside brackets, strings and characters: the `'` of a lifetime (`&'a Club, kit: Kit`) opens nothing. */
 export function splitRustList(text: string): string[] {

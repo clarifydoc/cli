@@ -79,7 +79,8 @@ impl<'t> file_program::Program<'t> for Program<'t> {
             let at = place_of_name(line.text, &function.name)?;
             inline_body_column(line.text, at + function.name.len())
         });
-        let body = Body::of(forms, &self.plain, text::plain_line, (function.line, function.end_line), inline);
+        let alone = |_: &str| text::plain_line(forms.kept(row).get(inline.unwrap_or_default()..).unwrap_or_default());
+        let body = Body::of(forms, &self.plain, alone, (function.line, function.end_line), inline);
         function.locals = locals::locals(forms, &body, &function.params);
         function.locals_first = !function.locals.is_empty();
     }

@@ -8,11 +8,14 @@ use file_program::Forms;
 use js_regex::js_regex;
 use model::trim;
 
-use crate::text::before_slashes;
-
 /// How many lines an `include!` can have.
 // port: src/extractors/plugins/rust/module-refs.ts#INCLUDE_LINES@cbc0865aee97
 const INCLUDE_LINES: usize = 8;
+
+/// A line up to its first `//`, in a string as well.
+fn before_slashes(line: &str) -> &str {
+    js_regex!(r"\/\/.*$").exec(line, 0).map_or(line, |comment| &line[..comment.start()])
+}
 
 /// A line without its comment and without what stands between quotes.
 ///

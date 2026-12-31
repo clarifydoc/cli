@@ -1,5 +1,4 @@
 import type { FunctionInfo } from "../../../types/analysis.js";
-import { blankStringLiterals } from "../shared/regex-base.js";
 import { EffectsCollector, addRegexReads, type Effects } from "../shared/member-effects-kit.js";
 import { extractRustImports } from "./imports.js";
 import { ownValue } from "../../shared/own-value.js";
@@ -79,16 +78,14 @@ function importedFrom(lines: readonly string[], name: string): string | null {
  * with the language's `resolveImport` to the one file that must declare the variable (`moduleVariableHome`), never a
  * namesake module's.
  */
-export function rustMemberEffects(lines: readonly string[], fn: FunctionInfo, statics: ReadonlySet<string>): Effects | null {
+export function rustMemberEffects(lines: readonly string[], bodyLines: readonly string[], fn: FunctionInfo, statics: ReadonlySet<string>): Effects | null {
   const out = new EffectsCollector();
   const typed = new Set<string>();
   for (const p of fn.params) if (p.type && p.name !== "self") typed.add(p.name);
   for (const l of fn.localTypes ?? []) if (l.type && !l.soft && l.choice === undefined && l.name !== "self") typed.add(l.name);
   const last = Math.min(fn.endLine, lines.length);
   for (let ln = fn.line; ln <= last; ln++) {
-    const raw = lines[ln - 1] ?? "";
-    if (!raw.includes("=") && !raw.includes(".")) continue;
-    const code = blankStringLiterals(raw, ["//"]);
+    const code = bodyLines[ln - 1] ?? "";
     if (code.includes(".")) addRegexReads(out, code, ln, typed, { thisSpell: "self" });
     if (!code.includes("=")) continue;
     for (const m of code.matchAll(SELF_RE)) out.addWrite("this", m[1]!, ln);

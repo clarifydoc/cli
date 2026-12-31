@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use file_core::{Blanked, Line};
+use file_core::Line;
 use file_program::{Code, Forms, Function, Import, Uses, Variable};
 use js_regex::{built, js_regex, JsRegex};
 use lookup::LookupSet;
@@ -44,27 +44,21 @@ pub fn static_variables<'t>(forms: &Forms<'t>) -> Vec<Variable<'t>> {
 /// What the functions of a file are read with.
 pub struct Effects<'t, 'o> {
     once: &'o Once<'t>,
-    /// The lines without their strings and comments.
-    code: Code<'t>,
+    /// The lines as bodies are read.
+    plain: &'o Code<'t>,
     /// The names of its `static mut` items.
     statics: LookupSet<&'t str>,
 }
 
 impl<'t, 'o> Effects<'t, 'o> {
     #[inline(never)]
-    pub fn of(once: &'o Once<'t>) -> Self {
-        let forms = once.forms;
-        let mut blanked = Blanked::default();
-        Effects {
-            once,
-            code: forms.joined(|row, text| text.push_str(blanked.line(&forms.raw[row]))),
-            statics: static_variables(forms).into_iter().map(|variable| variable.name).collect(),
-        }
+    pub fn of(once: &'o Once<'t>, plain: &'o Code<'t>) -> Self {
+        Effects { once, plain, statics: static_variables(once.forms).into_iter().map(|variable| variable.name).collect() }
     }
 
     /// Adds to a function what its body stores and reads.
     ///
-    // port: src/extractors/plugins/rust/member-effects.ts#rustMemberEffects@f83332e6fc4e
+    // port: src/extractors/plugins/rust/member-effects.ts#rustMemberEffects@0a72f99cc282
     #[inline(never)]
     pub fn add(&self, function: &mut Function<'t>) {
         let typed: LookupSet<&str> = {
@@ -73,8 +67,8 @@ impl<'t, 'o> Effects<'t, 'o> {
             params.chain(locals).filter(|name| *name != "self").collect()
         };
         let mut found = Uses::default();
-        for line in function.line..=function.end_line.min(self.code.count() as u32) {
-            let code = self.code.row(line as usize - 1);
+        for line in function.line..=function.end_line.min(self.plain.count() as u32) {
+            let code = self.plain.row(line as usize - 1);
             if code.contains('.') {
                 found.read_line(code, line, |name| name == "self", |name| typed.contains(name));
             }
@@ -160,6 +154,7 @@ impl<'t, 'o> Effects<'t, 'o> {
 mod tests {
     use super::*;
     use crate::testkit::with_forms;
+    use crate::text::plain;
     use file_program::{FieldUse, Local, Param};
 
     fn told(all: &[FieldUse]) -> Vec<String> {
@@ -174,7 +169,7 @@ mod tests {
             function.params = vec![param("self", Some("Self")), param("club", Some("Club")), param("any", None)];
             let local = |name: &'static str, soft| Local { name: name.into(), of: "Kit".into(), soft, ..Local::default() };
             function.locals = vec![local("kit", false), local("soft", true)];
-            Effects::of(&Once::new(forms)).add(&mut function);
+            Effects::of(&Once::new(forms), &plain(forms)).add(&mut function);
             [told(&function.field_writes), told(&function.field_reads)]
         })
     }

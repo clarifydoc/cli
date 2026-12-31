@@ -4,7 +4,7 @@ import { applyEffects } from "../shared/member-effects-kit.js";
 import { stripAngleGroups } from "../shared/path-utils.js";
 import { blankStringAwareComments } from "../shared/text-scan.js";
 import { itemsInMacros, restrictedScope } from "./module-privacy.js";
-import { RUST_CODE, splitRustList } from "./lexicon.js";
+import { RUST_CODE, rustBodyLines, splitRustList } from "./lexicon.js";
 import { rustMemberEffects, rustStaticMuts } from "./member-effects.js";
 import { PARAM_LINES } from "./params.js";
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
@@ -61,6 +61,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
     fields: new Map(classes.flatMap((c) => c.properties.filter((p) => p.type).map((p) => [`${c.name}.${p.name}`, p.type!] as const))),
     returns: new Map(fns.filter((f) => f.returnType && /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\b/.test(lines[f.line - 1] ?? "")).map((f) => [f.name, f.returnType!] as const)),
     code: RUST_CODE.codeLines(lines),
+    body: rustBodyLines(lines),
     used: usedPaths(lines),
   };
   const stubs = new Map<string, ClassInfo>();
@@ -127,7 +128,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
   const statics = new Set(rustStaticMuts(lines).map((v) => v.name));
   const allFns = new Set([...fns, ...[...classes, ...stubs.values()].flatMap((c) => (c.kind === "interface" ? [] : c.methods))]);
   for (const fn of allFns) {
-    applyEffects(fn, rustMemberEffects(lines, fn, statics));
+    applyEffects(fn, rustMemberEffects(lines, typeEnv.body, fn, statics));
     // `#[cfg(unix)]` / `#[cfg(feature = "x")]` → `FunctionInfo.cfg` (predicate as written, whitespace collapsed).
     if (!fn.cfg) {
       const cfg = fn.decorators?.find((d) => /^cfg\b/.test(d));
@@ -321,9 +322,10 @@ function builtByLiteralAlone(lines: string[], i: number): boolean {
  * provided method), against a bodyless signature (`fn label(&self) -> String;`). A `;` inside `[u8; 4]` ends nothing.
  */
 function declaresBody(lines: string[], i: number): boolean {
+  const code = RUST_CODE.codeLines(lines);
   let depth = 0;
   for (let j = i; j < Math.min(lines.length, i + PARAM_LINES); j++) {
-    const line = lines[j]!.replace(/\/\/.*$/, "");
+    const line = code[j]!;
     for (let k = 0; k < line.length; k++) {
       const c = line[k]!;
       if (c === "(" || c === "[") depth++;
@@ -492,7 +494,7 @@ function resolveGenerics(fn: FunctionInfo, lines: string[], outer: ReadonlyMap<s
     for (const l of fn.localTypes ?? []) l.type = substitute(l.type, bounds, selfType);
   }
   // The loop variables, closure parameters, patterns and std chains the body types by what it declares.
-  addRustElementTypes(fn, lines.slice(fn.line - 1, fn.endLine), typeEnv, selfType);
+  addRustElementTypes(fn, typeEnv, selfType);
   if (typeEnv.used) addWrappedStates(fn, typeEnv.used);
 }
 

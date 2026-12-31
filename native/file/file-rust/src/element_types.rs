@@ -229,7 +229,7 @@ fn takes_items(member: &str) -> bool {
 /// Adds the types of the names that a body binds, and of the receivers of its calls. `plain` is the file as bodies are read.
 /// What a call is made on is read of the text without comments and strings, where each column is as it was.
 ///
-// port: src/extractors/plugins/rust/element-types.ts#addRustElementTypes@eee2edb877f0
+// port: src/extractors/plugins/rust/element-types.ts#addRustElementTypes@bfd28c5cb3e0
 pub fn add<'t>(function: &mut Function<'t>, forms: &'t Forms<'t>, plain: &Code<'t>, stated: &Stated<'t>, own: Option<&'t str>) {
     let row = function.line as usize - 1;
     let end = (function.end_line as usize).min(plain.count());

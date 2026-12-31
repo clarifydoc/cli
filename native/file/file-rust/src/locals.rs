@@ -134,7 +134,7 @@ fn other_name(value: &str) -> Option<&str> {
 /// The names of a body whose type it says. One that is bound to two types has none, nor one that is bound to something unknown
 /// as well.
 ///
-// port: src/extractors/plugins/rust/locals.ts#extractRustLocalTypes@6710e8d8978c
+// port: src/extractors/plugins/rust/locals.ts#extractRustLocalTypes@a1617e8afc4b
 // port: src/extractors/plugins/rust/locals.ts#LET_RE@d991a9918417
 pub fn locals<'t>(forms: &'t Forms<'t>, body: &Body<'t>, params: &[Param<'t>]) -> Vec<Local<'t>> {
     let mut bindings = Bindings::default();
@@ -144,9 +144,9 @@ pub fn locals<'t>(forms: &'t Forms<'t>, body: &Body<'t>, params: &[Param<'t>]) -
     for (raw, code) in body.raw.iter().zip(body.lines()) {
         // port: src/extractors/plugins/rust/locals.ts#WRITE_LINE@2f9c1e72557c
         let writes = |line: &str| line.contains('=') && js_regex!(r"(?:^|[{}])\s*[a-z_]\w*\s*(?:[-+*/%&|^]|<<|>>)?=(?![=>])").test(line);
-        if !raw.contains("let") && !raw.contains("for") && !raw.contains('|') && !writes(raw) {
+        if !code.contains("let") && !code.contains("for") && !code.contains('|') && !writes(code) {
             // It binds nothing, and can open and close blocks.
-            if raw.contains(['{', '}']) {
+            if code.contains(['{', '}']) {
                 bindings.flow.advance(&one_space_a_unit(raw, code));
             }
             continue;
@@ -234,6 +234,14 @@ mod tests {
     #[test]
     fn a_sign_between_quotes_is_as_wide_as_in_utf_16() {
         assert_eq!(read("let ß = 1; let a = club.find('é', '█', \"🏆\"); // é", &[]), r#"{"name":"a","type":"","from":"club.find(' ', ' ', \"\")"}"#);
+    }
+
+    #[test]
+    fn a_line_goes_on_behind_two_slashes_in_a_string() {
+        assert_eq!(read("log(\"https://club\"); let kit: Kit = pick(); // let car: Car = pick();", &[]), r#"{"name":"kit","type":"Kit"}"#);
+        let blocks = "if on {\nlet ball: Ball = pick(); let ball: Kit = pick();\nif url.is(\"https://\") {\n}\nlet own = ball;\n}";
+        assert_eq!(read(blocks, &[]), r#"{"name":"own","type":"Kit"}"#);
+        assert_eq!(read("let car = b\"kit\"; let ball = r\"kit\"; let bay = b'k';", &[]), "");
     }
 
     #[test]
