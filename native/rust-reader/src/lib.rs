@@ -15,11 +15,10 @@ use lexer::{Tok, T};
 use reader_core::names::Named;
 use reader_core::records::{Cell, Fact, Span};
 use reader_core::{export_reader, json, Grammar};
-use std::cell::Cell as Flag;
 use tree_sitter::Node;
 
 /// `RUST_READER_VERSION` in `src/extractors/plugins/rust/tree-sitter.ts`.
-const READER_VERSION: u32 = 1;
+const READER_VERSION: u32 = 2;
 
 const GRAMMAR: Grammar = Grammar { language: || rust_grammar::LANGUAGE.into(), comments: &["line_comment", "block_comment"], rewrite: Some(plain_raw) };
 
@@ -53,11 +52,7 @@ fn plain_raw(src: &[u8]) -> Option<Vec<u8>> {
 fn file(src: &[u8], root: Node) -> String {
     let Ok(text) = std::str::from_utf8(src) else { return "{\"e\":1}".to_string() };
     let lines = Lines::new(src);
-    let unread = Flag::new(false);
-    let reading = Reader { a: &Arena::new(text, 0, root, &lines, 0), depth: 0, unread: &unread }.read();
-    if unread.get() {
-        return "{\"e\":1}".to_string();
-    }
+    let reading = Reader { a: &Arena::new(text, 0, root, &lines, 0), depth: 0 }.read();
     json::structure(&reading.functions, &[], &reading.module, src.len() / 2)
 }
 
@@ -71,8 +66,6 @@ struct Reader<'a, 's> {
     a: &'a Arena<'s>,
     /// How many macros the text stands in.
     depth: u32,
-    /// Set by a `macro_rules!` arm that declares functions and does not parse: the other reader decides on the file.
-    unread: &'a Flag<bool>,
 }
 
 impl<'a, 's> Reader<'a, 's> {
@@ -243,7 +236,8 @@ impl<'a, 's> Reader<'a, 's> {
     }
 
     /// The functions a `macro_rules!` arm writes out, read as the expansion would read. One named by a metavariable
-    /// (`fn $name()`) is none the source names.
+    /// (`fn $name()`) is none the source names. An arm that is no list of items (`impl Ranked for $t $body`) gives no
+    /// functions; the rest of the file is read as ever.
     fn template_items(&self, group: u32) -> Vec<Span> {
         let a = self.a;
         let tokens = a.tokens(group);
@@ -259,7 +253,6 @@ impl<'a, 's> Reader<'a, 's> {
                 return functions.into_iter().filter(|f| !f.name.strip_prefix('_').is_some_and(|name| written.contains(&format!("${name}")))).collect();
             }
         }
-        self.unread.set(true);
         vec![]
     }
 
@@ -270,7 +263,7 @@ impl<'a, 's> Reader<'a, 's> {
             return None;
         }
         let arena = Arena::new(text, base, tree.root_node(), self.a.lines, depth);
-        arena.kids(arena.root).all(|n| is_item(&arena, n)).then(|| Reader { a: &arena, depth, unread: self.unread }.read().functions)
+        arena.kids(arena.root).all(|n| is_item(&arena, n)).then(|| Reader { a: &arena, depth }.read().functions)
     }
 }
 

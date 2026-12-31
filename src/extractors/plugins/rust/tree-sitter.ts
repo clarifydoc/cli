@@ -16,7 +16,7 @@ import { nativeReader } from "../shared/native-reader.js";
  */
 
 /** The module's `READER_VERSION` (native/rust-reader/src/lib.rs): a module built from other sources is refused. */
-export const RUST_READER_VERSION = 1;
+export const RUST_READER_VERSION = 2;
 
 interface RawFunction {
   n: string;

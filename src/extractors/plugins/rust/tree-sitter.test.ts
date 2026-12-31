@@ -169,6 +169,13 @@ describe("Rust through tree-sitter (WebAssembly)", () => {
     expect(functions.flatMap((f) => f.calls.map((c) => c.name))).toEqual(["ledger::add", "clock.stop"]);
   });
 
+  it("leaves out a macro arm that is no list of items, and reads the rest of the file", () => {
+    const source = "macro_rules! ranked {\n    ($t:ty, $body:block) => { impl Ranked for $t { fn rank(&self) {} } $body.finish() };\n}\nfn kickoff(m: &Match) { m.start(); }\n";
+    const { functions, syntaxErrors } = readRustTreeSitter(source);
+    expect(syntaxErrors).toBe(0);
+    expect(functions.map((f) => [f.name, f.calls.map((c) => c.name)])).toEqual([["kickoff", ["m.start"]]]);
+  });
+
   // The ANTLR grammar reads `a && b` as the value matched: tree-sitter ends it at the `&&`.
   it("ends the value a let chain matches at the `&&`", () => {
     const source = `fn play(club: Club, host: Option<Club>) {
