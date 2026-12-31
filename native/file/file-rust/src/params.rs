@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::{param_list, split_list_with, string_length, undecorated, Line};
+use file_core::{param_list, split_list_with, string_length, undecorated, Line, PARAM_LINES};
 use file_program::{character_literal, Forms, Param};
 use js_regex::js_regex;
 use model::trim;
@@ -12,21 +12,16 @@ use model::trim;
 // port: src/extractors/plugins/rust/params.ts#parseRustParam@b75c331dc3b3
 pub fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<Param<'t>> {
     match param_list(&forms.raw[row..], name) {
-        Some(Cow::Borrowed(list)) => of_list(list),
-        // It goes on below.
-        Some(Cow::Owned(list)) => of_list(forms.hold(row, list)),
+        Some(list) => of_list(forms.keep(list)),
         None => Vec::new(),
     }
 }
 
 /// The same of the lines without comments, each with its name and its type.
 pub fn params_without_comments<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<(&'t str, &'t str)> {
-    let list = match param_list(&forms.kept[row..], name) {
-        Some(Cow::Borrowed(list)) => list,
-        Some(Cow::Owned(list)) => forms.hold(row, list),
-        None => return Vec::new(),
-    };
-    split_list(list).into_iter().filter_map(named).map(|(name, of, _)| (name, of)).collect()
+    let lines: Vec<Line> = forms.kept_from(row).take(PARAM_LINES).map(Line::new).collect();
+    let Some(list) = param_list(&lines, name) else { return Vec::new() };
+    split_list(forms.keep(list)).into_iter().filter_map(named).map(|(name, of, _)| (name, of)).collect()
 }
 
 /// The same of a declaration that is a part of a line.

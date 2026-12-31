@@ -1,6 +1,8 @@
 //! The lines of a file as code: without comments, without what strings hold.
 
-use std::cell::OnceCell;
+use std::borrow::Cow;
+use std::cell::{Cell, OnceCell};
+use std::ops::Range;
 
 use file_core::{brace_end, Line};
 use js_regex::js_regex;
@@ -39,7 +41,8 @@ pub struct Blankings {
     text: String,
     kept: String,
     code: String,
-    calls: String,
+    calls: OnceCell<String>,
+    call_code: fn(&mut [u8]),
 }
 
 impl Blankings {
@@ -52,32 +55,45 @@ impl Blankings {
             }
             text.push_str(line);
         }
-        let (kept, code) = blanked(&text, lexicon);
-        let mut calls = kept.clone();
-        calls.split_mut(|byte| *byte == b'\n').for_each(call_code);
-        let whole = |bytes: Vec<u8>| String::from_utf8(bytes).expect("whole characters are blanked");
-        Blankings { text, kept: whole(kept), code: whole(code), calls: whole(calls) }
+        let mut kept = text.as_bytes().to_vec();
+        let code = blanked(&text, lexicon, Some(&mut kept));
+        Blankings { text, kept: whole(kept), code: whole(code), calls: OnceCell::new(), call_code }
+    }
+
+    fn calls(&self) -> &str {
+        self.calls.get_or_init(|| {
+            let mut calls = self.kept.clone().into_bytes();
+            calls.split_mut(|byte| *byte == b'\n').for_each(self.call_code);
+            whole(calls)
+        })
     }
 
     pub fn forms(&self) -> Forms<'_> {
-        let lines = |text| str::split(text, '\n').map(Line::new).collect::<Vec<_>>();
-        let raw = lines(&self.text);
         Forms {
+            blankings: self,
             text: &self.text,
             kept_text: &self.kept,
             code_text: &self.code,
-            raw,
-            kept: lines(&self.kept),
+            raw: lines(&self.text),
             code: lines(&self.code),
-            calls: lines(&self.calls),
             places: Code::of(&self.text),
-            held: OnceCell::new(),
+            held: Held::default(),
         }
     }
 }
 
+/// The text of characters that are whole or blanked whole.
+fn whole(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).expect("whole characters are blanked")
+}
+
+fn lines(text: &str) -> Vec<Line<'_>> {
+    text.split('\n').map(Line::new).collect()
+}
+
 /// The lines of a file in its forms, one line at the same place in each.
 pub struct Forms<'t> {
+    blankings: &'t Blankings,
     /// All lines, as they are written, with a line feed between two of them.
     pub text: &'t str,
     /// The same without comments and strings of several lines.
@@ -85,19 +101,27 @@ pub struct Forms<'t> {
     /// The same without comments and strings.
     pub code_text: &'t str,
     pub raw: Vec<Line<'t>>,
-    pub kept: Vec<Line<'t>>,
     pub code: Vec<Line<'t>>,
-    /// What calls are read from.
-    pub calls: Vec<Line<'t>>,
     /// Where each line begins, in every form.
     places: Code<'t>,
-    held: OnceCell<Vec<OnceCell<Held>>>,
+    held: Held,
 }
 
-/// A text that was made of a line, and the one made after it.
+/// Texts that stay where they are when others are added: each block has twice as many places as the one before it.
+#[derive(Default)]
 struct Held {
-    text: String,
-    next: OnceCell<Box<Held>>,
+    count: Cell<usize>,
+    blocks: [OnceCell<Vec<OnceCell<String>>>; 32],
+}
+
+impl Held {
+    fn add(&self, text: String) -> &str {
+        let place = self.count.get() + 1;
+        self.count.set(place);
+        let block = place.ilog2();
+        let places = self.blocks[block as usize].get_or_init(|| vec![OnceCell::new(); 1 << block]);
+        places[place - (1 << block)].get_or_init(|| text)
+    }
 }
 
 impl<'t> Forms<'t> {
@@ -115,16 +139,45 @@ impl<'t> Forms<'t> {
         self.places.row_of(at)
     }
 
-    /// A text that was made of a line and lives as long as the forms do. A line can have any number of them.
-    pub fn hold(&self, row: usize, text: String) -> &str {
-        let lines = self.held.get_or_init(|| self.raw.iter().map(|_| OnceCell::new()).collect());
-        let new = |text| Held { text, next: OnceCell::new() };
-        let mut text = Some(text);
-        let mut held = lines[row].get_or_init(|| new(text.take().unwrap_or_default()));
-        while text.is_some() {
-            held = held.next.get_or_init(|| Box::new(new(text.take().unwrap_or_default())));
+    /// A line without comments and strings of several lines.
+    pub fn kept(&self, row: usize) -> &'t str {
+        self.rows(self.kept_text, row, row + 1)
+    }
+
+    /// The same of the lines from `row` on.
+    pub fn kept_from(&self, row: usize) -> impl Iterator<Item = &'t str> + use<'_, 't> {
+        (row..self.count()).map(|row| self.kept(row))
+    }
+
+    /// What calls are read from: some of the lines, each with its row.
+    pub fn calls(&self, rows: Range<usize>) -> impl Iterator<Item = (usize, Line<'t>)> + use<'_, 't> {
+        let calls = self.blankings.calls();
+        (rows.start..rows.end.min(self.count())).map(move |row| (row, Line::new(self.rows(calls, row, row + 1))))
+    }
+
+    /// A text that was made and lives as long as the forms do.
+    pub fn hold(&self, text: String) -> &str {
+        self.held.add(text)
+    }
+
+    /// A text as long as the forms live, whether it was made or is a part of the file.
+    pub fn keep(&'t self, text: Cow<'t, str>) -> &'t str {
+        match text {
+            Cow::Borrowed(text) => text,
+            Cow::Owned(text) => self.hold(text),
         }
-        &held.text
+    }
+
+    /// A form of all lines: `write` adds what it makes of the one on a row.
+    pub fn joined(&'t self, mut write: impl FnMut(usize, &mut String)) -> Code<'t> {
+        let mut text = String::with_capacity(self.text.len());
+        for row in 0..self.count() {
+            if row > 0 {
+                text.push('\n');
+            }
+            write(row, &mut text);
+        }
+        Code::of(self.hold(text))
     }
 
     /// The last line, from 1, of the declaration that begins on a line.
@@ -153,11 +206,16 @@ impl<'t> Forms<'t> {
     }
 }
 
-/// The text without comments and strings of several lines, and the text without comments and all strings.
+/// The text without comments and all strings. `kept`, which begins as the text, loses comments and strings of several lines.
 ///
 // port: src/extractors/plugins/shared/brace-code.ts#blankCode@c97204d1436c
-fn blanked(text: &str, lexicon: &Lexicon) -> (Vec<u8>, Vec<u8>) {
-    let (mut kept, mut code) = (text.as_bytes().to_vec(), text.as_bytes().to_vec());
+fn blanked(text: &str, lexicon: &Lexicon, mut kept: Option<&mut [u8]>) -> Vec<u8> {
+    let mut code = text.as_bytes().to_vec();
+    let mut lose = |at: Range<usize>| {
+        if let Some(kept) = &mut kept {
+            blank(&mut kept[at.clone()], &text[at]);
+        }
+    };
     let bytes = text.as_bytes();
     let open = lexicon.block_comment.0;
     let mut at = 0;
@@ -167,7 +225,7 @@ fn blanked(text: &str, lexicon: &Lexicon) -> (Vec<u8>, Vec<u8>) {
             lexicon.raw_string.filter(|_| byte.is_ascii_alphabetic() && !(at > 0 && is_word_byte(bytes[at - 1]))).and_then(|end_of| end_of(text, at))
         {
             blank(&mut code[at..end], &text[at..end]);
-            blank(&mut kept[at..end], &text[at..end]);
+            lose(at..end);
             at = end;
             continue;
         }
@@ -193,17 +251,17 @@ fn blanked(text: &str, lexicon: &Lexicon) -> (Vec<u8>, Vec<u8>) {
         }
         blank(&mut code[at..end], &text[at..end]);
         if !keeps {
-            blank(&mut kept[at..end], &text[at..end]);
+            lose(at..end);
         }
         at = end;
     }
-    (kept, code)
+    code
 }
 
 /// A text without its comments and without all strings, for one that is a part of a line. What goes is white space of the same
 /// length.
 pub fn code_of(text: &str, lexicon: &Lexicon) -> String {
-    String::from_utf8(blanked(text, lexicon).1).expect("whole characters are blanked")
+    whole(blanked(text, lexicon, None))
 }
 
 /// Where the comment ends that begins at a place.
@@ -284,7 +342,7 @@ pub(crate) fn blank(out: &mut [u8], text: &str) {
 pub fn blanked_text(text: &str) -> String {
     let mut out = text.as_bytes().to_vec();
     blank(&mut out, text);
-    String::from_utf8(out).expect("whole characters are blanked")
+    whole(out)
 }
 
 /// Blanks a word wherever it stands alone in a line.
@@ -331,11 +389,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_line_holds_what_is_made_of_it() {
+    fn a_text_that_is_made_is_held() {
         let all = blankings("a\nb");
         let forms = all.forms();
-        let held = [(1, "x"), (0, "y"), (1, ""), (1, "z")].map(|(row, text)| forms.hold(row, text.to_owned()));
-        assert_eq!(held, ["x", "y", "", "z"]);
+        let held: Vec<&str> = (0..9).map(|n| forms.hold("x".repeat(n))).collect();
+        assert!(held.iter().enumerate().all(|(n, text)| *text == "x".repeat(n)));
+        assert_eq!((forms.keep("a".into()), forms.keep(Cow::Owned("b".into()))), ("a", "b"));
+        assert_eq!(forms.joined(|row, text| text.push_str(&forms.raw[row].text.repeat(2))).text, "aa\nbb");
     }
 
     #[test]
@@ -392,7 +452,7 @@ pub(crate) mod tests {
     #[test]
     fn what_reads_like_a_call_is_none() {
         let all = blankings("func (\n  var (\nvarious (func)\nfunction(");
-        assert_eq!(all.calls, "     (\n      (\nvarious (    )\nfunction(");
+        assert_eq!(all.calls(), "     (\n      (\nvarious (    )\nfunction(");
     }
 
     #[test]

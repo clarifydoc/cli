@@ -163,7 +163,7 @@ pub fn fields_in<'t>(forms: &'t Forms<'t>, row: usize) -> Vec<Field<'t>> {
     if close <= open {
         return Vec::new();
     }
-    split_list(&line[open + 1..close]).into_iter().filter_map(|text| field(forms.hold(row, [" ", trim(text)].concat()))).collect()
+    split_list(&line[open + 1..close]).into_iter().filter_map(|text| field(forms.hold([" ", trim(text)].concat()))).collect()
 }
 
 #[cfg(test)]

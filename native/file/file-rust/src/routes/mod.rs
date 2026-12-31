@@ -11,6 +11,7 @@ use std::rc::Rc;
 use file_core::{joined_path, Auth, Guard};
 use file_program::{Forms, Route, RouteFact};
 use js_regex::js_regex;
+use model::trim;
 
 use crate::syntax::closing;
 use chains::Reading;
@@ -84,7 +85,7 @@ impl<'t> Balanced<'t> {
 ///
 // port: src/extractors/plugins/rust/routes.ts#nextLineContinues@3fdd66c02811
 fn goes_on(forms: &Forms, row: usize) -> bool {
-    forms.kept[row + 1..].iter().find(|line| !line.is_blank()).is_some_and(|line| js_regex!(r"^\s*\.").test(line.text))
+    forms.kept_from(row + 1).find(|line| !trim(line).is_empty()).is_some_and(|line| js_regex!(r"^\s*\.").test(line))
 }
 
 #[cfg(test)]

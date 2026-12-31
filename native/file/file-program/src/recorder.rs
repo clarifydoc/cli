@@ -157,11 +157,9 @@ pub struct CallLine<'t, 'c> {
 pub fn calls_in<'t, L: Language>(forms: &Forms<'t>, inline: Option<(usize, usize)>, rows: std::ops::Range<usize>) -> CallList<'t> {
     let mut scan = Scan::new::<L>();
     if let Some((row, from)) = inline {
-        scan.read::<L>(&forms.calls[row], row, from);
+        forms.calls(row..row + 1).for_each(|(row, line)| scan.read::<L>(&line, row, from));
     }
-    for (row, line) in forms.calls.iter().enumerate().take(rows.end).skip(rows.start) {
-        scan.read::<L>(line, row, 0);
-    }
+    forms.calls(rows).for_each(|(row, line)| scan.read::<L>(&line, row, 0));
     scan.recorder.finish()
 }
 

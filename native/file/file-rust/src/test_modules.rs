@@ -1,6 +1,5 @@
 //! The modules that only tests are built with: what they serve is there for a test alone.
 
-use file_core::Line;
 use file_program::{Forms, RouteFact};
 use js_regex::js_regex;
 use model::{trim, Writer};
@@ -27,13 +26,13 @@ impl<'t> TestModules<'t> {
         if !js_regex!(r"cfg\(\s*(?:all\(\s*)?test\b").test(forms.kept_text) {
             return all;
         }
-        let attribute = |line: &Line<'t>| js_regex!(r"^\s*#\[(.*)\]\s*$").first_group(line.text).map(trim);
+        let attribute = |line: &'t str| js_regex!(r"^\s*#\[(.*)\]\s*$").first_group(line).map(trim);
         let mut row = 0;
         while row < forms.count() {
-            let attributes: Vec<&str> = forms.kept[row..].iter().map_while(attribute).collect();
+            let attributes: Vec<&str> = forms.kept_from(row).map_while(attribute).collect();
             row += attributes.len();
             let is_for_tests = attributes.iter().any(|attribute| is_for_tests(attribute));
-            let line = forms.kept.get(row).filter(|_| is_for_tests).map(|line| line.text).unwrap_or_default();
+            let line = if is_for_tests { forms.kept(row) } else { "" };
             if let Some(found) = js_regex!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*([{;])").exec(line, 0) {
                 if found.get(2) == Some(";") {
                     let path = attributes.iter().find_map(|attribute| js_regex!(r#"^path\s*=\s*"([^"]+)"$"#).first_group(*attribute));

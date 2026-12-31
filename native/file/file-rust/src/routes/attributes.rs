@@ -22,7 +22,7 @@ pub struct Declared<'t> {
 ///
 // port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@23991eab6d13
 pub fn declared<'t>(forms: &'t Forms<'t>, row: usize) -> Option<Declared<'t>> {
-    let line = forms.kept[row].text;
+    let line = forms.kept(row);
     // port: src/extractors/plugins/rust/routes.ts#ATTR_VERB_RE@a8c19d9b5bdb
     if let Some(found) = js_regex!(r#"^\s*#\[\s*(?:\w+::)*(get|post|put|patch|delete|head|options)\s*\(\s*"([^"]+)"([^)]*)\)"#).exec(line, 0) {
         let (path, rest) = (found.get(2)?, found.get(3)?);
@@ -65,14 +65,14 @@ fn of_handler<'t>(forms: &'t Forms<'t>, row: usize, attribute: Attribute<'t>, me
 // port: src/extractors/plugins/rust/routes.ts#fnBelow@1173db66f7a3
 // port: src/extractors/plugins/rust/routes.ts#FN_RE@e24b635e7750
 fn function_below<'t>(forms: &'t Forms<'t>, row: usize) -> Option<(usize, &'t str)> {
-    for (row, line) in forms.kept.iter().enumerate().skip(row + 1).take(6) {
-        if js_regex!(r"^\s*#\[").test(line.text) || js_regex!(r"^\s*\/\/").test(line.text) {
+    for (row, line) in (row + 1..).zip(forms.kept_from(row + 1)).take(6) {
+        if js_regex!(r"^\s*#\[").test(line) || js_regex!(r"^\s*\/\/").test(line) {
             continue;
         }
-        if let Some(name) = js_regex!(r"\bfn\s+(\w+)").first_group(line.text) {
+        if let Some(name) = js_regex!(r"\bfn\s+(\w+)").first_group(line) {
             return Some((row, name));
         }
-        if !trim(line.text).is_empty() && !js_regex!(r"^\s*(pub|async)\b").test(line.text) {
+        if !trim(line).is_empty() && !js_regex!(r"^\s*(pub|async)\b").test(line) {
             return None;
         }
     }

@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use file_core::one_space_a_unit;
 use file_program::{add_once, AliasFlow, Body, Flowed, Forms, Local, Param};
 use js_regex::{js_regex, JsRegex};
 use lookup::LookupSet;
@@ -112,12 +113,6 @@ impl<'t> Bindings<'t> {
     }
 }
 
-/// The code of a line with one space for each UTF-16 unit that is blank in it, where it has one for each byte.
-fn one_space_a_sign(raw: &str, code: &str) -> String {
-    let signs = raw.char_indices().filter(|(at, _)| *at < code.len());
-    signs.map(|(at, sign)| if code.as_bytes()[at] == b' ' { &"  "[..sign.len_utf16()] } else { &code[at..at + sign.len_utf8()] }).collect()
-}
-
 /// A word that names no value of the body.
 // port: src/extractors/plugins/rust/locals.ts#RUST_VALUE_WORDS@1d82819131d7
 fn is_value_word(word: &str) -> bool {
@@ -143,23 +138,19 @@ fn other_name(value: &str) -> Option<&str> {
 pub fn locals<'t>(forms: &'t Forms<'t>, body: &Body<'t>, params: &[Param<'t>]) -> Vec<Local<'t>> {
     let mut bindings = Bindings::default();
     for param in params.iter().filter(|param| param.of.as_deref().is_some_and(|of| !of.is_empty())) {
-        let name = match &param.name {
-            Cow::Borrowed(name) => name,
-            Cow::Owned(name) => forms.hold(0, name.clone()),
-        };
-        bindings.flow.bind(name, param.of.clone(), false);
+        bindings.flow.bind(forms.keep(param.name.clone()), param.of.clone(), false);
     }
     for (raw, code) in body.raw.iter().zip(body.lines()) {
-        let code = if raw.is_ascii() { code } else { forms.hold(0, one_space_a_sign(raw, code)) };
         // port: src/extractors/plugins/rust/locals.ts#WRITE_LINE@2f9c1e72557c
         let writes = |line: &str| line.contains('=') && js_regex!(r"(?:^|[{}])\s*[a-z_]\w*\s*(?:[-+*/%&|^]|<<|>>)?=(?![=>])").test(line);
         if !raw.contains("let") && !raw.contains("for") && !raw.contains('|') && !writes(raw) {
             // It binds nothing, and can open and close blocks.
             if raw.contains(['{', '}']) {
-                bindings.flow.advance(code);
+                bindings.flow.advance(&one_space_a_unit(raw, code));
             }
             continue;
         }
+        let code = forms.keep(one_space_a_unit(raw, code));
         let mut statements = code.split(';').peekable();
         while let Some(statement) = statements.next() {
             bindings.read_statement(statement, statements.peek().is_some());

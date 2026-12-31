@@ -113,15 +113,10 @@ impl<'t> Text<'t> {
     pub fn new(forms: &'t Forms<'t>) -> Self {
         let plain: Vec<&'t str> = forms.raw.iter().map(|line| without_comment(line.text)).collect();
         let mut form = Blanked::default();
-        let mut blanked = String::with_capacity(forms.text.len());
-        for (row, line) in plain.iter().enumerate() {
-            blanked.push_str(if row > 0 { "\n" } else { "" });
-            blanked.push_str(form.strings(&Line::new(line)));
-        }
-        let code: Vec<_> = plain.iter().map(|line| without_literals(line)).collect();
-        let cut: Vec<_> = forms.raw.iter().map(|line| cut_at_slashes(line.text)).collect();
-        let served: Vec<_> = forms.kept.iter().map(|line| without_code_in_strings(line.text)).collect();
-        let [code, blanked, cut, served] = [code.join("\n"), blanked, cut.join("\n"), served.join("\n")].map(|text| Code::of(forms.hold(0, text)));
+        let blanked = forms.joined(|row, out| out.push_str(form.strings(&Line::new(plain[row]))));
+        let code = forms.joined(|row, out| out.push_str(&without_literals(plain[row])));
+        let cut = forms.joined(|row, out| out.push_str(cut_at_slashes(forms.raw[row].text)));
+        let served = forms.joined(|row, out| out.push_str(&without_code_in_strings(forms.kept(row))));
         let mut signatures = LookupMap::new();
         for (row, first) in (0..forms.count()).filter_map(|row| Some((row, first_of(forms, row)?))) {
             signatures.insert(row, first);

@@ -22,13 +22,8 @@ pub fn plain_line(line: &str) -> String {
 
 /// The lines of a file as bodies are read.
 pub fn plain<'t>(forms: &'t Forms<'t>) -> Code<'t> {
-    let mut text = String::with_capacity(forms.text.len());
     let mut form = Blanked::default();
-    for (row, line) in forms.raw.iter().enumerate() {
-        text.push_str(if row > 0 { "\n" } else { "" });
-        text.push_str(form.strings(&Line::new(before_slashes(line.text))));
-    }
-    Code::of(forms.hold(0, text))
+    forms.joined(|row, text| text.push_str(form.strings(&Line::new(before_slashes(forms.raw[row].text)))))
 }
 
 /// A text with one blank for each run of white space, and none around it.

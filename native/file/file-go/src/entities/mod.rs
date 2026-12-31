@@ -157,7 +157,7 @@ fn table_names<'t>(text: &Text<'t>) -> LookupMap<&'t str, Option<&'t str>> {
         let body_to = |last: usize| &text.forms.text[begin..text.forms.start_of(last) + text.raw(last).len()];
         let last = (row..text.count().min(row + 4)).find(|&last| body_to(last).contains('}')).unwrap_or(text.count().min(row + 4) - 1);
         let body = match body_to(last) {
-            body if body.contains("//") => text.forms.hold(row, js_regex!(r"\/\/.*$", "gm").replace(body, "")),
+            body if body.contains("//") => text.forms.hold(js_regex!(r"\/\/.*$", "gm").replace(body, "")),
             body => body,
         };
         tables.insert(of, js_regex!(r#"^\s*return\s+"([^"\\]+)"\s*\}"#).first_group(body));
@@ -178,7 +178,7 @@ fn registered<'t>(text: &Text<'t>) -> LookupSet<&'t str> {
     for statement in statements(text.forms.raw.iter().map(|line| line.text), structs::COMMENTS) {
         let Some(call) = js_regex!(r"RegisterModel(?:WithPrefix|WithSuffix)?\s*\(").exec(&*statement.text, 0) else { continue };
         let call = call.range();
-        let statement = structs::held(text, statement.row, statement.text);
+        let statement = text.forms.keep(statement.text);
         let end = matching_bracket(statement, call.end - 1).unwrap_or(statement.len());
         let mut read = |arguments: &'t str| {
             let model = js_regex!(r"(?:new\(\s*&?([A-Za-z_][\w.]*)\s*\)|&\s*([A-Za-z_][\w.]*)\s*\{|\b([A-Za-z_][\w.]*)\s*\{\s*\})", "g");

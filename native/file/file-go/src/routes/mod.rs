@@ -84,7 +84,7 @@ impl<'t> At<'t, '_> {
     }
 
     pub fn hold(&self, text: String) -> &'t str {
-        self.text.forms.hold(self.row, text)
+        self.text.forms.hold(text)
     }
 }
 

@@ -34,7 +34,7 @@ mod type_names;
 
 pub use analysis::{read, Answer, File, OtherFile};
 pub use arguments::arguments_at;
-pub use blanked_text::{line_without_comments_and_strings, without_comments_and_strings};
+pub use blanked_text::{line_without_comments_and_strings, one_space_a_unit, without_comments_and_strings};
 pub use blocks::{brace_end, indent_end, inline_body};
 pub use calls::{is_keyword, is_keyword_as_written, is_noise, is_type_shaped, Calls, LineCalls};
 pub use code::Blanked;
@@ -47,7 +47,7 @@ pub use lines::{has, Line, Texts};
 pub use marks::{Mark, Word};
 pub use measures::{complexity, type_references};
 pub use of_text::{is_test, OfText};
-pub use params::{param_list, split_list, split_list_with, string_length};
+pub use params::{param_list, split_list, split_list_with, string_length, PARAM_LINES};
 pub use path_params::{inferred_param, joined_path, path_param_names};
 pub use records::{
     call_head, is_column, stands_for_another, write_export, write_record, Class, DataSource, Facts, Field, Record, Relation, SaidBy, TypeReference,

@@ -27,14 +27,6 @@ const LONGEST_ATTRIBUTE: usize = 8;
 /// How many lines can lie between a function and its body.
 const LONGEST_HEAD: usize = 10;
 
-/// A text of a type as long as the file's.
-fn lasting<'t>(forms: &'t Forms<'t>, row: usize, text: &Cow<'t, str>) -> &'t str {
-    match text {
-        Cow::Borrowed(text) => text,
-        Cow::Owned(text) => forms.hold(row, text.clone()),
-    }
-}
-
 /// The declarations of one name.
 #[derive(Default)]
 struct Declarations {
@@ -192,7 +184,7 @@ impl<'t> Reader<'t, '_> {
         // port: src/extractors/plugins/rust/classes.ts#BINDING_ATTRIBUTE@f59ef1e5a56e
         let hands_out = |text: &&Cow<str>| js_regex!(r"^(?:wasm_bindgen|uniffi::export)(?:\s*\(.*\))?$", "s").test(&***text);
         let handed_out = attributes.iter().filter(hands_out).map(|text| before_bracket(text).to_owned()).collect();
-        Some(Block { own: self.forms.hold(row, of.of.clone()), of, is_extension, handed_out })
+        Some(Block { own: self.forms.hold(of.of.clone()), of, is_extension, handed_out })
     }
 }
 
@@ -335,11 +327,10 @@ pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>
     let mut classes = declared(forms, program);
     classes.iter_mut().for_each(|class| reader.read_declaration(class));
     for class in &classes {
-        let row = class.line as usize - 1;
-        let name = lasting(forms, row, &class.name);
+        let name = forms.keep(class.name.clone());
         for field in &class.fields {
             if let Some(of) = field.of.as_ref().filter(|of| !of.is_empty()) {
-                reader.stated.fields.insert((name, lasting(forms, row, &field.name)), lasting(forms, row, of));
+                reader.stated.fields.insert((name, forms.keep(field.name.clone())), forms.keep(of.clone()));
             }
         }
     }
@@ -347,7 +338,7 @@ pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>
         let row = function.line as usize - 1;
         let Some(of) = function.return_type.as_ref().filter(|of| !of.is_empty()) else { continue };
         if js_regex!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\b").test(forms.raw[row].text) {
-            reader.stated.results.insert(lasting(forms, row, &function.name), lasting(forms, row, of));
+            reader.stated.results.insert(forms.keep(function.name.clone()), forms.keep(of.clone()));
         }
     }
 

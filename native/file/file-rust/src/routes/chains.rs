@@ -75,7 +75,7 @@ impl<'t> Reading<'t> {
             function: "",
             variables: LookupMap::new(),
             chain: None,
-            declares: forms.kept.iter().map(|line| declares(line.text)).collect(),
+            declares: forms.kept_from(0).map(declares).collect(),
             spans: nest_spans(forms.kept_text),
             passed: 0,
         }
@@ -83,7 +83,7 @@ impl<'t> Reading<'t> {
 
     // port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@23991eab6d13
     pub fn read_line(&mut self, row: usize) {
-        let line = self.forms.kept[row].text;
+        let line = self.forms.kept(row);
         let from = self.passed;
         let is_last = row + 1 == self.forms.count();
         self.passed += self.spans[from..].iter().take_while(|span| is_last || span.at < self.forms.start_of(row + 1)).count();
@@ -130,7 +130,7 @@ impl<'t> Reading<'t> {
         self.end_chain();
         let mut owner = self.function;
         if let Some(name) = variable {
-            owner = self.forms.hold(row, format!("{}#{name}:{}", self.function, row + 1));
+            owner = self.forms.hold(format!("{}#{name}:{}", self.function, row + 1));
             self.bound.push((owner, self.function));
         }
         self.chain = Some(Chain { routes: Vec::new(), nested: Vec::new(), owner, variable });
@@ -292,14 +292,14 @@ impl<'t> Reading<'t> {
             return line;
         }
         let mut text = line.to_string();
-        for below in self.forms.kept.iter().skip(row + 1).take(5) {
+        for below in self.forms.kept_from(row + 1).take(5) {
             text.push(' ');
-            text.push_str(trim(below.text));
+            text.push_str(trim(below));
             if is_whole(&text) {
                 break;
             }
         }
-        self.forms.hold(row, text)
+        self.forms.hold(text)
     }
 
     /// The path and the rest of a call of `route`. One without a path is at the path of its scope.

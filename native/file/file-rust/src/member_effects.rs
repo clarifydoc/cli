@@ -56,15 +56,10 @@ pub struct Effects<'t> {
 impl<'t> Effects<'t> {
     #[inline(never)]
     pub fn of(forms: &'t Forms<'t>) -> Self {
-        let mut text = String::with_capacity(forms.text.len());
         let mut blanked = Blanked::default();
-        for (row, line) in forms.raw.iter().enumerate() {
-            text.push_str(if row > 0 { "\n" } else { "" });
-            text.push_str(blanked.line(line));
-        }
         Effects {
             forms,
-            code: Code::of(forms.hold(0, text)),
+            code: forms.joined(|row, text| text.push_str(blanked.line(&forms.raw[row]))),
             statics: static_variables(forms).into_iter().map(|variable| variable.name).collect(),
             imports: OnceCell::new(),
         }

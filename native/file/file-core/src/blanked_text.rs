@@ -1,5 +1,7 @@
 //! A whole text without its comments and strings, for a language whose strings can go on over lines.
 
+use std::borrow::Cow;
+
 /// A text with white space for its comments, `/* … */` and `// …`, and for what stands between the quotes of its strings. Its
 /// line feeds stay, and each place is the one it was. A string that nothing closes goes on to the end, and so does a comment.
 ///
@@ -47,6 +49,17 @@ fn blank(text: &str, quotes: &[u8], closes: bool) -> String {
     js_regex::mask(text, blanks)
 }
 
+/// `blanked`, which has a space for each byte that is blanked in `line`, with one for each UTF-16 unit. It may end before the line
+/// does.
+pub fn one_space_a_unit<'b>(line: &str, blanked: impl Into<Cow<'b, str>>) -> Cow<'b, str> {
+    let blanked = blanked.into();
+    if line.is_ascii() {
+        return blanked;
+    }
+    let signs = line.char_indices().take_while(|(at, _)| *at < blanked.len());
+    signs.map(|(at, c)| if blanked.as_bytes()[at] == b' ' { &"  "[..c.len_utf16()] } else { &blanked[at..at + c.len_utf8()] }).collect::<String>().into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,5 +77,11 @@ mod tests {
         let blank = |line| line_without_comments_and_strings(line, b"\"");
         assert_eq!(blank("a \"b\" c \"d // e"), "a \" \" c \"d     ");
         assert_eq!(blank("a \"b\\"), "a \"b\\");
+    }
+
+    #[test]
+    fn a_blank_stands_for_a_unit() {
+        let told = |line: &str, end| one_space_a_unit(line, &line_without_comments_and_strings(line, b"\"")[..end]).into_owned();
+        assert_eq!([told("é \"é漢🏆a\" é", 18), told("é // é", 3), told("a \"b\"", 5)], ["é \"     \" é", "é ", "a \" \""]);
     }
 }

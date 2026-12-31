@@ -184,7 +184,7 @@ fn body<'t>(code: &RustCode<'t>, function: usize, inner: &[usize]) -> &'t str {
         from = inner.to + 1;
     }
     body.push_str(text.get(from..of.to).unwrap_or_default());
-    code.forms.hold(0, body)
+    code.forms.hold(body)
 }
 
 /// Whether the `|` at a place begins the parameters of a closure. After a value it is an operator.

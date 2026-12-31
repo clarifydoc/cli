@@ -1,8 +1,6 @@
 //! The structs of a file, each with the statements between its braces.
 
-use std::borrow::Cow;
-
-use file_program::{statements, without_comments, Statement};
+use file_program::{statements, without_comments};
 use js_regex::js_regex;
 use model::trim;
 
@@ -18,16 +16,8 @@ pub struct Struct<'t> {
     pub end_line: u32,
     /// Its last brace was found.
     pub is_closed: bool,
-    /// What it declares, each with the line that it begins on, from 0.
-    pub body: Vec<(usize, &'t str)>,
-}
-
-/// A text that was put together from lines, for as long as the text of the file lives.
-pub fn held<'t>(text: &Text<'t>, row: usize, of: Cow<'t, str>) -> &'t str {
-    match of {
-        Cow::Borrowed(of) => of,
-        Cow::Owned(of) => text.forms.hold(row, of),
-    }
+    /// What it declares.
+    pub body: Vec<&'t str>,
 }
 
 /// The name of the struct that a line opens, and what stands behind its brace, without the comments of the line.
@@ -42,7 +32,7 @@ fn opened<'t>(text: &Text<'t>, row: usize) -> Option<(&'t str, &'t str)> {
     if !head.test(&*cleaned) {
         return None;
     }
-    let head = head.exec(held(text, row, cleaned), 0)?;
+    let head = head.exec(text.forms.keep(cleaned), 0)?;
     Some((head.get(1)?, head.get(2)?))
 }
 
@@ -62,7 +52,7 @@ pub fn structs<'t>(text: &Text<'t>) -> Vec<Struct<'t>> {
         let mut depth = 1 + inner;
         if depth <= 0 {
             let inner = js_regex!(r"\}.*$").exec(rest, 0).map_or(rest, |end| &rest[..end.start()]);
-            let body = body(text, [inner], row);
+            let body = body(text, [inner]);
             all.push(Struct { name, line, end_line: line, is_closed: true, body });
             continue;
         }
@@ -87,7 +77,7 @@ pub fn structs<'t>(text: &Text<'t>) -> Vec<Struct<'t>> {
             lines.push(line);
             at += 1;
         }
-        let body = body(text, lines, row + 1);
+        let body = body(text, lines);
         // The line that ends it is read again.
         next = next.max(at);
         all.push(Struct { name, line, end_line: (at + usize::from(is_closed)) as u32, is_closed, body });
@@ -95,10 +85,9 @@ pub fn structs<'t>(text: &Text<'t>) -> Vec<Struct<'t>> {
     all
 }
 
-/// The statements of some lines, the first of which stands at `row`.
-fn body<'t>(text: &Text<'t>, lines: impl IntoIterator<Item = &'t str>, row: usize) -> Vec<(usize, &'t str)> {
-    let place = |Statement { text: of, row: at }: Statement<'t>| (row + at, held(text, row + at, of));
-    statements(lines, COMMENTS).into_iter().map(place).collect()
+/// The statements of some lines.
+fn body<'t>(text: &Text<'t>, lines: impl IntoIterator<Item = &'t str>) -> Vec<&'t str> {
+    statements(lines, COMMENTS).into_iter().map(|statement| text.forms.keep(statement.text)).collect()
 }
 
 /// How many more braces a line opens than it closes, and the string that is open where it ends. A backslash hides nothing

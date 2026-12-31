@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::line_without_comments_and_strings;
+use file_core::{line_without_comments_and_strings, one_space_a_unit};
 use file_program::Forms;
 use js_regex::{built, js_regex, JsRegex};
 use model::type_text::strip_angle_groups;
@@ -28,7 +28,12 @@ pub fn head_of(forms: &Forms, row: usize) -> Written {
     let mut text = String::new();
     for line in forms.raw.iter().skip(row).take(LONGEST) {
         let has_any = line.text.contains(['"', '/']);
-        let line: Cow<str> = if has_any { plain(line.text).into() } else { line.text.into() };
+        let line: Cow<str> = if has_any {
+            // Its text gets into names of types.
+            one_space_a_unit(line.text, line_without_comments_and_strings(line.text, b"\""))
+        } else {
+            line.text.into()
+        };
         let bytes = line.as_bytes();
         let mut depth = 0u32;
         for (at, byte) in bytes.iter().enumerate() {
@@ -46,24 +51,6 @@ pub fn head_of(forms: &Forms, row: usize) -> Written {
         text.push(' ');
     }
     Written { text, end: None }
-}
-
-/// A line of a head without comments and strings. Its text gets into names of types, so a sign has as many blanks as it has
-/// UTF-16 units.
-fn plain(line: &str) -> String {
-    let blanked = line_without_comments_and_strings(line, b"\"");
-    if line.is_ascii() {
-        return blanked;
-    }
-    let mut out = String::with_capacity(blanked.len());
-    for (at, c) in line.char_indices() {
-        if c.is_ascii() || blanked[at..].starts_with(c) {
-            out.push_str(&blanked[at..at + c.len_utf8()]);
-        } else {
-            out.extend(std::iter::repeat_n(' ', c.len_utf16()));
-        }
-    }
-    out
 }
 
 impl Written {

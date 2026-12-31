@@ -13,7 +13,7 @@ pub type ParamParser = for<'a> fn(&'a str) -> Option<Param<'a>>;
 
 /// The lines a list may span.
 // port: src/extractors/plugins/shared/regex-base.ts#PARAM_LINES@43b76ff6dea4
-const PARAM_LINES: usize = 12;
+pub const PARAM_LINES: usize = 12;
 
 /// The parameters of the function `name` that is declared on the first of `lines`; its list may go on below. None where
 /// there is no list, or no end of it.

@@ -34,7 +34,7 @@ impl<'t> Body<'t> {
             if to > from {
                 text.extend(["\n", blanked.rows(from, to).0]);
             }
-            forms.hold(row, text)
+            forms.hold(text)
         };
         Body { line: lines.0, raw: std::iter::once(first).chain(behind).collect(), text }
     }

@@ -53,12 +53,12 @@ impl<'t> Member<'t> {
 
 /// The fields of a struct. What declares several names at once is none.
 pub fn members<'t>(text: &Text<'t>, of: &Struct<'t>) -> Vec<Member<'t>> {
-    of.body.iter().filter_map(|&(row, statement)| member(text, row, statement)).collect()
+    of.body.iter().filter_map(|statement| member(text, statement)).collect()
 }
 
 // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.parseField@3a13e7723034
-fn member<'t>(text: &Text<'t>, row: usize, statement: &'t str) -> Option<Member<'t>> {
-    let one_line = |of: &str| text.forms.hold(row, js_regex!(r"\s*\n\s*", "g").replace(of, " "));
+fn member<'t>(text: &Text<'t>, statement: &'t str) -> Option<Member<'t>> {
+    let one_line = |of: &str| text.forms.hold(js_regex!(r"\s*\n\s*", "g").replace(of, " "));
     let mut member = trim(if statement.contains('\n') { one_line(statement) } else { statement });
     let mut tags = Tags::default();
     // The first text between backticks is the tag.
@@ -68,7 +68,7 @@ fn member<'t>(text: &Text<'t>, row: usize, statement: &'t str) -> Option<Member<
         member = match (trim(before), trim(behind)) {
             (before, "") => before,
             ("", behind) => behind,
-            _ => trim(text.forms.hold(row, [before, behind].concat())),
+            _ => trim(text.forms.hold([before, behind].concat())),
         };
     }
     if js_regex!(r"^([*]?[A-Za-z_][\w.]*)$").test(member) {
