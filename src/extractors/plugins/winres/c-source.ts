@@ -29,13 +29,22 @@ export interface Opening {
   quoted: boolean;
   /** One of several an `if` or a `switch` before it chose from: the statement opens this one or another. */
   oneOfSeveral: boolean;
+  /** The template is found (`FindResource`), and no call of the function that shows one is given it. */
+  isOnlyFound: boolean;
   /** The procedure that answers it, when the same statement or an assignment before it names one. */
   procedure: string | null;
   /**
    * The places of the template and the procedure among the function's own parameters: whoever calls it names them. The
    * procedure's is -1 where the function names one itself (`procedure`), or none.
    */
-  passedOn: { resource: number; procedure: number } | null;
+  passedOn: Places | null;
+}
+
+/** Where a call or a parameter list names a resource, its type and its procedure; -1 for one it does not. */
+export interface Places {
+  resource: number;
+  type: number;
+  procedure: number;
 }
 
 /** A function that tests an id. */
@@ -50,8 +59,8 @@ export interface CSource {
   functions: CFunction[];
   dialogs: Opening[];
   menus: Opening[];
-  /** The openings that calls of `name` make, its argument `resource` naming the dialog. */
-  callsOf(name: string, resource: number, procedure: number): Opening[];
+  /** The openings that calls of `name` make, whose arguments `at` name the dialog. `isFind`: it hands back what it found. */
+  callsOf(name: string, at: Places, isFind: boolean): Opening[];
   /** A parameter or a variable of the function's own: no other function gives it a value. */
   owns(variable: string, fn: CFunction): boolean;
   /**
@@ -72,6 +81,10 @@ export interface CSource {
 }
 
 const DIALOG_CALL = /\b((?:DialogBox|CreateDialog)(?:Param)?[AW]?)\s*\(/g;
+const FIND_RESOURCE = /\b(FindResource[AW]?)\s*\(/g;
+const FIND_RESOURCE_EX = /\b(FindResourceEx[AW]?)\s*\(/g;
+/** Shows the template that its second argument holds. */
+const SHOWS_TEMPLATE = /\b(?:DialogBox|CreateDialog)Indirect(?:Param)?[AW]?\s*\(/g;
 const LOAD_MENU = /\b(LoadMenu[AW]?)\s*\(/g;
 const CLASS_MENU = /\blpszMenuName\s*=(?!=)/g;
 const COMMON_TEMPLATE = /\blpTemplateName\s*=(?!=)/g;
@@ -111,11 +124,50 @@ function resourceOf(code: string, raw: string): { resource: string; quoted: bool
     // `"#101"` is the resource numbered so.
     return text ? { resource: text.replace(/^#(?=\d+$)/, ""), quoted: true } : null;
   }
-  const made = /\bMAKEINTRESOURCE[AW]?\s*\(/.exec(code);
-  const inner = (made ? (callArgsAt(code, made.index + made[0].length - 1)[0]?.text ?? "") : code).trim().replace(/^LOWORD\s*\(([^()]*)\)$/, "$1").trim();
+  const made = /\bMAKE(?:INTRESOURCE[AW]?|LONG)\s*\(/.exec(code);
+  const parts = made ? callArgsAt(code, made.index + made[0].length - 1) : [];
+  // `MAKELONG(DLG_SCORE, 0)` is the number; with anything in the high word it is another one.
+  if (made?.[0].startsWith("MAKELONG") && !/^\s*0[LlUu]*\s*$/.test(parts[1]?.text ?? "")) return null;
+  const inner = (made ? (parts[0]?.text ?? "") : code).trim().replace(/^LOWORD\s*\(([^()]*)\)$/, "$1").trim();
   if (made && /^\d+$/.test(inner)) return { resource: inner, quoted: false };
   const name = nameAtEnd(inner);
   return name && !/^(?:NULL|nil|nullptr)$/.test(name) ? { resource: name, quoted: false } : null;
+}
+
+/** The type of a resource is that of a dialog: `RT_DIALOG`, or its number. */
+const isDialogType = (type: Expression): boolean => /^(?:RT_DIALOG|5)$/.test(resourceOf(type.code, type.raw)?.resource ?? "");
+
+/** The openings without the finds that only ask whether a dialog is there which the same function then shows. */
+function withoutQuestions(openings: Opening[]): Opening[] {
+  const shown = new Set(openings.filter((o) => !o.isOnlyFound).map((o) => `${o.in.symbol} ${o.in.line} ${o.quoted} ${o.resource}`));
+  return openings.filter((o) => !o.isOnlyFound || !shown.has(`${o.in.symbol} ${o.in.line} ${o.quoted} ${o.resource}`));
+}
+
+/** Hands on the resource, or the memory of its size, that it is given. */
+const HANDS_ON = /^(?:FindResource(?:Ex)?|LoadResource|LockResource|SizeofResource|(?:Global|Local)(?:Alloc|Lock|Handle))[AW]?$/;
+/** Its answer is a window or a button, never a template. */
+const SHOWS = /^(?:DialogBox|CreateDialog)/;
+
+/**
+ * The variables and calls of an expression, each with how many calls it stands within that may make something else of it.
+ * What a dialog is shown with is left out.
+ */
+function namesIn(text: string): Array<{ name: string; offset: number; isCall: boolean; within: number }> {
+  const out: Array<{ name: string; offset: number; isCall: boolean; within: number }> = [];
+  /** How many such calls are open at each open parenthesis. */
+  const open = [0];
+  for (const m of text.matchAll(/(?<![\w.>])([A-Za-z_]\w*)\b(\s*\()?(?!\s*(?:\.|->))|[()]/g)) {
+    const within = open.at(-1)!;
+    const name = m[1];
+    if (m[0] === ")") {
+      if (open.length > 1) open.pop();
+    } else if (!name) open.push(within);
+    else {
+      if (within < Infinity) out.push({ name, offset: m.index, isCall: !!m[2], within });
+      if (m[2]) open.push(SHOWS.test(name) ? Infinity : HANDS_ON.test(name) ? within : within + 1);
+    }
+  }
+  return out;
 }
 
 /** What may stand before a pair of parentheses that still names one resource: casts, and the macros that spell it. */
@@ -196,6 +248,8 @@ const CHAINED = /^(?:\s*[\w.>-]+\s*=(?!=))*/;
 
 /** How many locals a name is followed through. */
 const MAX_LOCALS = 3;
+/** How many locals a template goes through from where it is found to where it is shown. */
+const MAX_HANDLES = 4;
 /** How many assignments before a use are looked at, the nearest first: a table of cases may hold thousands. */
 const MAX_VALUES = 16;
 
@@ -261,10 +315,11 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
   const assignmentOf = (variable: string): string => `(?<![\\w.>])${escapeRegex(variable)}\\s*(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\\+\\+|--)`;
   /** `*lpBox = 0` writes where it points. */
   const writesThrough = (at: number): boolean => /^\s*\*[\s*]*$/.test(leadOf(code, at));
-  type Value = Expression & { at: number };
+  /** `at` is where the assignment stands, `from` where its value does. */
+  type Value = Expression & { at: number; from: number };
   /** What an assignment gives; empty where the variable is changed (`box += kind`, `box++`): that is nothing that can be named. */
   const valueOf = (m: RegExpMatchArray & { index: number }): Value => {
-    if (!/[\w\s]=$/.test(m[0])) return { code: "", raw: "", at: m.index };
+    if (!/[\w\s]=$/.test(m[0])) return { code: "", raw: "", at: m.index, from: m.index };
     // `lpBox = lpOther = "Cup"` gives what the last of them does.
     const from = m.index + m[0].length + CHAINED.exec(code.slice(m.index + m[0].length, m.index + m[0].length + 400))![0].length;
     let end = from;
@@ -274,15 +329,24 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
       else if ((ch === ")" || ch === "]" || ch === "}") && --depth < 0) break;
       else if (ch === ";" || (ch === "," && depth === 0)) break;
     }
-    return { code: code.slice(from, end), raw: raw.slice(from, end), at: m.index };
+    return { code: code.slice(from, end), raw: raw.slice(from, end), at: m.index, from };
   };
+  type Held = { values: Value[]; whole: boolean; kept: boolean; isSet: boolean };
+  const held = new Map<string, Held>();
   /**
    * The values `variable` may have at `offset`, the last first: what the assignments of the function before it give, back
    * to one that always runs. `whole` when such a one was met: what the variable was before is then gone. `kept` when it
    * may instead hold what another function, or an earlier run of this one, gave it. `isSet` when anything is assigned at
    * all.
    */
-  const valuesAt = (variable: string, fn: CFunction, offset: number): { values: Value[]; whole: boolean; kept: boolean; isSet: boolean } => {
+  const valuesAt = (variable: string, fn: CFunction, offset: number): Held => {
+    // Every template shown in a function is followed back over the same assignments.
+    const key = `${offset}\0${variable}`;
+    const known = held.get(key) ?? valuesBefore(variable, fn, offset);
+    held.set(key, known);
+    return known;
+  };
+  const valuesBefore = (variable: string, fn: CFunction, offset: number): Held => {
     const found = inFunction(assignmentOf(variable), fn);
     const values: Value[] = [];
     const elsewhere: Value[] = [];
@@ -322,31 +386,110 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
     return out;
   };
 
-  /** The openings of a statement whose template is `template` and whose procedure `answer` says. */
-  const openingsAt = (callName: string, offset: number, template: Expression, answer: string | undefined): Opening[] => {
-    const line = lineAt(offset);
-    const fn = around(line);
-    if (!fn) return [];
-    const named = resourcesOf(template, fn, offset);
-    let procedures = answer === undefined ? [] : proceduresOf(answer);
+  /**
+   * The one procedure `answer` names for the call at `offset`, or null. Of what a variable may hold there, only what it
+   * may hold on a way that comes by `past` counts: the arm that found the dialog names the procedure too.
+   */
+  const procedureOf = (answer: string, fn: CFunction, offset: number, past = offset): string | null => {
+    let procedures = proceduresOf(answer);
     const written = procedures.length === 1 ? procedures[0]! : null;
     if (written !== null && !functions.some((f) => f.name === written)) {
       // Which of several it is, only the branch taken says.
-      const given = new Set(valuesAt(written, fn, offset).values.flatMap((v) => proceduresOf(v.code)));
+      const { values } = valuesAt(written, fn, offset);
+      const before = past === offset ? values : valuesAt(written, fn, past).values;
+      const isOnTheWay = (v: Value): boolean => {
+        if (v.at > past) return reachOf(code, past, v.at) !== "never";
+        if (!before.some((b) => b.at === v.at)) return false;
+        // What gets to the call and not to `past` is another arm's; what gets to neither is from an earlier run.
+        return reachOf(code, v.at, past) !== "never" || reachOf(code, v.at, offset) === "never";
+      };
+      const onTheWay = past === offset ? values : values.filter(isOnTheWay);
+      if (onTheWay.length === 0 && values.length > 0) return null;
+      const given = new Set(onTheWay.flatMap((v) => proceduresOf(v.code)));
       if (given.size > 0) procedures = [...given];
     }
-    const procedure = procedures.length === 1 ? procedures[0]! : null;
+    return procedures.length === 1 ? procedures[0]! : null;
+  };
+  type Shown = Pick<Opening, "procedure" | "isOnlyFound">;
+  /** The openings of a statement whose template is `template`; `shown` says what answers it. */
+  const openingsAt = (callName: string, offset: number, template: Expression, shown: (fn: CFunction) => Shown): Opening[] => {
+    const line = lineAt(offset);
+    const fn = around(line);
+    const named = fn ? resourcesOf(template, fn, offset) : [];
+    if (!fn || named.length === 0) return [];
+    const { procedure, isOnlyFound } = shown(fn);
     return named.map(({ param, ...resource }) => ({
-      in: fn, line, callName, ...resource, procedure, passedOn: param >= 0 ? { resource: param, procedure: procedure ? fn.params.indexOf(procedure) : -1 } : null,
+      in: fn, line, callName, ...resource, isOnlyFound, procedure,
+      passedOn: param >= 0 ? { resource: param, type: -1, procedure: procedure ? fn.params.indexOf(procedure) : -1 } : null,
     }));
   };
-  const written = (from: number, to: number): Expression => ({ code: code.slice(from, to), raw: raw.slice(from, to) });
-  const openings = (call: RegExp, resource: number, procedure: number): Opening[] => {
+  const shownHere = (answer: string | undefined, offset: number) => (fn: CFunction): Shown => ({ procedure: answer === undefined ? null : procedureOf(answer, fn, offset), isOnlyFound: false });
+
+  /** The calls of a function that show a template, and where the calls stand that may have made the one they show. */
+  const shows = new Map<CFunction, Array<{ at: number; answer: string; made: Set<number> }>>();
+  const showsOf = (fn: CFunction) => {
+    let known = shows.get(fn);
+    if (known) return known;
+    known = [];
+    shows.set(fn, known);
+    for (const m of inFunction(SHOWS_TEMPLATE.source, fn)) {
+      const args = callArgsAt(code, m.index + m[0].length - 1);
+      if (!args[1]) continue;
+      const made = new Set<number>();
+      const seen = new Set<string>();
+      // Its template back through the locals: `LockResource(hBox)`, `hBox = LoadResource(hInst, hRes)`, `hRes = FindResource(…)`.
+      let steps = [{ from: args[1].at, text: args[1].text, at: m.index, others: 0 }];
+      for (let hop = 0; hop <= MAX_HANDLES && steps.length > 0; hop++) {
+        const next: typeof steps = [];
+        for (const { from, text, at, others } of steps) {
+          for (const { name, offset, isCall, within } of namesIn(text)) {
+            // A function of the program may load the template or copy it; two in a row (`Build(CountItems(lpBox))`) make another.
+            const through = others + within;
+            if (through > 1) continue;
+            if (isCall) {
+              made.add(from + offset);
+              continue;
+            }
+            for (const v of valuesAt(name, fn, at).values) {
+              const key = `${v.from} ${through}`;
+              if (seen.has(key) || !v.code) continue;
+              seen.add(key);
+              next.push({ from: v.from, text: v.code, at: v.at, others: through });
+            }
+          }
+        }
+        steps = next;
+      }
+      known.push({ at: m.index, answer: args[3]?.text ?? "", made });
+    }
+    return known;
+  };
+  /** How the template that the call at `offset` finds is shown: by the calls whose handle comes from there. */
+  const shownFrom = (offset: number) => (fn: CFunction): Shown => {
+    const by = showsOf(fn).filter(({ made }) => made.has(offset));
+    const procedures = new Set(by.map((show) => procedureOf(show.answer, fn, show.at, Math.min(offset, show.at))));
+    return { procedure: procedures.size === 1 ? [...procedures][0]! : null, isOnlyFound: by.length === 0 };
+  };
+
+  const written = (arg: { at: number; text: string }): Expression => ({ code: arg.text, raw: raw.slice(arg.at, arg.at + arg.text.length) });
+  /** The openings that the calls `call` finds make. `isFind`: they hand back a template, and another call shows it. */
+  const openings = (call: RegExp, at: Places, isFind = false): Opening[] => {
     const out: Opening[] = [];
     for (const m of code.matchAll(call)) {
       const args = callArgsAt(code, m.index + m[0].length - 1);
-      const template = args[resource];
-      if (template) out.push(...openingsAt(m[1]!, m.index, written(template.at, template.at + template.text.length), args[procedure]?.text));
+      const template = args[at.resource];
+      if (!template) continue;
+      let type = -1;
+      if (at.type >= 0) {
+        const stated = args[at.type] && written(args[at.type]!);
+        type = around(lineAt(m.index))?.params.indexOf(nameAtEnd(stated?.code ?? "") ?? "") ?? -1;
+        if (!stated || (type < 0 && !isDialogType(stated))) continue;
+      }
+      for (const o of openingsAt(m[1]!, m.index, written(template), isFind ? shownFrom(m.index) : shownHere(args[at.procedure]?.text, m.index))) {
+        if (type < 0) out.push(o);
+        // The callers name the type: only with the name do they say which dialog.
+        else if (o.passedOn) out.push({ ...o, passedOn: { ...o.passedOn, type } });
+      }
     }
     return out;
   };
@@ -385,7 +528,7 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
       const from = m.index + m[0].length;
       const end = code.indexOf(";", from);
       const fn = around(lineAt(m.index));
-      if (fn && end >= 0) out.push(...openingsAt(callName, m.index, written(from, end), besideIt(procedureField, m.index, fn)));
+      if (fn && end >= 0) out.push(...openingsAt(callName, m.index, { code: code.slice(from, end), raw: raw.slice(from, end) }, shownHere(besideIt(procedureField, m.index, fn), m.index)));
     }
     return out;
   };
@@ -480,9 +623,14 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
   return {
     file,
     functions,
-    dialogs: [...openings(DIALOG_CALL, 1, 3), ...inFields(COMMON_TEMPLATE, "lpTemplateName", "lpfnHook")],
-    menus: [...openings(LOAD_MENU, 1, -1), ...inFields(CLASS_MENU, "lpszMenuName", "lpfnWndProc")],
-    callsOf: (name, resource, procedure) => (code.includes(name) ? openings(new RegExp(`\\b(${escapeRegex(name)})\\s*\\(`, "g"), resource, procedure).filter((o) => o.in.name !== name) : []),
+    dialogs: withoutQuestions([
+      ...openings(DIALOG_CALL, { resource: 1, type: -1, procedure: 3 }),
+      ...openings(FIND_RESOURCE, { resource: 1, type: 2, procedure: -1 }, true),
+      ...openings(FIND_RESOURCE_EX, { resource: 2, type: 1, procedure: -1 }, true),
+      ...inFields(COMMON_TEMPLATE, "lpTemplateName", "lpfnHook"),
+    ]),
+    menus: [...openings(LOAD_MENU, { resource: 1, type: -1, procedure: -1 }), ...inFields(CLASS_MENU, "lpszMenuName", "lpfnWndProc")],
+    callsOf: (name, at, isFind) => (code.includes(name) ? openings(new RegExp(`\\b(${escapeRegex(name)})\\s*\\(`, "g"), at, isFind).filter((o) => o.in.name !== name) : []),
     owns,
     given,
     sendsOn: (fn) =>

@@ -5,7 +5,7 @@ import { isTestFile } from "../../../core/test-file-detector.js";
 import type { FileAnalysis, ScreenInfo, SymbolLink } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
 import { folderOf, normalizeJoin, sharedFolders } from "../shared/path-utils.js";
-import { readCSource, type CFunction, type CSource, type Opening } from "./c-source.js";
+import { readCSource, type CFunction, type CSource, type Opening, type Places } from "./c-source.js";
 
 /**
  * A dialog or menu and the C code around it. The script and the code share nothing but a name and the ids:
@@ -15,8 +15,10 @@ import { readCSource, type CFunction, type CSource, type Opening } from "./c-sou
  *     is a parameter of the function, its callers are the ones that open: `ShowBox(DLG_SCORE, ScoreProc)`, through at
  *     most three such wrappers. Both arms of a condition open. A local opens what it was given; where a branch chose
  *     between several, each of them as `AMBIGUOUS`. A common dialog opens the template of its `lpTemplateName`.
+ *     A program that loads a dialog itself opens the one it finds (`FindResource` with `RT_DIALOG`): as `AMBIGUOUS` where
+ *     no `…Indirect` call of the function is given it. A function that hands back what it found is a wrapper too.
  *  2. The dialog → the procedure Windows hands its messages to: the call's fourth argument, a name or a variable
- *     `MakeProcInstance` filled. A variable the function neither owns nor sets has what the other functions of the file
+ *     `MakeProcInstance` filled. For a dialog the program found, that of the `…Indirect` call its handle comes to. A variable the function neither owns nor sets has what the other functions of the file
  *     give it, else those of the folder's files: one procedure answers, two or a value that cannot be read answer
  *     nothing. For a menu the `lpfnWndProc` of the class, for a common dialog its `lpfnHook`.
  *  3. A button, field or menu item → the function that tests its id (`case IDM_SCORE:`, `wParam == IDOK`): the
@@ -46,8 +48,10 @@ interface Answer extends Place {
 /** A function that opens the dialog a parameter names. */
 interface Wrapper {
   source: CSource;
-  /** Where the template and the procedure stand among its parameters. */
-  at: { resource: number; procedure: number };
+  /** Where the template, its type and the procedure stand among its parameters. */
+  at: Places;
+  /** It hands back what it found: the caller shows it. */
+  isFind: boolean;
   /** What answers, where no parameter says it. */
   fixed: Answer | undefined;
   oneOfSeveral: boolean;
@@ -87,7 +91,7 @@ function nearestOf<T>(candidates: readonly T[], near: (c: T) => number): { hit: 
 }
 
 const isC = (a: FileAnalysis): boolean => a.language === "c" || a.language === "cpp";
-const OPENS = /^(?:(?:DialogBox|CreateDialog)(?:Param)?|LoadMenu|RegisterClass(?:Ex)?|Choose(?:Font|Color)|Get(?:Open|Save)FileName|PrintDlg|FindText|ReplaceText)[AW]?$/;
+const OPENS = /^(?:(?:DialogBox|CreateDialog)(?:Param)?|LoadMenu|FindResource(?:Ex)?|RegisterClass(?:Ex)?|Choose(?:Font|Color)|Get(?:Open|Save)FileName|PrintDlg|FindText|ReplaceText)[AW]?$/;
 /** How many wrappers may hand a template on before the one that opens it. */
 const MAX_WRAPPERS = 3;
 const callsOneOf = (a: FileAnalysis, wanted: (name: string) => boolean): boolean =>
@@ -251,7 +255,7 @@ export const winresOpenersPass: ProjectPass = {
       const found = nearestOf(named, (r) => nearestFolder(from, r.folders));
       if (!found || nearestFolder(from, found.hit.folders, sharedFolders) < mostShared(file)) return;
       const { screen, analysis, line } = found.hit;
-      const sure = !o.oneOfSeveral && (found.near === Number.MAX_SAFE_INTEGER || found.alone);
+      const sure = !o.oneOfSeveral && !o.isOnlyFound && (found.near === Number.MAX_SAFE_INTEGER || found.alone);
       link({
         sourceFile: file.filePath, sourceSymbol: o.in.symbol, sourceLine: o.line, callName: o.callName,
         targetFile: analysis.filePath, targetSymbol: screen.name, targetLine: line,
@@ -274,12 +278,12 @@ export const winresOpenersPass: ProjectPass = {
     /** A function that hands its parameter on is a wrapper: its callers open. One seen before, as in a circle, ends there. */
     const handOn = (o: Opening, source: CSource, into: Map<string, Wrapper[]>, fixed?: Answer): void => {
       const at = o.passedOn!;
-      const answer = fixed ?? (at.procedure < 0 ? { procedure: o.procedure, source, fn: o.in } : undefined);
-      const key = `${source.file.filePath}\0${o.in.symbol}\0${at.resource}\0${at.procedure}\0${answer?.source.file.filePath}\0${answer?.procedure}`;
+      const answer = fixed ?? (at.procedure < 0 && !o.isOnlyFound ? { procedure: o.procedure, source, fn: o.in } : undefined);
+      const key = `${source.file.filePath}\0${o.in.symbol}\0${at.resource}\0${at.type}\0${at.procedure}\0${o.isOnlyFound}\0${answer?.source.file.filePath}\0${answer?.procedure}`;
       if (known.has(key)) return;
       known.add(key);
       const list = into.get(o.in.name);
-      const wrapper = { source, at, fixed: answer, oneOfSeveral: o.oneOfSeveral };
+      const wrapper = { source, at, isFind: o.isOnlyFound, fixed: answer, oneOfSeveral: o.oneOfSeveral };
       if (list) list.push(wrapper);
       else into.set(o.in.name, [wrapper]);
     };
@@ -307,7 +311,7 @@ export const winresOpenersPass: ProjectPass = {
           const target = await functionNamed(name, source);
           for (const wrapper of wrappers.get(name)!) {
             if (wrapper.source !== target?.source) continue;
-            for (const call of source.callsOf(name, wrapper.at.resource, wrapper.at.procedure)) {
+            for (const call of source.callsOf(name, wrapper.at, wrapper.isFind)) {
               const o = { ...call, oneOfSeveral: call.oneOfSeveral || wrapper.oneOfSeveral };
               if (o.passedOn) handOn(o, source, outer, wrapper.fixed);
               else {

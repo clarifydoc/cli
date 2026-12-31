@@ -208,4 +208,90 @@ void Remember(FARPROC CupProc)\n{\n  lpfnGiven = CupProc;\n  MakeThunk(&lpfnThun
     expect(rows('if (isSave) {\n  of.lpTemplateName = "Save";\n  of.lpfnHook = SaveHook;\n} else {\n  of.lpTemplateName = "Open";\n  of.lpfnHook = OpenHook;\n}').map((r) => r[2])).toEqual(["SaveHook", "OpenHook"]);
     expect(rows("cf.lpTemplateName = NULL;\ncf.lpTemplateName = (LPSTR)0;")).toEqual([]);
   });
+
+  describe("a dialog the program loads itself", () => {
+    /** `dialog -> procedure`; a `?` marks one of several, or one that nothing in the function shows. */
+    const loaded = (body: string): string[] => dialogs(body).map((o) => `${o.resource}${o.oneOfSeveral || o.isOnlyFound ? "?" : ""} -> ${o.procedure}`);
+    const find = (name: string, type = "RT_DIALOG"): string => `FindResource(hInst, ${name}, ${type})`;
+    const show = (handle: string, proc: string): string => `DialogBoxIndirectParam(hInst, ${handle}, hWnd, ${proc}, 0L);`;
+
+    it("is the one found with the type of a dialog, however the type and the name are spelled", () => {
+      for (const type of ["RT_DIALOG", "(LPSTR)RT_DIALOG", "MAKEINTRESOURCE(5)"]) expect(loaded(show(`LoadResource(hInst, ${find('"Cup"', type)})`, "CupProc"))).toEqual(["Cup -> CupProc"]);
+      for (const type of ["RT_BITMAP", "lpType", "MAKEINTRESOURCE(2)", "5 + kind"]) expect(loaded(show(`LoadResource(hInst, ${find('"Cup"', type)})`, "CupProc"))).toEqual([]);
+      expect(loaded("hRes = FindResourceEx(hInst, RT_DIALOG, MAKEINTRESOURCE(DLG_CUP), 0);\n" + show("LoadResource(hInst, hRes)", "CupProc"))).toEqual(["DLG_CUP -> CupProc"]);
+      expect(loaded("FindResourceEx(hInst, RT_BITMAP, RT_DIALOG, 0);")).toEqual([]);
+      expect(loaded(show(find("(LPSTR)MAKELONG(DLG_CUP, 0)"), "CupProc"))).toEqual(["DLG_CUP -> CupProc"]);
+      expect(loaded(show(find("(LPSTR)MAKELONG(DLG_CUP, kind)"), "CupProc"))).toEqual([]);
+    });
+
+    it("is answered by the procedure of the call its handle comes to", () => {
+      const steps = `if (!(hRes = ${find("MAKEINTRESOURCE(DLG_CUP)")})) {\n  rc = 1;\n  goto done;\n}\nif (!(hBox = LoadResource(hInst, hRes))) return;\nif (lpBox = (LPSTR)LockResource(hBox)) {\n  ${show("lpBox", "(FARPROC)CupProc")}\n}\ndone:\nHide();`;
+      expect(loaded(steps)).toEqual(["DLG_CUP -> CupProc"]);
+      const two = `hCup = ${find('"Cup"')};\nhLeague = ${find('"League"')};\n${show("LoadResource(hInst, hLeague)", "LeagueProc")}\n${show("LoadResource(hInst, hCup)", "CupProc")}`;
+      expect(loaded(two)).toEqual(["Cup -> CupProc", "League -> LeagueProc"]);
+      const again = `hRes = ${find('"Cup"')};\n${show("hRes", "CupProc")}\nhRes = ${find('"League"')};\n${show("hRes", "LeagueProc")}`;
+      expect(loaded(again)).toEqual(["Cup -> CupProc", "League -> LeagueProc"]);
+      expect(loaded(`hRes = ${find('"Cup"')};\nif (isBig) ${show("hRes", "BigProc")}\nelse ${show("hRes", "CupProc")}`)).toEqual(["Cup -> null"]);
+    });
+
+    it("takes the procedure of the arm the dialog is found in", () => {
+      const arm = (name: string) => `{\n  lpProc = ${name}Proc;\n  if (!(hBox = LoadResource(hInst, ${find(`"${name}"`)}))) goto done;\n}`;
+      expect(loaded(`FARPROC lpProc;\nif (isCup) ${arm("Cup")} else ${arm("League")}\n${show("hBox", "lpProc")}\ndone:\nHide();`)).toEqual(["Cup -> CupProc", "League -> LeagueProc"]);
+      expect(loaded(`FARPROC lpProc = CupProc;\nhBox = ${find('"Cup"')};\nif (isBig) lpProc = BigProc;\n${show("hBox", "lpProc")}`)).toEqual(["Cup -> null"]);
+      expect(loaded(`FARPROC lpProc = CupProc;\nhBox = ${find('"Cup"')};\nlpProc = BigProc;\n${show("hBox", "lpProc")}`)).toEqual(["Cup -> BigProc"]);
+    });
+
+    it("has no procedure where only an arm it does not come through names one", () => {
+      const cup = `hBox = ${find('"Cup"')};`;
+      const big = `lpProc = BigProc;\n  hBox = ${find('"Big"')};`;
+      const expected = ["Big -> BigProc", "Cup -> null"];
+      expect(loaded(`FARPROC lpProc;\nif (isBig) {\n  ${big}\n} else {\n  ${cup}\n}\n${show("hBox", "lpProc")}`)).toEqual(expected);
+      // The variable of another function's making: what this one gives it is still the other arm's.
+      expect(loaded(`if (isBig) {\n  ${big}\n} else {\n  ${cup}\n}\n${show("hBox", "lpProc")}`)).toEqual(expected);
+      expect(loaded(`FARPROC lpProc;\nswitch (kind) {\ncase 1:\n  ${big}\n  break;\ncase 2:\n  ${cup}\n  break;\n}\n${show("hBox", "lpProc")}`)).toEqual(expected);
+      expect(loaded(`FARPROC lpProc;\nif (isBig) {\n  ${big}\n  goto show;\n}\n${cup}\nshow:\n${show("hBox", "lpProc")}`)).toEqual(expected);
+      // A window procedure makes it for one message, and loads the dialog for another.
+      const message = `switch (msg) {\ncase WM_CREATE:\n  lpProc = MakeProcInstance(CupProc, hInst);\n  break;\ncase WM_COMMAND:\n  ${cup}\n  ${show("hBox", "lpProc")}\n  break;\n}`;
+      expect(loaded(`static FARPROC lpProc;\n${message}`)).toEqual(["Cup -> CupProc"]);
+    });
+
+    it("is not what a dialog returns, nor what a program builds from something it counts", () => {
+      const first = `hDlg = CreateDialogIndirect(hInst, LoadResource(hInst, ${find('"Cup"')}), hWnd, CupProc);\n`;
+      expect(loaded(`${first}${show("BuildTools(hDlg)", "BigProc")}`)).toEqual(["Cup -> CupProc"]);
+      expect(loaded(`${first}lpNext = BuildNext(hDlg);\n${show("lpNext", "BigProc")}`)).toEqual(["Cup -> CupProc"]);
+      const locked = `lpBox = LockResource(LoadResource(hInst, ${find('"Cup"')}));\n`;
+      expect(loaded(`${locked}lpBuilt = BuildList(CountItems(lpBox));\n${show("lpBuilt", "BigProc")}`)).toEqual(["Cup? -> null"]);
+      expect(loaded(`${locked}count = CountItems(lpBox);\n${show("BuildList(count)", "BigProc")}`)).toEqual(["Cup? -> null"]);
+      // A copy of it is.
+      expect(loaded(`${locked}${show("CopyBox(lpBox)", "CupProc")}`)).toEqual(["Cup -> CupProc"]);
+      expect(loaded(`hRes = ${find('"Cup"')};\nhCopy = GlobalAlloc(GHND, SizeofResource(hInst, hRes));\nlpCopy = GlobalLock(hCopy);\nmemcpy(lpCopy, LockResource(LoadResource(hInst, hRes)), 9);\n${show("lpCopy", "CupProc")}`)).toEqual(["Cup -> CupProc"]);
+    });
+
+    it("is opened once by a function that first asks whether it is there", () => {
+      const ask = (name: string) => `if (!${find(name)}) return;\nhBox = LoadResource(hInst, ${find(name)});\n${show("hBox", "CupProc")}`;
+      expect(loaded(ask('"Cup"'))).toEqual(["Cup -> CupProc"]);
+      expect(source(`void Run(LPSTR name)\n{\n${ask("name")}\n}\n`).dialogs).toMatchObject([{ isOnlyFound: false, passedOn: { resource: 0 }, procedure: "CupProc" }]);
+      expect(loaded(`if (!${find('"Cup"')}) return;\nDialogBox(hInst, "Cup", hWnd, CupProc);`)).toEqual(["Cup -> CupProc"]);
+    });
+
+    it("is only found where another template is shown, or none", () => {
+      expect(loaded(`hRes = ${find('"Cup"')};\n${show("lpBuilt", "CupProc")}`)).toEqual(["Cup? -> null"]);
+      expect(loaded(`hCup = LoadResource(hInst, ${find('"Cup"')});`)).toEqual(["Cup? -> null"]);
+      expect(loaded(`hRes = ${find('"Cup"')};\nhRes = Build();\n${show("hRes", "CupProc")}`)).toEqual(["Cup? -> null"]);
+    });
+
+    it("is named by the callers of a function that takes the name, the type or the procedure", () => {
+      const load = "HANDLE LoadAny(LPSTR name, LPSTR type)\n{\n  return LoadResource(hInst, FindResource(hInst, name, type));\n}\n";
+      expect(source(load).dialogs).toMatchObject([{ isOnlyFound: true, passedOn: { resource: 0, type: 1, procedure: -1 } }]);
+      const run = `void Run(LPSTR name, FARPROC proc)\n{\n  HANDLE hRes = ${find("name")};\n  ${show("LoadResource(hInst, hRes)", "proc")}\n}\n`;
+      expect(source(run).dialogs).toMatchObject([{ isOnlyFound: false, passedOn: { resource: 0, type: -1, procedure: 1 } }]);
+      // The type is the caller's, the name is not: nothing says that a dialog is meant.
+      expect(source('void Pick(LPSTR type)\n{\n  FindResource(hInst, "Cup", type);\n}\n').dialogs).toEqual([]);
+      const calls = source(`void Show(HWND hWnd, LPSTR kind)\n{\n  LoadAny("Grass", RT_BITMAP);\n  LoadAny("Flag", lpAny);\n  hBox = LoadAny("Cup", RT_DIALOG);\n  ${show("hBox", "CupProc")}\n}\nHANDLE Again(LPSTR name, LPSTR kind)\n{\n  return LoadAny(name, kind);\n}\n`);
+      expect(calls.callsOf("LoadAny", { resource: 0, type: 1, procedure: -1 }, true)).toMatchObject([
+        { resource: "Cup", procedure: "CupProc", isOnlyFound: false },
+        { resource: "name", isOnlyFound: true, passedOn: { resource: 0, type: 1, procedure: -1 } },
+      ]);
+    });
+  });
 });
