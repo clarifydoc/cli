@@ -101,7 +101,7 @@ impl<'a> Condition<'a> {
             enter(&mut way, *root);
             while let (Some(level), true) = (way.last_mut(), stops.peek().is_some()) {
                 if level.children.is_empty() {
-                    let end = start + level.part.node.end_byte() - root.node.start_byte();
+                    let end = start + level.part.end() - root.start();
                     while let Some(stop) = stops.next_if(|stop| stop.at < end) {
                         let word = found[stop.guard].1;
                         read(&way, &stop, js_regex!(r"^in\s").test(word), &mut guards[stop.guard]);
@@ -188,7 +188,7 @@ fn read<'a>(way: &[Level<'a>], stop: &Stop, is_membership: bool, guard: &mut Gua
     if is_membership {
         // Only the nearest comparison says it, of whose result an outer one speaks.
         let nearest = way[from..].iter().rev().find(|level| level.part.kind().contains("comparison"));
-        let is_not_in = |part: &Part| !part.node.is_named() && js_regex!(r"^not\s+in$").test(part.text());
+        let is_not_in = |part: &Part| !part.is_named() && js_regex!(r"^not\s+in$").test(part.text());
         guard.is_negated ^= nearest.is_some_and(|level| level.children.iter().any(is_not_in));
     }
     if stop.reads == Reads::Both {
@@ -216,7 +216,7 @@ fn is_compared_to_false(above: Part, part: Part) -> bool {
     if !js_regex!(r"^(?:false|False)$").test(other.text()) {
         return false;
     }
-    let operator = above.field("operator").or_else(|| above.children().into_iter().find(|child| !child.node.is_named()));
+    let operator = above.field("operator").or_else(|| above.children().into_iter().find(|child| !child.is_named()));
     operator.is_some_and(|operator| js_regex!(r"^(?:===?|is)$").test(operator.text()))
 }
 
@@ -242,8 +242,8 @@ fn is_receiver_negated(call: Part) -> bool {
 ///
 // port: src/extractors/plugins/shared/handler-taint.ts#deepestAt@acb9eae6920c
 fn deepest(root: Part, at: isize) -> Part {
-    let start = root.node.start_byte() as isize;
-    let holds = |part: &Part| (part.node.start_byte() as isize - start..part.node.end_byte() as isize - start).contains(&at);
+    let start = root.start() as isize;
+    let holds = |part: &Part| (part.start() as isize - start..part.end() as isize - start).contains(&at);
     let mut part = root;
     while let Some(next) = part.children().into_iter().find(holds) {
         part = next;
@@ -261,5 +261,5 @@ fn place_of(root: Part, name: &str) -> Option<usize> {
         }
         part.children().into_iter().find_map(|child| first(child, name))
     }
-    first(root, name).map(|part| part.node.start_byte() - root.node.start_byte())
+    first(root, name).map(|part| part.start() - root.start())
 }

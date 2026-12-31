@@ -1,30 +1,169 @@
-//! A node of a tree with the text that the tree was made of.
+//! A node of a tree with the text that the tree was made of. The tree is the one a reader has of the runtime, or the copy of
+//! one that `file-tree` makes.
 
-use tree_sitter::Node;
+use file_tree::Names;
+
+#[derive(Clone, Copy)]
+enum Node<'a> {
+    Runtime(tree_sitter::Node<'a>),
+    /// Its kind and its field are numbers, which the grammar has names for.
+    Copied(file_tree::Node<'a>, &'a Names),
+}
 
 #[derive(Clone, Copy)]
 pub struct Part<'a> {
-    pub node: Node<'a>,
+    node: Node<'a>,
     source: &'a str,
 }
 
 impl PartialEq for Part<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.node.id() == other.node.id()
+        self.id() == other.id()
     }
 }
 
 impl<'a> Part<'a> {
-    pub fn new(node: Node<'a>, source: &'a str) -> Self {
-        Part { node, source }
+    /// The whole of a tree of the runtime.
+    pub fn of(tree: &'a tree_sitter::Tree, source: &'a str) -> Self {
+        Part { node: Node::Runtime(tree.root_node()), source }
+    }
+
+    /// The whole of a copied tree. The names are those of the grammar it was read with.
+    pub fn of_copy(tree: &'a file_tree::Tree<'a>, names: &'a Names, source: &'a str) -> Self {
+        Part { node: Node::Copied(tree.root(), names), source }
     }
 
     fn with(self, node: Node<'a>) -> Self {
         Part { node, ..self }
     }
 
+    fn runtime(self, node: tree_sitter::Node<'a>) -> Self {
+        self.with(Node::Runtime(node))
+    }
+
+    /// What no other part of its tree has.
+    pub fn id(self) -> usize {
+        match self.node {
+            Node::Runtime(node) => node.id(),
+            Node::Copied(node, _) => node.index(),
+        }
+    }
+
     pub fn kind(self) -> &'a str {
-        self.node.kind()
+        match self.node {
+            Node::Runtime(node) => node.kind(),
+            Node::Copied(node, names) => names.kind_name(node.kind()),
+        }
+    }
+
+    /// Whether the grammar has a name for it.
+    pub fn is_named(self) -> bool {
+        match self.node {
+            Node::Runtime(node) => node.is_named(),
+            Node::Copied(node, _) => node.is_named(),
+        }
+    }
+
+    /// The byte of the source that it begins at.
+    pub fn start(self) -> usize {
+        match self.node {
+            Node::Runtime(node) => node.start_byte(),
+            Node::Copied(node, _) => node.start(),
+        }
+    }
+
+    /// The byte behind its last one.
+    pub fn end(self) -> usize {
+        match self.node {
+            Node::Runtime(node) => node.end_byte(),
+            Node::Copied(node, _) => node.end(),
+        }
+    }
+
+    /// The line it begins on, from 1.
+    pub fn line(self) -> u32 {
+        let row = match self.node {
+            Node::Runtime(node) => node.start_position().row,
+            Node::Copied(node, _) => node.row(),
+        };
+        row as u32 + 1
+    }
+
+    pub fn parent(self) -> Option<Self> {
+        match self.node {
+            Node::Runtime(node) => node.parent().map(|node| self.runtime(node)),
+            Node::Copied(node, names) => node.parent().map(|node| self.with(Node::Copied(node, names))),
+        }
+    }
+
+    pub fn children(self) -> Vec<Self> {
+        match self.node {
+            Node::Runtime(node) => node.children(&mut node.walk()).map(|node| self.runtime(node)).collect(),
+            Node::Copied(node, names) => node.children().map(|node| self.with(Node::Copied(node, names))).collect(),
+        }
+    }
+
+    /// The children that the grammar has a name for.
+    pub fn named(self) -> Vec<Self> {
+        match self.node {
+            Node::Runtime(node) => node.named_children(&mut node.walk()).map(|node| self.runtime(node)).collect(),
+            Node::Copied(node, names) => node.named_children().map(|node| self.with(Node::Copied(node, names))).collect(),
+        }
+    }
+
+    pub fn first_named(self) -> Option<Self> {
+        match self.node {
+            Node::Runtime(node) => node.named_child(0).map(|node| self.runtime(node)),
+            Node::Copied(node, names) => node.named_children().next().map(|node| self.with(Node::Copied(node, names))),
+        }
+    }
+
+    pub fn is_leaf(self) -> bool {
+        match self.node {
+            Node::Runtime(node) => node.child_count() == 0,
+            Node::Copied(node, _) => node.children().next().is_none(),
+        }
+    }
+
+    /// The named part before this one in the same parent.
+    pub fn previous_named(self) -> Option<Self> {
+        match self.node {
+            Node::Runtime(node) => node.prev_named_sibling().map(|node| self.runtime(node)),
+            Node::Copied(node, names) => {
+                let before = node.parent()?.named_children().take_while(|child| child.index() < node.index());
+                before.last().map(|node| self.with(Node::Copied(node, names)))
+            }
+        }
+    }
+
+    /// The named part behind this one in the same parent.
+    pub fn next_named(self) -> Option<Self> {
+        match self.node {
+            Node::Runtime(node) => node.next_named_sibling().map(|node| self.runtime(node)),
+            Node::Copied(node, names) => {
+                let behind = node.parent()?.named_children().find(|child| child.index() > node.index());
+                behind.map(|node| self.with(Node::Copied(node, names)))
+            }
+        }
+    }
+
+    pub fn field(self, name: &str) -> Option<Self> {
+        match self.node {
+            Node::Runtime(node) => node.child_by_field_name(name).map(|node| self.runtime(node)),
+            Node::Copied(node, names) => node.child(names.field(name)?).map(|node| self.with(Node::Copied(node, names))),
+        }
+    }
+
+    /// Every part that stands in this field.
+    pub fn fields(self, name: &str) -> Vec<Self> {
+        match self.node {
+            Node::Runtime(node) => node.children_by_field_name(name, &mut node.walk()).map(|node| self.runtime(node)).collect(),
+            Node::Copied(node, names) => {
+                let field = names.field(name);
+                let of_field = node.children().filter(|child| field == Some(child.field()));
+                of_field.map(|node| self.with(Node::Copied(node, names))).collect()
+            }
+        }
     }
 
     pub fn is(self, kind: &str) -> bool {
@@ -32,36 +171,13 @@ impl<'a> Part<'a> {
     }
 
     pub fn text(self) -> &'a str {
-        &self.source[self.node.byte_range()]
-    }
-
-    /// The line it begins on, from 1.
-    pub fn line(self) -> u32 {
-        self.node.start_position().row as u32 + 1
+        &self.source[self.start()..self.end()]
     }
 
     /// Where it begins on its line, in UTF-16 units.
     pub fn column(self) -> u32 {
-        let start = self.node.start_byte();
-        js_regex::units(&self.source[start - self.node.start_position().column..start]) as u32
-    }
-
-    pub fn field(self, name: &str) -> Option<Self> {
-        self.node.child_by_field_name(name).map(|node| self.with(node))
-    }
-
-    /// Every part that stands in this field.
-    pub fn fields(self, name: &str) -> Vec<Self> {
-        self.node.children_by_field_name(name, &mut self.node.walk()).map(|node| self.with(node)).collect()
-    }
-
-    pub fn children(self) -> Vec<Self> {
-        self.node.children(&mut self.node.walk()).map(|node| self.with(node)).collect()
-    }
-
-    /// The children that the grammar has a name for.
-    pub fn named(self) -> Vec<Self> {
-        self.node.named_children(&mut self.node.walk()).map(|node| self.with(node)).collect()
+        let before = &self.source[..self.start()];
+        js_regex::units(&before[before.rfind('\n').map_or(0, |at| at + 1)..]) as u32
     }
 
     /// The named children of what stands in a field.
@@ -88,45 +204,18 @@ impl<'a> Part<'a> {
 
     /// The text of this part behind one that stands in it.
     pub fn text_behind(self, inner: Self) -> &'a str {
-        &self.source[inner.node.end_byte()..self.node.end_byte()]
+        &self.source[inner.end()..self.end()]
     }
 
     /// The first named part in this one that begins at a byte of the source or behind it.
     ///
     // port: src/extractors/plugins/shared/handler-taint.ts#firstNamedFrom@18fdb28f8314
     pub fn first_from(self, at: usize) -> Option<Self> {
-        self.named().into_iter().find_map(|part| match part.node.byte_range() {
-            range if range.start >= at => Some(part),
-            range if range.end > at => part.first_from(at),
+        self.named().into_iter().find_map(|part| match part {
+            part if part.start() >= at => Some(part),
+            part if part.end() > at => part.first_from(at),
             _ => None,
         })
-    }
-
-    pub fn first_named(self) -> Option<Self> {
-        self.node.named_child(0).map(|node| self.with(node))
-    }
-
-    /// Whether the grammar has a name for it.
-    pub fn is_named(self) -> bool {
-        self.node.is_named()
-    }
-
-    pub fn is_leaf(self) -> bool {
-        self.node.child_count() == 0
-    }
-
-    pub fn parent(self) -> Option<Self> {
-        self.node.parent().map(|node| self.with(node))
-    }
-
-    /// The named part before this one in the same parent.
-    pub fn previous_named(self) -> Option<Self> {
-        self.node.prev_named_sibling().map(|node| self.with(node))
-    }
-
-    /// The named part behind this one in the same parent.
-    pub fn next_named(self) -> Option<Self> {
-        self.node.next_named_sibling().map(|node| self.with(node))
     }
 
     /// Calls `each` for this part and all named ones in it, in the order of the text.

@@ -286,7 +286,7 @@ impl<'a> Follower<'_, 'a> {
         // `scheme + "://" + host`: it begins with the scheme, and the host is the value behind that.
         // port: src/extractors/plugins/shared/handler-taint.ts#SCHEME_END_RE@44288daa9574
         let Some(scheme) = js_regex!(r#"^[\s)}"'`+@$]*:\/\/(?![\w[])"#).exec(value.text_behind(first), 0) else { return true };
-        let Some(host) = value.first_from(first.node.end_byte() + scheme.end()) else { return false };
+        let Some(host) = value.first_from(first.end() + scheme.end()) else { return false };
         let code = self.code(host, false);
         // port: src/extractors/plugins/shared/handler-taint.ts#HOST_END_RE@06fd8fd158fc
         self.way_of(&code, None).is_none() && js_regex!(r#"^[\s)}"'`+@$]*[/?#:]"#).test(value.text_behind(host))
@@ -379,7 +379,7 @@ impl<'a> Follower<'_, 'a> {
         }
         let mut given: Given = into.0.iter().map(|(name, way)| (name.clone(), way.is_file_name)).collect();
         given.sort();
-        let key = (target.function.node.id(), given);
+        let key = (target.function.id(), given);
         if let Some(known) = self.file.summaries.get(&key) {
             return Some(known.clone());
         }
@@ -462,14 +462,14 @@ impl<'a> Follower<'_, 'a> {
         let mut part = inner;
         while let Some(outer) = part.parent().filter(|outer| !self.is_function(*outer)) {
             // port: src/extractors/plugins/shared/handler-taint.ts#ARGUMENT_LIST_RE@cba627561db3
-            let is_behind = |child: &Part| child.node.start_byte() >= part.node.end_byte() && child.text() == name;
+            let is_behind = |child: &Part| child.start() >= part.end() && child.text() == name;
             if js_regex!(r"argument(?:s|_list)$").test(outer.kind()) && outer.children().iter().any(is_behind) {
                 return true;
             }
             // port: src/extractors/plugins/shared/handler-taint.ts#CALL_TYPE_RE@b9e36ea1e6db
             if js_regex!(r"(?:^|_)(?:call|invocation)(?:_expression)?$").test(outer.kind()) {
                 let children = outer.children();
-                let first = children.first().filter(|first| first.node.end_byte() <= part.node.start_byte());
+                let first = children.first().filter(|first| first.end() <= part.start());
                 return match first {
                     Some(first) => js_regex!(r"[\w$]+").exec(first.text(), 0).is_some_and(|word| word.as_str() == name),
                     None => children.into_iter().filter(|child| *child != part).any(|child| mentions(&self.code(child, false), name)),

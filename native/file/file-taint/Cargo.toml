@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 file-core = { workspace = true }
 file-program = { workspace = true }
+file-tree = { workspace = true }
 js_regex = { workspace = true }
 lookup = { workspace = true }
 model = { workspace = true }

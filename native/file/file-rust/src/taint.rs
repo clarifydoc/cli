@@ -17,7 +17,8 @@ pub fn taint(text: &str) -> Option<Taint<'_>> {
         return None;
     }
     let tree = parsed(&without_raw_borrows(text)).filter(|tree| !tree.root_node().has_error())?;
-    Some(followed(&tree, text, &RustTaint::new(Part::new(tree.root_node(), text), text)))
+    let root = Part::of(&tree, text);
+    Some(followed(root, &RustTaint::new(root, text)))
 }
 
 /// A text in which every `&raw` that is no `&raw const x` or `&raw mut x` is spelled `&raX`: the grammar takes each for the

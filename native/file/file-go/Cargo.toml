@@ -29,3 +29,4 @@ go_grammar = { workspace = true }
 
 [dev-dependencies]
 file-core = { workspace = true, features = ["testing"] }
+file-tree = { workspace = true }

@@ -17,20 +17,19 @@ use file_core::Tainted;
 use file_program::{Sink, Taint, TaintedFunction};
 use js_regex::js_regex;
 use lookup::LookupMap;
-use tree_sitter::Tree;
 
 pub use names::{bound_names, names_where};
 pub use part::Part;
 pub use spec::{Assignment, Call, Danger, Pattern, TaintSpec, Worth};
 use walk::{Facts, File, Way, Ways};
 
-/// Follows the values of requests through the functions of a tree. `text` is what the tree was made of.
+/// Follows the values of requests through the functions of a tree.
 ///
 // port: src/extractors/plugins/shared/handler-taint.ts#handlerTaint@3efae7b94837
-pub fn followed(tree: &Tree, text: &str, spec: &dyn TaintSpec) -> Taint<'static> {
+pub fn followed(root: Part, spec: &dyn TaintSpec) -> Taint<'static> {
     let mut functions = Vec::new();
     let mut by_name: LookupMap<&str, Vec<Part>> = LookupMap::new();
-    Part::new(tree.root_node(), text).each_named(&mut |part| {
+    root.each_named(&mut |part| {
         if spec.functions().contains(&part.kind()) {
             functions.push(part);
             if let Some(name) = spec.function_name(part).filter(|name| !name.is_empty()) {

@@ -100,6 +100,7 @@ version = "0.1.0"
 dependencies = [
  "file-core",
  "file-program",
+ "file-tree",
  "js_regex",
  "lookup",
  "model",
@@ -143,6 +144,7 @@ dependencies = [
  "file-module",
  "file-program",
  "file-taint",
+ "file-tree",
  "file-walk",
  "go_grammar",
  "js_regex",

@@ -19,7 +19,10 @@ pub fn taint(text: &str) -> Option<Taint<'_>> {
         return None;
     }
     let tree = parse(text.as_bytes()).filter(|tree| !tree.root_node().has_error())?;
-    let root = Part::new(tree.root_node(), text);
+    taint_in(Part::of(&tree, text))
+}
+
+fn taint_in(root: Part) -> Option<Taint<'static>> {
     if ends_without_name(root) {
         return None;
     }
@@ -27,7 +30,7 @@ pub fn taint(text: &str) -> Option<Taint<'_>> {
     if requests.is_empty() {
         return Some(Taint::default());
     }
-    Some(followed(&tree, text, &GoTaint::new(root, &requests)))
+    Some(followed(root, &GoTaint::new(root, &requests)))
 }
 
 /// Whether the last token of a tree has no name: the end of the text where it ends a statement, in a file without a line feed
@@ -354,10 +357,16 @@ impl TaintSpec for GoTaint<'_> {
 mod tests {
     use super::*;
 
-    /// The reader reads each file before this and loads the grammar.
+    /// The reader reads each file before this and loads the grammar. A copy of the tree says the same.
     fn taint_of(text: &str) -> Option<Taint<'_>> {
         crate::reader::read_text("");
-        taint(text)
+        let taint = taint(text);
+        let copy = file_tree::read(go_grammar::LANGUAGE, text).unwrap();
+        if taint.is_some() {
+            let of_copy = taint_in(Part::of_copy(&copy, &file_tree::Names::of(go_grammar::LANGUAGE), text));
+            assert_eq!(format!("{of_copy:?}"), format!("{taint:?}"), "{text}");
+        }
+        taint
     }
 
     /// The findings, the parameters that reach a call and the calls into other files, each as a line, in a text of the web
@@ -381,6 +390,29 @@ mod tests {
 
     fn lines(statements: &str) -> Vec<u32> {
         told(statements, "").iter().filter(|told| told.contains("unsanitized")).map(|told| told.split(' ').next().unwrap().parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn a_copied_tree_has_the_parts_of_the_one_it_was_made_from() {
+        let text = "package league\n\nfunc (club *Club) Kick(first, last string, kits ...int) (int, error) {\n\ts := `é🏆\n` + \"a\"; if s := f(1, s); !s {\n\t\treturn 1, nil\n\t}\n}\n";
+        crate::reader::read_text("");
+        let (tree, copy) = (parse(text.as_bytes()).unwrap(), file_tree::read(go_grammar::LANGUAGE, text).unwrap());
+        let names = file_tree::Names::of(go_grammar::LANGUAGE);
+        let places = |parts: Vec<Part>| parts.into_iter().map(|part| (part.start(), part.end(), part.kind().to_string())).collect::<Vec<_>>();
+        let place = |part: Option<Part>| places(part.into_iter().collect());
+        let told = |part: Part| {
+            let at = (part.kind().to_string(), part.text().to_string(), part.line(), part.column(), part.is_named(), part.is_leaf());
+            let beside = [part.parent(), part.first_named(), part.previous_named(), part.next_named()].map(place);
+            let fields = ["name", "parameters", "left", "condition", "type", "result", "none"];
+            (at, beside, places(part.children()), places(part.named()), fields.map(|field| (place(part.field(field)), places(part.fields(field)))))
+        };
+        let (mut parts, mut of_copy) = (vec![Part::of(&tree, text)], vec![Part::of_copy(&copy, &names, text)]);
+        while let (Some(part), Some(copied)) = (parts.pop(), of_copy.pop()) {
+            assert_eq!(told(copied), told(part));
+            assert!(copied == copied && copied.parent() != Some(copied));
+            parts.extend(part.children());
+            of_copy.extend(copied.children());
+        }
     }
 
     #[test]
