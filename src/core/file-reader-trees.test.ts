@@ -179,7 +179,7 @@ const RUST_WEB: Record<string, string> = {
   ].join("\n"),
   // A path is cut from its start: three colons stand in what a macro is given.
   "garage/src/odd.rs": '#[derive(kits:::Home, league::Away)]\nstruct Car;\npass! {\nuse kits:::home;\n}\nfn app() -> Router {\n    Router::new().nest("/a", clubs::all())\n}\n',
-  // The grammar takes `&raw.len()` for an error, so nothing of it is followed; its functions are read all the same.
+  // The grammar alone takes `&raw.len()` for an error.
   "garage/src/raw.rs": "async fn club(axum::Json(q): axum::Json<String>) {\n    pass(&raw.len());\n    Command::new(q);\n}\n",
 };
 /** The files of a project, those that are read by a grammar and those that they name. */

@@ -12,17 +12,23 @@ use tree_sitter::{Parser, Tree};
 ///
 // port: src/extractors/plugins/rust/taint.ts#rustTaint@5a8bebb36684
 pub fn taint(text: &str) -> Option<Taint<'_>> {
-    // port: src/extractors/plugins/rust/meta.ts#rustMeta@09813dc8797e
+    // port: src/extractors/plugins/rust/meta.ts#rustMeta@3bf212fde113
     if !js_regex!(r"\b(?:axum|actix_web|rocket|poem)\b").test(text) {
         return None;
     }
-    let tree = as_written(text).filter(|tree| !tree.root_node().has_error())?;
+    let tree = parsed(&without_raw_borrows(text)).filter(|tree| !tree.root_node().has_error())?;
     Some(followed(&tree, text, &RustTaint::new(Part::new(tree.root_node(), text), text)))
 }
 
-/// The tree of a text as it is written. The one that the functions are read of takes `&raw.len()` for what it is, while the
-/// grammar alone finds an error in it.
-fn as_written(text: &str) -> Option<Tree> {
+/// A text in which every `&raw` that is no `&raw const x` or `&raw mut x` is spelled `&raX`: the grammar takes each for the
+/// start of such a pointer. It is as long as the given one, whose words the parts of the tree have.
+///
+// port: src/extractors/plugins/rust/taint.ts#withoutRawBorrows@7bbb275bf443
+fn without_raw_borrows(text: &str) -> String {
+    js_regex!(r"(&\s*ra)w\b(?!\s*(?:const|mut)\b)", "g").replace(text, "$1X")
+}
+
+fn parsed(text: &str) -> Option<Tree> {
     let mut parser = Parser::new();
     parser.set_language(&tree_sitter_rust::LANGUAGE.into()).ok()?;
     parser.parse(text, None)
@@ -53,20 +59,21 @@ fn callee(function: Option<Part>) -> String {
     }
 }
 
-/// The last name of a type and what stands between its `<` and `>`: `Query` and `Search` of `web::Query<Search>`.
+/// The last name of a type and what stands between its `<` and `>`, never a lifetime: `Query` and `Search` of `web::Query<Search>`.
 struct Head<'a> {
     name: &'a str,
     arguments: Vec<Part<'a>>,
 }
 
-// port: src/extractors/plugins/rust/taint.ts#typeHead@92c977c0890a
+// port: src/extractors/plugins/rust/taint.ts#typeHead@70604f6defbe
 fn head_of(of: Option<Part>) -> Option<Head> {
     let of = of?;
     match of.kind() {
         "generic_type" => {
             let path = of.field("type")?;
             let name = if path.is("scoped_type_identifier") { path.text_in("name") } else { path.text() };
-            (!name.is_empty()).then(|| Head { name, arguments: of.named_in("type_arguments") })
+            let arguments = || of.named_in("type_arguments").into_iter().filter(|argument| !argument.is("lifetime")).collect();
+            (!name.is_empty()).then(|| Head { name, arguments: arguments() })
         }
         "scoped_type_identifier" => Some(Head { name: of.text_in("name"), arguments: Vec::new() }),
         "type_identifier" | "primitive_type" => Some(Head { name: of.text(), arguments: Vec::new() }),
@@ -247,7 +254,7 @@ struct RustTaint<'t> {
 }
 
 impl<'t> RustTaint<'t> {
-    // port: src/extractors/plugins/rust/taint.ts#rustTaintSpec@612883d7e3c0
+    // port: src/extractors/plugins/rust/taint.ts#rustTaintSpec@f3b1f10ade60
     fn new(root: Part<'t>, text: &str) -> Self {
         let requests = request_names(root);
         let any = requests.iter().map(|name| escape(name)).collect::<Vec<_>>().join("|");
@@ -304,7 +311,7 @@ fn dangers(uses_reqwest: bool) -> Vec<Danger> {
         Danger::redirect(js_regex!(r"^(?:Redirect|axum::response::Redirect|rocket::response::Redirect)::(?:to|temporary|permanent|found|see_other|moved)$"), 0),
         Danger {
             when: Some(|arguments| {
-                js_regex!(r#"^\(\s*(?:"location"|(?:header::)?LOCATION)\b"#, "i").test(arguments.first().map_or("", |header| header.text()))
+                js_regex!(r#"^\(\s*(?:"location"|(?:header::)?LOCATION\b)"#, "i").test(arguments.first().map_or("", |header| header.text()))
             }),
             ..Danger::redirect(
                 js_regex!(r"^HttpResponse::(?:Found|SeeOther|TemporaryRedirect|PermanentRedirect|MovedPermanently)\(\)\.(?:insert_header|append_header)$"),
@@ -469,6 +476,7 @@ mod tests {
             ("Path((id, kit)): Path<(u32, String)>", "kit"),
             ("Json(all): Json<HashMap<String, Vec<String>>>", "all"),
             ("Json(all): Json<Arc<Option<Value>>>", "all"),
+            ("Json(kit): Json<Cow<'static, str>>", "kit"),
             ("Json((a, b)): Json<(u8, Club)>", "b.name"),
             ("State(db): State<Db>, body: String", "body"),
         ] {
@@ -481,7 +489,6 @@ mod tests {
             ("Path((id, kit)): Path<(u32, String)>", "id"),
             ("Query(q): Query<Elsewhere>", "q"),
             ("Json(all): Json<HashMap<String, u8>>", "all"),
-            ("Json(kit): Json<Cow<'static, str>>", "kit"),
             ("body: String, State(db): State<Db>", "body"),
             ("db: Db, body: String", "body"),
             ("State(db): State<Db>, body: &String", "body"),
@@ -526,6 +533,12 @@ mod tests {
     }
 
     #[test]
+    fn a_type_that_borrows_is_what_it_borrows() {
+        assert_eq!(reached("Path(q): Path<Cow<'a, str>>", "File::open(q);"), [1]);
+        assert_eq!(reached("Path(q): Path<Cow<'a, u32>>", "File::open(q);"), []);
+    }
+
+    #[test]
     fn a_check_clears_a_name() {
         let checked = |check: &str| reached("Path(q): Path<String>", &format!("{check}\nFile::open(q);"));
         assert_eq!(checked("if !q.starts_with(\"a\") { return Err(1); }"), []);
@@ -540,6 +553,10 @@ mod tests {
         assert_eq!(all("reqwest::get(format!(\"https://league.example/{}\", q));\nreqwest::get(format!(\"{}/{q}\", base));\nreqwest::get(format!(\"{}/a\", q));\nreqwest::get(base + &q);\nreqwest::get(&(q + \"a\"));"), [3, 5]);
         assert_eq!(all("Command::new(\"sh\").arg(\"-c\").arg(&q);\nCommand::new(\"git\").arg(\"-c\").arg(&q);\nCommand::new(&q);"), [1, 3]);
         assert_eq!(all("HttpResponse::Found().insert_header((header::LOCATION, q));\nHttpResponse::Found().insert_header((\"kit\", q));"), [1]);
+        assert_eq!(
+            all("HttpResponse::Found().insert_header((\"Location\", q));\nHttpResponse::Found().insert_header((\"Locations\", q));\nHttpResponse::Found().insert_header((LOCATIONS, q));"),
+            [1]
+        );
         assert_eq!(all("File::open(Path::new(&q).file_name());\nself.db.query(Path::new(&q).file_name(), &[]);\nself.repo.query(q);"), [2]);
         assert_eq!(all("Statement::from_string(kind, q);\nStatement::from_string(q, kind);\nsqlx::query(\"a\").bind(q);"), [1]);
     }
@@ -563,9 +580,12 @@ mod tests {
     #[test]
     fn a_text_with_an_error_is_not_read() {
         assert_eq!(told("fn ("), ["none"]);
-        // The functions of this one are read, by another spelling of it.
-        assert_eq!(told("fn show() { kick(&raw.len()); }"), ["none"]);
         assert_eq!(told("fn show() { kick(&raw const kit); }"), [""; 0]);
         assert!(taint("fn show() {}").is_none());
+    }
+
+    #[test]
+    fn a_value_of_the_name_raw_is_borrowed_as_any_other() {
+        assert_eq!(reached("Path(raw): Path<String>", "kick(&raw.len(), & raw);\nlet kit = &raw const club;\nFile::open(&raw);\nFile::open(&raw.len());"), [3]);
     }
 }

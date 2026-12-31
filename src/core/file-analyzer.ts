@@ -305,7 +305,7 @@ async function regexTaintOf(language: Language, sourceText: string, filePath: st
   try {
     const parse = await getGrammarParser(grammar);
     const text = normalizeSource(sourceText);
-    const parsed = parse(text);
+    const parsed = parse(reader.parsed?.(text) ?? text);
     if (!parsed) return null;
     const tree = readableTree(parsed, text, grammar);
     try {

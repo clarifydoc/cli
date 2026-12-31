@@ -3330,6 +3330,8 @@ export interface ParserFrontEnd {
 export interface RegexTaint {
   /** Source that can hold a handler at all; a file it does not match is never parsed. */
   gate: RegExp;
+  /** The text the grammar gets, where it finds an error in right code; as long as the given one. The nodes have the text of the file. */
+  parsed?(text: string): string;
   taint(tree: import("web-tree-sitter").Tree, sourceText: string, filePath: string, facts?: import("./analysis.js").TaintFacts): import("./analysis.js").SecurityIssue[];
 }
 

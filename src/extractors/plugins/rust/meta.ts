@@ -17,7 +17,7 @@ import { blankRustCodeStrings, rustPathHeads } from "./source.js";
 import { rustDataSources } from "./own-servers.js";
 import { promoteModuleCalls } from "./module-calls.js";
 import { addRustUrlTemplates } from "./url-helpers.js";
-import { rustTaint } from "./taint.js";
+import { rustTaint, withoutRawBorrows } from "./taint.js";
 import { RUST_SECURITY_RULES } from "./security-rules.js";
 
 const RUST_BUILTINS: ReadonlySet<string> = new Set<string>([
@@ -45,7 +45,7 @@ export const rustMeta: LanguagePluginMeta = {
   treeSitter: { grammar: "rust", load: () => import("./tree-sitter.js").then((m) => m.readRustTreeSitter) },
   antlr: { grammar: "rust", load: () => import("./antlr.js").then((m) => m.readRust) },
   // Request input followed to a sink in an axum, actix-web or rocket handler, on a tree-sitter-rust parse of files that name the framework (taint.ts).
-  regexTaint: { gate: /\b(?:axum|actix_web|rocket|poem)\b/, taint: rustTaint },
+  regexTaint: { gate: /\b(?:axum|actix_web|rocket|poem)\b/, taint: rustTaint, parsed: withoutRawBorrows },
   routeResolvers: [rustTestModuleResolver, rocketMountResolver, rustNestResolver],
   // Multi-line strings, and one-line strings declaring a Rust item, are blanked so
   // their code-shaped text is not read as functions; the data sources (SQL in

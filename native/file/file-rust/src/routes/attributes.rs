@@ -65,7 +65,7 @@ fn of_handler<'t>(forms: &'t Forms<'t>, row: usize, attribute: Attribute<'t>, me
 ///
 // port: src/extractors/plugins/rust/routes.ts#normalizeParams@85668039a83a
 fn in_braces(path: &str) -> String {
-    js_regex!(r"<([^>]+?)(?:\.\.)?>", "g").replace(path, "{$1}").into()
+    js_regex!(r"<([^>]+?)(?:\.\.)?>", "g").replace(path, "{$1}")
 }
 
 /// The function that an attribute stands before, with its line: on the line of the attribute or a few lines below.

@@ -448,6 +448,14 @@ mod tests {
     }
 
     #[test]
+    fn a_function_on_one_line_tells_what_it_reaches() {
+        let one_line = "func find(kit string, name string) { db.Query(name) }";
+        assert_eq!(told("", one_line)[0], "5 find: 1 to db.Query [5 reaches the SQL text of db.Query()]");
+        let begun = "func find(name string) { q := name\ndb.Query(q)\n}";
+        assert_eq!(told("", begun)[0], "5 find: 0 to db.Query [5 q carries it > 6 reaches the SQL text of db.Query()]");
+    }
+
+    #[test]
     fn a_text_that_ends_with_a_statement_is_not_read() {
         let text = "package league\nfunc Show(c *gin.Context) {\nos.Open(c.Param(\"id\"))\n}";
         let count = |text: &str| taint_of(text).map(|taint| taint.tainted.findings.len());

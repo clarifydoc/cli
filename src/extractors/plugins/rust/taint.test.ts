@@ -141,6 +141,35 @@ fn file(name: PathBuf) {
 `)).toEqual(["16 sql-injection"]);
   });
 
+  it("reads a file with a borrowed value of the name `raw`", async () => {
+    expect(await findings(`use axum::{extract::Path, response::Redirect};
+
+async fn kick(Path(raw): Path<String>) {
+    pass(&raw.len(), & raw);
+    std::fs::read(&raw).await;
+    let kit = &raw const club;
+    Redirect::to(&raw);
+}
+`)).toEqual(["5 path-traversal", "7 open-redirect"]);
+  });
+
+  it("follows a header named by its text and a value that borrows", async () => {
+    expect(await findings(`use actix_web::{web, HttpResponse};
+use std::borrow::Cow;
+
+#[derive(Deserialize)]
+struct Search<'a> { club: Cow<'a, str>, page: Cow<'a, u32> }
+
+async fn kick(q: web::Query<Search<'_>>, to: web::Path<Cow<'static, str>>) -> HttpResponse {
+    std::fs::read(&q.club);
+    std::fs::read(&q.page);
+    HttpResponse::Found().insert_header(("Location", q.club.clone()));
+    HttpResponse::Found().insert_header(("Locations", q.club.clone()));
+    HttpResponse::Found().append_header(("location", to)).finish()
+}
+`)).toEqual(["8 path-traversal", "10 open-redirect", "12 open-redirect"]);
+  });
+
   it("does not parse a file that names no framework, nor one with syntax errors", async () => {
     expect(await findings(`async fn list(Query(q): Query<Search>) { std::fs::read(&q.name); }
 `)).toEqual([]);

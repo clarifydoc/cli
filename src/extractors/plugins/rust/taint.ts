@@ -61,13 +61,14 @@ function calleeText(fn: Node | null): string {
   }
 }
 
-/** The last path segment of a type, and its type arguments: `web::Query<Search>` → `Query`, `[Search]`. */
+/** The last path segment of a type, and its type arguments, never a lifetime: `web::Query<Search>` → `Query`, `[Search]`. */
 function typeHead(type: Node | null): { head: string; args: Node[] } | null {
   if (!type) return null;
   if (type.type === "generic_type") {
     const inner = type.childForFieldName("type");
     const head = inner?.type === "scoped_type_identifier" ? inner.childForFieldName("name")?.text : inner?.text;
-    return head ? { head, args: type.childForFieldName("type_arguments")?.namedChildren ?? [] } : null;
+    const args = type.childForFieldName("type_arguments")?.namedChildren ?? [];
+    return head ? { head, args: args.filter((a) => a.type !== "lifetime") } : null;
   }
   if (type.type === "scoped_type_identifier") return { head: type.childForFieldName("name")?.text ?? "", args: [] };
   if (type.type === "type_identifier" || type.type === "primitive_type") return { head: type.text, args: [] };
@@ -203,7 +204,7 @@ export function rustTaintSpec(requests: readonly string[], usesReqwest: boolean,
   const recv = requests.length ? `(?:${requests.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})` : "(?!)";
   const source = new RegExp(`(?<![\\w.])${recv}\\.(?:query_string|match_info|uri|path|headers|cookie|cookies|query)\\b`);
   const clientCall = usesReqwest ? "|(?:^|\\.)(?:http_?client|client|reqwest_client|http)\\.(?:get|post|put|delete|head|patch)$|^reqwest::(?:blocking::)?Client::new\\(\\)\\.(?:get|post|put|delete|head|patch)$" : "";
-  const isLocationHeader = (args: Node[]): boolean => /^\(\s*(?:"location"|(?:header::)?LOCATION)\b/i.test(args[0]?.text ?? "");
+  const isLocationHeader = (args: Node[]): boolean => /^\(\s*(?:"location"|(?:header::)?LOCATION\b)/i.test(args[0]?.text ?? "");
   return {
     functionTypes: new Set(["function_item"]),
     handler(fn) {
@@ -296,6 +297,14 @@ export function rustTaintSpec(requests: readonly string[], usesReqwest: boolean,
       { callee: /^HttpResponse::(?:Found|SeeOther|TemporaryRedirect|PermanentRedirect|MovedPermanently)\(\)\.(?:insert_header|append_header)$/, category: "open-redirect", cwe: "CWE-601", what: "the redirect target", when: isLocationHeader },
     ],
   };
+}
+
+/**
+ * `text` with every `&raw` that is no `&raw const x` or `&raw mut x` spelled `&raX`: the grammar reads each as the start
+ * of such a pointer, and a file that borrows a value named `raw` would have a syntax error.
+ */
+export function withoutRawBorrows(text: string): string {
+  return text.replace(/(&\s*ra)w\b(?!\s*(?:const|mut)\b)/g, "$1X");
 }
 
 /**

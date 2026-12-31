@@ -20,8 +20,8 @@ import { cutText } from "../../../core/cut-text.js";
  * file declares (`build_query(name)`, `self.lookup(id)`) is followed into it
  * with that parameter tainted — its sinks report with the whole path — and a
  * helper that returns a tainted parameter taints its caller's result. Two
- * calls deep at most; a helper in another file is not followed (`entries` on
- * findings covers reachability).
+ * calls deep at most; for a helper in another file `summarize` states which parameters reach a sink, one on its own
+ * line too, and core joins that to the call (`cross-file-taint.ts`).
  *
  * An `open-redirect` or `ssrf` sink is one a fixed host does not reach (`HOST_CATEGORIES`); a value led by something the
  * request does not control (`base + r.URL.Path`, `"#{root}…"`, `leadingOperand`) keeps its host; a condition that
@@ -481,14 +481,15 @@ function summarize(functions: readonly Node[], ctx: FileContext, facts: TaintFac
           return [p, { line, path: [{ line, note: `parameter ${p}` }] }];
         }));
         const sinks: TaintFacts["summaries"][number]["sinks"] = [];
-        for (const issue of taintFunction(node, seeds, { ...ctx, facts: undefined }, 1)) {
-          const first = issue.flow?.[0]?.note ?? "";
-          const p = /^parameter (\S+)/.exec(first)?.[1];
+        for (const issue of taintFunction(node, seeds, { ...ctx, facts: undefined, summary: true }, 1)) {
+          const [start, ...steps] = issue.flow ?? [];
+          // What stands on the line of the function itself is told in the note of the parameter.
+          const [, p, onItsLine] = /^parameter ([^\s;]+)(?:; ([\s\S]+))?/.exec(start?.note ?? "") ?? [];
           // As an argument position: a method's `self`/`cls` is its receiver, not an argument.
           const index = p ? all.indexOf(p) - (/^(?:self|cls)$/.test(all[0] ?? "") ? 1 : 0) : -1;
           if (index < 0) continue;
-          const sinkNote = issue.flow![issue.flow!.length - 1]!.note;
-          sinks.push({ param: index, line: issue.line, category: issue.category, cwe: issue.cwe ?? "", what: /reaches (.+?) of /.exec(sinkNote)?.[1] ?? "a sink", callee: /of (\S+)\(\)/.exec(sinkNote)?.[1] ?? "", path: issue.flow!.slice(1) });
+          const sinkNote = (steps[steps.length - 1] ?? start!).note;
+          sinks.push({ param: index, line: issue.line, category: issue.category, cwe: issue.cwe ?? "", what: /reaches (.+?) of /.exec(sinkNote)?.[1] ?? "a sink", callee: /of (\S+)\(\)/.exec(sinkNote)?.[1] ?? "", path: onItsLine ? [{ line: start!.line, note: onItsLine }, ...steps] : steps });
         }
         if (sinks.length) facts.summaries.push({ name, line: node.startPosition.row + 1, sinks });
       }
@@ -504,6 +505,8 @@ interface FileContext {
   summaries: Map<string, { issues: SecurityIssue[]; returns: Taint | null }>;
   /** Where calls into other files are recorded (handlers only). */
   facts?: TaintFacts;
+  /** The summary of a function is made: a finding tells its path even where that is one step. */
+  summary?: true;
 }
 
 function defaultFunctionName(fn: Node): string | null {
@@ -792,7 +795,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
           line,
           snippet: cutText(node.text.split("\n")[0]!.trim(), 100),
           cwe: sink.cwe,
-          ...(flow.length > 1 ? { flow } : {}),
+          ...(flow.length > 1 || ctx.summary ? { flow } : {}),
         });
         break;
       }

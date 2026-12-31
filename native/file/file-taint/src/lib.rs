@@ -67,7 +67,7 @@ pub fn followed(tree: &Tree, text: &str, spec: &dyn TaintSpec) -> Taint<'static>
 /// Which parameters of a function that is no handler reach a dangerous call, for those who call it in other files. None: none
 /// does.
 ///
-// port: src/extractors/plugins/shared/handler-taint.ts#summarize@64502ff943fb
+// port: src/extractors/plugins/shared/handler-taint.ts#summarize@18b8b27ac3a0
 fn summary<'a>(file: &mut File<'a>, function: Part<'a>) -> Option<TaintedFunction<'static>> {
     let name = file.spec.function_name(function).filter(|name| !name.is_empty())?;
     let all = file.spec.parameters(function);
@@ -80,8 +80,11 @@ fn summary<'a>(file: &mut File<'a>, function: Part<'a>) -> Option<TaintedFunctio
     let has_receiver = all.first().is_some_and(|first| js_regex!(r"^(?:self|cls)$").test(*first));
     let mut sinks = Vec::new();
     for reached in file.reached(function, given, 1) {
-        let [(_, first), .., (_, last)] = &reached.flow[..] else { continue };
-        let Some(parameter) = js_regex!(r"^parameter (\S+)").first_group(first.as_str()) else { continue };
+        let [(line, first), steps @ ..] = &reached.flow[..] else { continue };
+        let last = steps.last().map_or(first, |(_, last)| last);
+        // What stands on the line of the function itself is told in the note of the parameter.
+        let Some(start) = js_regex!(r"^parameter ([^\s;]+)(?:; ([\s\S]+))?").exec(first.as_str(), 0) else { continue };
+        let (parameter, on_its_line) = (start.get(1).unwrap_or_default(), start.get(2));
         let Some(param) = all.iter().position(|name| *name == parameter).and_then(|at| at.checked_sub(usize::from(has_receiver))) else { continue };
         // Both are taken from the note: a name of the file that stands before it on the line can be the word `reaches`.
         let what = js_regex!(r"reaches (.+?) of ").first_group(last.as_str()).unwrap_or("a sink").to_string();
@@ -93,7 +96,7 @@ fn summary<'a>(file: &mut File<'a>, function: Part<'a>) -> Option<TaintedFunctio
             cwe: reached.cwe,
             what: Cow::Owned(what),
             callee: Cow::Owned(callee),
-            path: reached.flow[1..].to_vec(),
+            path: on_its_line.map(|note| (*line, note.to_string())).into_iter().chain(steps.iter().cloned()).collect(),
         });
     }
     (!sinks.is_empty()).then(|| TaintedFunction { name: Cow::Owned(name.to_string()), line: function.line(), sinks })

@@ -92,7 +92,7 @@ impl Language for Rust {
     const CONDITIONALS: bool = false;
     const SETUP: bool = false;
     const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = Some(attribute);
-    // port: src/extractors/plugins/rust/meta.ts#rustMeta@09813dc8797e
+    // port: src/extractors/plugins/rust/meta.ts#rustMeta@3bf212fde113
     const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", multiline_strings: false };
     type Reading<'t> = program::Program<'t>;
 

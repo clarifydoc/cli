@@ -65,7 +65,7 @@ pub(crate) struct Reached {
     pub from: u32,
     pub line: u32,
     pub snippet: String,
-    /// The steps to the call. None: it is one line.
+    /// The steps to the call.
     pub flow: Steps,
 }
 
@@ -79,7 +79,8 @@ impl Reached {
             line: self.line as usize,
             snippet: self.snippet,
             cwe: Some(self.cwe),
-            flow: self.flow,
+            // One step is the line of the finding.
+            flow: if self.flow.len() > 1 { self.flow } else { Steps::new() },
         }
     }
 }
@@ -121,7 +122,7 @@ impl<'a> File<'a> {
         self.follow(function, ways, depth, false).reached
     }
 
-    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@aec572ed022d
+    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@02ddc819b550
     fn follow(&mut self, function: Part<'a>, ways: Ways, depth: u32, is_result_asked: bool) -> Summary {
         let (spec, summary) = (self.spec, Summary::default());
         let mut follower = Follower { file: self, spec, function, depth, is_result_asked, summary, ways, row: 0, checked: Vec::new(), cleared: Vec::new() };
@@ -570,10 +571,7 @@ impl<'a> Follower<'_, 'a> {
                 continue;
             }
             let line = node.line();
-            let mut flow = with_step(&way.path, line, &format!("reaches {} of {}()", danger.what, call.callee));
-            if flow.len() == 1 {
-                flow.clear();
-            }
+            let flow = with_step(&way.path, line, &format!("reaches {} of {}()", danger.what, call.callee));
             let snippet = cut_text(trim(node.text().split('\n').next().unwrap_or_default()), 100).to_string();
             let (callee, from) = (call.callee.clone(), way.line);
             self.summary.reached.push(Reached { category: danger.category, cwe: danger.cwe, what: danger.what, callee, from, line, snippet, flow });
