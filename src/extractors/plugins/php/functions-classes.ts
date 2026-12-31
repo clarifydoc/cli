@@ -38,7 +38,7 @@ function namespaceAround(n: Node): string {
 }
 
 /** The name of a `namespace_definition`; "" for the unnamed block. */
-function namespaceName(n: Node): string {
+export function namespaceName(n: Node): string {
   return n.childForFieldName("name")?.text ?? n.namedChildren.find((c) => c.type === "namespace_name")?.text ?? "";
 }
 
@@ -162,7 +162,7 @@ export class PhpExtractor extends FunctionClassExtractor {
         if (this.multiNamespace && this.classNamespace) cls.namespace = this.classNamespace;
         classes.push(cls);
       } else if (child.type === "namespace_definition") {
-        const name = child.childForFieldName("name")?.text ?? child.namedChildren.find((c) => c.type === "namespace_name")?.text;
+        const name = namespaceName(child);
         const block = child.childForFieldName("body") ?? this.findChildByType(child, "compound_statement");
         if (block) {
           const outer = this.classNamespace;
@@ -186,27 +186,31 @@ export class PhpExtractor extends FunctionClassExtractor {
     }
   }
 
-  private parseFunction(node: Node): FunctionInfo {
+  /** A function or a method. */
+  private parseFunction(node: Node, isExported = true): FunctionInfo {
     const name = node.childForFieldName("name")?.text ?? "anonymous";
     const doc = docTypesAbove(node);
     const params = this.parseParams(node.childForFieldName("parameters"), doc, node.childForFieldName("body"));
-    // A native return type wins; a docblock `@return T` types an untyped one.
-    const returnType = this.parseReturnType(node) ?? doc?.returnType ?? null;
+    const result = this.returnTypeNode(node);
+    const native = result ? this.normalizeType(result) : null;
+    const returnTypePath = result ? typePathOf(result) : doc?.returnPath;
     const body = node.childForFieldName("body");
     const fn: FunctionInfo = {
       name,
       params,
-      returnType,
+      // A native return type wins; a docblock `@return T` types an untyped one.
+      returnType: native ?? doc?.returnType ?? null,
       isAsync: false,
-      isExported: true,
+      isExported,
       decorators: this.parseAttributes(node),
       calls: extractCalls(body, "php"),
       localTypes: extractLocalTypes(body, this.fileAliases, params, doc),
-      ...docCollectionReturn(this.parseReturnType(node), doc),
-      ...this.returnPath(node, doc),
+      ...docCollectionReturn(native, doc),
+      ...(returnTypePath ? { returnTypePath } : {}),
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
     };
+    if (!body && node.children.some((c) => c.type === "abstract_modifier")) fn.abstract = true;
     const valueFlow = extractPhpValueFlow(body, params.filter(mayHoldCallable).map((p) => p.name), this.fileClassLists);
     if (valueFlow) fn.valueFlow = valueFlow;
     this.attachRequestAccess(fn, body);
@@ -264,7 +268,7 @@ export class PhpExtractor extends FunctionClassExtractor {
     if (body) {
       for (const member of body.children) {
         if (member.type === "method_declaration") {
-          const method = this.parseMethod(member);
+          const method = this.parseFunction(member, this.isPublicMember(member));
           methods.push(method);
           documented.push({ method, doc: docblockAbove(member) });
           if (method.name === "__construct") {
@@ -336,40 +340,6 @@ export class PhpExtractor extends FunctionClassExtractor {
     };
   }
 
-  private parseMethod(node: Node): FunctionInfo {
-    const name = node.childForFieldName("name")?.text ?? "anonymous";
-    const doc = docTypesAbove(node);
-    const params = this.parseParams(node.childForFieldName("parameters"), doc, node.childForFieldName("body"));
-    // A native return type wins; a docblock `@return T` types an untyped one.
-    const returnType = this.parseReturnType(node) ?? doc?.returnType ?? null;
-    const body = node.childForFieldName("body");
-    const fn: FunctionInfo = {
-      name,
-      params,
-      returnType,
-      isAsync: false,
-      isExported: this.isPublicMember(node),
-      decorators: this.parseAttributes(node),
-      calls: extractCalls(body, "php"),
-      localTypes: extractLocalTypes(body, this.fileAliases, params, doc),
-      ...docCollectionReturn(this.parseReturnType(node), doc),
-      ...this.returnPath(node, doc),
-      line: node.startPosition.row + 1,
-      endLine: node.endPosition.row + 1,
-    };
-    if (!body && node.children.some((c) => c.type === "abstract_modifier")) fn.abstract = true;
-    const valueFlow = extractPhpValueFlow(body, params.filter(mayHoldCallable).map((p) => p.name), this.fileClassLists);
-    if (valueFlow) fn.valueFlow = valueFlow;
-    this.attachRequestAccess(fn, body);
-    const effects = phpMemberEffects(body, params, (fn.localTypes ?? []).filter((l) => l.type).map((l) => l.name), docblockAbove(node), name, fn.line);
-    if (effects) Object.assign(fn, effects);
-    if (body && this.fileMayRespond) {
-      const responses = extractPhpResponses(body.text);
-      if (responses.length > 0) fn.responses = responses;
-    }
-    return fn;
-  }
-
   /**
    * Record what a handler reads from its request object. Gated on the
    * signature — only a function that receives a `$request` (or types one)
@@ -436,18 +406,6 @@ export class PhpExtractor extends FunctionClassExtractor {
   private parseParamTypePath(p: Node): string | null {
     for (const c of p.children) if (this.isTypeNode(c)) return typePathOf(c);
     return null;
-  }
-
-  private parseReturnType(node: Node): string | null {
-    const type = this.returnTypeNode(node);
-    return type ? this.normalizeType(type) : null;
-  }
-
-  /** The namespace path the result's class is written with, in the declaration or else in its docblock. */
-  private returnPath(node: Node, doc: DocTypes | undefined): { returnTypePath?: string } {
-    const type = this.returnTypeNode(node);
-    const path = type ? typePathOf(type) : doc?.returnPath;
-    return path ? { returnTypePath: path } : {};
   }
 
   private returnTypeNode(node: Node): Node | null {
