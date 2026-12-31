@@ -16,6 +16,7 @@ const FREE_TEXT_TYPE = /^(?:|str|Optional\[str\]|str\s*\|\s*None|None\s*\|\s*str
 
 const spec: TaintSpec = {
   functionTypes: new Set(["function_definition"]),
+  lambdaTypes: new Set(["lambda"]),
   handler(fn) {
     const params = fn.childForFieldName("parameters")?.namedChildren ?? [];
     const names = params.map(paramName);

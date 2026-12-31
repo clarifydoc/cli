@@ -96,6 +96,7 @@ function buildSpec(filePath: string): TaintSpec {
   const controllerFile = CONTROLLER_PATH.test(filePath);
   return {
     functionTypes: new Set(["method", "singleton_method", "do_block", "block"]),
+    lambdaTypes: new Set(["lambda"]),
     handler(fn) {
       if (fn.type === "do_block" || fn.type === "block") return routeBlock(fn) ? { taintedParams: [] } : null;
       // A `params` the method assigns itself is a local, not the request's.

@@ -106,6 +106,11 @@ impl<'a> Part<'a> {
         self.node.named_child(0).map(|node| self.with(node))
     }
 
+    /// Whether the grammar has a name for it.
+    pub fn is_named(self) -> bool {
+        self.node.is_named()
+    }
+
     pub fn is_leaf(self) -> bool {
         self.node.child_count() == 0
     }

@@ -275,7 +275,7 @@ struct RustTaint<'t> {
 }
 
 impl<'t> RustTaint<'t> {
-    // port: src/extractors/plugins/rust/taint.ts#rustTaintSpec@1ac164f7a0f4
+    // port: src/extractors/plugins/rust/taint.ts#rustTaintSpec@f547cdd676c7
     fn new(root: Part<'t>, text: &str) -> Self {
         let requests = request_names(root);
         let any = requests.iter().map(|name| escape(name)).collect::<Vec<_>>().join("|");
@@ -345,6 +345,10 @@ fn dangers(uses_reqwest: bool) -> Vec<Danger> {
 impl TaintSpec for RustTaint<'_> {
     fn functions(&self) -> &[&str] {
         &["function_item"]
+    }
+
+    fn lambdas(&self) -> &[&str] {
+        &["closure_expression"]
     }
 
     fn handler(&self, function: Part) -> Option<Vec<String>> {
@@ -570,6 +574,16 @@ mod tests {
         assert_eq!(checked("if q.contains(\"..\") { kick(); }"), [2]);
         assert_eq!(checked("if !matches!(q, \"a\" | \"b\") { return; }"), []);
         assert_eq!(checked("if q == \"a\" { return; }"), [2]);
+    }
+
+    #[test]
+    fn a_parameter_of_a_closure_is_its_own() {
+        let inner = |closure: &str| reached("Json(club): Json<Club>", &format!("let q = club.name;\n{closure}\nFile::open(q);"));
+        for own in ["|q|", "|kit, q|", "|(kit, q)|", "|&q|", "|q: &str|", "|Kit { q, .. }|", "|Kit { name: q }|", "|mut q|", "|Some(q)|"] {
+            assert_eq!(inner(&format!("kits.map({own} File::open(q));")), [3], "{own}");
+        }
+        assert_eq!((inner("kits.map(|kit| File::open(q));"), inner("kits.map(|| File::open(q));")), (vec![2, 3], vec![2, 3]));
+        assert_eq!((inner("q.split(' ').map(|q| File::open(q));"), inner("fn wash(q: &str) { File::open(q); }")), (vec![2, 3], vec![3]));
     }
 
     #[test]

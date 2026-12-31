@@ -24,6 +24,7 @@ const attributeNames = (n: Node): string[] =>
 
 const spec: TaintSpec = {
   functionTypes: new Set(["method_declaration"]),
+  lambdaTypes: new Set(["lambda_expression", "anonymous_method_expression", "local_function_statement"]),
   handler(fn) {
     if (!attributeNames(fn).some((a) => ACTION.test(a))) return null;
     const tainted: string[] = [];

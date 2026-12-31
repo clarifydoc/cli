@@ -27,6 +27,7 @@ const annotationNames = (n: Node): string[] =>
 
 const spec: TaintSpec = {
   functionTypes: new Set(["method_declaration"]),
+  lambdaTypes: new Set(["lambda_expression", "constructor_declaration"]),
   handler(fn) {
     if (!annotationNames(fn).some((a) => MAPPING.test(a))) return null;
     const tainted: string[] = [];
@@ -107,6 +108,7 @@ const ktAnnotations = (n: Node): string[] => annotationNodes(n).map((a) => annot
 const kotlinSpec: TaintSpec = {
   ...spec,
   functionTypes: new Set(["function_declaration"]),
+  lambdaTypes: new Set(["lambda_literal", "anonymous_function"]),
   handler(fn) {
     if (ktAnnotations(fn).some((a) => MAPPING.test(a))) {
       const tainted: string[] = [];

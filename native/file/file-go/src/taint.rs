@@ -408,6 +408,25 @@ mod tests {
     }
 
     #[test]
+    fn a_parameter_of_a_function_in_another_is_its_own() {
+        let inner = |function: &str| lines(&format!("q := c.Query(\"q\")\n{function}\nos.Open(q)"));
+        for own in ["q string", "kit, q string", "q ...string", "q func(kit string) string"] {
+            assert_eq!(inner(&format!("each(func({own}) {{ os.Open(q) }})")), [5], "{own}");
+        }
+        assert_eq!(inner("each(func(kit Kit) { os.Open(q) })"), [4, 5]);
+        assert_eq!(inner("each(func() { os.Open(q) })"), [4, 5]);
+        // Given the outer value: where it stands, or of what the call is made on.
+        assert_eq!((inner("func(q string) { os.Open(q) }(q)"), inner("func(q string) { os.Open(q) }(\"a\")")), (vec![4, 5], vec![5]));
+        assert_eq!((inner("q.Each(func(q string) { os.Open(q) })"), inner("load(q).Each(func(q string) { os.Open(q) })")), (vec![4, 5], vec![5]));
+        assert_eq!((inner("each(func(q string) { os.Open(q) }, q)"), inner("each(q, func(q string) { os.Open(q) })")), (vec![4, 5], vec![5]));
+        // What happens to its own name stays in it, and a check of the outer name does not count in it.
+        assert_eq!(lines("q := \"a\"\neach(func(q string) { q = c.Query(\"q\") })\nos.Open(q)"), []);
+        assert_eq!(lines("q := c.Query(\"q\")\nif !validKit(q) {\nreturn\n}\neach(func(q string) { q = c.Query(\"q\"); os.Open(q) })\nos.Open(q)"), [7]);
+        let field = "var req struct { Name string }\nc.Bind(&req)\neach(func(req Kit) { os.Open(req.Name) })\nos.Open(req.Name)";
+        assert_eq!(lines(field), [6]);
+    }
+
+    #[test]
     fn some_values_are_safe_in_some_calls() {
         assert_eq!(lines("q := c.Query(\"q\")\nos.Open(filepath.Join(\"/kits\", filepath.Base(q)))\nos.Open(filepath.Join(q, filepath.Base(q)))"), [5]);
         assert_eq!(lines("q := c.Query(\"q\")\nhttp.Get(\"https://league.example/\" + q)\nhttp.Get(\"https://\" + q)\nhttp.Get(q + \"a\")"), [5, 6]);

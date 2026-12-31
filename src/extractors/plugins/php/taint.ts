@@ -23,6 +23,7 @@ function enclosingClassName(n: Node): string | null {
 
 const spec: TaintSpec = {
   functionTypes: new Set(["program", "function_definition", "method_declaration"]),
+  lambdaTypes: new Set(["anonymous_function", "arrow_function"]),
   handler(fn) {
     // A script: its own top level, when it reads the superglobals.
     if (fn.type === "program") return SUPERGLOBAL.test(fn.text) ? { taintedParams: [] } : null;

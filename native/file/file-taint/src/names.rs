@@ -76,6 +76,62 @@ fn name_of(parameter: Part<'_>) -> Option<&str> {
     }
 }
 
+/// Whether a kind is a list of parameters, and not one of the parameters of a type.
+///
+// port: src/extractors/plugins/shared/handler-taint.ts#PARAM_LIST_RE@5a5a009e1992
+fn is_parameter_list(part: Part) -> bool {
+    js_regex!(r"^(?!type_)\w*parameters$|parameter_list$").test(part.kind())
+}
+
+/// The names that a function in another one has as its parameters. One whose value is the outer one where it is not given
+/// (`lambda kit=kit: …`) still has that.
+///
+// port: src/extractors/plugins/shared/handler-taint.ts#ownParams@7bfeceaf4033
+pub(crate) fn own_parameters(function: Part<'_>) -> Vec<&str> {
+    let list = function.field("parameters").or_else(|| function.field("parameter"));
+    let Some(list) = list.or_else(|| function.named().into_iter().find(|part| is_parameter_list(*part))) else { return Vec::new() };
+    let parameters = if is_parameter_list(list) { list.named() } else { vec![list] };
+    let names = parameters.into_iter().flat_map(|parameter| {
+        let value = parameter.text().split_once('=').map(|(_, value)| value);
+        bound_parameters(parameter).into_iter().filter(move |name| !value.is_some_and(|value| mentions(value, name)))
+    });
+    names.collect()
+}
+
+/// Every name that a parameter or a list of them gives a value, those in a pattern too: no type and no value it has where it
+/// is not given.
+///
+// port: src/extractors/plugins/shared/handler-taint.ts#boundParams@aadfb9a5041e
+// port: src/extractors/plugins/shared/handler-taint.ts#PARAM_NAME_TYPES@4a43b7580e7e
+fn bound_parameters(part: Part<'_>) -> Vec<&str> {
+    match part.kind() {
+        "identifier"
+        | "simple_identifier"
+        | "variable_name"
+        | "implicit_parameter"
+        | "shorthand_property_identifier_pattern"
+        | "shorthand_field_identifier" => return vec![part.text()],
+        kind if js_regex!(r"attribute|annotation|modifier").test(kind) => return Vec::new(),
+        _ => {}
+    }
+    if let Some(pattern) = part.field("pattern") {
+        return bound_parameters(pattern);
+    }
+    let named = if is_parameter_list(part) { Vec::new() } else { part.fields("name") };
+    if !named.is_empty() {
+        return named.into_iter().flat_map(bound_parameters).collect();
+    }
+    let (of_type, mut names, mut is_value) = (part.field("type"), Vec::new(), false);
+    for child in part.children() {
+        if matches!(child.kind(), "=" | ",") {
+            is_value = child.is("=");
+        } else if child.is_named() && !is_value && Some(child) != of_type {
+            names.extend(bound_parameters(child));
+        }
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

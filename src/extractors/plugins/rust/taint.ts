@@ -225,6 +225,7 @@ export function rustTaintSpec(requests: readonly string[], usesReqwest: boolean,
   const isLocationHeader = (args: Node[]): boolean => /^\(\s*(?:"location"|(?:header::)?LOCATION\b)/i.test(args[0]?.text ?? "");
   return {
     functionTypes: new Set(["function_item"]),
+    lambdaTypes: new Set(["closure_expression"]),
     handler(fn) {
       const params = requestParams(fn, usesAxum);
       if (params.length) return { taintedParams: params };

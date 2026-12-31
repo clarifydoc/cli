@@ -38,11 +38,13 @@ import { cutText } from "../../../core/cut-text.js";
  *
  * The plugin supplies the grammar's shapes and the vocabulary (what a handler is, the request-input regex,
  * assignment/call shapes, sanitizers, propagators, sinks with the argument that carries the danger); this module
- * owns the algorithm.
+ * owns the algorithm. In a nested function a name that is its own parameter is not the outer one (`walkInner`).
  */
 export interface TaintSpec {
   /** Function node types. */
   functionTypes: ReadonlySet<string>;
+  /** Node types of further functions (lambdas, closures): neither a handler nor a helper, but their parameters are their own too. */
+  lambdaTypes?: ReadonlySet<string>;
   /**
    * Whether `fn` handles a request, and which of its parameters the
    * framework fills from the request (`null` = not a handler).
@@ -554,6 +556,43 @@ function defaultParamNames(fn: Node): string[] {
   return (list?.namedChildren ?? []).filter((p) => !/comment|decorator|annotation|modifiers?$/.test(p.type)).map(nameOf).filter((n): n is string => !!n);
 }
 
+/** The nodes that are one name in a parameter, whatever the grammar. */
+const PARAM_NAME_TYPES: ReadonlySet<string> = new Set(["identifier", "simple_identifier", "variable_name", "implicit_parameter", "shorthand_property_identifier_pattern", "shorthand_field_identifier"]);
+/** A list of parameters, never one of type parameters. */
+const PARAM_LIST_RE = /^(?!type_)\w*parameters$|parameter_list$/;
+/** A call, with what it is made on and its arguments. */
+const CALL_TYPE_RE = /(?:^|_)(?:call|invocation)(?:_expression)?$/;
+const ARGUMENT_LIST_RE = /argument(?:s|_list)$/;
+
+/** Every name a parameter (or a list of them) binds, those in a pattern too: never a type, a default value or an annotation. */
+function boundParams(node: Node): string[] {
+  if (PARAM_NAME_TYPES.has(node.type)) return [node.text];
+  if (/attribute|annotation|modifier/.test(node.type)) return [];
+  const pattern = node.childForFieldName("pattern");
+  if (pattern) return boundParams(pattern);
+  const named = PARAM_LIST_RE.test(node.type) ? [] : node.childrenForFieldName("name").filter((n): n is Node => !!n);
+  if (named.length) return named.flatMap(boundParams);
+  const type = node.childForFieldName("type");
+  const out: string[] = [];
+  let isDefault = false;
+  for (const c of node.children) {
+    if (c.type === "=" || c.type === ",") isDefault = c.type === "=";
+    else if (c.isNamed && !isDefault && c.id !== type?.id) out.push(...boundParams(c));
+  }
+  return out;
+}
+
+/** The names a nested function binds as its parameters. One whose default is the outer value (`lambda kit=kit: …`) still is that value. */
+function ownParams(fn: Node): string[] {
+  const list = fn.childForFieldName("parameters") ?? fn.childForFieldName("parameter") ?? fn.namedChildren.find((c) => PARAM_LIST_RE.test(c.type));
+  if (!list) return [];
+  return (PARAM_LIST_RE.test(list.type) ? list.namedChildren : [list]).flatMap((param) => {
+    const names = boundParams(param);
+    const at = param.text.indexOf("=");
+    return at < 0 ? names : names.filter((name) => !mentions(param.text.slice(at + 1), name));
+  });
+}
+
 /**
  * Follow taint through `fn`. `params` are its tainted parameters, each with
  * the path that brought taint to it (null: a handler's request parameter).
@@ -738,6 +777,43 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     return name;
   };
 
+  const isFunction = (n: Node): boolean => spec.functionTypes.has(n.type) || !!spec.lambdaTypes?.has(n.type);
+  /**
+   * Whether a nested function gets the outer value `name` as its parameter of that name: from what the call it is
+   * handed to is made on (`kit.split(",").forEach((kit) => …)`), because it stands behind the function there (`map(lambda kit: …, kit)`,
+   * `list.reduce((kit, bay) => …, kit)`), or because the function is called at once with it (`(function (kit) { … })(kit)`).
+   */
+  const isHandedIn = (inner: Node, name: string): boolean => {
+    let part = inner;
+    for (let up = inner.parent; up && !isFunction(up); part = up, up = up.parent) {
+      if (ARGUMENT_LIST_RE.test(up.type) && up.children.some((c) => c.startIndex >= part.endIndex && c.text === name)) return true;
+      if (!CALL_TYPE_RE.test(up.type)) continue;
+      const beside = up.children.filter((c) => c.id !== part.id);
+      const before = beside.filter((c) => c.endIndex <= part.startIndex);
+      if (!before.length) return beside.some((c) => mentions(codeText(c), name));
+      return /[\w$]+/.exec(before[0]!.text)?.[0] === name;
+    }
+    return false;
+  };
+  /** Walk a nested function: a name that is its own parameter is not the outer one in it, and is again behind it. */
+  const walkInner = (inner: Node): void => {
+    const isOf = (name: string, param: string): boolean => name === param || name.startsWith(`${param}.`);
+    const known = [...tainted.keys(), ...clearedByGuard];
+    const own = ownParams(inner).filter((param) => !known.some((name) => isOf(name, param)) || !isHandedIn(inner, param));
+    const isOwn = (name: string): boolean => own.some((param) => isOf(name, param));
+    const outer = [...tainted].filter(([name]) => isOwn(name));
+    const cleared = [...clearedByGuard].filter(isOwn);
+    const drop = (): void => {
+      for (const name of [...tainted.keys()].filter(isOwn)) tainted.delete(name);
+      for (const name of [...clearedByGuard].filter(isOwn)) clearedByGuard.delete(name);
+    };
+    drop();
+    for (const child of inner.namedChildren) walk(child);
+    drop();
+    for (const [name, from] of outer) tainted.set(name, from);
+    for (const name of cleared) clearedByGuard.add(name);
+  };
+
   const walk = (node: Node): void => {
     if (returns && returnTypes.has(node.type)) {
       const value = node.namedChildren[0];
@@ -745,7 +821,10 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
       if (from && !returns.out) returns.out = from;
     }
     // Nested handlers are their own.
-    if (node.id !== fn.id && spec.functionTypes.has(node.type) && spec.handler(node)) return;
+    if (node.id !== fn.id && isFunction(node)) {
+      if (!spec.functionTypes.has(node.type) || !spec.handler(node)) walkInner(node);
+      return;
+    }
     const bound = spec.binds?.(node, fn);
     if (bound?.length) {
       const line = node.startPosition.row + 1;

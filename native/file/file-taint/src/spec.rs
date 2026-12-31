@@ -108,6 +108,12 @@ pub trait TaintSpec {
     /// The kinds of the nodes that are functions.
     fn functions(&self) -> &[&str];
 
+    /// The kinds of further functions that have parameters of their own but are no handler and are never called by a name:
+    /// lambdas and closures.
+    fn lambdas(&self) -> &[&str] {
+        &[]
+    }
+
     /// The parameters of a function that are filled from a request. None: it handles no request.
     fn handler(&self, function: Part) -> Option<Vec<String>>;
 

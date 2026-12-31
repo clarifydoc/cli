@@ -62,6 +62,7 @@ function helperParams(fn: Node): string[] {
 
 const spec: TaintSpec = {
   functionTypes: FUNCTION_TYPES,
+  lambdaTypes: new Set(["generator_function", "generator_function_declaration"]),
   handler(fn) {
     const params = fn.childForFieldName("parameters")?.namedChildren ?? (fn.childForFieldName("parameter") ? [fn.childForFieldName("parameter")!] : []);
     const first = params[0];

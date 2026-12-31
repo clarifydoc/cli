@@ -11,7 +11,7 @@ use lookup::LookupMap;
 use model::{cut_text, is_space, is_word_byte, trim, trim_start, SecurityCategory, SecuritySeverity};
 
 use crate::guards::{is_negated, Condition};
-use crate::names::mentions;
+use crate::names::{mentions, own_parameters};
 use crate::part::Part;
 use crate::spec::{Call, TaintSpec, Worth};
 
@@ -122,7 +122,7 @@ impl<'a> File<'a> {
         self.follow(function, ways, depth, false).reached
     }
 
-    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@baca0e9e05e9
+    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@0662079b1737
     fn follow(&mut self, function: Part<'a>, ways: Ways, depth: u32, is_result_asked: bool) -> Summary {
         let (spec, summary) = (self.spec, Summary::default());
         let mut follower = Follower { file: self, spec, function, depth, is_result_asked, summary, ways, row: 0, checked: Vec::new(), cleared: Vec::new() };
@@ -407,9 +407,8 @@ impl<'a> Follower<'_, 'a> {
         if self.is_result_asked && self.spec.returns().contains(&kind) {
             self.give_back(node);
         }
-        // A handler in a function is read by itself.
-        if node != self.function && self.spec.functions().contains(&kind) && self.spec.handler(node).is_some() {
-            return;
+        if node != self.function && self.is_function(node) {
+            return self.inner(node);
         }
         self.bind(node);
         let scoped = if self.spec.conditionals().contains(&kind) { self.check(node) } else { Vec::new() };
@@ -424,6 +423,61 @@ impl<'a> Follower<'_, 'a> {
                 self.walk(child);
             }
         }
+    }
+
+    fn is_function(&self, node: Part) -> bool {
+        self.spec.functions().contains(&node.kind()) || self.spec.lambdas().contains(&node.kind())
+    }
+
+    /// Reads a function that stands in this one. A name that is its own parameter is not the outer one in it, and is that
+    /// again behind it.
+    #[inline(never)]
+    fn inner(&mut self, inner: Part<'a>) {
+        // A handler in a function is read by itself.
+        if self.spec.functions().contains(&inner.kind()) && self.spec.handler(inner).is_some() {
+            return;
+        }
+        let is_of = |name: &str, parameter: &str| name.strip_prefix(parameter).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+        let mut own = own_parameters(inner);
+        own.retain(|parameter| {
+            let is_known = self.ways.0.iter().map(|(name, _)| name).chain(&self.cleared).any(|name| is_of(name, parameter));
+            !(is_known && self.is_handed_in(inner, parameter))
+        });
+        let is_own = |name: &str| own.iter().any(|parameter| is_of(name, parameter));
+        let ways: Vec<_> = self.ways.0.extract_if(.., |(name, _)| is_own(name)).collect();
+        let cleared: Vec<_> = self.cleared.extract_if(.., |name| is_own(name)).collect();
+        for child in inner.named() {
+            self.walk(child);
+        }
+        self.ways.0.retain(|(name, _)| !is_own(name));
+        self.cleared.retain(|name| !is_own(name));
+        self.ways.0.extend(ways);
+        self.cleared.extend(cleared);
+    }
+
+    /// Whether a function in this one is given the outer value of a name as its parameter of that name: of what the call is
+    /// made on that has the function (`kit.split(",").map(|kit| …)`), because it stands behind the function there
+    /// (`kits.fold(|kit, bay| …, kit)`), or because the function is called with it where it stands.
+    fn is_handed_in(&mut self, inner: Part<'a>, name: &str) -> bool {
+        let mut part = inner;
+        while let Some(outer) = part.parent().filter(|outer| !self.is_function(*outer)) {
+            // port: src/extractors/plugins/shared/handler-taint.ts#ARGUMENT_LIST_RE@cba627561db3
+            let is_behind = |child: &Part| child.node.start_byte() >= part.node.end_byte() && child.text() == name;
+            if js_regex!(r"argument(?:s|_list)$").test(outer.kind()) && outer.children().iter().any(is_behind) {
+                return true;
+            }
+            // port: src/extractors/plugins/shared/handler-taint.ts#CALL_TYPE_RE@b9e36ea1e6db
+            if js_regex!(r"(?:^|_)(?:call|invocation)(?:_expression)?$").test(outer.kind()) {
+                let children = outer.children();
+                let first = children.first().filter(|first| first.node.end_byte() <= part.node.start_byte());
+                return match first {
+                    Some(first) => js_regex!(r"[\w$]+").exec(first.text(), 0).is_some_and(|word| word.as_str() == name),
+                    None => children.into_iter().filter(|child| *child != part).any(|child| mentions(&self.code(child, false), name)),
+                };
+            }
+            part = outer;
+        }
+        false
     }
 
     /// Keeps the way of the value that a function gives back, the first one.
