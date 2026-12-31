@@ -191,7 +191,7 @@ const FILES: Record<string, string> = {
   "garage/imports.sh": 'DIR=$(cd "$(dirname "$0")" && pwd)\nsource "$DIR/lib/kit.sh"\n. ./lines.sh\nsource pitch/goal.sh\nsource ./\nsource /etc/profile\nbash tidy.sh\n./run/away.sh a\nsource pitch/goal.sh\nsource vue/x.sh\n',
   "garage/folders.sh": [
     "#!/bin/bash", "# Says which club plays.", "kick_off() { play; }", "DIR=$(dirname \"$0\")", "$DIR/tools/wash.sh", '"${DIR}"/tools/dry.sh --all', 'sudo "$DIR/park.sh"', "HERE=\"$( cd -P -- \"$(dirname -- \"${BASH_SOURCE[0]:-$0}\")\" >/dev/null 2>&1 && pwd -P )/\"",
-    'ROOT="$(cd "$HERE/../.." && pwd)"', "KIT='$ROOT/kits/kit.sh'", 'source "$KIT"', '"${0%/*}/stop.sh"', '"./tools/tow.sh"', 'DIR="$(readlink -f "${DIR}")"', "$DIR/é.sh; $DIR/still.sh", "DIR=/opt/garage", "$DIR/none.sh; $GARAGE/none.sh; $DIR",
+    'ROOT="$(cd "$HERE/../.." && pwd)"', "KIT='$ROOT/kits/kit.sh'", 'source "$KIT"', '"${0%/*}/stop.sh"', '"./tools/tow.sh"', 'DIR="$(readlink -f "${DIR}")"', "$DIR/é.sh; $DIR/still.sh", "DIR=/opt/car wash", "$DIR/tidy.sh", "DIR=/opt/garage", "$DIR/none.sh; $GARAGE/none.sh; $DIR",
     'CAR=$(cd "$(dirname "$1")" && pwd)', "$CAR/none.sh", "",
   ].join("\n"),
   "garage/tables.sh": 'psql -c "Select a file from disk"\npsql -c "DELETE FROM \\"Laps\\""\npsql <<SQL\nUPDATE "Players" SET cups = 1;\nSQL\n',
@@ -309,7 +309,7 @@ describe("the languages whose grammar is in a module in Rust", () => {
     expect(of("garage/handed.sh").imports.map(({ source }) => source)).toEqual(["kit.sh", "tidy.sh"]);
     expect(of("garage/handed.sh").dataSources).toEqual([]);
     expect(of("garage/folders.sh").functions.map(({ doc }) => doc).filter(Boolean)).toEqual(["Says which club plays."]);
-    expect(of("garage/folders.sh").imports.map(({ source }) => source)).toEqual(["./tools/wash.sh", "./tools/dry.sh", "./park.sh", "../../kits/kit.sh", "./stop.sh", "tools/tow.sh", "./é.sh", "./still.sh"]);
+    expect(of("garage/folders.sh").imports.map(({ source }) => source)).toEqual(["./tools/wash.sh", "./tools/dry.sh", "./park.sh", "../../kits/kit.sh", "./stop.sh", "tools/tow.sh", "./é.sh", "./still.sh", "./tidy.sh"]);
     expect(of("garage/tables.sh").dataSources.map(({ name, target }) => `${name} ${target}`)).toEqual(["DELETE FROM Laps", "UPDATE Players"]);
     expect(of("root.bats").imports.map(({ source }) => source)).toEqual(["libexec/club-park", "car-park"]);
     const test = of("tests/club.bats");

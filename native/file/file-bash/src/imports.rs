@@ -23,9 +23,14 @@ pub struct Imports<'t> {
 impl<'t> Imports<'t> {
     /// What a variable holds from here on. One that is set to something else is known no more, unless that is made from
     /// itself.
-    // port: src/extractors/plugins/bash/imports.ts#BashImportExtractor.collectImports@bbbf6f98df97
+    // port: src/extractors/plugins/bash/imports.ts#BashImportExtractor.collectImports@9809c9fea6cf
     // port: src/extractors/plugins/bash/imports.ts#setFolder@a475922490a6
     pub fn assignment(&mut self, node: Node<'t>, kinds: &Kinds) {
+        // `DIR=/opt wash` sets it for that command alone. The grammar takes in a command that stands in the next line, too.
+        let before = node.parent().filter(|parent| parent.kind() == kinds.command).and_then(|command| command.child(kinds.name));
+        if before.is_some_and(|name| name.row() == node.end_row()) {
+            return;
+        }
         let (name, value) = (node.child(kinds.name).map_or("", Node::text), node.child(kinds.value));
         let Some(value) = value.filter(|_| !name.is_empty()).map(|value| unquoted(operand_text(value, kinds))) else { return };
         let known = self.folder_at(&value).map(|(folder, end)| (folder, &value[end..]));

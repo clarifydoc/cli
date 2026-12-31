@@ -110,6 +110,10 @@ describe("the folder of a script", () => {
     ])).toEqual([]);
   });
 
+  it("is not changed by what is set for one command alone", async () => {
+    expect(await runs(['DIR=$(dirname "$0")', "DIR=/opt/garage tidy", "$DIR/wash.sh", 'KITS="$DIR/kits" tidy', "$KITS/fold.sh"])).toEqual(["./wash.sh (run)"]);
+  });
+
   it("stays known when it is written again from itself", async () => {
     expect(await runs(["DIR=$(dirname $0)", 'DIR="$(readlink -f "$DIR")"', "$DIR/wash.sh"])).toEqual(["./wash.sh (run)"]);
   });

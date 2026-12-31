@@ -97,6 +97,7 @@ fn a_folder_is_known_from_that_of_the_script() {
     assert_eq!(of(&["DIR=\"$(cd -- \"$(dirname -- \"$0\")/..\" >/dev/null 2>&1 && pwd)/\"", "KIT=$DIR/kit.sh", "source $KIT"]), "../kit.sh@3");
     // One that is made from itself stays known, one that is set to something else does not.
     assert_eq!(of(&["DIR=${0%/*}", "DIR=$(readlink -f ${DIR})", "$DIR/wash.sh", "DIR=/opt", "$DIR/dry.sh"]), "!./wash.sh@3");
+    assert_eq!(of(&["DIR=${0%/*}", "DIR=/opt tidy", "$DIR/wash.sh", "KITS=$DIR/kits tidy", "$KITS/fold.sh"]), "!./wash.sh@3");
     assert_eq!(of(&["DIR=$(dirname \"$1\")", "$DIR/wash.sh", "$GARAGE/wash.sh", "LAP=${0%/*}/$1", "$LAP/wash.sh"]), "");
 }
 

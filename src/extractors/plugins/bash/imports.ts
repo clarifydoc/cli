@@ -34,7 +34,9 @@ export class BashImportExtractor extends ImportExportExtractor {
       if (node.type === "variable_assignment") {
         const name = node.childForFieldName("name")?.text;
         const value = node.childForFieldName("value");
-        if (name && value) setFolder(folders, name, unquoted(operandText(value)));
+        // `DIR=/opt wash` sets it for that command alone. The grammar takes in a command that stands in the next line, too.
+        const before = node.parent?.type === "command" ? node.parent.childForFieldName("name") : null;
+        if (name && value && before?.startPosition.row !== node.endPosition.row) setFolder(folders, name, unquoted(operandText(value)));
       }
       if (node.type === "command") {
         const line = node.startPosition.row + 1;
