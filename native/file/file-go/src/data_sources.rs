@@ -13,15 +13,16 @@ use model::{trim, trim_end, trim_start};
 use crate::functions::{function_at, GoFunction};
 use crate::http_clients::registered;
 use crate::module_values::terms;
-use crate::mq_destinations::{arguments_at, Constants, Destinations};
+use crate::mq_destinations::{arguments, arguments_at, Constants, Destinations};
 use crate::path_arg_calls::{formatted, is_served, is_too_long, requests};
 use crate::scope::{is_name, string_literal};
+use crate::syntax::without_comment;
 use crate::text::Text;
 use crate::xorm::statements;
 
 /// All of them, in the order in which the TypeScript finds them.
 ///
-// port: src/extractors/plugins/go/data-sources.ts#extractGoDataSources@5e9a5e2f27c2
+// port: src/extractors/plugins/go/data-sources.ts#extractGoDataSources@16b4406cb623
 pub fn sources<'t>(text: &Text<'t>, functions: &[GoFunction<'t>]) -> Vec<DataSource<'t>> {
     let whole = text.forms.text;
     let has_resty = js_regex!(r"go-resty|resty\.New").test(whole);
@@ -310,13 +311,35 @@ impl<'t> Reader<'_, 't> {
         Some(message(true, "MQ: sarama ProducerMessage".into(), target, unknown, row))
     }
 
+    /// Whether the call whose bracket stands at `open` takes three arguments or more: a topic, a quality of service, and a
+    /// callback or a message.
+    ///
+    // port: src/extractors/plugins/go/data-sources.ts#takesQos@86bb04ea7493
+    fn takes_qos(&self, row: usize, open: usize) -> bool {
+        let mut text = without_comment(&self.text.raw(row)[open + 1..]).to_owned();
+        for next in row + 1..self.text.count().min(row + 8) {
+            text.push('\n');
+            text.push_str(self.text.plain(next));
+        }
+        // A callback may go on past these lines: what it leaves open is closed behind them.
+        text.push_str(&")".repeat(20));
+        arguments(&text).iter().filter(|argument| !argument.is_empty()).count() >= 3
+    }
+
     /// The topics that a call of MQTT names: `client.Subscribe("stadium/+/score", 0, callback)`.
     fn messages_of_mqtt(&self, row: usize) -> Vec<DataSource<'t>> {
         let line = self.text.raw(row);
-        let call =
-            js_regex!(r#"\b\w+\.(Publish|Subscribe|SubscribeMultiple)\s*\(\s*(?:"([^"]+)"|([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*[,)]|(map\[string\]byte\s*\{))"#);
         let mut all = Vec::new();
-        let Some(found) = call.exec(line, 0).filter(|_| self.has_mqtt) else { return all };
+        if !self.has_mqtt {
+            return all;
+        }
+        // port: src/extractors/plugins/go/data-sources.ts#MQTT_CALL_RE@3f9745af6236
+        let calls = js_regex!(
+            r#"\b\w+\.(Publish|Subscribe|SubscribeMultiple)\s*\(\s*(?:"([^"]+)"|([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*[,)]|(map\[string\]byte\s*\{))"#,
+            "g"
+        );
+        let takes_topics = |call: &Match| call.get(4).is_some() || self.takes_qos(row, call.start() + call.as_str().find('(').unwrap_or(0));
+        let Some(found) = calls.match_all(line).find(takes_topics) else { return all };
         let is_publish = found.get(1) == Some("Publish");
         let mut add = |text: Option<&'t str>, name: Option<&'t str>| {
             let target = text.map(Cow::Borrowed).or_else(|| self.constant(name?));
@@ -850,6 +873,7 @@ mod tests {
             "}",
             "client.Subscribe(\"stadium/+\", 0, f)",
             "client.Publish(topics.Cards, 0, false, m)",
+            "hub.Publish(\"cups\", Cup{a: 1, b: 2}); client.Publish(\"a,b\", byte(q.of(1)), false, m)",
             "client.SubscribeMultiple(map[string]byte{\"a/b\": 0,",
             "\tgoals: 1, topics.Cards: 2, x: 3}, f)",
             "client.PublishEvent(ctx, \"bus\", goals, data)",
@@ -869,16 +893,17 @@ mod tests {
             "11 queue-publish MQ: sarama ProducerMessage -",
             "13 queue-consume MQTT: subscribe stadium/+ in mqtt",
             "14 queue-publish MQTT: publish - ref topics.Cards in mqtt",
-            "15 queue-consume MQTT: subscribe a/b in mqtt",
-            "15 queue-consume MQTT: subscribe goals in mqtt",
-            "15 queue-consume MQTT: subscribe - ref topics.Cards in mqtt",
-            "17 queue-publish Dapr: PublishEvent goals",
-            "18 queue-consume Dapr: AddTopicEventHandler cards",
-            "21 queue-publish AWS: SendMessage - ref queueURL",
-            "22 queue-consume MQ: Consume goals",
-            "23 queue-publish MQ: Publish - ref key",
-            "24 queue-consume MQ: ReadMessage cups",
-            "26 env os.Getenv LEAGUE_URL",
+            "15 queue-publish MQTT: publish a,b in mqtt",
+            "16 queue-consume MQTT: subscribe a/b in mqtt",
+            "16 queue-consume MQTT: subscribe goals in mqtt",
+            "16 queue-consume MQTT: subscribe - ref topics.Cards in mqtt",
+            "18 queue-publish Dapr: PublishEvent goals",
+            "19 queue-consume Dapr: AddTopicEventHandler cards",
+            "22 queue-publish AWS: SendMessage - ref queueURL",
+            "23 queue-consume MQ: Consume goals",
+            "24 queue-publish MQ: Publish - ref key",
+            "25 queue-consume MQ: ReadMessage cups",
+            "27 env os.Getenv LEAGUE_URL",
         ];
         assert_eq!(read(&source), expected);
     }

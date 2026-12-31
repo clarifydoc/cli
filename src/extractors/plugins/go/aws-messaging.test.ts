@@ -59,6 +59,45 @@ func a() {
   });
 });
 
+describe("Go: a hub beside the MQTT client", () => {
+  it("leaves its own Publish and Subscribe, which take no quality of service", () => {
+    const targets = (body: string) => extractGoDataSources(`import mqtt "github.com/eclipse/paho.mqtt.golang"\n${body}`.split("\n")).filter((d) => d.kind.startsWith("queue")).map((d) => d.target);
+    expect(targets(`func a() {
+	hub.Publish("score", msg)
+	hub.Publish("kickoff")
+	hub.Subscribe("score", onScore)
+	hub.Publish(topics.Cards, msg); count(a, b, c)
+	hub.Publish("kickoff", Event{Club: "a", Goals: 1})
+	hub.Publish("kickoff", map[string]any{"club": "a", "goals": 1})
+	hub.Publish("kickoff", []int{1, 2})
+	hub.Publish("kickoff", "a,b,c")
+	hub.Publish("kickoff",
+		msg, // one, two
+	)
+	hub.Subscribe("kickoff", func(e Event) {
+		count(e, 1, 2)
+	})
+	client.Publish("stadium/home/score", byte(1), false, msg)
+	client.Publish("score/home", byte(cfg.QoS()), false, msg)
+	client.Publish("score/away", byte(int(q)), false, msg)
+	client.Subscribe("score/cards", byte(s.level(1)), onCard)
+	client.Subscribe("stadium/home/cards", // yellow and red
+		0, onCard)
+	hub.Publish("kickoff", msg); client.Publish("score/late", 0, false, msg)
+	client.Subscribe("score/long", 0, func(c mqtt.Client, m mqtt.Message) {
+		one()
+		two()
+		three()
+		four()
+		five()
+		six()
+		seven()
+		eight()
+	})
+}`)).toEqual(["stadium/home/score", "score/home", "score/away", "score/cards", "stadium/home/cards", "score/late", "score/long"]);
+  });
+});
+
 describe("Go Dapr pub/sub (go-sdk)", () => {
   const dapr = (src: string) => extractGoDataSources(src.split("\n")).filter((d) => d.kind.startsWith("queue")).map((d) => `${d.kind} ${d.name} ${d.target} ${d.entity} ${d.line}`);
   it("reads PublishEvent and AddTopicEventHandler", () => {

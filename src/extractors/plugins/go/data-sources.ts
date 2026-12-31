@@ -3,7 +3,7 @@ import { argValue, awsMessagingCall, callArgs, consumeDestination, publishDestin
 import { stringConstants } from "./routes.js";
 import { terms as plusTerms } from "./module-values.js";
 import { goFunctions, goRequestFactoryRows, LONGEST_ADDRESS, servedInProcess, sprintfText, stringLiteral } from "./path-arg-calls.js";
-import { codeOfLine } from "./syntax.js";
+import { codeOfLine, stripGoComment } from "./syntax.js";
 import { dbAccessFor, dbVerbTable } from "../shared/db-access.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { extractXormDataSources } from "./xorm.js";
@@ -13,6 +13,17 @@ import { daprRow } from "../shared/dapr-pubsub.js";
 
 /** A destination named by a constant or variable: `Topic`, `kafka.Topic`. */
 const NAME_REF_RE = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?$/;
+
+/** A publish or a subscribe with the topic as a string or a name, or with a map of topics. */
+const MQTT_CALL_RE = /\b\w+\.(Publish|Subscribe|SubscribeMultiple)\s*\(\s*(?:"([^"]+)"|([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*[,)]|(map\[string\]byte\s*\{))/g;
+
+/** Whether the call whose `(` is at `open` takes three arguments or more: a topic, a quality of service, and a callback or a message. */
+function takesQos(lines: readonly string[], i: number, open: number): boolean {
+  const text = [lines[i]!.slice(open), ...lines.slice(i + 1, i + 8)].map(stripGoComment).join("\n");
+  // A callback may go on past these lines: what it leaves open is closed behind them.
+  return callArgs([text + ")".repeat(20)], 0, 0).filter(Boolean).length >= 3;
+}
+
 /**
  * Go data sources — raw SQL (database/sql, sqlx, pgx), GORM, HTTP clients,
  * env reads and message queues. Go had NO data-source extraction at all, so
@@ -396,9 +407,12 @@ export function extractGoDataSources(lines: string[]): DataSourceInfo[] {
     }
 
     // MQTT (paho): `client.Subscribe("stadium/+/score", 0, cb)` / `client.Publish("stadium/home/score", 0, false, msg)`;
-    // the filter is kept as written and its syntax marked for the topic join.
-    const mqttCall = /\b\w+\.(Publish|Subscribe|SubscribeMultiple)\s*\(\s*(?:"([^"]+)"|([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*[,)]|(map\[string\]byte\s*\{))/.exec(line);
-    if (mqttCall && (mqttPaho ??= lines.some((l) => /["/]eclipse\/paho\.mqtt\.golang["/]|\bmqtt\.NewClient\b/.test(l)))) {
+    // the filter is kept as written and its syntax marked for the topic join. The client takes a quality of service and
+    // more behind the topic; a hub's own `hub.Publish("score", msg)` does not.
+    const pubSubCalls = [...line.matchAll(MQTT_CALL_RE)];
+    const isMqtt = pubSubCalls.length > 0 && (mqttPaho ??= lines.some((l) => /["/]eclipse\/paho\.mqtt\.golang["/]|\bmqtt\.NewClient\b/.test(l)));
+    const mqttCall = isMqtt ? pubSubCalls.find((call) => call[4] || takesQos(lines, i, call.index + call[0].indexOf("("))) : undefined;
+    if (mqttCall) {
       const publishes = mqttCall[1] === "Publish";
       const named: Array<{ target: string | null; ref?: string }> = [];
       const add = (literal: string | undefined, name: string | undefined): void => {
