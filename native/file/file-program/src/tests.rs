@@ -65,7 +65,7 @@ impl Language for Pitch {
     }
 
     fn call_code(line: &mut [u8]) {
-        crate::cover_word(line, "play", b' ');
+        crate::cover_word(line, "play");
     }
 
     fn chains() -> [&'static JsRegex; 3] {

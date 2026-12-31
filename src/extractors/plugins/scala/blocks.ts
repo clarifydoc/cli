@@ -73,4 +73,4 @@ const withoutDefHeads = (line: string): string => (line.includes("def") ? line.r
  * Block ends counted the way Scala nests — braces or indentation — over code
  * only, and the call scan's lines with `"""` strings, comments and the heads of definitions blanked.
  */
-export const SCALA_CODE = braceCodeHooks(SCALA_LEXICON, withoutDefHeads, scalaBlockEnd);
+export const SCALA_CODE = braceCodeHooks(SCALA_LEXICON, withoutDefHeads, { endOf: scalaBlockEnd });

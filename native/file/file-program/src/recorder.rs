@@ -167,7 +167,7 @@ pub struct CallLine<'t, 'c> {
 /// Reads the calls of lines: `inline` has a row and a place in its line, and the lines of `rows` follow. A line of `rows` is
 /// what `line_at` has for it.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#extractCallsFromBody@6b842b9884a6
+// port: src/extractors/plugins/shared/regex-base.ts#extractCallsFromBody@700f9d3dd276
 pub fn calls_in<'t, L: Language>(line_at: &dyn Fn(usize) -> Line<'t>, inline: Option<(usize, usize)>, rows: Range<usize>) -> CallList<'t> {
     let mut scan = Scan { line_at, recorder: Recorder::new::<L>(), blanked: Blanked::default(), pending: None };
     if let Some((row, from)) = inline {
@@ -371,9 +371,6 @@ fn read<'x, L: Language>(CallLine { text, code }: CallLine<'x, '_>, parts: &[Par
         }
         let Some(span) = found.span(1) else { continue };
         let written = &text[span];
-        if before.ends_with(b">::") && is_noise(written) {
-            continue;
-        }
         // A name behind a path is a part of it, also where nothing could read the path.
         if L::claims_leaf(code, at) || before.ends_with(b"::") {
             continue;

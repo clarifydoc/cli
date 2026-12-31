@@ -1,11 +1,13 @@
 //! The functions of a file, from its tree or from its lines, and what the file runs outside of them.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use file_core::Line;
 use js_regex::{escape, js_regex};
 use lookup::{LookupMap, LookupSet};
+use model::depth_of;
 
 use crate::attributes::attributes_above;
 use crate::call::{Call, CallList};
@@ -105,7 +107,7 @@ fn mark_references<L: Language>(forms: &Forms, function: &mut Function) {
 
 /// The functions that the lines declare, each with the calls of its body.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@4d2cf5069d65
+// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@d30e2118a426
 pub fn of_lines<'t, L: Language>(forms: &'t Forms<'t>, program: &L::Reading<'t>) -> Vec<Function<'t>> {
     let mut functions = Vec::new();
     for (row, line) in forms.raw.iter().enumerate() {
@@ -134,7 +136,7 @@ pub fn of_line<'t, L: Language>(forms: &'t Forms<'t>, program: &L::Reading<'t>, 
 fn calls_of_body<'t, L: Language>(forms: &'t Forms<'t>, inline: Option<(usize, usize)>, rows: Range<usize>) -> CallList<'t> {
     let rows = rows.start..rows.end.min(forms.count()).max(rows.start);
     // The rows that hold a part of what is declared, each with its line without that part.
-    let mut rest: Vec<(usize, String)> = Vec::new();
+    let mut rest: BTreeMap<usize, String> = BTreeMap::new();
     let (mut row, mut from) = (rows.start, 0);
     while row < rows.end {
         let Some(at) = L::own_block(forms.code[row].text, from) else {
@@ -142,41 +144,33 @@ fn calls_of_body<'t, L: Language>(forms: &'t Forms<'t>, inline: Option<(usize, u
             continue;
         };
         let end = item_end(&forms.code[..rows.end], row, at).unwrap_or_else(|| (forms.block_end(row).max(row + 1).min(rows.end), 0));
-        for (held, from) in (row..=end.0.min(rows.end - 1)).zip(std::iter::once(at).chain(std::iter::repeat(0))) {
-            if rest.last().is_none_or(|(last, _)| *last != held) {
-                rest.push((held, forms.call_line(held).text.to_string()));
-            }
-            let Some((_, line)) = rest.last_mut() else { continue };
-            let to = if held == end.0 { end.1 } else { line.len() };
-            let blank = blanked_text(&line[from..to]);
-            line.replace_range(from..to, &blank);
+        for held in row..=end.0.min(rows.end - 1) {
+            let line = rest.entry(held).or_insert_with(|| forms.call_line(held).text.to_string());
+            let part = if held == row { at } else { 0 }..if held == end.0 { end.1 } else { line.len() };
+            let blank = blanked_text(&line[part.clone()]);
+            line.replace_range(part, &blank);
         }
         (row, from) = end;
     }
-    let rest: Vec<(usize, Line)> = rest.into_iter().map(|(row, line)| (row, Line::new(forms.hold(line)))).collect();
-    let line_at = |row: usize| rest.binary_search_by_key(&row, |(held, _)| *held).map_or_else(|_| forms.call_line(row), |at| rest[at].1);
+    let rest: BTreeMap<usize, Line> = rest.into_iter().map(|(row, line)| (row, Line::new(forms.hold(line)))).collect();
+    let line_at = |row: usize| rest.get(&row).copied().unwrap_or_else(|| forms.call_line(row));
     calls_in::<L>(&line_at, inline, rows)
 }
 
 /// The row and the place where what is declared at a place ends: behind its `}` or its `;`, or before the bracket around it.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#itemEnd@c0b3dd75cefa
+// port: src/extractors/plugins/shared/regex-base.ts#itemEnd@2035125bdee0
 fn item_end(code: &[Line], row: usize, at: usize) -> Option<(usize, usize)> {
     let mut depth = 0;
     for (n, line) in code.iter().enumerate().skip(row) {
         let from = if n == row { at } else { 0 };
         for (place, sign) in line.text.bytes().enumerate().skip(from) {
-            match sign {
-                b'{' | b'(' | b'[' => depth += 1,
-                b'}' | b')' | b']' if depth == 0 => return Some((n, place)),
-                b'}' | b')' | b']' => {
-                    depth -= 1;
-                    if depth == 0 && sign == b'}' {
-                        return Some((n, place + 1));
-                    }
-                }
-                b';' if depth == 0 => return Some((n, place + 1)),
-                _ => {}
+            depth += depth_of(sign);
+            if depth < 0 {
+                return Some((n, place));
+            }
+            if depth == 0 && matches!(sign, b'}' | b';') {
+                return Some((n, place + 1));
             }
         }
     }

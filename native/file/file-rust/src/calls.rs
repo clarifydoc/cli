@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use file_program::{blanked_text, CallLine, FoundCall, Receiver, CHAIN_END, CHAIN_STEP};
+use file_program::{blank_range, cover, spans_of, CallLine, FoundCall, Receiver, CHAIN_END, CHAIN_STEP};
 use js_regex::{built, js_regex, JsRegex};
 use model::{is_space, trim_start, without_space};
 
@@ -79,11 +79,11 @@ pub fn chain_head(written: &str) -> Cow<'_, str> {
 }
 
 /// Blanks a line that is an attribute, the types that a call is given (`parse::<Club>(`), and what reads like a call:
-/// `let (a, b)`, `match (a, b)`, `impl Fn(u8)`. So is the `::` that a path begins with. The name that a declaration gives (`fn rest(`) is taken out of the line, and `$`
-/// before a metavariable is a part of its name. What `let`, a
-/// parameter or an arm takes apart (`State(club): State<Club>`) builds nothing.
+/// `let (a, b)`, `match (a, b)`, `impl Fn(u8)`. So is the `::` that a path begins with. The name that a declaration gives
+/// (`fn rest(`) is taken out of the line, and `$` before a metavariable is a part of its name. What `let`, a parameter or an
+/// arm takes apart (`State(club): State<Club>`) builds nothing.
 ///
-// port: src/extractors/plugins/rust/lexicon.ts#RUST_CODE@9902ae559626
+// port: src/extractors/plugins/rust/lexicon.ts#RUST_CODE@2484a21b85da
 // port: src/extractors/plugins/rust/lexicon.ts#ROOT_PATH@65b9db4716ca
 // port: src/extractors/plugins/rust/lexicon.ts#KEYWORD_PAREN@65be4bd6f753
 // port: src/extractors/plugins/rust/lexicon.ts#LET_PATTERN@42f420dba2c7
@@ -93,8 +93,7 @@ pub fn call_code(line: &mut [u8]) {
     let written = std::str::from_utf8(line).unwrap_or_default();
     let head = written.trim_start_matches(is_space);
     if head.starts_with("#[") || head.starts_with("#![") {
-        let blank = blanked_text(written);
-        line.copy_from_slice(blank.as_bytes());
+        blank_range(line, 0..line.len());
         return;
     }
     if !written.contains('(') {
@@ -102,25 +101,17 @@ pub fn call_code(line: &mut [u8]) {
     }
     if written.contains("::") {
         let root = js_regex!(r"(^|[^\w\s>)\]:]|[=-]>|\s>(?=\s)|:(?=\s)|\b(?:return|break|yield|in|if|while|match|mut)\b)(\s*)::(?=[A-Za-z_$])", "g");
-        let ends: Vec<_> = root.match_all(written).map(|found| found.range().end).collect();
-        ends.into_iter().for_each(|end| line[end - 2..end].fill(b' '));
+        spans_of(line, root, 0).into_iter().for_each(|at| line[at.end - 2..at.end].fill(b' '));
         blank_turbofish(line);
     }
     if line.contains(&b'$') {
-        let written = std::str::from_utf8(line).unwrap_or_default();
-        let signs: Vec<_> = js_regex!(r"\$(?=[A-Za-z_])(?!crate\b)", "g").match_all(written).map(|found| found.start()).collect();
-        signs.into_iter().for_each(|at| line[at] = b'_');
+        spans_of(line, js_regex!(r"\$(?=[A-Za-z_])(?!crate\b)", "g"), 0).into_iter().for_each(|at| line[at].fill(b'_'));
     }
-    let written = std::str::from_utf8(line).unwrap_or_default();
-    let names: Vec<_> = js_regex!(r"\b(fn|struct)(\s+)([A-Za-z_]\w*)(?=\s*\()", "g").match_all(written).filter_map(|found| found.span(3)).collect();
-    names.into_iter().for_each(|at| line[at].fill(b';'));
-    let written = std::str::from_utf8(line).unwrap_or_default();
-    if written.contains("let") {
-        cover_listed(line, js_regex!(r"\blet\s[^=;]*=(?!=)", "g"), |_| true);
-    }
-    cover_each(line, js_regex!(r"\b(?:let|match|in|as|mut|ref|move|unsafe|loop|where|else|dyn|impl|Fn|FnMut|FnOnce)(?=\s*\()", "g"));
+    cover(line, js_regex!(r"\b(fn|struct)(\s+)([A-Za-z_]\w*)(?=\s*\()", "g"), 3);
+    cover_names(line, js_regex!(r"\blet\s[^=;]*=(?!=)", "g"), |_| true);
+    cover(line, js_regex!(r"\b(?:let|match|in|as|mut|ref|move|unsafe|loop|where|else|dyn|impl|Fn|FnMut|FnOnce)(?=\s*\()", "g"), 0);
     if js_regex!(r"\)\s*(?:[:|=]|if\b)").test(std::str::from_utf8(line).unwrap_or_default()) {
-        cover_listed(line, js_regex!(r"\b[A-Z]\w*\s*\((?:[^()]|\([^()]*\))*\)\s*(?::(?!:)|=>|\|(?!\|)|if\b)", "g"), |taken| {
+        cover_names(line, js_regex!(r"\b[A-Z]\w*\s*\((?:[^()]|\([^()]*\))*\)\s*(?::(?!:)|=>|\|(?!\|)|if\b)", "g"), |taken| {
             // No pattern holds a function that is called: `Kit(rank(1)) | Kit(2)` is a value.
             // port: src/extractors/plugins/rust/lexicon.ts#CALLED@60c29d8f8ca4
             !js_regex!(r"\b[a-z_]\w*\s*\(").test(taken)
@@ -137,21 +128,14 @@ pub fn own_block(code: &str, from: usize) -> Option<usize> {
 
 /// Takes the names before a list out of what a pattern matches, where that is one that builds nothing.
 ///
-// port: src/extractors/plugins/rust/lexicon.ts#withoutNames@166aacba5475
-fn cover_listed(line: &mut [u8], pattern: &JsRegex, builds_nothing: impl Fn(&str) -> bool) {
-    let written = std::str::from_utf8(line).unwrap_or_default();
-    let mut names: Vec<Range<usize>> = Vec::new();
-    for found in pattern.match_all(written).filter(|found| builds_nothing(found.as_str())) {
-        let listed = js_regex!(r"[A-Za-z_]\w*(?=\s*\()", "g").match_all(found.as_str());
-        names.extend(listed.map(|name| found.start() + name.start()..found.start() + name.start() + name.as_str().len()));
+// port: src/extractors/plugins/rust/lexicon.ts#withoutNames@daac4cfdc26f
+fn cover_names(line: &mut [u8], pattern: &JsRegex, builds_nothing: impl Fn(&str) -> bool) {
+    for at in spans_of(line, pattern, 0) {
+        let part = &mut line[at];
+        if builds_nothing(std::str::from_utf8(part).unwrap_or_default()) {
+            cover(part, js_regex!(r"[A-Za-z_]\w*(?=\s*\()", "g"), 0);
+        }
     }
-    names.into_iter().for_each(|at| line[at].fill(b';'));
-}
-
-fn cover_each(line: &mut [u8], pattern: &JsRegex) {
-    let written = std::str::from_utf8(line).unwrap_or_default();
-    let words: Vec<_> = pattern.match_all(written).map(|found| found.range()).collect();
-    words.into_iter().for_each(|at| line[at].fill(b';'));
 }
 
 #[cfg(test)]

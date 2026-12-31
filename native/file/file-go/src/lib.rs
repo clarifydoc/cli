@@ -67,7 +67,8 @@ use file_core::docs::{DocComments, C_STYLE_DOCS};
 use file_core::{Claim, File, Spec};
 use file_module::{Language as Reads, Open};
 use file_program::{
-    blank_group_word, blanked_text, cover_word, BlockStatement, Blocks, Kind, Labels, Language, Lexicon, Quoted, Tail, Taint, CHAIN_END, CHAIN_STEP,
+    blank_group_word, blank_range, cover, cover_word, spans_of, BlockStatement, Blocks, Kind, Labels, Language, Lexicon, Quoted, Tail, Taint, CHAIN_END,
+    CHAIN_STEP,
 };
 use js_regex::{built, js_regex, JsRegex};
 
@@ -129,24 +130,16 @@ impl Language for Go {
         taint::taint(text)
     }
 
-    /// `func` of a literal, the methods of an interface and the word of a group (`var (`) read like calls. What stands for `func`
-    /// is no name, so the name before it calls nothing: `var pass func(int)`. The type of a list that a value is turned into (`[]byte(text)`)
-    /// calls nothing either.
+    /// `func` of a literal, the methods of an interface and the word of a group (`var (`) read like calls. `func` is covered,
+    /// so the name before it calls nothing: `var pass func(int)`. The type of a list that a value is turned into
+    /// (`[]byte(text)`) calls nothing either.
     ///
-    // port: src/extractors/plugins/go/index.ts#GO_CODE@f176e3720a49
+    // port: src/extractors/plugins/go/index.ts#GO_CODE@102a5119f79d
     fn call_code(line: &mut [u8]) {
-        cover_word(line, "func", b';');
-        let interfaces: Vec<_> = std::str::from_utf8(line)
-            .map(|text| js_regex!(r"\binterface\s*\{[^{}]*\}", "g").match_all(text).map(|found| found.range()).collect())
-            .unwrap_or_default();
-        for at in interfaces {
-            let blank = blanked_text(std::str::from_utf8(&line[at.clone()]).unwrap_or_default());
-            line[at].copy_from_slice(blank.as_bytes());
-        }
+        cover_word(line, "func");
+        spans_of(line, js_regex!(r"\binterface\s*\{[^{}]*\}", "g"), 0).into_iter().for_each(|at| blank_range(line, at));
         if line.contains(&b']') {
-            let written = std::str::from_utf8(line).unwrap_or_default();
-            let types: Vec<_> = js_regex!(r"(?<=\])[A-Za-z_][\w.]*(?=\s*\()", "g").match_all(written).map(|found| found.range()).collect();
-            types.into_iter().for_each(|at| line[at].fill(b';'));
+            cover(line, js_regex!(r"(?<=\])[A-Za-z_][\w.]*(?=\s*\()", "g"), 0);
         }
         blank_group_word(line, &["import", "var", "const", "type"]);
     }

@@ -1,5 +1,5 @@
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
-import { braceCodeHooks, type BraceLexicon } from "../shared/brace-code.js";
+import { braceCodeHooks, covered, type BraceLexicon } from "../shared/brace-code.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { withoutTurbofish } from "./qualified-self.js";
 
@@ -35,7 +35,7 @@ const LET_PATTERN = /\blet\s[^=;]*=(?!=)/g;
 /** What a parameter or the arm of a `match` takes apart: `State(club): State<Club>`, `Red(a) | Some(Red(a)) =>`. */
 const TAKEN_APART = /\b[A-Z]\w*\s*\((?:[^()]|\([^()]*\))*\)\s*(?::(?!:)|=>|\|(?!\|)|if\b)/g;
 /** The names before a list, taken out of a pattern: it builds nothing. */
-const withoutNames = (pattern: string): string => pattern.replace(/[A-Za-z_]\w*(?=\s*\()/g, (name) => ";".repeat(name.length));
+const withoutNames = (pattern: string): string => pattern.replace(/[A-Za-z_]\w*(?=\s*\()/g, covered);
 /** A function that is called: no pattern holds one, so `Kit(rank(1)) | Kit(2)` is a value. */
 const CALLED = /\b[a-z_]\w*\s*\(/;
 
@@ -48,14 +48,14 @@ const CALLED = /\b[a-z_]\w*\s*\(/;
 export const RUST_CODE = braceCodeHooks(RUST_LEXICON, (line) => {
   if (/^\s*#!?\[/.test(line)) return " ".repeat(line.length);
   let out = line.includes("::") ? line.replace(ROOT_PATH, (_m, before: string, gap: string) => `${before}${gap}  `) : line;
-  if (out.includes("::<")) out = withoutTurbofish(out);
+  out = withoutTurbofish(out);
   if (out.includes("$")) out = out.replace(/\$(?=[A-Za-z_])(?!crate\b)/g, "_");
-  out = out.replace(DECLARED_NAME, (_m, word: string, gap: string, name: string) => word + gap + ";".repeat(name.length));
+  out = out.replace(DECLARED_NAME, (_m, word: string, gap: string, name: string) => word + gap + covered(name));
   if (out.includes("let")) out = out.replace(LET_PATTERN, withoutNames);
-  out = out.replace(KEYWORD_PAREN, (k) => ";".repeat(k.length));
+  out = out.replace(KEYWORD_PAREN, covered);
   if (/\)\s*(?:[:|=]|if\b)/.test(out)) out = out.replace(TAKEN_APART, (pattern) => (CALLED.test(pattern) ? pattern : withoutNames(pattern)));
   return out;
-}, undefined, true);
+}, { coverStrings: true });
 
 /**
  * The lines as a body is read for what it binds and stores in: without comments, the text of each string blanked. The quotes

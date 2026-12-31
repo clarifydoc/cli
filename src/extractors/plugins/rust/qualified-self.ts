@@ -24,18 +24,27 @@ function angleTurn(text: string, at: number): number {
   return text[at] === "<" ? 1 : text[at] === ">" && text[at - 1] !== "-" ? -1 : 0;
 }
 
+/** Where the `>` stands that closes the `<` at `open`, or -1. */
+export function closeAngle(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    const turn = angleTurn(text, i);
+    depth += turn;
+    if (turn < 0 && depth === 0) return i;
+  }
+  return -1;
+}
+
 /** The line with each turbofish `::<T, Vec<(u8, u8)>>` blanked, so that `x.parse::<T>(` reads as the call `x.parse(`. */
 export function withoutTurbofish(line: string): string {
   let out = "";
   let from = 0;
   for (let open = line.indexOf("::<"); open >= 0; open = line.indexOf("::<", from)) {
-    let depth = 1;
-    let end = open + 3;
-    for (; end < line.length && depth > 0; end++) depth += angleTurn(line, end);
+    const close = closeAngle(line, open + 2);
     // One that goes on below this line.
-    if (depth > 0) break;
-    out += line.slice(from, open) + " ".repeat(end - open);
-    from = end;
+    if (close < 0) break;
+    out += line.slice(from, open) + " ".repeat(close + 1 - open);
+    from = close + 1;
   }
   return out + line.slice(from);
 }

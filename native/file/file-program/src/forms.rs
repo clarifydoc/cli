@@ -5,7 +5,7 @@ use std::cell::{Cell, OnceCell};
 use std::ops::Range;
 
 use file_core::{brace_end, Line};
-use js_regex::js_regex;
+use js_regex::{js_regex, JsRegex};
 use model::{is_word_byte, trim_start};
 
 use crate::code::Code;
@@ -187,13 +187,13 @@ impl<'t> Forms<'t> {
     }
 
     /// The last line, from 1, of the declaration that begins on a line.
-    // port: src/extractors/plugins/shared/brace-code.ts#braceCodeHooks@cc1fdb6c0007
+    // port: src/extractors/plugins/shared/brace-code.ts#braceCodeHooks@5e52c031ea58
     pub fn block_end(&self, row: usize) -> usize {
         brace_end(&self.code, row)
     }
 
     /// Whether the text of a line begins in code, and in no comment or string of several lines.
-    // port: src/extractors/plugins/shared/brace-code.ts#braceCodeHooks@cc1fdb6c0007
+    // port: src/extractors/plugins/shared/brace-code.ts#braceCodeHooks@5e52c031ea58
     pub fn starts_in_code(&self, row: usize) -> bool {
         let Some(line) = self.raw.get(row) else { return true };
         line.is_blank()
@@ -351,15 +351,35 @@ pub fn blanked_text(text: &str) -> String {
     whole(out)
 }
 
-/// Blanks a word wherever it stands alone in a line.
-pub fn cover_word(line: &mut [u8], word: &str, with: u8) {
+/// Blanks a part of a line.
+pub fn blank_range(line: &mut [u8], at: Range<usize>) {
+    let blank = blanked_text(std::str::from_utf8(&line[at.clone()]).unwrap_or_default());
+    line[at].copy_from_slice(blank.as_bytes());
+}
+
+/// Where a group of a pattern stands in a line, for each match (0: all of the match). What is there can be written over.
+pub fn spans_of(line: &[u8], pattern: &JsRegex, group: usize) -> Vec<Range<usize>> {
+    let text = std::str::from_utf8(line).unwrap_or_default();
+    pattern.match_all(text).filter_map(|found| found.span(group)).collect()
+}
+
+/// Puts a `;` in place of each sign of what a group of a pattern matches: unlike a space, no call reaches over it to the name
+/// before. What it covers is ASCII.
+///
+// port: src/extractors/plugins/shared/brace-code.ts#covered@18352a189385
+pub fn cover(line: &mut [u8], pattern: &JsRegex, group: usize) {
+    spans_of(line, pattern, group).into_iter().for_each(|at| line[at].fill(b';'));
+}
+
+/// The same for a word, wherever it stands alone.
+pub fn cover_word(line: &mut [u8], word: &str) {
     let word = word.as_bytes();
     let mut at = 0;
     while at + word.len() <= line.len() {
         let end = at + word.len();
         let alone = line[at..end] == *word && !(at > 0 && is_word_byte(line[at - 1])) && !line.get(end).is_some_and(|byte| is_word_byte(*byte));
         if alone {
-            line[at..end].fill(with);
+            line[at..end].fill(b';');
         }
         at += 1;
     }
@@ -389,7 +409,7 @@ pub(crate) mod tests {
 
     pub(crate) fn blankings(text: &str) -> Blankings {
         Blankings::new(text.split('\n'), &LEXICON, |line| {
-            cover_word(line, "func", b' ');
+            cover_word(line, "func");
             blank_group_word(line, &["var"]);
         })
     }
@@ -458,7 +478,7 @@ pub(crate) mod tests {
     #[test]
     fn what_reads_like_a_call_is_none() {
         let all = blankings("func (\n  var (\nvarious (func)\nfunction(");
-        assert_eq!(all.calls(), "     (\n      (\nvarious (    )\nfunction(");
+        assert_eq!(all.calls(), ";;;; (\n      (\nvarious (;;;;)\nfunction(");
     }
 
     #[test]

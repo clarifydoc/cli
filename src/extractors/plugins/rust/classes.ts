@@ -7,6 +7,7 @@ import { itemsInMacros, restrictedScope } from "./module-privacy.js";
 import { RUST_CODE, rustBodyLines, splitRustList } from "./lexicon.js";
 import { rustMemberEffects, rustStaticMuts } from "./member-effects.js";
 import { PARAM_LINES } from "./params.js";
+import { closeAngle } from "./qualified-self.js";
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 import { classHolders } from "../../../core/class-nesting.js";
 import { blockEndLine, extractClassesWithSpec, headerLineMethods, type RegexLangSpec } from "../shared/regex-base.js";
@@ -372,15 +373,6 @@ function selfTypeName(text: string): string | null {
   const path = /^((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)/.exec(t);
   if (!path || path[1]!.length === 0) return null;
   return path[1]!.split("::").pop()!;
-}
-
-function closeAngle(text: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    if (text[i] === "<") depth++;
-    else if (text[i] === ">" && text[i - 1] !== "-" && --depth === 0) return i;
-  }
-  return -1;
 }
 
 /** Index of `word` as a whole word outside `<…>`/`(…)`, or -1. */

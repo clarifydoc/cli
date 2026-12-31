@@ -102,7 +102,7 @@ impl Bounds {
         let open = head.find('<');
         let place = top_level_word(head, "where");
         if let Some(open) = open.filter(|open| place.is_none_or(|place| *open < place)) {
-            if let Some(close) = close_angle(head, open) {
+            if let Some(close) = close_angle(head.as_bytes(), open) {
                 split_list(&head[open + 1..close]).into_iter().filter(|text| !js_regex!(r"^\s*const\b").test(*text)).for_each(&mut add);
             }
         }
@@ -171,9 +171,10 @@ fn split_bounds(text: &str) -> Vec<&str> {
     out
 }
 
-// port: src/extractors/plugins/rust/classes.ts#closeAngle@77fc7c72c672
-fn close_angle(text: &str, open: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
+/// Where the `>` stands that closes the `<` at `open`.
+///
+// port: src/extractors/plugins/rust/qualified-self.ts#closeAngle@b2162433c77f
+pub fn close_angle(bytes: &[u8], open: usize) -> Option<usize> {
     let mut depth = 0;
     (open..bytes.len()).find(|&at| {
         let turn = turn_of_angle(bytes, at);
@@ -209,7 +210,7 @@ pub fn names_of(head: &str) -> Vec<&str> {
     } else {
         js_regex!(r"\b(?:struct|enum|trait|union|type)\s+[A-Za-z_]\w*\s*<").exec(head, 0).map(|found| found.end() - 1)
     };
-    let list = open.and_then(|open| Some(&head[open + 1..close_angle(head, open)?]));
+    let list = open.and_then(|open| Some(&head[open + 1..close_angle(head.as_bytes(), open)?]));
     list.map_or_else(Vec::new, names_in)
 }
 
@@ -275,7 +276,7 @@ impl Impl {
         let mut rest = trim(&head[begins_impl(head).unwrap_or(0)..]);
         let mut parameters = "";
         if rest.starts_with('<') {
-            let close = close_angle(rest, 0)?;
+            let close = close_angle(rest.as_bytes(), 0)?;
             parameters = &rest[1..close];
             rest = trim(&rest[close + 1..]);
         }

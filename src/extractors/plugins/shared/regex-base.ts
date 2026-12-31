@@ -731,11 +731,9 @@ function itemEnd(code: readonly string[], row: number, column: number, stop: num
     const line = code[i]!;
     for (let k = i === row ? column : 0; k < line.length; k++) {
       const sign = line[k]!;
-      if (sign === "{" || sign === "(" || sign === "[") depth++;
-      else if (sign === "}" || sign === ")" || sign === "]") {
-        if (depth === 0) return { row: i, column: k };
-        if (--depth === 0 && sign === "}") return { row: i, column: k + 1 };
-      } else if (sign === ";" && depth === 0) return { row: i, column: k + 1 };
+      if ("{([".includes(sign)) depth++;
+      else if ("})]".includes(sign) && --depth < 0) return { row: i, column: k };
+      if (depth === 0 && (sign === "}" || sign === ";")) return { row: i, column: k + 1 };
     }
   }
   return undefined;
@@ -768,6 +766,32 @@ function callLinesOfBody(lines: string[], from: number, to: number, spec: RegexL
   return out;
 }
 
+/** The function that line `row` declares, with the calls of its body: `m` is what the pattern found there, the name its first group. */
+function declaredFunction(lines: string[], row: number, m: RegExpMatchArray, { isExported, isAsync, rename, visibility }: FnPattern, spec: RegexLangSpec): FunctionInfo {
+  const line = lines[row]!;
+  const name = m[1]!;
+  const nameAt = line.indexOf(name, m.index ?? 0);
+  const endLine = blockEndLine(lines, row, spec);
+  const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(line, nameAt + name.length);
+  const callLines = callLinesOfBody(lines, row + 1, endLine, spec);
+  const calls = extractCallsFromBody(callLines, row + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: row, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
+  const fn: FunctionInfo = {
+    name: rename ? rename(name, line) : name,
+    params: spec.extractParams?.(lines, row, name) ?? declaredParams(spec, lines, row, name),
+    returnType: spec.parseReturnType?.(line, nameAt, lines, row) ?? null,
+    isAsync: isAsync?.(line, lines, row) ?? false,
+    isExported: isExported?.(line, name) ?? true,
+    decorators: attributeLinesAbove(lines, row, spec),
+    calls,
+    line: row + 1,
+    endLine,
+  };
+  stateVisibility(fn, visibility, line);
+  attachRequestAccess(fn, lines, row + 1, endLine, spec);
+  attachLocalTypes(fn, lines, row, inline, endLine, spec);
+  return fn;
+}
+
 /** Generic regex-based function extraction driven by a spec. */
 export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): FunctionInfo[] {
   const fns: FunctionInfo[] = [];
@@ -775,28 +799,11 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
     const line = lines[i];
     if (isCommentLine(line, spec.lineCommentPrefixes)) continue;
 
-    for (const { pattern, isExported, isAsync: asyncCheck, accept, keywordNames, rename, visibility } of spec.functionPatterns) {
+    for (const fnPattern of spec.functionPatterns) {
+      const { pattern, accept, keywordNames } = fnPattern;
       const m = line.match(pattern);
       if (m && m[1] && (keywordNames || !isControlFlowKeyword(m[1])) && (!accept || accept(lines, i))) {
-        const endLine = blockEndLine(lines, i, spec);
-        const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(line, line.indexOf(m[1], m.index ?? 0) + m[1].length);
-        const callLines = callLinesOfBody(lines, i + 1, endLine, spec);
-        const calls = extractCallsFromBody(callLines, i + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: i, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
-        const fn: FunctionInfo = {
-          name: rename ? rename(m[1], line) : m[1],
-          params: spec.extractParams?.(lines, i, m[1]) ?? declaredParams(spec, lines, i, m[1]),
-          returnType: spec.parseReturnType?.(line, line.indexOf(m[1], m.index ?? 0), lines, i) ?? null,
-          isAsync: asyncCheck?.(line, lines, i) ?? false,
-          isExported: isExported?.(line, m[1]) ?? true,
-          decorators: attributeLinesAbove(lines, i, spec),
-          calls,
-          line: i + 1,
-          endLine,
-        };
-        stateVisibility(fn, visibility, line);
-        attachRequestAccess(fn, lines, i + 1, endLine, spec);
-        attachLocalTypes(fn, lines, i, inline, endLine, spec);
-        fns.push(fn);
+        fns.push(declaredFunction(lines, i, m, fnPattern, spec));
         break;
       }
     }
@@ -1110,30 +1117,12 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
           const bodyLine = bodyLines[j];
           if (isCommentLine(bodyLine, spec.lineCommentPrefixes)) continue;
 
-          for (const { pattern: fnPat, isExported, isAsync: asyncCheck, accept, keywordNames, rename, visibility } of spec.functionPatterns) {
+          for (const fnPattern of spec.functionPatterns) {
+            const { pattern: fnPat, accept, keywordNames } = fnPattern;
             const fm = bodyLine.match(fnPat);
             if (fm && accept && !accept(lines, i + 1 + j)) continue;
             if (fm && fm[1] && (keywordNames || !isControlFlowKeyword(fm[1]))) {
-              const methodStart = i + 1 + j;
-              const methodEnd = blockEndLine(lines, methodStart, spec);
-              const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0) + fm[1].length);
-              const callLines = callLinesOfBody(lines, methodStart + 1, methodEnd, spec);
-              const calls = extractCallsFromBody(callLines, methodStart + 1, methodEnd, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: methodStart, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
-              const method: FunctionInfo = {
-                name: rename ? rename(fm[1], bodyLine) : fm[1],
-                params: spec.extractParams?.(lines, methodStart, fm[1]) ?? declaredParams(spec, lines, methodStart, fm[1]),
-                returnType: spec.parseReturnType?.(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0), lines, methodStart) ?? null,
-                isAsync: asyncCheck?.(bodyLine, lines, methodStart) ?? false,
-                isExported: isExported?.(bodyLine, fm[1]) ?? true,
-                decorators: attributeLinesAbove(lines, methodStart, spec),
-                calls,
-                line: methodStart + 1,
-                endLine: methodEnd,
-              };
-              stateVisibility(method, visibility, bodyLine);
-              attachRequestAccess(method, lines, methodStart + 1, methodEnd, spec);
-              attachLocalTypes(method, lines, methodStart, inline, methodEnd, spec);
-              methods.push(method);
+              methods.push(declaredFunction(lines, i + 1 + j, fm, fnPattern, spec));
               break;
             }
           }
@@ -1824,11 +1813,12 @@ export function textAfterLine(lines: readonly string[], i: number, max: number):
   return text.slice(0, max);
 }
 
-/** A line that a text goes on with: where it starts in the text, and the row and column that this is. */
-interface JoinedLine {
-  start: number;
-  row: number;
-  column: number;
+/** A text that calls are read from: a line, or several that a `.` joins (`CallPattern.memberCalls`). `code` has its strings blanked. */
+interface CallText {
+  raw: string;
+  code: string;
+  /** Each line of it: where it starts in the text, and the row and column that this is. */
+  parts: Array<{ start: number; row: number; column: number }>;
 }
 
 /** How many lines a `.` joins at the most (`CallPattern.memberCalls`): what follows is read as a text of its own. */
@@ -1913,15 +1903,15 @@ export function extractCallsFromBody(
 
   const needs = extraCallPatterns.map((cp) => requiredLiterals(cp.pattern));
   const members = extraCallPatterns.find((cp) => cp.memberCalls)?.memberCalls;
-  /** Reads a text that starts at column `offset` of line `i`, `line` with its strings blanked, and goes on with the lines `joined`. */
-  const scanText = (raw: string, line: string, i: number, offset: number, joined: readonly JoinedLine[] = []): void => {
-    const following: FollowingText = (max) => textAfterLine(lines, joined.at(-1)?.row ?? i, max);
+  const scanText = ({ raw, code: line, parts }: CallText): void => {
+    const following: FollowingText = (max) => textAfterLine(lines, parts.at(-1)!.row, max);
     const placeOf = (at: number): { row: number; column: number } => {
-      let k = joined.length - 1;
-      while (k >= 0 && joined[k]!.start > at) k--;
-      const on = joined[k];
-      return on ? { row: on.row, column: at - on.start + on.column } : { row: i, column: at + offset };
+      let k = parts.length - 1;
+      while (parts[k]!.start > at) k--;
+      const { start, row, column } = parts[k]!;
+      return { row, column: at - start + column };
     };
+    const { row: first, column: offset } = parts[0]!;
     const argumentsOf = (open: number, before?: string): CallArguments | null | undefined => {
       if (!argumentsAt) return undefined;
       const { row, column } = placeOf(open);
@@ -1932,7 +1922,7 @@ export function extractCallsFromBody(
     // Language-specific call patterns first (they produce more-qualified names)
     for (let k = 0; k < extraCallPatterns.length; k++) {
       const cp = extraCallPatterns[k]!;
-      if (cp.notAfter && offset === 0 && i > 0 && cp.notAfter.test(blankStringLiterals(lines[i - 1] ?? "", commentPrefixes))) continue;
+      if (cp.notAfter && offset === 0 && first > 0 && cp.notAfter.test(blankStringLiterals(lines[first - 1] ?? "", commentPrefixes))) continue;
       const need = needs[k]!;
       let missing = false;
       for (let n = 0; n < need.length; n++) if (!line.includes(need[n]!)) { missing = true; break; }
@@ -2001,25 +1991,22 @@ export function extractCallsFromBody(
     }
   };
 
-  let text: { raw: string; code: string; row: number; offset: number; joined: JoinedLine[] } | undefined;
-  const flush = (): void => {
-    if (text) scanText(text.raw, text.code, text.row, text.offset, text.joined);
-    text = undefined;
-  };
-  const scanLine = (raw: string, row: number, offset: number): void => {
-    const code = blankStringLiterals(raw, commentPrefixes);
-    if (!members) return scanText(raw, code, row, offset);
-    const head = code.search(/\S/);
+  /** The text that the next line may go on with. */
+  let text: CallText | undefined;
+  const scanLine = (raw: string, row: number, column: number): void => {
+    const line: CallText = { raw, code: blankStringLiterals(raw, commentPrefixes), parts: [{ start: 0, row, column }] };
+    if (!members) return scanText(line);
+    const head = line.code.search(/\S/);
     if (head < 0) return;
-    if (text && text.joined.length + 1 < JOINED_LINES && (/^\.(?!\.)/.test(code.slice(head, head + 2)) || endsWithDot(text.code))) {
+    if (text && text.parts.length < JOINED_LINES && ((line.code[head] === "." && line.code[head + 1] !== ".") || endsWithDot(text.code))) {
       const start = text.code.trimEnd().length;
-      text.joined.push({ start, row, column: head + offset });
+      text.parts.push({ start, row, column: head + column });
       text.raw = text.raw.slice(0, start) + raw.slice(head);
-      text.code = text.code.slice(0, start) + code.slice(head);
+      text.code = text.code.slice(0, start) + line.code.slice(head);
       return;
     }
-    flush();
-    text = { raw, code, row, offset, joined: [] };
+    if (text) scanText(text);
+    text = line;
   };
 
   if (inline && !isCommentLine(lines[inline.line] ?? "", commentPrefixes)) {
@@ -2030,7 +2017,7 @@ export function extractCallsFromBody(
     if (isCommentLine(line, commentPrefixes)) continue;
     scanLine(line, i, 0);
   }
-  flush();
+  if (text) scanText(text);
   return calls;
 }
 

@@ -175,6 +175,13 @@ export interface BraceCodeHooks {
   startsInCode: (lines: readonly string[], i: number) => boolean;
 }
 
+export interface BraceCodeOptions {
+  /** Where the block declared on a line ends, over blanked code — brace matching unless the language says otherwise. */
+  endOf?: (code: string[], i: number) => number;
+  /** The call scan's lines hold no string at all (Go, Rust: `SELECT count(*)` calls nothing, and `${` in a string holds no code). */
+  coverStrings?: boolean;
+}
+
 /** The blanked text of one file's lines, per lexicon and form: the hooks and a plugin's own readers share one blanking. */
 const blankedTexts = new WeakMap<readonly string[], Map<BraceLexicon, [string?, string?]>>();
 
@@ -191,6 +198,9 @@ export function blankedText(lines: readonly string[], lex: BraceLexicon, keepSin
   return (forms[at] ??= blankCode(lines.join("\n"), lex, keepSingleLine));
 }
 
+/** A `;` for each sign of a text that calls nothing: unlike a space, no call reaches over it to the name before. */
+export const covered = (text: string): string => ";".repeat(text.length);
+
 /** The line with a `;` for each sign that `code` has blanked: what a string says is no code, and no space either (`"lap".rest()`). */
 function stringsCovered(line: string, code: string): string {
   if (line === code) return line;
@@ -202,15 +212,12 @@ function stringsCovered(line: string, code: string): string {
 /**
  * The hooks a brace language's `RegexLangSpec` takes from its lexicon,
  * computed once per file. `callCode` may rewrite the call scan's lines
- * further (blank a keyword that reads like a call, Go's `func(`). With `coverStrings` those lines hold no string at all
- * (Go, Rust: `SELECT count(*)` calls nothing, and `${` in a string holds no code).
+ * further (blank a keyword that reads like a call, Go's `func(`).
  */
 export function braceCodeHooks(
   lex: BraceLexicon,
   callCode?: (line: string) => string,
-  /** Where the block declared on a line ends, over blanked code — brace matching unless the language says otherwise. */
-  endOf?: (code: string[], i: number) => number,
-  coverStrings = false,
+  { endOf, coverStrings }: BraceCodeOptions = {},
 ): BraceCodeHooks {
   const blanked = new WeakMap<readonly string[], string[]>();
   const ends = new WeakMap<readonly string[], ReadonlyMap<number, number>>();

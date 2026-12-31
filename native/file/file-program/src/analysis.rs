@@ -24,13 +24,8 @@ use crate::taint::Taint;
 // port: src/core/file-analyzer.ts#FRONT_END_MAX_CHARS@ef6622b047fa
 const LONGEST_PARSED: usize = 2_000_000;
 
-/// How a file was read: what its tree says, or why it has none.
-enum Parsed {
-    Tree(String),
-    No(&'static str),
-}
-
 /// Why the functions and calls are those of the lines.
+#[derive(Clone, Copy)]
 struct Fallback {
     why: &'static str,
     /// How many errors the tree has, in a file that was parsed.
@@ -46,22 +41,22 @@ pub fn read<L: Language>(file: &File, spec: &Spec, hints: &FrameworkHints) -> Re
     let changed = L::source(file.text);
     let text = normalized(&changed);
     let parsed = if of_text.is_generated() {
-        Parsed::No("generated")
+        Err(Fallback { why: "generated", errors: 0 })
     } else if units(file.text) > LONGEST_PARSED {
-        Parsed::No("too-large")
+        Err(Fallback { why: "too-large", errors: 0 })
     } else {
-        Parsed::Tree(L::parse(&text).ok_or("the tree could not be made".to_string())?)
+        Ok(L::parse(&text).ok_or("the tree could not be made".to_string())?)
     };
     let (tree, fallback) = match &parsed {
         // A tree with an error can give a function the calls of the next one.
-        Parsed::Tree(json) => match decode(json).map_err(|problem| problem.to_string())? {
+        Ok(json) => match decode(json).map_err(|problem| problem.to_string())? {
             Ok(tree) => (Some(tree), None),
             Err(errors) => (None, Some(Fallback { why: "syntax-errors", errors })),
         },
-        Parsed::No(why) => (None, Some(Fallback { why, errors: 0 })),
+        Err(fallback) => (None, Some(*fallback)),
     };
     // It parses the text itself, and in another spelling: whether that has an error is its own matter.
-    let taint = (matches!(parsed, Parsed::Tree(_)) && !of_text.is_minified() && !is_test(file, spec)).then(|| L::taint(&text)).flatten();
+    let taint = (parsed.is_ok() && !of_text.is_minified() && !is_test(file, spec)).then(|| L::taint(&text)).flatten();
     let taint = taint.map(|mut taint| {
         let lines: Vec<&str> = changed.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).collect();
         of_text.add_tainted(std::mem::take(&mut taint.tainted), &lines);
