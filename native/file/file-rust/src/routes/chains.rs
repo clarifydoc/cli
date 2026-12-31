@@ -354,7 +354,7 @@ impl<'t> Reading<'t> {
 
 /// The method and the handler of each route that the arguments of a call make. A block that is given as the argument chooses one
 /// by feature (`{ #[cfg(…)] { get(home) } #[cfg(…)] { get(|| async { NOT_FOUND }) } }`): the handler with a name is told.
-fn handlers<'t>(arguments: &'t str) -> Vec<(&'t str, Option<&'t str>)> {
+fn handlers(arguments: &str) -> Vec<(&str, Option<&str>)> {
     // port: src/extractors/plugins/rust/routes.ts#ACTIX_TO_RE@e17e94099a8c
     let to = js_regex!(r"\b(?:web::)?(get|post|put|patch|delete|head)\s*\(\s*\)\s*\.\s*to\s*\(\s*(?:\w+::)*(\w+)", "g");
     let actix: Vec<_> = to.match_all(arguments).filter_map(|found| Some((found.get(1)?, found.get(2)))).collect();
@@ -371,7 +371,7 @@ fn handlers<'t>(arguments: &'t str) -> Vec<(&'t str, Option<&'t str>)> {
 /// one: `wrap(get(club).post(add))`, never `.layer(cache(store.get(key)))`.
 ///
 // port: src/extractors/plugins/rust/routes.ts#methodHandlers@35c64e857087
-fn methods<'t>(text: &'t str) -> Vec<(&'t str, Option<&'t str>)> {
+fn methods(text: &str) -> Vec<(&str, Option<&str>)> {
     // port: src/extractors/plugins/rust/routes.ts#ROUTE_PART_RE@611871fc35e2
     let parts = js_regex!(r#""(?:[^"\\]|\\[\s\S])*"?|(\.\s*)?((?:\w+\s*::\s*)*\w+)\s*(\()?|[()[\]{};,=|]"#, "g");
     let mut told = Vec::new();
