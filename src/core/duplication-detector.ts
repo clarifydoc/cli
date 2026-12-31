@@ -35,8 +35,11 @@ const IDIOMATIC_NAMES = new Set([
 /** Calls into code a function needs before its shape is compared. */
 const MIN_SHAPE_CALLS = 3;
 
-/** How alike, by `shapeSimilarity`, a structural duplicate must be to the first of its bucket. */
+/** How alike, by `shapeSimilarity`, a structural duplicate must be to the first of its set. */
 const STRUCTURAL_SHAPE_MIN = 0.8;
+
+/** Sets of copies looked for among the functions of one outline at most. */
+const MAX_SETS = 100;
 
 /** Build a structural fingerprint for a function based on its calls */
 function buildFingerprint(
@@ -52,24 +55,15 @@ function buildFingerprint(
   return `L${lineCount}C${callCount}P${paramCount}X${crossFileCalls}D${dbCalls}A${apiCalls}`;
 }
 
-/** Compute similarity between two call lists (Jaccard-like) */
-function callSimilarity(
-  calls1: { name: string }[],
-  calls2: { name: string }[],
-): number {
-  if (calls1.length === 0 && calls2.length === 0) return 1;
-  if (calls1.length === 0 || calls2.length === 0) return 0;
+/** The names a function calls, each once. */
+const callNames = (fn: { calls: { name: string }[] }): Set<string> => new Set(fn.calls.map((c) => c.name));
 
-  const set1 = new Set(calls1.map((c) => c.name));
-  const set2 = new Set(calls2.map((c) => c.name));
-
-  let intersection = 0;
-  for (const name of set1) {
-    if (set2.has(name)) intersection++;
-  }
-
-  const union = new Set([...set1, ...set2]).size;
-  return union > 0 ? intersection / union : 0;
+/** How alike two functions are by the names they call (Jaccard). */
+function callSimilarity(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  if (a.size === 0 && b.size === 0) return 1;
+  let shared = 0;
+  for (const name of a) if (b.has(name)) shared++;
+  return shared / (a.size + b.size - shared);
 }
 
 /** The words of an identifier, lower-cased and singular: `fetchOperatorCredits` → fetch, operator, credit. */
@@ -172,6 +166,49 @@ function withHeldCalls(a: FileAnalysis): FileAnalysis {
   return { ...a, functions: a.functions.map((fn) => (fn.calls.some((c) => c.passed === "argument" && held.has(c.name)) ? { ...fn, calls: inlined(fn.calls, 0) } : fn)) };
 }
 
+/** A function of an outline, with what it is compared by. */
+interface Outlined {
+  filePath: string;
+  name: string;
+  line: number;
+  /** `shapesOf` it, and how often each shape is there. */
+  shape: string[] | null;
+  shapes: ReadonlyMap<string, number>;
+  names: ReadonlySet<string>;
+}
+
+/**
+ * How alike two functions of one outline are, 0 when neither measure says they are copies: the same calls in the same
+ * order by shape (the copy written for another entity), or the same calls by name. The order is looked at only where
+ * enough shapes are shared at all, which is cheap to see.
+ */
+function likeness(a: Outlined, b: Outlined): number {
+  let byShape = 0;
+  if (a.shape && b.shape) {
+    let shared = 0;
+    for (const [shape, times] of a.shapes) shared += Math.min(times, b.shapes.get(shape) ?? 0);
+    if (shared / Math.max(a.shape.length, b.shape.length) >= STRUCTURAL_SHAPE_MIN) byShape = shapeSimilarity(a.shape, b.shape);
+  }
+  const byName = callSimilarity(a.names, b.names);
+  return Math.max(byShape >= STRUCTURAL_SHAPE_MIN ? byShape : 0, byName > 0.7 ? byName : 0);
+}
+
+/**
+ * The sets of real copies among the functions of one outline, which alone is not the same code. Each function is
+ * compared with the first one of every set, so a function that is like none hides no copies that come behind it. Once
+ * there are `MAX_SETS` sets, a function that is like none of them is left out: a large group stays cheap.
+ */
+function copiesAmong(fns: readonly Outlined[]): { fn: Outlined; similarity: number }[][] {
+  const sets: { fn: Outlined; similarity: number }[][] = [];
+  for (const fn of fns) {
+    let similarity = 0;
+    const set = sets.find(([first]) => (similarity = likeness(first!.fn, fn)) > 0);
+    if (set) set.push({ fn, similarity });
+    else if (sets.length < MAX_SETS) sets.push([{ fn, similarity: 1 }]);
+  }
+  return sets.filter((set) => set.length > 1);
+}
+
 /**
  * Detect duplicate functions across files.
  */
@@ -214,10 +251,10 @@ export function detectDuplicates(analyses: FileAnalysis[]): DuplicateGroup[] {
   for (const [name, occurrences] of fnByName) {
     // Same name is not duplication — require each occurrence to actually make
     // the same calls as the first before it counts toward the group.
-    const anchor = occurrences[0];
-    const similar = [anchor, ...occurrences.slice(1).filter(
-      (o) => callSimilarity(anchor.fn.calls, o.fn.calls) >= 0.6,
-    )];
+    const anchor = callNames(occurrences[0]!.fn);
+    const similar = occurrences
+      .map((o) => ({ ...o, similarity: callSimilarity(anchor, callNames(o.fn)) }))
+      .filter((o) => o.similarity >= 0.6);
 
     const uniqueFiles = new Set(similar.map((o) => o.filePath));
     if (uniqueFiles.size < 3) continue;
@@ -227,14 +264,15 @@ export function detectDuplicates(analyses: FileAnalysis[]): DuplicateGroup[] {
       occurrences: similar.map((o) => ({
         filePath: o.filePath,
         line: o.line,
-        similarity: Math.round(callSimilarity(anchor.fn.calls, o.fn.calls) * 100),
+        similarity: Math.round(o.similarity * 100),
       })),
       kind: "name-based",
     });
   }
 
   // ── Structural fingerprint duplication ──
-  const fingerprints = new Map<string, { filePath: string; language: Language; name: string; line: number; fn: FileAnalysis["functions"][0] }[]>();
+  const foundByName = new Set(groups.map((g) => g.functionName));
+  const fingerprints = new Map<string, Outlined[]>();
 
   for (const a of authored) {
     for (const fn of a.functions) {
@@ -244,45 +282,33 @@ export function detectDuplicates(analyses: FileAnalysis[]): DuplicateGroup[] {
 
       const fp = buildFingerprint(fn);
       const existing = fingerprints.get(fp) ?? [];
-      existing.push({ filePath: a.filePath, language: a.language, name: fn.name, line: fn.line, fn });
+      const shape = shapesOf(fn, a.filePath, a.language);
+      const shapes = new Map<string, number>();
+      for (const s of shape ?? []) shapes.set(s, (shapes.get(s) ?? 0) + 1);
+      existing.push({ filePath: a.filePath, name: fn.name, line: fn.line, shape, shapes, names: callNames(fn) });
       fingerprints.set(fp, existing);
     }
   }
 
-  for (const [_fp, fns] of fingerprints) {
-    if (fns.length < 2) continue;
+  for (const fns of fingerprints.values()) {
+    for (const similar of copiesAmong(fns)) {
+      const uniqueFiles = new Set(similar.map(({ fn }) => fn.filePath));
+      if (uniqueFiles.size < 2) continue;
 
-    // Same fingerprint bucket ≠ same code — keep only members that make the
-    // first one's calls in the same order by shape (kind + leaf without the
-    // entity's words: the copy written for another entity), or the same
-    // calls by name.
-    const anchorShape = shapesOf(fns[0].fn, fns[0].filePath, fns[0].language);
-    const similarity = (f: (typeof fns)[number]): number => {
-      const shape = shapesOf(f.fn, f.filePath, f.language);
-      const byShape = anchorShape && shape ? shapeSimilarity(anchorShape, shape) : 0;
-      const byName = callSimilarity(fns[0].fn.calls, f.fn.calls);
-      return Math.max(byShape >= STRUCTURAL_SHAPE_MIN ? byShape : 0, byName > 0.7 ? byName : 0);
-    };
-    const similar = [fns[0], ...fns.slice(1).filter((f) => similarity(f) > 0)];
-    if (similar.length < 2) continue;
-    const uniqueFiles = new Set(similar.map((f) => f.filePath));
-    if (uniqueFiles.size < 2) continue;
+      // What is found by its name already is not said twice.
+      const names = new Set(similar.map(({ fn }) => fn.name));
+      if (names.size === 1 && foundByName.has(similar[0]!.fn.name)) continue;
 
-    // Avoid duplicating name-based findings
-    const names = new Set(similar.map((f) => f.name));
-    if (names.size === 1 && groups.some((g) => g.functionName === similar[0].name)) {
-      continue;
+      groups.push({
+        functionName: [...names].join(", "),
+        occurrences: similar.map(({ fn, similarity }) => ({
+          filePath: fn.filePath,
+          line: fn.line,
+          similarity: Math.round(similarity * 100),
+        })),
+        kind: "structural",
+      });
     }
-
-    groups.push({
-      functionName: similar.map((f) => f.name).filter((n, i, a) => a.indexOf(n) === i).join(", "),
-      occurrences: similar.map((f) => ({
-        filePath: f.filePath,
-        line: f.line,
-        similarity: Math.round(similarity(f) * 100),
-      })),
-      kind: "structural",
-    });
   }
 
   return groups;

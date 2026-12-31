@@ -158,3 +158,38 @@ describe("detectDuplicates — a file's <setup>", () => {
     expect(groups.filter((g) => g.functionName === "<setup>")).toHaveLength(0);
   });
 });
+
+describe("detectDuplicates — several sets of copies in one outline", () => {
+  const goal = ["readSheet", "parseGoal", "publishGoal"];
+  const engine = ["openBonnet", "measureOil", "closeBonnet"];
+  const copyOf = (calls: string[], filePath: string, name: string) => file(filePath, [fn(name, calls)]);
+  const unlike = copyOf(["bookPitch", "invoiceClub", "mailReferee"], "a/booking.ts", "bookFriendly");
+  const copies = [copyOf(goal, "b/first.ts", "sendFirst"), copyOf(goal, "c/second.ts", "sendSecond")];
+  const found = (analyses: FileAnalysis[]) =>
+    detectDuplicates(analyses).filter((g) => g.kind === "structural").map((g) => g.occurrences.map((o) => o.filePath).sort());
+
+  it("finds two copies behind, between and before a function that is like neither", () => {
+    const pair = [["b/first.ts", "c/second.ts"]];
+    expect(found([unlike, ...copies])).toEqual(pair);
+    expect(found([copies[0]!, unlike, copies[1]!])).toEqual(pair);
+    expect(found([...copies, unlike])).toEqual(pair);
+  });
+
+  it("says each set for itself, also where both have the same name", () => {
+    const analyses = [...copies, copyOf(engine, "d/check.ts", "inspect"), copyOf(engine, "e/check.ts", "inspect")];
+    expect(found(analyses)).toEqual([["b/first.ts", "c/second.ts"], ["d/check.ts", "e/check.ts"]]);
+    const namesakes = [copyOf(goal, "b/first.ts", "load"), copyOf(goal, "c/second.ts", "load"), copyOf(engine, "d/check.ts", "load"), copyOf(engine, "e/check.ts", "load")];
+    expect(found(namesakes)).toEqual([["b/first.ts", "c/second.ts"], ["d/check.ts", "e/check.ts"]]);
+  });
+
+  it("does not say by its outline what is found by its name", () => {
+    const calls = ["parseISO", "format", "padStart"];
+    const groups = detectDuplicates([unlike, ...["b/x.ts", "c/y.ts", "d/z.ts"].map((path) => copyOf(calls, path, "formatKickOff"))]);
+    expect(groups.map((g) => g.kind)).toEqual(["name-based"]);
+  });
+
+  it("finds nothing in a large generated group whose functions call different things", () => {
+    const word = (n: number) => [...String(n)].map((digit) => "abcdefghij"[Number(digit)]).join("");
+    expect(found(Array.from({ length: 400 }, (_, i) => copyOf([`kick${word(i)}`, `pass${word(i)}`, `save${word(i)}`], `gen/${i}.ts`, `play${word(i)}`)))).toEqual([]);
+  });
+});
