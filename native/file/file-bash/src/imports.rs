@@ -23,7 +23,7 @@ pub struct Imports<'t> {
 
 impl<'t> Imports<'t> {
     /// Takes in what a node does to the variables, and the scopes that begin and end before it.
-    // port: src/extractors/plugins/bash/imports.ts#BashImportExtractor.collectImports@4cd2cea0a103
+    // port: src/extractors/plugins/bash/imports.ts#BashImportExtractor.collectImports@96eb08025b4f
     // port: src/extractors/plugins/bash/imports.ts#SCOPES@c2c25855b1db
     // port: src/extractors/plugins/bash/imports.ts#WAYS@a7a2c8c18e6b
     pub fn statement(&mut self, node: Node<'t>, kinds: &Kinds) {

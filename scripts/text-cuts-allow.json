@@ -79,6 +79,7 @@
   "src/extractors/plugins/scala/getter-reads.ts:cut:text.slice(k, k + 200)": "a window a pattern reads: what is kept of it is a name or a place inside it, never its end",
   "src/extractors/plugins/scala/http4s.ts:cut:line.slice(0, limit)": "ends at a bracket the code found, not at a limit; only looked at",
   "src/extractors/plugins/scala/http4s.ts:cut:line.slice(openCol + 1, limit)": "ends at a bracket the code found, not at a limit; only looked at",
+  "src/extractors/plugins/shared/graphql-sdl.ts:cut:text.slice(at, TOKEN.lastIndex)": "ends behind a quote, at a line feed or with the text",
   "src/extractors/plugins/shared/inline-script-requests.ts:cut:after.slice(0, 400)": "a window a pattern reads: what is kept of it is a name or a place inside it, never its end",
   "src/extractors/plugins/shared/inline-script-requests.ts:cut:after.slice(0, Math.min(next, 400))": "a window a pattern reads: what is kept of it is a name or a place inside it, never its end",
   "src/extractors/plugins/shared/native-reader.ts:json:JSON.parse(decoder.decode(new Uint8Array(x.memory.buffer, x.result_ptr(), x.result_len())))": "written by this engine's own reader, in UTF-8",

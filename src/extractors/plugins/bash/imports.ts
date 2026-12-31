@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { ImportExportExtractor } from "../../imports-exports/base.js";
 import type { ImportInfo, ExportInfo, Language } from "../../../types/analysis.js";
+import { ownValue } from "../../shared/own-value.js";
 import { commandArgs, commandWord, operandText } from "./commands.js";
 import { Folders, joined, type ScopeKind } from "./folders.js";
 
@@ -34,7 +35,7 @@ export class BashImportExtractor extends ImportExportExtractor {
         folders.leave();
         return;
       }
-      const scope = SCOPES[node.type];
+      const scope = ownValue(SCOPES, node.type);
       if (scope) folders.enter(scope);
       if (WAYS.has(node.type)) folders.nextWay(isForTheRest(node));
       changeFolders(node, folders);
