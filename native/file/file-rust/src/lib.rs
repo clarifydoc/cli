@@ -91,7 +91,7 @@ impl Language for Rust {
     const CONDITIONALS: bool = false;
     const SETUP: bool = false;
     const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = Some(attribute);
-    // port: src/extractors/plugins/rust/meta.ts#rustMeta@8ec1e62055e3
+    // port: src/extractors/plugins/rust/meta.ts#rustMeta@09813dc8797e
     const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", multiline_strings: false };
     type Reading<'t> = program::Program<'t>;
 
@@ -153,5 +153,12 @@ mod tests {
         let json = json_of(&LANGUAGES, "rust", "pub struct Club;\n\npub async fn play(club: &Club) -> Kit { club.kick(); }\n");
         assert!(json.contains(r#""name":"play","params":[{"name":"club","type":"Club""#), "{json}");
         assert!(json.contains(r#""isAsync":true"#), "{json}");
+    }
+
+    #[test]
+    fn a_file_of_which_strings_are_blanked_has_the_servers_of_its_tests() {
+        let text = "use wiremock::MockServer;\nconst LINEUP: &str = \"one\n  two\";\n#[tokio::test]\nasync fn reads() {\n    let server = MockServer::start().await;\n    client.get(format!(\"{}/v1/matches\", server.uri())).send().await;\n}\n";
+        let json = json_of(&LANGUAGES, "rust", text);
+        assert!(json.contains(r#""key":"server.uri()""#), "{json}");
     }
 }

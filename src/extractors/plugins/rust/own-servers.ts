@@ -1,6 +1,6 @@
 import type { CallBaseRef, DataSourceInfo, PathArgCall } from "../../../types/analysis.js";
 import { blankedText } from "../shared/brace-code.js";
-import { closingAt, renderFormat, splitRustArgs } from "./data-sources.js";
+import { closingAt, extractRustDataSources, renderFormat, splitRustArgs } from "./data-sources.js";
 import { TEST_ATTRIBUTE } from "./inline-tests.js";
 import { RUST_LEXICON } from "./lexicon.js";
 import { CFG_TEST } from "./test-modules.js";
@@ -72,13 +72,18 @@ function ownServerRefs(lines: string[]): (url: string, line: number) => CallBase
 }
 
 /** Marks the api-call rows of a file whose request goes to a server the calling test starts itself. */
-export function markOwnServerRequests(lines: string[], rows: DataSourceInfo[]): DataSourceInfo[] {
+function markOwnServerRequests(lines: string[], rows: DataSourceInfo[]): DataSourceInfo[] {
   const refOf = ownServerRefs(lines);
   for (const row of rows) {
     const ref = row.kind === "api-call" && !row.baseRef && row.target ? refOf(row.target, row.line) : null;
     if (ref) row.baseRef = ref;
   }
   return rows;
+}
+
+/** The data sources of a file, each request to a server the calling test starts itself marked. */
+export function rustDataSources(lines: string[]): DataSourceInfo[] {
+  return markOwnServerRequests(lines, extractRustDataSources(lines));
 }
 
 /** The same for the URL or base a call hands to a request wrapper, argument by argument. */

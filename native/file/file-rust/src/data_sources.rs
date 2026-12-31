@@ -15,11 +15,11 @@ use crate::request_wrappers;
 /// The places where a file reads and writes data: its statements, the requests whose method is an argument, and then line by
 /// line what a line has first of a table, a request, a variable of the environment and a message.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#extractRustDataSources@be1139823141
+// port: src/extractors/plugins/rust/data-sources.ts#extractRustDataSources@a804bfe436ba
 pub fn sources<'t>(once: &Once<'t>) -> Vec<DataSource<'t>> {
     let forms = once.forms;
     let mut all: Vec<DataSource<'t>> = sql_strings::sources(on_their_lines(forms.text).split('\n'));
-    let tables = Tables::of(forms.text);
+    let tables = Tables::of(forms.code_text);
     // The functions of a file that makes a request.
     let code = js_regex!(r"client|reqwest|ureq|surf", "i").test(forms.text).then(|| once.code());
     if let Some(code) = code {
@@ -28,13 +28,14 @@ pub fn sources<'t>(once: &Once<'t>) -> Vec<DataSource<'t>> {
     // The tables that the statement around a line was told to read or write.
     let mut told: Vec<Cow<'t, str>> = Vec::new();
     let mut in_use = false;
-    for (row, line) in forms.raw.iter().enumerate() {
+    // Names and calls are read of the code alone: a table or a request in a comment or a text is none.
+    for (row, line) in forms.code.iter().enumerate() {
         let text = line.text;
-        if trim_start(text).starts_with("//") {
-            continue;
-        }
-        if row > 0 && trim_end(forms.raw[row - 1].text).ends_with([';', '{', '}']) {
+        if row > 0 && trim_end(forms.code[row - 1].text).ends_with([';', '{', '}']) {
             told.clear();
+        }
+        if trim_start(text).is_empty() {
+            continue;
         }
         let declares = in_use || js_regex!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:use|fn|struct|mod)\b").test(text);
         in_use = (in_use || js_regex!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\b").test(text)) && !text.contains(';');
@@ -71,12 +72,12 @@ pub fn sources<'t>(once: &Once<'t>) -> Vec<DataSource<'t>> {
                 name: Cow::Owned(call.get(1).unwrap_or_default().to_ascii_uppercase()),
                 target: address(forms, row, &call, is_param),
                 line,
-                column: Some(column(text, begins) as u32),
+                column: Some(column(forms.raw[row].text, begins) as u32),
                 ..DataSource::default()
             });
             continue;
         }
-        all.extend(variable_or_message(text).map(|(kind, name, target)| DataSource {
+        all.extend(variable_or_message(text, forms.raw[row].text).map(|(kind, name, target)| DataSource {
             kind,
             name: name.into(),
             target: target.map(Cow::Borrowed),
@@ -87,57 +88,64 @@ pub fn sources<'t>(once: &Once<'t>) -> Vec<DataSource<'t>> {
     all
 }
 
-/// The call of a client in a line, with its method and the text that it is given: `client.get("/clubs")`, `reqwest::get(url)`,
+/// The call of a client in a line, with its method, up to its bracket: `client.get("/clubs")`, `reqwest::get(url)`,
 /// `context.client().get(url)`. True: a chain whose client ends the line above.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#REQWEST_RE@bc313fa58f6a
-// port: src/extractors/plugins/rust/data-sources.ts#chainedClientCall@c49c84f85f5f
+// port: src/extractors/plugins/rust/data-sources.ts#REQWEST_RE@4689b9c7b4e0
+// port: src/extractors/plugins/rust/data-sources.ts#chainedClientCall@c51b567e95d2
 fn client_call<'t>(forms: &Forms<'t>, row: usize) -> Option<(Match<'t>, bool)> {
-    let text = forms.raw[row].text;
-    let direct = js_regex!(r#"\b(?:\w*client(?:\s*\(\s*\))?|reqwest|ureq|surf)(?:::|\.)\s*(get|post|put|patch|delete|head)\s*\(\s*(?:"([^"]+)")?"#, "i");
+    let text = forms.code[row].text;
+    let direct = js_regex!(r"\b(?:\w*client(?:\s*\(\s*\))?|reqwest|ureq|surf)(?:::|\.)\s*(get|post|put|patch|delete|head)\s*\(", "i");
     if let Some(call) = direct.exec(text, 0) {
         return Some((call, false));
     }
-    let call = js_regex!(r#"^\s*\.\s*(get|post|put|patch|delete|head)\s*\(\s*(?:"([^"]+)")?"#).exec(text, 0)?;
-    let above = forms.raw[line_above(forms, row)?].text;
+    let call = js_regex!(r"^\s*\.\s*(get|post|put|patch|delete|head)\s*\(").exec(text, 0)?;
+    let above = forms.code[line_above(forms, row)?].text;
     js_regex!(r"\b\w*client(?:\s*\(\s*\))?\s*$", "i").test(above).then_some((call, true))
 }
 
 /// The address that a call is given. A parameter of the function around it is a hole that the callers fill.
 fn address<'t>(forms: &Forms<'t>, row: usize, call: &Match<'t>, is_param: impl Fn(&str) -> bool) -> Option<Cow<'t, str>> {
-    if let Some(text) = call.get(2) {
-        return Some(Cow::Borrowed(text));
-    }
     let text = forms.raw[row].text;
-    let told = match of_helper(forms.text, text, call.start()) {
-        Address::Other => of_format(forms, row, call.start()),
+    if let Some(address) = first_text(text, call) {
+        return Some(Cow::Borrowed(address));
+    }
+    let open = call.end() - 1;
+    let told = match of_helper(forms.text, text, open) {
+        Address::Other => of_format(forms, row, open),
         told => told,
     };
     match told {
         Address::Is(address) => Some(Cow::Owned(address)),
         Address::Unknown => None,
         Address::Other => {
-            let name = js_regex!(r"\(\s*&?([a-z_]\w*)\s*[),]").first_group(&text[call.start()..])?;
+            let name = js_regex!(r"\(\s*&?([a-z_]\w*)\s*[),]").first_group(&text[open..])?;
             of_variable(forms, row, name, false).or_else(|| is_param(name).then(|| Cow::Owned(["${", name, "}"].concat())))
         }
     }
 }
 
+/// The text that a call is given first. `call`: up to its bracket, of the code of the line.
+///
+// port: src/extractors/plugins/rust/data-sources.ts#firstText@ac537b942b2b
+fn first_text<'t>(line: &'t str, call: &Match) -> Option<&'t str> {
+    js_regex!(r#"^\s*"([^"]*)""#).first_group(&line[call.end()..]).filter(|text| !text.is_empty())
+}
+
 /// The kind, the name and the target of a variable of the environment, or of a message of AMQP.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#ENV_RE@bca08609ca83
-// port: src/extractors/plugins/rust/data-sources.ts#AMQP_PUB_RE@b801b9e74d1d
-// port: src/extractors/plugins/rust/data-sources.ts#AMQP_CON_RE@59522b66d690
-fn variable_or_message<'t>(text: &'t str) -> Option<(&'static str, &'static str, Option<&'t str>)> {
-    if let Some(name) = js_regex!(r#"\benv::var(?:_os)?\s*\(\s*"([^"]+)""#).first_group(text) {
+// port: src/extractors/plugins/rust/data-sources.ts#ENV_RE@8086b1e55962
+// port: src/extractors/plugins/rust/data-sources.ts#AMQP_PUB_RE@f2d870231be1
+// port: src/extractors/plugins/rust/data-sources.ts#AMQP_CON_RE@4c58fb4e09ef
+fn variable_or_message<'t>(code: &'t str, line: &'t str) -> Option<(&'static str, &'static str, Option<&'t str>)> {
+    if let Some(name) = js_regex!(r"\benv::var(?:_os)?\s*\(").exec(code, 0).and_then(|call| first_text(line, &call)) {
         return Some(("env", "env::var", Some(name)));
     }
-    let target = |found: Match<'t>| found.get(1).filter(|target| !target.is_empty());
-    if let Some(call) = js_regex!(r#"\.\s*basic_publish\s*\(\s*(?:"([^"]*)")?"#).exec(text, 0) {
-        return Some(("queue-publish", "AMQP: basic_publish", target(call)));
+    if let Some(call) = js_regex!(r"\.\s*basic_publish\s*\(").exec(code, 0) {
+        return Some(("queue-publish", "AMQP: basic_publish", first_text(line, &call)));
     }
-    let call = js_regex!(r#"\.\s*basic_consume\s*\(\s*(?:"([^"]*)")?"#).exec(text, 0)?;
-    Some(("queue-consume", "AMQP: basic_consume", target(call)))
+    let call = js_regex!(r"\.\s*basic_consume\s*\(").exec(code, 0)?;
+    Some(("queue-consume", "AMQP: basic_consume", first_text(line, &call)))
 }
 
 #[cfg(test)]
@@ -194,6 +202,12 @@ use a::{
     }
 
     #[test]
+    fn a_comment_and_a_text_name_no_table() {
+        let text = "use schema::club::dsl::{club as cup /* (all */, id};\nuse schema::player;\nfn load() {\n    // cup, player::id\n    say(\"the cup of player::id\"); // cup\n    /* cup::table */ cup.load(c);\n    player::id.eq(1); // one\n    // two\n    player::id.eq(2);\n}";
+        assert_eq!(told(text), ["6 diesel club read None", "7 diesel player read None", "9 diesel player read None"]);
+    }
+
+    #[test]
     fn a_client_is_given_an_address() {
         let text = r#"fn load(url: &str, id: u8) {
     /* 🏆 */ my_client.get("/clubs"); reqwest::post(url)
@@ -208,6 +222,13 @@ use a::{
     client.request(Method::GET, url);
     ureq::get(format!("/clubs/{}", id));
     client.get(format!("{}", id)); client.patch(club_url(id));
+    context.client().get(format!("/clubs/{id}"));
+    /*
+       client.get("/none");
+    */
+    load(); // client.get("/none")
+    say("client.get(url)");
+    client.get(/* the club */ "/none");
 }
 "#;
         assert_eq!(
@@ -219,7 +240,9 @@ use a::{
                 "7 PUT ${url} - Some(8)",
                 "10 HEAD - - Some(4)",
                 "12 GET /clubs/${id} - Some(4)",
-                "13 GET - - Some(4)"
+                "13 GET - - Some(4)",
+                "14 GET /clubs/${id} - Some(12)",
+                "20 GET - - Some(4)"
             ]
         );
     }

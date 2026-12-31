@@ -14,7 +14,7 @@ import { AfDispatchResolver } from "./event-dispatch.js";
 import { splitLines } from "../../shared/source-lines.js";
 import { extractRustEmbeddedFiles } from "./embedded-files.js";
 import { blankRustCodeStrings, rustPathHeads } from "./source.js";
-import { extractRustDataSources } from "./data-sources.js";
+import { rustDataSources } from "./own-servers.js";
 import { promoteModuleCalls } from "./module-calls.js";
 import { addRustUrlTemplates } from "./url-helpers.js";
 import { rustTaint } from "./taint.js";
@@ -59,7 +59,7 @@ export const rustMeta: LanguagePluginMeta = {
       postExtract(analysis, raw) {
         promoteModuleCalls(analysis, splitLines(sourceText));
         addRustUrlTemplates(analysis, splitLines(raw));
-        if (blanked) analysis.dataSources = extractRustDataSources(splitLines(raw));
+        if (blanked) analysis.dataSources = rustDataSources(splitLines(raw));
         const refs = rustPathHeads(sourceText, analysis.imports);
         if (refs.length > 0) analysis.packageReferences = refs;
         const embedded = extractRustEmbeddedFiles(raw);

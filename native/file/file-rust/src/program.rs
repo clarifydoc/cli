@@ -50,7 +50,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         Program { texts, once: Once::new(texts.forms), source: file.text, plain: text::plain(texts.forms), is_root: matches!(name, Some("main.rs" | "lib.rs")) }
     }
 
-    // port: src/extractors/plugins/rust/index.ts#rustSpec@474f5083c9ff
+    // port: src/extractors/plugins/rust/index.ts#rustSpec@6f5878047ab7
     fn declared(&self, row: usize) -> Option<Declared<'t>> {
         let line = &self.texts.forms.raw[row];
         let (name, at) = declared_name(line.text)?;
@@ -102,15 +102,14 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         facts.list("routeFacts", &told);
     }
 
-    /// The TypeScript reads a file again of which it blanked strings, and does not look for the servers of its tests then.
+    /// A file of which strings were blanked is read as it is written: they hold statements and addresses.
+    ///
+    // port: src/extractors/plugins/rust/own-servers.ts#rustDataSources@67494925e8df
     fn data_sources(&self, _draft: &Draft<'t>, facts: &mut Facts) -> Vec<u32> {
-        let mut sources;
-        if self.texts.is_changed() {
-            sources = data_sources::sources(&Once::new(self.texts.written));
-        } else {
-            sources = data_sources::sources(&self.once);
-            own_servers::mark_requests(&self.once, &mut sources);
-        }
+        let written = self.texts.is_changed().then(|| Once::new(self.texts.written));
+        let once = written.as_ref().unwrap_or(&self.once);
+        let mut sources = data_sources::sources(once);
+        own_servers::mark_requests(once, &mut sources);
         facts.list("dataSources", &sources);
         Vec::new()
     }
@@ -138,7 +137,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         entities::entities(&self.texts, draft)
     }
 
-    // port: src/extractors/plugins/rust/meta.ts#rustMeta@8ec1e62055e3
+    // port: src/extractors/plugins/rust/meta.ts#rustMeta@09813dc8797e
     fn settle(&self, draft: &mut Draft<'t>, imports: &[Import<'t>], facts: &mut Facts) {
         module_calls::follow(self.texts.forms, self.is_root, draft, imports, facts);
         facts.list("routes", &draft.routes);

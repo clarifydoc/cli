@@ -1,6 +1,8 @@
 import type { DataSourceInfo } from "../../../types/analysis.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { fnAt, readRustCode, rustClientRequests, type RustCode } from "./request-wrappers.js";
+import { blankedText } from "../shared/brace-code.js";
+import { RUST_LEXICON } from "./lexicon.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 import { escapeRegex } from "../shared/path-utils.js";
 
@@ -78,7 +80,7 @@ function dieselDslTables(lines: string[]): { tables: Map<string, string>; module
       const items = m[2] === "*" ? [table] : m[2]!.replace(/[{}]/g, "").split(",");
       for (const item of items) {
         const [name, alias] = item.trim().split(/\s+as\s+/);
-        if (name === table) out.set(alias ?? name, table);
+        if (name === table && /^\w+$/.test(alias ?? name)) out.set(alias ?? name, table);
       }
     }
   }
@@ -136,16 +138,19 @@ function dieselWrite(lines: string[], i: number, at: number): string | undefined
   while (j >= 0 && !lines[j]!.trim()) j--;
   return j >= 0 ? DIESEL_WRITE_RE.exec(lines[j]!)?.[1] : undefined;
 }
-/** reqwest, ureq, surf: `client.get("url")` / `reqwest::get("url")` / `context.client().get(url)`. */
-const REQWEST_RE = /\b(?:\w*client(?:\s*\(\s*\))?|reqwest|ureq|surf)(?:::|\.)\s*(get|post|put|patch|delete|head)\s*\(\s*(?:"([^"]+)")?/i;
-const ENV_RE = /\benv::var(?:_os)?\s*\(\s*"([^"]+)"/;
+/** reqwest, ureq, surf: `client.get("url")` / `reqwest::get("url")` / `context.client().get(url)`, up to the verb's bracket. */
+const REQWEST_RE = /\b(?:\w*client(?:\s*\(\s*\))?|reqwest|ureq|surf)(?:::|\.)\s*(get|post|put|patch|delete|head)\s*\(/i;
+const ENV_RE = /\benv::var(?:_os)?\s*\(/;
 /** lapin (AMQP): channel.basic_publish(exchange, routing_key, ...) / basic_consume(queue, ...). */
-const AMQP_PUB_RE = /\.\s*basic_publish\s*\(\s*(?:"([^"]*)")?/;
-const AMQP_CON_RE = /\.\s*basic_consume\s*\(\s*(?:"([^"]*)")?/;
+const AMQP_PUB_RE = /\.\s*basic_publish\s*\(/;
+const AMQP_CON_RE = /\.\s*basic_consume\s*\(/;
+
+/** The string written first in the call a match of the line's code opens. */
+const firstText = (line: string, call: RegExpMatchArray): string | undefined => /^\s*"([^"]*)"/.exec(line.slice(call.index! + call[0].length))?.[1] || undefined;
 
 /** `client` on one line, `.post(url)` on the next: the verb a client's chain starts with. */
 function chainedClientCall(lines: string[], i: number): RegExpMatchArray | null {
-  const m = /^\s*\.\s*(get|post|put|patch|delete|head)\s*\(\s*(?:"([^"]+)")?/.exec(lines[i]!);
+  const m = /^\s*\.\s*(get|post|put|patch|delete|head)\s*\(/.exec(lines[i]!);
   if (!m) return null;
   let j = i - 1;
   while (j >= 0 && !lines[j]!.trim()) j--;
@@ -201,11 +206,9 @@ const FORMAT_ARGUMENT_LINES = 8;
 /**
  * `client.get(format!("{}/v1/clubs", self.club_url))` — the verb's argument is itself a `format!` (the base a struct
  * field holds, the path a literal): its template with the literal arguments in place and every other one a `${…}` hole,
- * the arguments possibly on following lines. `undefined` when the argument is no `format!`, null when it renders no path.
+ * the arguments possibly on following lines. `open`: the verb's bracket. `undefined` when the argument is no `format!`, null when it renders no path.
  */
-function urlOfInlineFormat(lines: string[], i: number, verbAt: number): string | null | undefined {
-  const open = lines[i]!.indexOf("(", verbAt);
-  if (open < 0) return undefined;
+function urlOfInlineFormat(lines: string[], i: number, open: number): string | null | undefined {
   const text = [lines[i]!.slice(open + 1), ...lines.slice(i + 1, i + 1 + FORMAT_ARGUMENT_LINES)].join("\n");
   const head = /^\s*&?\s*format!\s*\(/.exec(text);
   if (!head) return undefined;
@@ -234,27 +237,22 @@ const joinedText = new WeakMap<string[], string>();
  * call fills only from literal arguments — a literal or a `format!` of literals and variables — so `self.fmt_url(path)`
  * reads as it always did.
  */
-function urlOfHelperCall(lines: string[], line: string, verbAt: number): string | null | undefined {
-  const call = /^\s*&?\s*(?:(self)\.)?((?:[A-Za-z_]\w*::)*)([A-Za-z_]\w*)\s*\(/.exec(line.slice(line.indexOf("(", verbAt) + 1));
+function urlOfHelperCall(lines: string[], line: string, open: number): string | null | undefined {
+  const call = /^\s*&?\s*(?:(self)\.)?((?:[A-Za-z_]\w*::)*)([A-Za-z_]\w*)\s*\(/.exec(line.slice(open + 1));
   if (!call) return undefined;
   // `Self::fmt_url(self, …)` and `self.fmt_url(…)` call a method of this file's types.
   const viaSelf = call[1] !== undefined || call[2] === "Self::";
   // A path (`urls::club_url(id)`) names a function of another module: this file's namesake is not it.
   const modulePath = call[2]!.replace(/::$/, "").split("::").filter((s) => s && s !== "self" && !(viaSelf && s === "Self"));
   const callee = call[3]!;
-  const rest = line.slice(line.indexOf("(", verbAt) + 1 + call[0].length);
-  let depth = 1;
-  let end = -1;
-  for (let k = 0; k < rest.length && end < 0; k++) {
-    if (rest[k] === "(") depth++;
-    else if (rest[k] === ")" && --depth === 0) end = k;
-  }
+  const start = open + 1 + call[0].length;
+  const end = closingAt(line, start - 1);
   if (end < 0) return null;
-  const written = splitRustArgs(rest.slice(0, end)).map((a) => a.trim().replace(/^&\s*(?:mut\s+)?/, ""));
+  const written = splitRustArgs(line.slice(start, end)).map((a) => a.trim().replace(/^&\s*(?:mut\s+)?/, ""));
   const args = viaSelf && call[1] === undefined && written[0] === "self" ? written.slice(1) : written;
   // A method call reads only what the call itself states: a literal, or a `format!` of one.
   // The call is the whole argument (`)` or `?` then `,`/`)`): `.join(id)` or a method after it builds more than the template.
-  const wholeArgument = /^\s*\??\s*(?:[,)]|$)/.test(rest.slice(end + 1));
+  const wholeArgument = /^\s*\??\s*(?:[,)]|$)/.test(line.slice(end + 1));
   if (viaSelf && !wholeArgument) return undefined;
   if (viaSelf && !args.every((a) => /^"[^"]*"$/.test(a) || /^format!\s*\(\s*"/.test(a))) return undefined;
   const name = callee;
@@ -275,13 +273,13 @@ function urlOfHelperCall(lines: string[], line: string, verbAt: number): string 
   const paramsEnd = closingAt(text, head.index + head[0].length - 1);
   const bodyStart = paramsEnd < 0 ? -1 : /^[^{;]*\{/.exec(text.slice(paramsEnd + 1))?.[0].length ?? -1;
   if (bodyStart < 0) return null;
-  const params = splitRustArgs(text.slice(head.index + head[0].length, paramsEnd)).map((p) => p.trim().split(":")[0]!.trim().replace(/^mut\s+/, "")).filter((p) => p && p !== "self" && !/^&?\s*(?:mut\s+)?self$/.test(p));
+  const params = splitRustArgs(text.slice(head.index + head[0].length, paramsEnd)).map((p) => p.trim().split(":")[0]!.trim().replace(/^mut\s+/, "")).filter((p) => p && p !== "self" && !/^&?\s*(?:'\w+\s+)?(?:mut\s+)?self$/.test(p));
   if (params.length !== args.length) return null;
   // The body: exactly one `format!(…)`, as the tail expression or a `return`.
-  const open = paramsEnd + bodyStart;
-  const close = closingAt(text, open);
+  const bodyOpen = paramsEnd + bodyStart;
+  const close = closingAt(text, bodyOpen);
   if (close < 0) return null;
-  const body = unwrapOk(text.slice(open + 1, close));
+  const body = unwrapOk(text.slice(bodyOpen + 1, close));
   const fmt = /^\s*(?:return\s+)?format!\s*\(\s*"([^"]*)"\s*,?([\s\S]*)\)\s*;?\s*$/.exec(body);
   // `self.base.join(path)`: the base, a `/`, then the path (`Url::join`); an absolute URL as the path replaces the base.
   const join = fmt ? null : /^\s*(?:return\s+)?(?:&\s*)?((?:self\.)?[A-Za-z_]\w*)\.join\(\s*&?\s*([A-Za-z_]\w*)\s*\)(?:\s*\?|\.unwrap\(\)|\.expect\("[^"]*"\)|\.to_string\(\)|\.as_str\(\))*\s*;?\s*$/.exec(body);
@@ -374,12 +372,14 @@ export function splitRustArgs(text: string): string[] {
 export function extractRustDataSources(lines: string[]): DataSourceInfo[] {
   const normLines = normalizeRawStrings(lines.join("\n")).split("\n");
   const sources: DataSourceInfo[] = extractSqlStringDataSources(normLines);
-  const dsl = dieselDslTables(lines);
+  // Names and calls are read of the code alone: a table or a request in a comment or a text is none.
+  const code = blankedText(lines, RUST_LEXICON).split("\n");
+  const dsl = dieselDslTables(code);
   const dslRe = dsl.tables.size
     ? new RegExp(`(?<![\\w:.])(${[...dsl.tables.keys()].join("|")})\\b(?!\\s*(?:::|:[^:]|=[^=>]|!))`)
     : null;
 
-  const schemaModules = dieselSchemaModules(lines);
+  const schemaModules = dieselSchemaModules(code);
   // A column path (`report::creator_id.eq(id)`) names its table's module: never `table`/`dsl`, a call or a deeper path.
   const columnRe = schemaModules.size
     ? new RegExp(`(?<![\\w:.])(${[...schemaModules.keys()].join("|")})::(?!table\\b|dsl\\b)[a-z_][a-z0-9_]*\\b(?!\\s*(?:::|\\(|!))`)
@@ -389,19 +389,19 @@ export function extractRustDataSources(lines: string[]): DataSourceInfo[] {
 
   // Functions and their parameters, read once when the file makes a client request at all.
   let rc: RustCode | null | undefined;
-  const code = () => (rc === undefined ? (rc = /client|reqwest|ureq|surf/i.test(lines.join("\n")) ? readRustCode(lines) : null) : rc);
+  const functions = () => (rc === undefined ? (rc = /client|reqwest|ureq|surf/i.test(lines.join("\n")) ? readRustCode(lines) : null) : rc);
   const paramsAt = (i: number) => {
-    const r = code();
-    return r ? fnAt(r, r.lineStarts[i]! + (lines[i]!.length - lines[i]!.trimStart().length))?.params : undefined;
+    const r = functions();
+    return r ? fnAt(r, r.lineStarts[i]! + (code[i]!.length - code[i]!.trimStart().length))?.params : undefined;
   };
-  const requestRows = code() ? rustClientRequests(code()!) : [];
+  const requestRows = functions() ? rustClientRequests(functions()!) : [];
   sources.push(...requestRows);
 
   let inUse = false;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (/^\s*\/\//.test(line)) continue;
-    if (i > 0 && /[;{}]\s*$/.test(lines[i - 1]!)) statementTables.clear();
+    const line = code[i]!;
+    if (i > 0 && /[;{}]\s*$/.test(code[i - 1]!)) statementTables.clear();
+    if (line.trim() === "") continue;
     const lineNo = i + 1;
     const declaration = inUse || /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:use|fn|struct|mod)\b/.test(line);
     if (/^\s*(?:pub(?:\([^)]*\))?\s+)?use\b/.test(line)) inUse = true;
@@ -410,7 +410,7 @@ export function extractRustDataSources(lines: string[]): DataSourceInfo[] {
     const diesel = dieselTableOn(line, dsl, dslRe, declaration);
     if (diesel) {
       const { table } = diesel;
-      const write = dieselWrite(lines, i, diesel.at);
+      const write = dieselWrite(code, i, diesel.at);
       sources.push({
         kind: "database",
         name: write ? `diesel: ${write}` : "diesel",
@@ -435,35 +435,38 @@ export function extractRustDataSources(lines: string[]): DataSourceInfo[] {
     }
 
     const direct = line.match(REQWEST_RE);
-    const req = direct ?? chainedClientCall(lines, i);
+    const req = direct ?? chainedClientCall(code, i);
     if (req) {
-      const name = /\(\s*&?([a-z_]\w*)\s*[),]/.exec(line.slice(req.index ?? 0))?.[1];
+      const open = req.index! + req[0].length - 1;
+      const written = firstText(lines[i]!, req);
+      const name = /\(\s*&?([a-z_]\w*)\s*[),]/.exec(lines[i]!.slice(open))?.[1];
       // A local's URL, else the wrapper's own parameter (`client.get(url)` in `fn fetch(url: &str)`) as a hole its callers fill.
       let viaHelper: string | null | undefined;
-      if (req[2] === undefined) {
+      if (written === undefined) {
         // `null` (a helper or `format!` read, no URL out of it) stays distinct from `undefined` (not this shape).
-        viaHelper = urlOfHelperCall(lines, line, req.index ?? 0);
-        if (viaHelper === undefined) viaHelper = urlOfInlineFormat(lines, i, req.index ?? 0);
+        viaHelper = urlOfHelperCall(lines, lines[i]!, open);
+        if (viaHelper === undefined) viaHelper = urlOfInlineFormat(lines, i, open);
       }
-      const target = req[2] ?? (viaHelper !== undefined ? viaHelper : urlOfLocal(lines, i, name) ?? (name && paramsAt(i)?.has(name) ? `\${${name}}` : null));
+      const target = written ?? (viaHelper !== undefined ? viaHelper : urlOfLocal(lines, i, name) ?? (name && paramsAt(i)?.has(name) ? `\${${name}}` : null));
       sources.push({ kind: "api-call", name: req[1]!.toUpperCase(), target, calls: [], line: lineNo, column: direct ? direct.index! : line.search(/\S/) });
       continue;
     }
 
     const env = line.match(ENV_RE);
-    if (env) {
-      sources.push({ kind: "env", name: "env::var", target: env[1]!, calls: [], line: lineNo });
+    const variable = env ? firstText(lines[i]!, env) : undefined;
+    if (variable) {
+      sources.push({ kind: "env", name: "env::var", target: variable, calls: [], line: lineNo });
       continue;
     }
 
     const pub = line.match(AMQP_PUB_RE);
     if (pub) {
-      sources.push({ kind: "queue-publish", name: "AMQP: basic_publish", target: pub[1] || null, calls: [], line: lineNo });
+      sources.push({ kind: "queue-publish", name: "AMQP: basic_publish", target: firstText(lines[i]!, pub) ?? null, calls: [], line: lineNo });
       continue;
     }
     const con = line.match(AMQP_CON_RE);
     if (con) {
-      sources.push({ kind: "queue-consume", name: "AMQP: basic_consume", target: con[1] || null, calls: [], line: lineNo });
+      sources.push({ kind: "queue-consume", name: "AMQP: basic_consume", target: firstText(lines[i]!, con) ?? null, calls: [], line: lineNo });
     }
   }
 

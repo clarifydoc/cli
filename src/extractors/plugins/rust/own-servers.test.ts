@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { rustSpec } from "./index.js";
+import { rustMeta } from "./meta.js";
 
 const CANNED = `Router::new().route("/v1/matches", get(|| async { "[]" }))`;
 
@@ -162,6 +164,15 @@ describe("a test requesting the server it starts itself", () => {
     expect(refs(inTest(kit, "use httpmock::prelude::*;"))).toEqual(own);
     const lines = inTest(`${serve(CANNED)}\n        ${REQUEST}`);
     expect(refs(lines.map((l) => l.replace("use axum::{routing::get, Router};", "use axum::routing::get;\nuse league_kit::Router;")).join("\n").split("\n"))).toEqual([null]);
+  });
+
+  it("states it in a file of which strings are blanked, and which is read again for that", () => {
+    const text = inTest(`${serve(CANNED)}\n        ${REQUEST}`, 'const LINEUP: &str = "one\n  two";').join("\n");
+    const read = rustMeta.preprocess!(text, "src/league.rs") as { sourceText: string; postExtract(analysis: object, raw: string): void };
+    expect(read.sourceText).not.toBe(text);
+    const analysis = extractWithRegex(read.sourceText, "src/league.rs", "rust");
+    read.postExtract(analysis, text);
+    expect(analysis.dataSources.filter((r) => r.kind === "api-call").map((r) => r.baseRef)).toEqual([OWN]);
   });
 
   it("states nothing outside a test", () => {

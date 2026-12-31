@@ -26,7 +26,40 @@ describe("Rust HTTP calls", () => {
   });
 });
 
+describe("Rust names in comments and texts", () => {
+  const rows = (src: string) => extractRustDataSources(src.split("\n")).map((d) => `${d.line} ${d.name} ${d.target}`);
+
+  it("are no table, and a comment ends no statement", () => {
+    expect(rows(`use schema::club::dsl::{club as cup /* (all */, id};
+use schema::player;
+fn load() {
+    // cup, player::id
+    say("the cup of player::id"); // cup
+    /* cup::table */ cup.load(c);
+    player::id.eq(1); // one
+    // two
+    player::id.eq(2);
+}`)).toEqual(["6 diesel club", "7 diesel player", "9 diesel player"]);
+  });
+
+  it("are no request, no variable and no message", () => {
+    expect(rows(`fn load(url: &str) {
+    /*
+       client.get("/none");
+       env::var("NONE"); channel.basic_publish("none", "goal");
+    */
+    load(); // client.get("/none")
+    say("client.get(url)");
+    client.get("/clubs");
+}`)).toEqual(["8 GET /clubs"]);
+  });
+});
+
 describe("Rust HTTP calls through a client getter", () => {
+  it("read a format! handed to the getter's verb", () => {
+    expect(extractRustDataSources(['    context.client().get(format!("/clubs/{id}")).send();']).map((c) => c.target)).toEqual(["/clubs/${id}"]);
+  });
+
   it("read `ctx.client().get(url)` and a chain whose client getter ends the line above (real-repo FP)", () => {
     const src = `async fn fetch_fixtures(context: &Context) -> Result<()> {
     let fixtures_url = "https://league.example.com/fixtures";
@@ -47,6 +80,18 @@ describe("Rust HTTP calls through a client getter", () => {
 });
 
 describe("Rust HTTP calls through a URL helper", () => {
+  it("read a bracket in a text argument, and a helper whose self has a lifetime", () => {
+    const src = `fn club_url(id: &str) -> String { format!("/clubs/{}", id) }
+impl<'a> Api<'a> {
+    fn kit_url(&'a self, id: &str) -> String { format!("/kits/{}", id) }
+    fn load(&self) {
+        client.get(club_url("1)"));
+        client.get(self.kit_url("2"));
+    }
+}`;
+    expect(extractRustDataSources(src.split("\n")).map((c) => c.target)).toEqual(["/clubs/1)", "/kits/2"]);
+  });
+
   it("read `client.get(club_url(&self.base, id))` as the helper's format! with the arguments in place", () => {
     const src = `fn club_url(base: &str, id: u32) -> String {
     format!("{}/api/clubs/{}", base, id)

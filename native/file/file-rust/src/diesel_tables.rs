@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_program::Forms;
 use js_regex::{dynamic, js_regex};
-use model::{trim, trim_end};
+use model::{is_word, trim, trim_end};
 
 /// What the lines of a file call the tables of Diesel.
 pub struct Tables<'t> {
@@ -22,10 +22,12 @@ type Names<'t> = Vec<(Cow<'t, str>, Cow<'t, str>)>;
 type Pattern = Option<std::rc::Rc<js_regex::JsRegex>>;
 
 impl<'t> Tables<'t> {
-    // port: src/extractors/plugins/rust/data-sources.ts#dieselDslTables@380e089d79f5
+    // port: src/extractors/plugins/rust/data-sources.ts#dieselDslTables@97b02a6c4bf7
     // port: src/extractors/plugins/rust/data-sources.ts#DIESEL_DSL_RE@1ccce2cb3876
     // port: src/extractors/plugins/rust/data-sources.ts#dieselSchemaModules@66ecdc12e16b
-    pub fn of(text: &'t str) -> Self {
+    /// `code`: the text of the file without comments and strings.
+    pub fn of(code: &'t str) -> Self {
+        let text = code;
         let (mut names, mut modules, mut schema) = (Names::new(), Vec::new(), Names::new());
         let (has_dsl, has_schema) = (text.contains("::dsl"), js_regex!(r"\bschema::").test(text));
         if has_dsl || has_schema {
@@ -40,7 +42,6 @@ impl<'t> Tables<'t> {
                 }
             }
         }
-        // A name can have a comment with it, which may be no pattern. There the TypeScript stops as well.
         let name = choice_of(&names)
             .map(|names| dynamic(&[r"(?<![\w:.])(", &names, r")\b(?!\s*(?:::|:[^:]|=[^=>]|!))"].concat(), "").expect("the names are a pattern"));
         // The path of a column, and no call nor a longer path.
@@ -130,7 +131,10 @@ fn dsl_names<'t>(written: &'t str, names: &mut Names<'t>) {
             continue;
         }
         for (name, alias) in items(list).filter(|item| item.0 == table) {
-            put(names, alias.unwrap_or(name), table.into());
+            let name = alias.unwrap_or(name);
+            if !name.is_empty() && name.chars().all(is_word) {
+                put(names, name, table.into());
+            }
         }
     }
 }
@@ -163,16 +167,16 @@ fn first_of(path: &str) -> &str {
 // port: src/extractors/plugins/rust/data-sources.ts#DIESEL_WRITE_RE@81746c6e07d6
 pub fn written_by<'t>(forms: &Forms<'t>, row: usize, at: usize) -> Option<&'t str> {
     let write = js_regex!(r"\b(insert_into|replace_into|update|delete)\s*\(\s*$");
-    let before = &forms.raw[row].text[..at];
+    let before = &forms.code[row].text[..at];
     write.first_group(before).or_else(|| {
         let above = trim(before).is_empty().then(|| line_above(forms, row)).flatten()?;
-        write.first_group(forms.raw[above].text)
+        write.first_group(forms.code[above].text)
     })
 }
 
-/// The last line before this one that is not blank.
+/// The last line before this one that has code.
 pub fn line_above(forms: &Forms, row: usize) -> Option<usize> {
-    (0..row).rev().find(|row| !trim_end(forms.raw[*row].text).is_empty())
+    (0..row).rev().find(|row| !trim_end(forms.code[*row].text).is_empty())
 }
 
 #[cfg(test)]
@@ -204,12 +208,6 @@ mod tests {
             ["-", "club 0", "-", "-", "-", "club 0", "club 0", "club 0", "-"]
         );
         assert_eq!(told("", &["dsl::club", "a_table", "Club::table"]), ["-", "-", "-"]);
-    }
-
-    #[test]
-    #[should_panic(expected = "the names are a pattern")]
-    fn a_name_that_is_no_pattern_stops() {
-        Tables::of("use schema::club::dsl::{id, club as c // the (first\n};");
     }
 
     #[test]

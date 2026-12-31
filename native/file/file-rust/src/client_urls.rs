@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use file_program::Forms;
 use js_regex::{dynamic, js_regex};
-use model::{trim, trim_end, without_space, Hidden};
+use model::{trim, trim_end, without_space};
 
 use crate::format_text::render_format;
 use crate::syntax::{arguments, closing};
@@ -100,13 +100,12 @@ fn with_its_base(forms: &Forms, row: usize, address: String) -> String {
 }
 
 /// The address of `client.get(format!("{}/v1/clubs", self.club_url))`. The arguments can stand on the eight lines below.
-/// `verb_at`: the place in the line that the call begins at.
+/// `open`: the place of the call's bracket in the line.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#urlOfInlineFormat@babd7199fbfe
+// port: src/extractors/plugins/rust/data-sources.ts#urlOfInlineFormat@fa8bd659c0c3
 // port: src/extractors/plugins/rust/data-sources.ts#FORMAT_ARGUMENT_LINES@7b26186749dc
-pub fn of_format(forms: &Forms, row: usize, verb_at: usize) -> Address {
-    let Some(open) = forms.raw[row].text[verb_at..].find('(') else { return Address::Other };
-    let text = &forms.rows(forms.text, row, row + 9)[verb_at + open + 1..];
+pub fn of_format(forms: &Forms, row: usize, open: usize) -> Address {
+    let text = &forms.rows(forms.text, row, row + 9)[open + 1..];
     let Some(head) = js_regex!(r"^\s*&?\s*format!\s*\(").exec(text, 0) else { return Address::Other };
     let Some(close) = closing(text, head.end() - 1) else { return Address::Unknown };
     // What follows it makes another text of it.
@@ -123,18 +122,17 @@ pub fn of_format(forms: &Forms, row: usize, verb_at: usize) -> Address {
 /// The address that a function of the file makes of its arguments: `client.get(club_url(&self.base, id))`,
 /// `self.club_url("/v2")?`. One that the file has from elsewhere is a hole that says the call: `${urls.club_url(id)}`.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#urlOfHelperCall@7650d4bfdba5
+// port: src/extractors/plugins/rust/data-sources.ts#urlOfHelperCall@d5abe925eff4
 // port: src/extractors/plugins/rust/data-sources.ts#joinedText@4b2e3bb189e0
-pub fn of_helper(text: &str, line: &str, verb_at: usize) -> Address {
-    let Some(open) = line[verb_at..].find('(') else { return Address::Other };
-    let given = &line[verb_at + open + 1..];
+pub fn of_helper(text: &str, line: &str, open: usize) -> Address {
+    let given = &line[open + 1..];
     let Some(call) = js_regex!(r"^\s*&?\s*(?:(self)\.)?((?:[A-Za-z_]\w*::)*)([A-Za-z_]\w*)\s*\(").exec(given, 0) else { return Address::Other };
     let (path, name) = (call.get(2).unwrap_or_default(), call.get(3).unwrap_or_default());
     let is_on_self = call.get(1).is_some();
     // A method of a type of the file.
     let is_method = is_on_self || path == "Self::";
     let modules: Vec<&str> = path.split("::").filter(|part| !part.is_empty() && *part != "self" && !(is_method && *part == "Self")).collect();
-    let Some(end) = model::closing(given, call.end() - 1, Hidden::NONE, "()") else { return Address::Unknown };
+    let Some(end) = closing(given, call.end() - 1) else { return Address::Unknown };
     let mut written: Vec<&str> = arguments(&given[call.end()..end]).into_iter().map(|argument| without_reference(trim(argument))).collect();
     if is_method && !is_on_self && written.first() == Some(&"self") {
         written.remove(0);
@@ -168,7 +166,7 @@ fn made_by(text: &str, from: usize, given: &[&str], is_all: bool) -> Option<Stri
         let name = trim(trim(param).split(':').next().unwrap_or_default());
         js_regex!(r"^mut\s+").strip_start(name)
     });
-    let params: Vec<&str> = params.filter(|name| !name.is_empty() && *name != "self" && !js_regex!(r"^&?\s*(?:mut\s+)?self$").test(*name)).collect();
+    let params: Vec<&str> = params.filter(|name| !name.is_empty() && *name != "self" && !js_regex!(r"^&?\s*(?:'\w+\s+)?(?:mut\s+)?self$").test(*name)).collect();
     if params.len() != given.len() {
         return None;
     }
@@ -235,10 +233,10 @@ mod tests {
     use super::*;
     use crate::testkit::with_forms;
 
-    /// What a text says of the first call `.get(` in it.
+    /// What a text says of the first call `.get(` in it, by the place of its bracket.
     fn told(text: &str, read: impl Fn(&Forms, usize, usize) -> Address) -> String {
         with_forms(text, |forms| {
-            let at = text.find(".get(").unwrap();
+            let at = text.find(".get(").unwrap() + 4;
             let row = forms.row_of(at);
             match read(forms, row, at - forms.start_of(row)) {
                 Address::Is(address) => address,
@@ -295,6 +293,9 @@ mod tests {
         assert_eq!([of(".get(club)"), of(".get(self.club_url(a, b))")], ["Other"; 2]);
         assert_eq!(helper(&[CLUB, "fn club_url() {}\nc.get(club_url(a, b))"].concat()), "Unknown");
         assert_eq!(helper("fn a(id: u8);\nc.get(a(1))"), "Unknown");
+        // A bracket in a text closes nothing, and the `self` of a method can have a lifetime.
+        assert_eq!(helper("fn a(id: &str) { format!(\"/a/{}\", id) }\nc.get(a(\"1)\"))"), "/a/1)");
+        assert_eq!(helper("fn url<'a>(&'a self, id: &str) { format!(\"/a/{}\", id) }\nc.get(self.url(\"1\"))"), "/a/1");
         assert_eq!(helper("fn a(id: u8) { let b = 1; format!(\"/a\") }\nc.get(a(1))"), "Unknown");
     }
 
