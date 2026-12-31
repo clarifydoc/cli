@@ -237,6 +237,9 @@ export interface ComponentLaunch {
   targetFile: string;
   launcher: string;
   line: number;
+  sourceScreen?: string;
+  targetScreen?: string;
+  confidence?: string;
 }
 
 export interface FileComplexity {

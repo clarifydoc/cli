@@ -6,6 +6,7 @@ import { C_CODE, CPP_CODE } from "../shared/c-family-code.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { withoutDeadCode } from "../shared/preprocessor-branches.js";
 import { callArgsAt, lineIndex } from "../shared/text-scan.js";
+import { readFlow, type Given, type Run } from "./flow.js";
 import { blockAround, leadOf, reachOf } from "./reach.js";
 
 /** A function of the file and where it stands. */
@@ -22,6 +23,8 @@ export interface CFunction {
 /** One resource that a call or an assignment names; a statement that names two (`isCup ? DLG_CUP : DLG_LEAGUE`) is two. */
 export interface Opening {
   in: CFunction;
+  /** Where the call or the assignment stands in the text. */
+  at: number;
   line: number;
   callName: string;
   /** The template as written: a name, a number or a string's text. */
@@ -78,6 +81,10 @@ export interface CSource {
    * handed: `wParam == IDC_KICK`, and not `idChecked == IDC_KICK`.
    */
   testing(id: string): IdTest[];
+  /** The function as it runs for what it is given: what holds at each of its places. */
+  runOf(fn: CFunction, given: Given): Run;
+  /** Where a function calls `name`, and where the arguments stand. A member of that name (`club->Show(…)`) is another function. */
+  callsIn(fn: CFunction, name: string): Array<{ at: number; args: Array<{ from: number; to: number }> }>;
 }
 
 const DIALOG_CALL = /\b((?:DialogBox|CreateDialog)(?:Param)?[AW]?)\s*\(/g;
@@ -419,7 +426,7 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
     if (!fn || named.length === 0) return [];
     const { procedure, isOnlyFound } = shown(fn);
     return named.map(({ param, ...resource }) => ({
-      in: fn, line, callName, ...resource, isOnlyFound, procedure,
+      in: fn, at: offset, line, callName, ...resource, isOnlyFound, procedure,
       passedOn: param >= 0 ? { resource: param, type: -1, procedure: procedure ? fn.params.indexOf(procedure) : -1 } : null,
     }));
   };
@@ -619,6 +626,21 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
     return is;
   };
 
+  /** What an `==` compares: a name, and the variable or the call's argument on its other side. */
+  const comparedAt = (at: number): Array<{ id: string; with: string | undefined }> => {
+    const out: Array<{ id: string; with: string | undefined }> = [];
+    const left = /([A-Za-z_]\w*)[ \t)]*$/.exec(code.slice(Math.max(0, at - 80), at))?.[1];
+    const right = /^[\s(]*([A-Za-z_]\w*)/.exec(code.slice(at + 2, at + 82))?.[1];
+    if (right && !isOtherAnswer(at)) out.push({ id: right, with: left });
+    const call = /^[\s(]*[A-Za-z_]\w*\s*\(/.exec(code.slice(at + 2, at + 82));
+    if (left && (!call || answersId(right!, at + 1 + call[0].length))) {
+      const asked = call ? callArgsAt(code, at + 1 + call[0].length)[0]?.text : right;
+      out.push({ id: left, with: /([A-Za-z_]\w*)[\s)]*$/.exec(asked ?? "")?.[1] });
+    }
+    return out;
+  };
+
+  const flows = new Map<CFunction, (given: Given) => Run>();
   let tests: Map<string, IdTest[]> | undefined;
   return {
     file,
@@ -654,18 +676,22 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
           tests!.set(name, list);
         };
         for (const m of code.matchAll(CASE)) add(m[1]!, m.index, true);
-        for (const m of code.matchAll(COMPARED)) {
-          const left = /([A-Za-z_]\w*)[ \t)]*$/.exec(code.slice(Math.max(0, m.index - 80), m.index))?.[1];
-          const right = /^[\s(]*([A-Za-z_]\w*)/.exec(code.slice(m.index + 2, m.index + 82))?.[1];
-          if (right && !isOtherAnswer(m.index)) add(right, m.index, false, left);
-          const call = /^[\s(]*[A-Za-z_]\w*\s*\(/.exec(code.slice(m.index + 2, m.index + 82));
-          if (left && (!call || answersId(right!, m.index + 1 + call[0].length))) {
-            const asked = call ? callArgsAt(code, m.index + 1 + call[0].length)[0]?.text : right;
-            add(left, m.index, false, /([A-Za-z_]\w*)[\s)]*$/.exec(asked ?? "")?.[1]);
-          }
-        }
+        for (const m of code.matchAll(COMPARED)) for (const c of comparedAt(m.index)) add(c.id, m.index, false, c.with);
       }
       return tests.get(id) ?? [];
     },
+    runOf(fn, given) {
+      let flow = flows.get(fn);
+      if (!flow) {
+        const [from, to] = [lineStarts[fn.line - 1] ?? 0, lineStarts[fn.endLine] ?? code.length];
+        flows.set(fn, (flow = readFlow({ code, from, to, params: fn.params, owns: (name) => owns(name, fn), answersId })));
+      }
+      return flow(given);
+    },
+    callsIn: (fn, name) =>
+      inFunction(`(?<![\\w.]|->)${escapeRegex(name)}\\s*\\(`, fn).map((m) => ({
+        at: m.index,
+        args: callArgsAt(code, m.index + m[0].length - 1).map(({ at, text }) => ({ from: at, to: at + text.length })),
+      })),
   };
 }

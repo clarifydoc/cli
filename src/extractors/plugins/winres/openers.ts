@@ -2,10 +2,13 @@ import { posix } from "node:path";
 import { insideRoot } from "../../../core/inside-root.js";
 import { readTextFile } from "../../../core/read-text-file.js";
 import { isTestFile } from "../../../core/test-file-detector.js";
-import type { FileAnalysis, ScreenInfo, SymbolLink } from "../../../types/analysis.js";
+import type { ComponentLaunch, FileAnalysis, InteractiveElementInfo, ScreenInfo, SymbolLink } from "../../../types/analysis.js";
 import type { ProjectPass, ProjectPassContext } from "../../../types/language-plugin.js";
+import { splitLines } from "../../shared/source-lines.js";
+import { CPP_CODE } from "../shared/c-family-code.js";
 import { folderOf, normalizeJoin, sharedFolders } from "../shared/path-utils.js";
 import { readCSource, type CFunction, type CSource, type Opening, type Places } from "./c-source.js";
+import type { Given, Standing } from "./flow.js";
 
 /**
  * A dialog or menu and the C code around it. The script and the code share nothing but a name and the ids:
@@ -18,14 +21,21 @@ import { readCSource, type CFunction, type CSource, type Opening, type Places } 
  *     A program that loads a dialog itself opens the one it finds (`FindResource` with `RT_DIALOG`): as `AMBIGUOUS` where
  *     no `…Indirect` call of the function is given it. A function that hands back what it found is a wrapper too.
  *  2. The dialog → the procedure Windows hands its messages to: the call's fourth argument, a name or a variable
- *     `MakeProcInstance` filled. For a dialog the program found, that of the `…Indirect` call its handle comes to. A variable the function neither owns nor sets has what the other functions of the file
- *     give it, else those of the folder's files: one procedure answers, two or a value that cannot be read answer
- *     nothing. For a menu the `lpfnWndProc` of the class, for a common dialog its `lpfnHook`.
+ *     `MakeProcInstance` filled. For a dialog the program found, that of the `…Indirect` call its handle comes to. A
+ *     variable the function neither owns nor sets has what the other functions of the file give it, else those of the
+ *     folder's files: one procedure answers, two or a value that cannot be read answer nothing. For a menu the
+ *     `lpfnWndProc` of the class, for a common dialog its `lpfnHook`.
  *  3. A button, field or menu item → the function that tests its id (`case IDM_SCORE:`, `wParam == IDOK`): the
  *     procedure, else the one function of its folder it reaches that does, two calls deep. Where no procedure is known,
  *     or none tests such an id and it goes to another window (a menu's, or a procedure that sends its clicks on),
  *     the one function with a `case` of the id that the folder's message handlers (what tests `WM_COMMAND`) reach so;
  *     not for the ids every dialog has (`IDOK`), and never the procedure of another dialog or what it alone reaches.
+ *  4. A dialog or menu → the dialogs it leads to (`ComponentLaunch`): what the function that answers it, or that runs one
+ *     of its controls, opens itself or through at most three calls between. What holds at each place on the way counts
+ *     (`flow.ts`): one for ids of other screens is none of this one's, one for its own ids names the control, and a
+ *     constant handed to a function chooses the way there. A function of another program is followed only where a header
+ *     from outside this one declares it: a library's. A menu leads on through the arms of its items alone. As sure as the
+ *     weakest step; `AMBIGUOUS` where the procedure answers another dialog too and no id of this one alone is asked for.
  *
  * Which script a name means: a string in any letter case, a name as written. The script of the caller's own folder, else
  * the one sharing the most folders; two equally near decide nothing, and neither does one sharing fewer folders than
@@ -57,14 +67,37 @@ interface Wrapper {
   oneOfSeveral: boolean;
 }
 
+/** A place in a function where a dialog opens. */
+interface Opens {
+  at: number;
+  resource: Resource;
+  sure: boolean;
+}
+
+/** What is known on the way from a screen to a dialog. */
+interface Way {
+  place: Place;
+  /** The controls it may have started from; null where any message may have. */
+  ids: ReadonlySet<string> | null;
+  /** The controls an arm on the way was not for. */
+  barred: ReadonlySet<string>;
+  /** An arm on the way asked for one of `ids`. */
+  isAsked: boolean;
+  /** What the parameters were handed. */
+  given: Given;
+  /** How many calls may follow. */
+  left: number;
+  sure: boolean;
+}
+
 interface Resource {
   screen: ScreenInfo;
   analysis: FileAnalysis;
   line: number;
   folders: string[];
   isTest: boolean;
-  /** The procedures its openers name. */
-  procedures: Place[];
+  /** The procedures its openers name, and whether that is certain. */
+  procedures: Array<Place & { sure: boolean }>;
   /** The folders of the code that opens it. */
   openedFrom: Set<string>;
 }
@@ -94,6 +127,8 @@ const isC = (a: FileAnalysis): boolean => a.language === "c" || a.language === "
 const OPENS = /^(?:(?:DialogBox|CreateDialog)(?:Param)?|LoadMenu|FindResource(?:Ex)?|RegisterClass(?:Ex)?|Choose(?:Font|Color)|Get(?:Open|Save)FileName|PrintDlg|FindText|ReplaceText)[AW]?$/;
 /** How many wrappers may hand a template on before the one that opens it. */
 const MAX_WRAPPERS = 3;
+/** How many calls may stand between the function that answers a screen and the one that opens a dialog. */
+const MAX_CALLS = 3;
 const callsOneOf = (a: FileAnalysis, wanted: (name: string) => boolean): boolean =>
   a.functions.some((f) => f.calls.some((c) => wanted(c.name))) || a.classes.some((k) => k.methods.some((m) => m.calls.some((c) => wanted(c.name))));
 
@@ -241,6 +276,59 @@ export const winresOpenersPass: ProjectPass = {
       return near;
     };
 
+    /** A function a call may mean: one in a folder farther away than the caller's own script is another program's. */
+    const isOfProgram = (called: FileAnalysis, caller: FileAnalysis): boolean =>
+      called === caller || sharedFolders(folderOf(caller.filePath), folderOf(called.filePath)) >= mostShared(caller);
+
+    const headers = new Map<string, FileAnalysis[]>();
+    for (const a of cFiles) {
+      const name = posix.basename(a.filePath).toLowerCase();
+      if (/\.(?:h|hh|hpp|hxx|inl)$/.test(name)) headers.set(name, [...(headers.get(name) ?? []), a]);
+    }
+    const declared = new Map<string, Promise<ReadonlySet<string>>>();
+    /** The names a header declares as functions; what it defines as a macro is none. */
+    const declaredIn = (header: FileAnalysis): Promise<ReadonlySet<string>> => {
+      let known = declared.get(header.filePath);
+      if (!known) {
+        known = read(header).then((text) => {
+          const names = new Set<string>();
+          let isDirective = false;
+          for (const line of CPP_CODE.codeLines(splitLines(text ?? ""))) {
+            isDirective ||= line.trimStart().startsWith("#");
+            if (!isDirective) for (const [name] of line.matchAll(/\b[A-Za-z_]\w*(?=[ \t]*\()/g)) names.add(name);
+            isDirective &&= line.trimEnd().endsWith("\\");
+          }
+          return names;
+        });
+        declared.set(header.filePath, known);
+      }
+      return known;
+    };
+    const libraries = new Map<string, readonly FileAnalysis[]>();
+    /** The headers from outside its program that a file includes, itself or through others. */
+    const librariesOf = (file: FileAnalysis): readonly FileAnalysis[] => {
+      const known = libraries.get(file.filePath);
+      if (known) return known;
+      const reached = new Set([file]);
+      for (const at of reached) {
+        const from = folderOf(at.filePath);
+        for (const { source } of at.imports) {
+          const named = (headers.get(posix.basename(source.replace(/\\+/g, "/")).toLowerCase()) ?? []).filter((h) => h.projectId === file.projectId);
+          const near = nearestFolder(from, named.map((h) => folderOf(h.filePath)));
+          for (const h of named) if (nearness(from, folderOf(h.filePath)) === near) reached.add(h);
+        }
+      }
+      const out = [...reached].filter((h) => !isOfProgram(h, file));
+      libraries.set(file.filePath, out);
+      return out;
+    };
+    /** Another program's function is this one's too where a header of a library declares it. */
+    const isFromLibrary = async (name: string, caller: FileAnalysis): Promise<boolean> => {
+      for (const header of librariesOf(caller)) if ((await declaredIn(header)).has(name)) return true;
+      return false;
+    };
+
+    const opens = new Map<CFunction, Opens[]>();
     /** `fixed` is what answers where the wrapper it calls says so itself. */
     const open = async (o: Opening, source: CSource, type: "Dialog" | "Menu", fixed?: Answer, isOnlyAnswer = true): Promise<void> => {
       const { file } = source;
@@ -262,13 +350,21 @@ export const winresOpenersPass: ProjectPass = {
         confidence: sure ? "INFERRED" : "AMBIGUOUS", entry: true,
       });
       found.hit.openedFrom.add(from);
+      if (type === "Dialog") {
+        const places = opens.get(o.in) ?? [];
+        places.push({ at: o.at, resource: found.hit, sure });
+        opens.set(o.in, places);
+      }
       const answer = await answering(fixed ?? { procedure: o.procedure, source, fn: o.in });
       if (!answer) return;
-      if (!found.hit.procedures.some((p) => p.fn === answer.fn)) found.hit.procedures.push(answer);
+      const isSure = sure && isOnlyAnswer;
+      const same = found.hit.procedures.find((p) => p.fn === answer.fn);
+      if (same) same.sure ||= isSure;
+      else found.hit.procedures.push({ ...answer, sure: isSure });
       link({
         sourceFile: analysis.filePath, sourceSymbol: screen.name, sourceLine: line, callName: answer.fn.name,
         targetFile: answer.source.file.filePath, targetSymbol: answer.fn.symbol, targetLine: answer.fn.line,
-        confidence: sure && isOnlyAnswer ? "INFERRED" : "AMBIGUOUS",
+        confidence: isSure ? "INFERRED" : "AMBIGUOUS",
       });
     };
 
@@ -378,15 +474,21 @@ export const winresOpenersPass: ProjectPass = {
       const of = procedures.get(fn);
       return !!of && (r.screen.formType === "Dialog" || of.has("Dialog"));
     };
+    /** The controls of a screen by id, and what runs each. */
+    const controls = new Map<Resource, Map<string, InteractiveElementInfo>>();
+    const running: Array<{ r: Resource; id: string; place: Place; sure: boolean }> = [];
     for (const r of resources) {
+      const ids = new Map<string, InteractiveElementInfo>();
+      controls.set(r, ids);
       const elements = (r.analysis.interactiveElements ?? []).filter((e) => e.handler?.startsWith(`${r.screen.name}.`));
       for (const e of elements) {
         const id = e.handler!.slice(r.screen.name.length + 1);
         if (!/^[A-Za-z_]\w*$/.test(id)) continue;
-        const answers = new Map<CFunction, { source: CSource; sure: boolean }>();
+        if (!ids.has(id)) ids.set(id, e);
+        const answers = new Map<CFunction, { source: CSource; sure: boolean; isKnown?: boolean }>();
         for (const p of r.procedures) {
           const hit = tested(await reachedFrom(p), id, p.source.sendsOn(p.fn));
-          if (hit) answers.set(hit.fn, { source: hit.source, sure: true });
+          if (hit) answers.set(hit.fn, { source: hit.source, sure: true, isKnown: p.sure || answers.get(hit.fn)?.isKnown });
         }
         // A window passes on the menu commands it does not know, to a window inside it; a dialog where its procedure says so.
         const isPassedOn = answers.size === 0 && (r.screen.formType === "Menu" || r.procedures.some((p) => p.source.sendsOn(p.fn)));
@@ -400,7 +502,8 @@ export const winresOpenersPass: ProjectPass = {
           }
           if (cases.size === 1) for (const [fn, source] of cases) answers.set(fn, { source, sure: false });
         }
-        for (const [fn, { source, sure }] of answers) {
+        for (const [fn, { source, sure, isKnown }] of answers) {
+          running.push({ r, id, place: { source, fn }, sure: sure && !!isKnown });
           link({
             sourceFile: r.analysis.filePath, sourceSymbol: "<component>", sourceLine: e.line, callName: e.handler!,
             targetFile: source.file.filePath, targetSymbol: fn.symbol, targetLine: fn.line, confidence: sure ? "INFERRED" : "AMBIGUOUS",
@@ -408,10 +511,105 @@ export const winresOpenersPass: ProjectPass = {
         }
       }
     }
+    // 4: the dialogs a screen leads to.
+    const leads = async (): Promise<ComponentLaunch[]> => {
+      const allIds = new Set([...controls.values()].flatMap((ids) => [...ids.keys()]));
+      /** By how many calls away: the names of the functions that come to an opening, so that no other call is followed. */
+      const leading: Array<Set<string>> = [new Set([...opens.keys()].map((fn) => fn.name))];
+      for (let away = 1; away <= MAX_CALLS; away++) {
+        const names = new Set(leading[away - 1]);
+        for (const a of cFiles) for (const f of a.functions) if (f.calls.some((c) => leading[away - 1]!.has(c.name))) names.add(f.name);
+        leading.push(names);
+      }
+      const answered = new Map<CFunction, Resource[]>();
+      for (const r of resources) {
+        if (r.screen.formType === "Dialog") for (const p of r.procedures) answered.set(p.fn, [...(answered.get(p.fn) ?? []), r]);
+      }
+      const out = new Map<string, ComponentLaunch>();
+      const walk = async (r: Resource, others: readonly Resource[], way: Way, path: readonly CFunction[]): Promise<void> => {
+        const { source, fn } = way.place;
+        const run = source.runOf(fn, way.given);
+        for (const o of opens.get(fn) ?? []) {
+          const here = narrowed(way, run.at(o.at), controls.get(r)!, allIds);
+          if (!here || o.resource === r || (here.ids && !here.isAsked)) continue;
+          for (const id of here.ids ?? [null]) {
+            const sure = here.sure && o.sure && others.every((other) => id !== null && !controls.get(other)!.has(id));
+            const key = `${r.analysis.filePath}\0${r.screen.name}\0${o.resource.analysis.filePath}\0${o.resource.screen.name}\0${id}`;
+            if (out.has(key) && (!sure || !out.get(key)!.confidence)) continue;
+            out.set(key, {
+              sourceFile: r.analysis.filePath, sourceSymbol: r.screen.name, targetFile: o.resource.analysis.filePath, launcher: id ?? fn.name,
+              line: (id !== null && controls.get(r)!.get(id)!.line) || r.line, sourceScreen: r.screen.name, targetScreen: o.resource.screen.name,
+              ...(sure ? {} : { confidence: "AMBIGUOUS" as const }),
+            });
+          }
+        }
+        if (way.left === 0) return;
+        for (const name of new Set(fn.calls)) {
+          if (!leading[way.left - 1]!.has(name) || source.owns(name, fn)) continue;
+          const called = await functionNamed(name, source);
+          if (!called || path.includes(called.fn)) continue;
+          if (!isOfProgram(called.source.file, source.file) && !(await isFromLibrary(name, source.file))) continue;
+          for (const { at, args } of source.callsIn(fn, name)) {
+            const here = narrowed(way, run.at(at), controls.get(r)!, allIds);
+            if (!here) continue;
+            const given = new Map<string, string | null>();
+            called.fn.params.forEach((param, i) => {
+              const value = args[i] ? run.handed(args[i].from, args[i].to) : null;
+              if (value !== undefined) given.set(param, value);
+            });
+            await walk(r, others, { ...way, ...here, place: called, given, left: way.left - 1 }, [...path, called.fn]);
+          }
+        }
+      };
+      const start = { barred: new Set<string>(), given: new Map<string, string | null>(), left: MAX_CALLS };
+      /** The other dialogs a procedure of this one answers. */
+      const othersOf = (r: Resource): Resource[] => [...new Set(r.procedures.flatMap((p) => answered.get(p.fn) ?? []))].filter((other) => other !== r);
+      for (const r of resources) {
+        if (r.screen.formType !== "Dialog") continue;
+        const others = othersOf(r);
+        for (const p of r.procedures) await walk(r, others, { ...start, place: p, ids: null, isAsked: false, sure: p.sure }, [p.fn]);
+      }
+      // The controls that one function runs go together: each arm in it is for some of them.
+      const together = new Map<Resource, Map<string, { place: Place; sure: boolean; ids: Set<string> }>>();
+      for (const { r, id, place, sure } of running) {
+        const by = together.get(r) ?? new Map<string, { place: Place; sure: boolean; ids: Set<string> }>();
+        together.set(r, by);
+        const key = `${place.source.file.filePath}\0${place.fn.symbol}\0${place.fn.line}\0${sure}`;
+        const same = by.get(key);
+        if (same) same.ids.add(id);
+        else by.set(key, { place, sure, ids: new Set([id]) });
+      }
+      for (const [r, by] of together) {
+        const others = othersOf(r);
+        for (const { place, sure, ids } of by.values()) await walk(r, others, { ...start, place, ids, isAsked: false, sure }, [place.fn]);
+      }
+      return [...out.values()];
+    };
     ctx.pendingLinks?.push(...links);
+    ctx.launches?.push(...(await leads()));
     return links.length;
   },
 };
+
+/** `way` at a place where `standing` holds; null where it cannot run, or runs for other screens' ids. */
+function narrowed(
+  way: Way, standing: Standing | null, own: ReadonlyMap<string, unknown>, all: ReadonlySet<string>,
+): Pick<Way, "ids" | "barred" | "isAsked" | "sure"> | null {
+  if (!standing) return null;
+  let { ids, isAsked } = way;
+  const barred = new Set(way.barred);
+  for (const fact of standing.facts) if (fact.not) for (const id of fact.ids) barred.add(id);
+  for (const fact of standing.facts) {
+    if (fact.not) continue;
+    // A message or a state (`WM_COMMAND`) is no control: it says nothing of where the click came from.
+    const asked = [...fact.ids].filter((id) => all.has(id));
+    if (asked.length === 0) continue;
+    ids = new Set(asked.filter((id) => (ids ? ids.has(id) : own.has(id))));
+    isAsked = true;
+  }
+  if (ids && barred.size > 0) ids = new Set([...ids].filter((id) => !barred.has(id)));
+  return ids?.size === 0 ? null : { ids, barred, isAsked, sure: way.sure && !standing.isUnsure };
+}
 
 const tests = (p: Place, id: string, only?: "isCase" | "isClick"): boolean => p.source.testing(id).some((t) => t.fn === p.fn && (!only || t[only]));
 

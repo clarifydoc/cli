@@ -89,6 +89,31 @@ describe("Screen specs", () => {
     expect(of("IDD_KICKOFF")).toContain("- Opened from the code: `OnMenu` at `match/match.c:30`");
   });
 
+  it("joins only the two screens that a launch names", () => {
+    const launch = { sourceFile: "cup/cup.rc", sourceSymbol: "DLG_DRAW", targetFile: "cup/cup.rc", launcher: "IDC_POOL", line: 4, sourceScreen: "DLG_DRAW", targetScreen: "DLG_POOL" };
+    const out = findExportBundle("screens")!.render({
+      screens: ["DLG_DRAW", "DLG_POOL", "DLG_FANS"].map((name) => ({ name, filePath: "cup/cup.rc", components: [] })),
+      componentLaunches: [launch],
+    } as unknown as Summary);
+    const of = (name: string) => out.find((f) => f.path === `screens/${name}.md`)!.content;
+    expect(of("DLG_DRAW")).toMatch(/## Opens\n\n- [^\n]*DLG_POOL[^\n]*\n(?!- )/);
+    expect(of("DLG_POOL")).toMatch(/Opened by [^\n]*DLG_DRAW/);
+    expect(of("DLG_FANS")).not.toMatch(/Opened by|## Opens/);
+    expect(out.map((f) => f.content).join()).not.toContain("not certain");
+  });
+
+  it("says of a launch that it is not certain, till one that is joins the same two", () => {
+    const launch = { sourceFile: "cup/cup.rc", sourceSymbol: "DLG_DRAW", targetFile: "cup/cup.rc", line: 4, sourceScreen: "DLG_DRAW", targetScreen: "DLG_POOL" };
+    const render = (...componentLaunches: object[]) =>
+      findExportBundle("screens")!.render({
+        screens: ["DLG_DRAW", "DLG_POOL"].map((name) => ({ name, filePath: "cup/cup.rc", components: [] })), componentLaunches,
+      } as unknown as Summary).map((f) => f.content).join("\n");
+    const unsure = { ...launch, launcher: "IDC_POOL", confidence: "AMBIGUOUS" };
+    expect(render(unsure).match(/not certain/g)).toHaveLength(2);
+    expect(render(unsure, { ...launch, launcher: "IDC_KICK" })).not.toContain("not certain");
+    expect(render({ ...launch, launcher: "IDC_KICK" }, unsure)).not.toContain("not certain");
+  });
+
   it("gives the screens of a file whose components tell them not apart every control of the file", () => {
     const shared = [{ name: "button", type: "button", line: 6, children: [] }];
     for (const components of [shared, []]) {

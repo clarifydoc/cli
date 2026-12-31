@@ -65,6 +65,27 @@ describe("Windows resource scripts", () => {
     expect(screens![0]!.components[0]!.children[0]).toMatchObject({ caption: "New", constraints: { disabled: true } });
   });
 
+  it("reads a statement whose text has no comma behind it", () => {
+    expect(read('MatchMenu MENU\nBEGIN\n  MENUITEM "&Goal"  IDM_GOAL\n  MENUITEM "&Foul"  IDM_FOUL, GRAYED\nEND\n').screens![0]!.components.map((c) => [c.name, c.caption, c.constraints])).toEqual([
+      ["IDM_GOAL", "Goal", undefined], ["IDM_FOUL", "Foul", { disabled: true }],
+    ]);
+    expect(read(dialog('    PUSHBUTTON "Off" IDC_OFF, 4, 8, 40, 16')).screens![0]!.components).toMatchObject([
+      { name: "IDC_OFF", caption: "Off", position: { left: 6, top: 13, width: 60, height: 26 } },
+    ]);
+  });
+
+  it("tells a macro the text goes on with from an id behind a missing comma", () => {
+    expect(read('MatchMenu MENU\nBEGIN\n  MENUITEM TEXT("&Goal"), IDM_GOAL\n  MENUITEM "&Draw\\t" KEY_DRAW, IDM_DRAW\nEND\n').screens![0]!.components.map((c) => c.name)).toEqual(["IDM_GOAL", "IDM_DRAW"]);
+    expect(
+      read(
+        dialog(
+          '    PUSHBUTTON TEXT("Kick"), IDC_KICK, 4, 8, 40, 16\n    PUSHBUTTON ("Pass"), IDC_PASS, 4, 8, 40, 16\n    LTEXT "Cup " CUP_YEAR, IDC_YEAR, 4, 8, 40, 16, SS_LEFT\n' +
+            '    LTEXT "Cup " CUP_YEAR, -1, 4, 8, 40, 16\n    LTEXT "Home" IDC_HOME, 4, 8, 40, 16, SS_LEFT\n    CONTROL "Away" IDC_AWAY, "BUTTON", BS_AUTOCHECKBOX, 4, 8, 40, 16',
+        ),
+      ).screens![0]!.components.map((c) => c.name),
+    ).toEqual(["IDC_KICK", "IDC_PASS", "IDC_YEAR", "Label", "IDC_HOME", "IDC_AWAY"]);
+  });
+
   it("reads menu items that share a line, and an id that has the name of a keyword", () => {
     const { screens } = read('MatchMenu MENU\n{ POPUP "&Match" { MENUITEM "Goal", IDM_GOAL MENUITEM "Foul", IDM_FOUL, GRAYED MENUITEM SEPARATOR }\n  MENUITEM "Pop", POPUP }\n');
     const [match, pop] = screens![0]!.components;

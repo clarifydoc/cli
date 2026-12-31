@@ -1532,7 +1532,8 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
     },
     warn: (message) => progress.warn(message),
   });
-  const { importsOnly, launches: componentLaunches } = joined;
+  const { importsOnly } = joined;
+  const componentLaunches = [...joined.launches, ...projectPassResult.launches];
   // Two calls through generated bindings may be one link (two methods of one name that both call `sell`). Those of the linker never are.
   let symbolLinks = lspStats === withoutServers && bridges > 0 ? dedupSymbolLinks(joined.links) : joined.links;
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { analyze as analyzeProject } from "../../../core/analyzer.js";
 import { loadReportSummary } from "../../../core/report-payload.js";
+import { buildMcpServer } from "../../../mcp/server.js";
 
 // Small C programs with their resource scripts: what must link, and the decoys that must stay unlinked. Its README lists both.
 const fixture = resolve(__dirname, "../../../../test-fixtures/sample-winres-league");
@@ -12,6 +13,7 @@ describe("test-fixtures/sample-winres-league", () => {
   let dir = "";
   let rows: string[] = [];
   let unlabelled: string[] = [];
+  let map: string[] = [];
   let screens: Awaited<ReturnType<typeof loadReportSummary>>["screens"] = [];
 
   beforeAll(async () => {
@@ -23,12 +25,64 @@ describe("test-fixtures/sample-winres-league", () => {
       .filter((l) => /\.(?:rc|dlg)$/.test(l.sourceFile) || /\.(?:rc|dlg)$/.test(l.targetFile))
       .map((l) => `${l.sourceFile}#${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol} ${l.confidence}`)
       .sort();
+    map = summary.screenFlow!.edges
+      .map((e) => `${e.from} -${e.via}-> ${e.to}${e.kind === "dialog" ? "" : ` ${e.kind}`}${e.confidence ? ` ${e.confidence}` : ""}`)
+      .sort();
     unlabelled = summary.symbolLinks.filter((l) => !l.strategy || !l.relation).map((l) => l.callName);
   }, 60_000);
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
   it("links the code that opens a dialog, the dialog's procedure, and the code each control runs", () => {
     expect(rows).toEqual([
+      "cup/cup.c#AskNames -DialogBox-> cup/cup.rc#DLG_NAMES INFERRED",
+      "cup/cup.c#CupCommand -DialogBox-> cup/cup.rc#DLG_DRAW INFERRED",
+      "cup/cup.c#CupCommand -DialogBox-> cup/cup.rc#DLG_FINAL INFERRED",
+      "cup/cup.c#CupCommand -DialogBox-> cup/cup.rc#DLG_SEMI INFERRED",
+      "cup/cup.c#DrawProc -DialogBox-> cup/cup.rc#DLG_DRAW INFERRED",
+      "cup/cup.c#DrawProc -DialogBox-> cup/cup.rc#DLG_POOL INFERRED",
+      "cup/cup.c#RoundProc -DialogBox-> cup/cup.rc#DLG_SEAT INFERRED",
+      "cup/cup.c#RoundProc -DialogBox-> cup/cup.rc#DLG_TROPHY INFERRED",
+      "cup/cup.c#ShowPart -DialogBox-> cup/cup.rc#DLG_FANS INFERRED",
+      "cup/cup.c#ShowPart -DialogBox-> cup/cup.rc#DLG_RULEBOOK INFERRED",
+      "cup/cup.c#StartCup -lpszMenuName-> cup/cup.rc#MENU_CUP INFERRED",
+      "cup/cup.rc#<component> -DLG_DRAW.IDC_AGAIN-> cup/cup.c#DrawProc INFERRED",
+      "cup/cup.rc#<component> -DLG_DRAW.IDC_FLAG-> cup/cup.c#DrawProc INFERRED",
+      "cup/cup.rc#<component> -DLG_DRAW.IDC_HORN-> cup/cup.c#DrawProc INFERRED",
+      "cup/cup.rc#<component> -DLG_DRAW.IDC_NAMES-> cup/cup.c#DrawProc INFERRED",
+      "cup/cup.rc#<component> -DLG_DRAW.IDC_POOL-> cup/cup.c#DrawProc INFERRED",
+      "cup/cup.rc#<component> -DLG_DRAW.IDC_SCARF-> cup/cup.c#DrawProc INFERRED",
+      "cup/cup.rc#<component> -DLG_DRAW.IDC_WAVES-> cup/cup.c#DrawProc INFERRED",
+      "cup/cup.rc#<component> -DLG_DRAW.IDOK-> cup/cup.c#DrawProc INFERRED",
+      "cup/cup.rc#<component> -DLG_FANS.IDOK-> cup/cup.c#ClosingProc INFERRED",
+      "cup/cup.rc#<component> -DLG_FINAL.IDC_TROPHY-> cup/cup.c#RoundProc INFERRED",
+      "cup/cup.rc#<component> -DLG_FINAL.IDOK-> cup/cup.c#RoundProc INFERRED",
+      "cup/cup.rc#<component> -DLG_NAMES.IDOK-> cup/cup.c#ClosingProc INFERRED",
+      "cup/cup.rc#<component> -DLG_POOL.IDC_CHEER-> cup/cup.c#PoolProc INFERRED",
+      "cup/cup.rc#<component> -DLG_RULEBOOK.IDOK-> cup/cup.c#ClosingProc INFERRED",
+      "cup/cup.rc#<component> -DLG_SEAT.IDOK-> cup/cup.c#ClosingProc INFERRED",
+      "cup/cup.rc#<component> -DLG_SEMI.IDC_CHEER-> cup/cup.c#RoundProc INFERRED",
+      "cup/cup.rc#<component> -DLG_SEMI.IDOK-> cup/cup.c#RoundProc INFERRED",
+      "cup/cup.rc#<component> -DLG_TROPHY.IDOK-> cup/cup.c#ClosingProc INFERRED",
+      "cup/cup.rc#<component> -MENU_CUP.IDM_DRAW-> cup/cup.c#CupCommand INFERRED",
+      "cup/cup.rc#<component> -MENU_CUP.IDM_FINAL-> cup/cup.c#CupCommand INFERRED",
+      "cup/cup.rc#<component> -MENU_CUP.IDM_RULEBOOK-> cup/cup.c#CupCommand INFERRED",
+      "cup/cup.rc#<component> -MENU_CUP.IDM_SEMI-> cup/cup.c#CupCommand INFERRED",
+      "cup/cup.rc#DLG_DRAW -DrawProc-> cup/cup.c#DrawProc INFERRED",
+      "cup/cup.rc#DLG_FANS -ClosingProc-> cup/cup.c#ClosingProc INFERRED",
+      "cup/cup.rc#DLG_FINAL -RoundProc-> cup/cup.c#RoundProc INFERRED",
+      "cup/cup.rc#DLG_NAMES -ClosingProc-> cup/cup.c#ClosingProc INFERRED",
+      "cup/cup.rc#DLG_POOL -PoolProc-> cup/cup.c#PoolProc INFERRED",
+      "cup/cup.rc#DLG_RULEBOOK -ClosingProc-> cup/cup.c#ClosingProc INFERRED",
+      "cup/cup.rc#DLG_SEAT -ClosingProc-> cup/cup.c#ClosingProc INFERRED",
+      "cup/cup.rc#DLG_SEMI -RoundProc-> cup/cup.c#RoundProc INFERRED",
+      "cup/cup.rc#DLG_TROPHY -ClosingProc-> cup/cup.c#ClosingProc INFERRED",
+      "cup/cup.rc#MENU_CUP -CupWndProc-> cup/cup.c#CupWndProc INFERRED",
+      "flags/flags.c#CountWaves -DialogBox-> flags/flags.rc#DLG_WAVES INFERRED",
+      "flags/flags.c#WaveFlag -DialogBox-> flags/flags.rc#DLG_WAVE INFERRED",
+      "flags/flags.rc#<component> -DLG_WAVE.IDOK-> flags/flags.c#WaveProc INFERRED",
+      "flags/flags.rc#<component> -DLG_WAVES.IDOK-> flags/flags.c#WaveProc INFERRED",
+      "flags/flags.rc#DLG_WAVE -WaveProc-> flags/flags.c#WaveProc INFERRED",
+      "flags/flags.rc#DLG_WAVES -WaveProc-> flags/flags.c#WaveProc INFERRED",
       "garage/garage.c#AskWash -AskBox-> garage/garage.rc#ASKWASH INFERRED",
       "garage/garage.c#ShowTyres -RunBox-> garage/garage.rc#TYRES INFERRED",
       "garage/garage.rc#<component> -ASKWASH.IDC_COLOR-> garage/garage.c#AskProc INFERRED",
@@ -102,6 +156,8 @@ describe("test-fixtures/sample-winres-league", () => {
       "stadium/stadium.rc#DLG_SEATS -SeatProc-> stadium/stadium.c#SeatProc INFERRED",
       "stadium/stadium.rc#DLG_TICKET -TicketProc-> stadium/stadium.c#TicketProc INFERRED",
       "stadium/stadium.rc#LIGHTS -TicketProc-> stadium/stadium.c#TicketProc INFERRED",
+      "tools/tools.c#SoundHorn -DialogBox-> tools/tools.rc#DLG_HORN INFERRED",
+      "tools/tools.rc#DLG_HORN -ToolProc-> tools/tools.c#ToolProc INFERRED",
       "training/training.c#ShowAbout -CreateDialog-> training/training.rc#ABOUTBOX INFERRED",
       "training/training.c#ShowDrill -OpenBox-> training/training.rc#RunDrill INFERRED",
       "training/training.rc#<component> -ABOUTBOX.IDOK-> training/about.c#AboutProc INFERRED",
@@ -117,6 +173,18 @@ describe("test-fixtures/sample-winres-league", () => {
 
   it("lists each dialog and menu as a screen with who opens it", () => {
     expect(screens.map((s) => [s.filePath, s.name, s.caption, (s.invokedBy ?? []).map((c) => c.symbol)])).toEqual([
+      ["cup/cup.rc", "MENU_CUP", null, ["StartCup"]],
+      ["cup/cup.rc", "DLG_DRAW", "Cup Draw", ["DrawProc", "CupCommand"]],
+      ["cup/cup.rc", "DLG_POOL", "Pool", ["DrawProc"]],
+      ["cup/cup.rc", "DLG_NAMES", "Names", ["AskNames"]],
+      ["cup/cup.rc", "DLG_FINAL", "Final", ["CupCommand"]],
+      ["cup/cup.rc", "DLG_SEMI", "Semi", ["CupCommand"]],
+      ["cup/cup.rc", "DLG_TROPHY", "Trophy", ["RoundProc"]],
+      ["cup/cup.rc", "DLG_SEAT", "Seat", ["RoundProc"]],
+      ["cup/cup.rc", "DLG_RULEBOOK", "Rule Book", ["ShowPart"]],
+      ["cup/cup.rc", "DLG_FANS", "Fans", ["ShowPart"]],
+      ["flags/flags.rc", "DLG_WAVE", "Wave", ["WaveFlag"]],
+      ["flags/flags.rc", "DLG_WAVES", "Waves", ["CountWaves"]],
       ["garage/garage.rc", "ASKWASH", "Wash the car?", ["AskWash"]],
       ["garage/garage.rc", "TYRES", null, ["ShowTyres"]],
       ["garage/garage.rc", "PAINT", null, []],
@@ -157,8 +225,40 @@ describe("test-fixtures/sample-winres-league", () => {
       ["stadium/stadium.rc", "DLG_GRASS", null, []],
       ["stadium/stadium.rc", "DLG_FLAG", null, []],
       ["tools/tools.rc", "ABOUTBOX", null, []],
+      ["tools/tools.rc", "DLG_HORN", null, ["SoundHorn"]],
       ["training/training.rc", "ABOUTBOX", null, ["ShowAbout"]],
       ["training/training.rc", "RunDrill", "Drill", ["ShowDrill"]],
     ]);
+  });
+
+  it("draws which menu and which dialog leads to which dialog, and nothing else", () => {
+    expect(map).toEqual([
+      "cup/cup.rc#DLG_DRAW -IDC_FLAG-> flags/flags.rc#DLG_WAVE",
+      "cup/cup.rc#DLG_DRAW -IDC_NAMES-> cup/cup.rc#DLG_NAMES",
+      "cup/cup.rc#DLG_DRAW -IDC_POOL-> cup/cup.rc#DLG_POOL",
+      "cup/cup.rc#DLG_FINAL -IDC_TROPHY-> cup/cup.rc#DLG_TROPHY",
+      "cup/cup.rc#DLG_FINAL -RoundProc-> cup/cup.rc#DLG_SEAT AMBIGUOUS",
+      "cup/cup.rc#DLG_POOL -ShowPart-> cup/cup.rc#DLG_FANS",
+      "cup/cup.rc#DLG_SEMI -RoundProc-> cup/cup.rc#DLG_SEAT AMBIGUOUS",
+      "cup/cup.rc#MENU_CUP -IDM_DRAW-> cup/cup.rc#DLG_DRAW",
+      "cup/cup.rc#MENU_CUP -IDM_FINAL-> cup/cup.rc#DLG_FINAL",
+      "cup/cup.rc#MENU_CUP -IDM_RULEBOOK-> cup/cup.rc#DLG_RULEBOOK",
+      "cup/cup.rc#MENU_CUP -IDM_SEMI-> cup/cup.rc#DLG_SEMI",
+      "match/match.rc#MENU_MATCH -IDM_LINEUP-> match/match.rc#DLG_LINEUP",
+      "match/match.rc#MENU_MATCH -IDM_SCORE-> match/score.dlg",
+    ]);
+  });
+
+  it("names both dialogs where the MCP tools say what opens what", async () => {
+    const { server } = buildMcpServer({ projectRoot: fixture, analysisDir: join(dir, "out"), allowAnalyze: false, allowColdStart: false });
+    const ask = async (name: string, args: Record<string, unknown>): Promise<string> => {
+      const answer = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+      return (answer?.result as { content: Array<{ text: string }> }).content[0]!.text;
+    };
+    const draw = await ask("clarifydoc_screens", { query: "DLG_DRAW" });
+    expect(draw).toContain("opens: DLG_POOL (cup/cup.rc), DLG_NAMES (cup/cup.rc)");
+    const file = await ask("clarifydoc_file", { path: "cup/cup.rc" });
+    expect(file).toContain("DLG_DRAW opens DLG_POOL (cup/cup.rc) via IDC_POOL");
+    expect(file).toMatch(/DLG_SEMI opens DLG_SEAT \(cup\/cup\.rc\) via RoundProc line \d+ .*ambiguous/i);
   });
 });

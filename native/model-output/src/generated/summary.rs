@@ -525,6 +525,7 @@ model::records! { [] Output;
         }
         optional {
             via: Str = "via",
+            confidence: Confidence = "confidence",
         }
     }
     LspStats {
@@ -1729,6 +1730,11 @@ model::records! { [] Output;
             line: u32 = "line",
             source_file: PageRef = "sourceFile",
             target_file: PageRef = "targetFile",
+        }
+        optional {
+            source_screen: Str = "sourceScreen",
+            target_screen: Str = "targetScreen",
+            confidence: Confidence = "confidence",
         }
     }
     NormPatternInfo {

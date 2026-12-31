@@ -5540,6 +5540,12 @@ export interface ComponentLaunch {
   launcher: string;
   /** Line of the call/import in `sourceFile`. */
   line: number;
+  /** The screen of `sourceFile` it is opened from, where the file holds several: with `targetScreen`, one screen opens one other. */
+  sourceScreen?: string;
+  /** The screen of `targetFile` that opens. */
+  targetScreen?: string;
+  /** Stated where the opening is not certain. */
+  confidence?: Confidence;
 }
 
 /**
@@ -5572,6 +5578,8 @@ export interface ScreenFlowEdge {
   kind: ScreenFlowKind;
   /** What carries it: the target as written, the launcher, the server route (`POST /login`). */
   via?: string;
+  /** Stated where the link is not certain (`ComponentLaunch.confidence`). */
+  confidence?: Confidence;
 }
 
 export interface ScreenFlow {

@@ -90,6 +90,36 @@ describe("buildScreenFlow", () => {
   });
 });
 
+describe("a launch that names both screens", () => {
+  const file = "cup/cup.rc";
+  const form = (name: string, formType = "Dialog") => screen(file, name, null, [], { formType });
+  const launch = (sourceScreen: string, targetScreen: string, launcher: string, confidence?: "AMBIGUOUS") => ({
+    sourceFile: file, sourceSymbol: sourceScreen, targetFile: file, launcher, line: 1, sourceScreen, targetScreen, ...(confidence ? { confidence } : {}),
+  });
+  const flow = (launches: ReturnType<typeof launch>[]) =>
+    buildScreenFlow({
+      screens: [form("MENU_CUP", "Menu"), form("MENU_BENCH", "Menu"), form("DLG_DRAW"), form("DLG_POOL"), form("DLG_FANS")],
+      routes: [], launches, elements: [], componentGraph: {}, projectOf: () => undefined,
+    })!;
+  const edges = (launches: ReturnType<typeof launch>[]) => flow(launches).edges.map((e) => [e.from.split("#")[1], e.to.split("#")[1], e.via, e.confidence]);
+
+  it("joins those two of the file and no other", () => {
+    expect(edges([launch("MENU_CUP", "DLG_DRAW", "IDM_DRAW"), launch("DLG_DRAW", "DLG_POOL", "IDC_POOL", "AMBIGUOUS")])).toEqual([
+      ["DLG_DRAW", "DLG_POOL", "IDC_POOL", "AMBIGUOUS"], ["MENU_CUP", "DLG_DRAW", "IDM_DRAW", undefined],
+    ]);
+  });
+
+  it("puts a menu on the map only where it leads somewhere", () => {
+    const names = (launches: ReturnType<typeof launch>[]) => flow(launches).nodes.map((n) => n.id.split("#")[1]).sort();
+    expect(names([launch("MENU_CUP", "DLG_DRAW", "IDM_DRAW")])).toEqual(["DLG_DRAW", "DLG_FANS", "DLG_POOL", "MENU_CUP"]);
+  });
+
+  it("keeps the surest of several ways, and leaves out one that names a screen the file lacks", () => {
+    expect(edges([launch("DLG_DRAW", "DLG_POOL", "IDC_A", "AMBIGUOUS"), launch("DLG_DRAW", "DLG_POOL", "IDC_B"), launch("DLG_DRAW", "DLG_POOL", "IDC_C")])).toEqual([["DLG_DRAW", "DLG_POOL", "IDC_B", undefined]]);
+    expect(edges([launch("DLG_DRAW", "DLG_GONE", "IDC_A")])).toEqual([]);
+  });
+});
+
 describe("a route name read from a link", () => {
   // Two sub-projects: the other one states `clubs.show` as a route name; the caller's own only derives it.
   const flow = (ownStated: boolean) =>

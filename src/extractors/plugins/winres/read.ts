@@ -84,6 +84,18 @@ function partsOf(tokens: readonly Token[]): Part[] {
   return out;
 }
 
+/**
+ * The parts with the id apart that a missing comma left on the text: `MENUITEM "&Goal" IDM_GOAL`. `isMissing` tells it from
+ * a macro the text goes on with (`"Cup " CUP_YEAR, IDC_YEAR`), by the parts behind.
+ */
+function withTextApart(parts: Part[], isMissing: () => boolean): Part[] {
+  const tokens = parts[0]?.tokens ?? [];
+  const id = tokens.at(-1);
+  if (tokens.length < 2 || id!.kind !== "word" || tokens.slice(0, -1).some((t) => t.kind !== "string") || !isMissing()) return parts;
+  const text = tokens.slice(0, -1);
+  return [{ tokens: text, text: text.map((t) => t.text).join("") }, { tokens: [id!], text: id!.text }, ...parts.slice(1)];
+}
+
 /** A size or place: a number, or numbers added up; null for a name the script does not define here. */
 function numberOf(part: Part | undefined): number | null {
   if (!part || part.tokens.length === 0) return null;
@@ -160,13 +172,18 @@ function component(name: string, kind: Pick<Kind, "type" | "category">, caption:
 }
 
 /** The control statement that starts at `head`, its arguments in `parts`. */
-function readControl(head: Token, parts: readonly Part[]): Read | null {
-  const { kind: stated, written } = CONTROLS.get(head.text.toUpperCase())!;
+function readControl(head: Token, stated: Part[]): Read | null {
+  const { kind: named, written } = CONTROLS.get(head.text.toUpperCase())!;
+  // Behind a text and its id come four numbers, behind those of a `CONTROL` its class.
+  const parts = withTextApart(stated, () => {
+    if (written === "control") return stated[1]?.tokens[0]?.kind === "string" || stated.length < 8;
+    return numberOf(stated[1]) === null ? stated.length < 6 && named !== ICON : numberOf(stated[5]) === null;
+  });
   const [text, id, at] = written === "bare" ? [undefined, parts[0], 1] : [parts[0], parts[1], written === "control" ? 4 : 2];
   if (!id) return null;
   // An extended control may write its styles last, a `CONTROL` before the place.
   const styles = stylesOf([...(written === "control" ? parts.slice(3, 4) : []), ...parts.slice(at + 4)]);
-  const kind = written === "control" ? controlKind(parts[2], styles) : stated;
+  const kind = written === "control" ? controlKind(parts[2], styles) : named;
   const known = !NO_ID.has(id.text.toLowerCase());
   const caption = text?.tokens.some((t) => t.kind === "string") && kind !== ICON ? captionOf(text.text) : null;
   const out = component(known ? id.text : kind.type, kind, caption, head.line);
@@ -262,6 +279,7 @@ function readDialog(tokens: readonly Token[], i: number, open: number, end: numb
 }
 
 const POPUP: Kind = { type: "Popup", category: "navigation" };
+const MENU_OPTION = /^(?:GRAYED|INACTIVE|CHECKED|HELP|BITMAP|OWNERDRAW|MENU(?:BAR)?BREAK|MF[ST]?_\w+)$/i;
 const MENU_ITEM: Kind = { type: "MenuItem", category: "action", element: "button" };
 
 /** Whether the word at `i` begins an item or a popup: one that a comma leads to is an id of that name. */
@@ -290,7 +308,8 @@ function readMenu(tokens: readonly Token[], open: number, end: number): Omit<Res
     const isPopup = /^POPUP$/i.test(t.text);
     let stop = j + 1;
     while (stop < end && !opens(tokens[stop]!) && !closes(tokens[stop]!) && !startsMenuEntry(tokens, stop)) stop++;
-    const parts = partsOf(tokens.slice(j + 1, stop));
+    const stated = partsOf(tokens.slice(j + 1, stop));
+    const parts = withTextApart(stated, () => !isPopup && (!stated[1] || stated[1].tokens.some((w) => MENU_OPTION.test(w.text))));
     const written = parts[0]?.tokens[0];
     const caption = written?.kind === "string" ? captionOf(parts[0]!.text) : null;
     const siblings = parents[parents.length - 1]!;

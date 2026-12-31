@@ -117,6 +117,11 @@ model::records! { [] Output;
             launcher: Str = "launcher",
             line: u32 = "line",
         }
+        optional {
+            source_screen: Str = "sourceScreen",
+            target_screen: Str = "targetScreen",
+            confidence: Confidence = "confidence",
+        }
     }
     ReportPayloadEntryPoints {
         required {

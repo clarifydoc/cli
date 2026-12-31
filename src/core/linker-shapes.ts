@@ -32,7 +32,7 @@ export const CHAIN_OUTPUT_SHAPE = record("droppedRoutes dispatchLinks", {
 
 /** `JoinedEdges` of edges-from-links.ts. */
 export const EDGES_SHAPES: UnitShapes = {
-  output: record("bridges", { links: list(SYMBOL_LINK_SHAPE), launches: list(record("sourceFile sourceSymbol targetFile launcher line")) }),
+  output: record("bridges", { links: list(SYMBOL_LINK_SHAPE), launches: list(record("sourceFile sourceSymbol targetFile launcher line sourceScreen targetScreen confidence")) }),
 };
 
 /**

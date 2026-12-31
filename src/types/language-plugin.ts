@@ -1,6 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type {
   ClassInfo,
+  ComponentLaunch,
   EntryPointInfo,
   Language,
   SecurityCategory,
@@ -80,6 +81,8 @@ export interface ProjectPassContext {
    * would go stale when another file moves).
    */
   pendingLinks?: SymbolLink[];
+  /** Which screen opens which, where only the pass can tell: both screens named (`ComponentLaunch.sourceScreen`). */
+  launches?: ComponentLaunch[];
 }
 
 /** One project pass (`LanguagePluginMeta.projectPasses`). */

@@ -1,5 +1,6 @@
 import type {
   ComponentLaunch,
+  Confidence,
   InteractiveElementInfo,
   RouteInfo,
   ScreenFlow,
@@ -22,7 +23,8 @@ import { importersOf } from "./importers.js";
  * - `navigate`: the screen's `navigatesTo`, resolved to the screen at that
  *   route (parameters alike), by name (`navigation.navigate("Profile")`) or by
  *   file (`<a href="clubs.html">`);
- * - `dialog`: a component launch (`componentLaunches`);
+ * - `dialog`: a component launch (`componentLaunches`), file to file, or from the one screen to the other where it
+ *   names both;
  * - `redirect`: a client route's `redirectTo`;
  * - `server-redirect`: a link, form or rendered page whose server route
  *   redirects (`RouteInfo.redirectsTo`), on to the page at that path;
@@ -69,7 +71,7 @@ export function buildScreenFlow(input: {
   };
 
   const nodes = new Map<string, ScreenFlowNode>();
-  const launchTargets = new Set(launches.map((l) => l.targetFile));
+  const launchTargets = new Set(launches.filter((l) => !l.targetScreen).map((l) => l.targetFile));
   const pageOf = (s: ScreenInfo) =>
     !!s.routePath || !!s.startup || !!s.renderedBy?.length || WINDOWISH.test(s.formType);
   const addScreen = (s: ScreenInfo): string => {
@@ -107,11 +109,12 @@ export function buildScreenFlow(input: {
   }
 
   const edges = new Map<string, ScreenFlowEdge>();
-  const addEdge = (from: string, to: string, kind: ScreenFlowKind, via?: string) => {
+  const addEdge = (from: string, to: string, kind: ScreenFlowKind, via?: string, confidence?: Confidence) => {
     // A page is no link to itself, except a form's own-page post (`POST /clubs/new` served by the page's own route).
     if (from === to && !(kind === "submit" && /^(?:POST|PUT|PATCH|DELETE) \//i.test(via ?? ""))) return;
     const key = `${from}\0${to}\0${kind}`;
-    if (!edges.has(key)) edges.set(key, { from, to, kind, ...(via ? { via } : {}) });
+    // The surest of several ways to one screen stands.
+    if (!edges.has(key) || (!confidence && edges.get(key)!.confidence)) edges.set(key, { from, to, kind, ...(via ? { via } : {}), ...(confidence ? { confidence } : {}) });
   };
 
   // `path:/x` → the screen it redirects to; the path node only exists when that resolves.
@@ -280,6 +283,13 @@ export function buildScreenFlow(input: {
     return file;
   };
   for (const l of launches) {
+    if (l.sourceScreen && l.targetScreen) {
+      const named = (file: string, name: string) => perFile.get(file)?.find((s) => s.name === name);
+      const from = named(l.sourceFile, l.sourceScreen);
+      const to = named(l.targetFile, l.targetScreen);
+      if (from && to) addEdge(addScreen(from), addScreen(to), "dialog", l.launcher, l.confidence);
+      continue;
+    }
     // The launcher's own module stating what it opens is no screen opening it: its callers are.
     if (l.sourceSymbol === l.launcher && !perFile.has(l.sourceFile)) continue;
     const shown = perFile.get(l.targetFile)?.[0];

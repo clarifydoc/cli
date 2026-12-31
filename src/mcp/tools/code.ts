@@ -433,8 +433,10 @@ export function screensTool(ctx: ToolContext): McpTool {
           extra.push(`    api calls (unmatched to a route): ${cs.join(" · ")}${ch ? ` … +${ch}` : ""}`);
         }
         if (f?.opens.length) {
-          const opens = [...new Set(f.opens.map((o) => o.targetFile))];
-          extra.push(`    opens: ${cap(opens, 5).shown.join(", ")}`);
+          const own = f.opens.filter((o) => !o.sourceScreen || o.sourceScreen === screen.name);
+          const opens = [...new Set(own.map((o) => (o.targetScreen ? `${o.targetScreen} (${o.targetFile})${confidenceNote(o.confidence)}` : o.targetFile)))];
+          const { shown: os, hidden: oh } = cap(opens, 5);
+          if (os.length) extra.push(`    opens: ${os.join(", ")}${oh ? ` … +${oh}` : ""}`);
         }
         if (detail && screen.components.length) {
           const components = screen.components.map(
@@ -597,11 +599,14 @@ export function fileTool(ctx: ToolContext): McpTool {
           );
         }
         if (f.opens.length) {
-          lines.push(...bulletList(f.opens, limit, (o) => `opens ${o.targetFile} via ${o.launcher}() line ${o.line}`));
+          lines.push(...bulletList(f.opens, limit, (o) =>
+            o.sourceScreen
+              ? `${o.sourceScreen} opens ${o.targetScreen} (${o.targetFile}) via ${o.launcher} line ${o.line}${confidenceNote(o.confidence)}`
+              : `opens ${o.targetFile} via ${o.launcher}() line ${o.line}`));
         }
         if (f.openedBy.length) {
           lines.push(
-            ...bulletList(f.openedBy, limit, (o) => `opened by ${loc(o.sourceFile, o.line)} (${o.sourceSymbol})`),
+            ...bulletList(f.openedBy, limit, (o) => `${o.targetScreen ? `${o.targetScreen} ` : ""}opened by ${loc(o.sourceFile, o.line)} (${o.sourceSymbol})${confidenceNote(o.confidence)}`),
           );
         }
         blocks.push(section("UI", lines));

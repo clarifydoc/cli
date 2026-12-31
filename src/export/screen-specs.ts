@@ -43,6 +43,8 @@ const GENERIC_NOUNS = new Set(["one", "all", "many", "item", "items", "entity", 
 const FIELDS = new Set(["input", "select", "textarea"]);
 
 const HTTP_CALL = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \//;
+/** Behind a dialog that may be opened from here. */
+const NOT_CERTAIN = " (not certain)";
 /** Every `emit('x')` / `$emit('x')` a handler spells, wherever it sits — as the emit resolver reads markup. */
 const EMIT_ANYWHERE = /(?:^|[^\w$.])\$?emit\s*\(\s*['"]([\w:.-]+)['"]/g;
 
@@ -116,6 +118,8 @@ interface Model {
   usedOn: Model[];
   opens: Model[];
   openedBy: Model[];
+  /** Those of `opens` that no launch is sure of. */
+  unsureOpens: Set<Model>;
   navTo: Nav[];
   navFrom: Array<{ from: Model; via?: Model }>;
   entry: "main" | "root" | "url" | null;
@@ -369,7 +373,7 @@ export function screenSpecs(summary: Summary): BundleFile[] {
     const pid = fileProjects[screen.filePath];
     return {
       screen, title, slug: slug(title), route: routeOf(screen) || null, project: pid ? projectNames.get(pid) ?? pid : null,
-      actions: [], load: { routes: [], effects: [], unrouted: [] }, contains: [], usedOn: [], opens: [], openedBy: [],
+      actions: [], load: { routes: [], effects: [], unrouted: [] }, contains: [], usedOn: [], opens: [], openedBy: [], unsureOpens: new Set(),
       navTo: [], navFrom: [], entry: null, flows: [],
     };
   });
@@ -439,8 +443,14 @@ export function screenSpecs(summary: Summary): BundleFile[] {
   }
   for (const l of summary.componentLaunches ?? []) {
     for (const from of byFile.get(l.sourceFile) ?? []) {
+      if (l.sourceScreen && from.screen.name !== l.sourceScreen) continue;
       for (const to of byFile.get(l.targetFile) ?? []) {
-        if (to === from || from.opens.includes(to)) continue;
+        if (l.targetScreen && to.screen.name !== l.targetScreen) continue;
+        if (to === from) continue;
+        const isUnsure = l.confidence === "AMBIGUOUS";
+        if (!isUnsure) from.unsureOpens.delete(to);
+        if (from.opens.includes(to)) continue;
+        if (isUnsure) from.unsureOpens.add(to);
         from.opens.push(to);
         to.openedBy.push(from);
       }
@@ -691,7 +701,7 @@ function screenDoc(m: Model, path: Array<{ screen: Model; via?: Model }>, reacha
   if (m.entry === "root") arrive.push(`It is the app's root path, ${code(m.route!)}.`);
   if (m.entry === "url") arrive.push(`Opened by its URL, ${code(m.route!)}; no screen in the analysis links here.`);
   arrive.push(...m.navFrom.map((n) => `From ${screenLink(n.from)}${n.via ? ` (a link in ${screenLink(n.via)})` : ""}`));
-  arrive.push(...m.openedBy.map((o) => `Opened by ${screenLink(o)}`));
+  arrive.push(...m.openedBy.map((o) => `Opened by ${screenLink(o)}${o.unsureOpens.has(m) ? NOT_CERTAIN : ""}`));
   arrive.push(...unique((s.invokedBy ?? []).map((c) => `Opened from the code: ${code(c.symbol)} at ${at(c.filePath, c.line)}`)));
   arrive.push(...m.usedOn.filter((u) => !m.navFrom.some((n) => n.from === u)).map((u) => `Shown as part of ${screenLink(u)}`));
   if (reachable && path.length > 1) arrive.push(`Shortest way in: ${path.map((p) => screenLink(p.screen)).join(" → ")}`);
@@ -727,7 +737,7 @@ function screenDoc(m: Model, path: Array<{ screen: Model; via?: Model }>, reacha
     lines.push("", "## What the user can do in its components", "", ...list(inside.map((c) =>
       `${screenLink(c)} — ${unique(c.actions.filter(reachesAnything).map((a) => { const g = goal(a); return g.object ? canDo(g) : a.label.toLowerCase(); })).join(", ")}`)));
   }
-  if (m.opens.length) lines.push("", "## Opens", "", ...list(m.opens.map((o) => screenLink(o))));
+  if (m.opens.length) lines.push("", "## Opens", "", ...list(m.opens.map((o) => screenLink(o) + (m.unsureOpens.has(o) ? NOT_CERTAIN : ""))));
   if (m.navTo.length) {
     lines.push("", "## Leads to", "", ...list(m.navTo.map((n) =>
       `${n.target ? screenLink(n.target) : "no screen found for"} ${code(n.text)}${n.via ? ` (a link in ${screenLink(n.via)})` : ""}`)));
