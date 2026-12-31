@@ -34,6 +34,9 @@ pub struct Rule {
     /// Whether what every match holds, the end of it above all, is in what the pattern would read: a pattern that finds a
     /// beginning reads on for the end from each one.
     pub can_match: fn(&str) -> bool,
+    /// Asked of the code before a match, without the white space between: a match behind a word that it finds is none. Only
+    /// where lines are read.
+    pub not_behind: Option<fn() -> &'static JsRegex>,
 }
 
 impl Rule {
@@ -52,6 +55,7 @@ impl Rule {
             raw: false,
             reads: Reads::Lines,
             can_match: |_| true,
+            not_behind: None,
         }
     }
 }
@@ -60,9 +64,6 @@ impl Rule {
 pub enum Reads {
     /// Each line with a mark. A match on a line is one in the text too.
     Lines,
-    /// Each line with a mark, when there is a match in the text: the pattern looks behind or asks for an end of the text,
-    /// and there the lines around count.
-    LinesOfMatch,
     /// The text as a whole.
     Text,
 }
@@ -159,7 +160,7 @@ macro_rules! leaked {
 }
 
 // port: src/core/security-scanner.ts#(map)@72e87b0c77eb
-// port: src/core/security-scanner.ts#GENERIC_RULES@89cad8d8e5ac
+// port: src/core/security-scanner.ts#GENERIC_RULES@e6d697196810
 static RULES: [Rule; 12] = [
     secret(
         Mark::ASSIGNMENT,
@@ -196,7 +197,7 @@ static RULES: [Rule; 12] = [
             Mark::STATEMENT,
             || {
                 js_regex!(
-                    r"\b(?:SELECT\s+[\w*,\s]+?\s*FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^`\n]*\$\{|\$\{[^}\n]*\}[^`\n]*\b(?:SELECT\s+[\w*,\s]+?\s*FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b",
+                    r"\b(?:SELECT\s[\w*,\s]+?FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^`\n]*\$\{|\$\{[^}\n]*\}[^`\n]*\b(?:SELECT\s[\w*,\s]+?FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b",
                     "i"
                 )
             },
@@ -206,16 +207,12 @@ static RULES: [Rule; 12] = [
     },
     Rule {
         priority: 30.0,
-        reads: Reads::LinesOfMatch,
+        not_behind: Some(|| js_regex!(r"\b(?:def|function|func|fun|fn|sub|private|public|protected|internal|static|async|override|abstract|readonly)$")),
         ..Rule::new(
             Mark::EVAL,
             SecurityCategory::EvalExec,
             SecuritySeverity::Medium,
-            || {
-                js_regex!(
-                    r"(?:(?<![.\w$>:])(?<!\b(?:def|function|func|fun|fn|sub|private|public|protected|internal|static|async|override|abstract|readonly)\s+)|(?<=\b(?:window|globalThis|self|global|Kernel|builtins|binding)\.))eval\s*\("
-                )
-            },
+            || js_regex!(r"(?:(?<![.\w$>:])|(?<=\b(?:window|globalThis|self|global|Kernel|builtins|binding)\.))eval\s*\("),
             "eval() executes arbitrary code. Avoid or validate input strictly.",
         )
     },

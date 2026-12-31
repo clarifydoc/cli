@@ -217,13 +217,13 @@ fn a_query_put_together_from_text_is_found() {
 }
 
 #[test]
-fn a_match_over_lines_counts_line_feeds_alone() {
-    // The query is on the second line, and the line that is judged and told is the first one, as long as it is.
-    let text = "// club\rquery('SET a' + b)";
-    assert_eq!(found(text), []);
-    let text = "club\rquery('SET a' + b)";
-    assert_eq!(findings(text)[0].line, 1);
-    assert_eq!(findings(text)[0].snippet, "club");
+fn a_match_over_lines_is_judged_on_its_line_whatever_ends_the_lines() {
+    for end in ["\r", "\n", "\r\n"] {
+        let all = findings(&format!("// club{end}{end}  query({end}'SET a' + b)"));
+        assert_eq!(all.len(), 1, "{end:?}");
+        assert_eq!((all[0].line, all[0].snippet.as_str()), (3, "query("), "{end:?}");
+        assert_eq!(found(&format!("club{end}// query('SET a' + b)")), [], "{end:?}");
+    }
 }
 
 #[test]
@@ -254,9 +254,17 @@ fn a_call_of_eval_is_found() {
     for text in ["model.eval(goal)", "def eval(goal)", "private static  eval(goal)", "retrieval(goal)", "Club::eval(goal)", "$eval(goal)"] {
         assert_eq!(found(text), [], "{text}");
     }
-    // The whole text is asked first: this one is a declaration, whatever its second line looks like alone.
-    assert_eq!(found("function\n eval(goal)"), []);
-    assert_eq!(found("function\n eval(goal)\neval(goal)"), [(EVAL, 2), (EVAL, 3)]);
+    // The word of a declaration can stand on the line above.
+    for text in ["function\n eval(goal)", "function \n\n eval(goal)", "club()\n\rprivate static\r\neval(goal)"] {
+        assert_eq!(found(text), [], "{text}");
+    }
+    assert_eq!(found("function\n eval(goal)\neval(goal)"), [(EVAL, 3)]);
+    assert_eq!(found("function\n eval(goal) { eval(goal) }"), [(EVAL, 2)]);
+    assert_eq!(found("function eval(goal) { eval(goal) }"), [(EVAL, 1)]);
+    // Another word or a comment above is none, and neither is a word above another line.
+    for text in ["return\neval(goal)", "// the function\neval(goal)", "x // a function\neval(goal)", "function\nx = eval(goal)", "myfunction\neval(goal)"] {
+        assert_eq!(found(text), [(EVAL, 2)], "{text}");
+    }
 }
 
 #[test]
@@ -336,6 +344,8 @@ fn a_large_text_takes_no_longer_than_its_length() {
         "select goal,\n".into(),
         format!("select{blank}"),
         format!("select {}${{\n", "goal, ".repeat(20)),
+        format!("select{}${{\n", " ".repeat(3000)),
+        format!("select{blank}${{\n"),
         format!("function{blank}eval(\n"),
     ];
     for text in texts {

@@ -212,10 +212,12 @@ const GENERIC_RULES: SecurityRule[] = [
   // statement and the interpolation stop at a line break: findings are read per
   // line anyway, and on the whole-text gate an unbounded `[^`]*` read from every
   // statement to the end of a file with no backtick (a 5 MB SQL dump: 80 s).
+  // One run alone reads the white space around the columns: three in a row took the cube of its length.
   {
     category: "sql-injection",
     severity: "high",
-    pattern: /\b(?:SELECT\s+[\w*,\s]+?\s*FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^`\n]*\$\{|\$\{[^}\n]*\}[^`\n]*\b(?:SELECT\s+[\w*,\s]+?\s*FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i,
+    holds: "${",
+    pattern: /\b(?:SELECT\s[\w*,\s]+?FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b[^`\n]*\$\{|\$\{[^}\n]*\}[^`\n]*\b(?:SELECT\s[\w*,\s]+?FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i,
     message: "Possible SQL injection via template literal. Use parameterized queries.",
     interpolates: true,
     priority: 12,
@@ -227,7 +229,8 @@ const GENERIC_RULES: SecurityRule[] = [
     severity: "medium",
     // The bare builtin, or `eval` on a global object — never a method of some value (`model.eval()`),
     // nor a method or function declared under that name (`private eval(expr: Expr)`, `def eval(self, …)`).
-    pattern: /(?:(?<![.\w$>:])(?<!\b(?:def|function|func|fun|fn|sub|private|public|protected|internal|static|async|override|abstract|readonly)\s+)|(?<=\b(?:window|globalThis|self|global|Kernel|builtins|binding)\.))eval\s*\(/,
+    pattern: /(?:(?<![.\w$>:])|(?<=\b(?:window|globalThis|self|global|Kernel|builtins|binding)\.))eval\s*\(/,
+    notBehind: /\b(?:def|function|func|fun|fn|sub|private|public|protected|internal|static|async|override|abstract|readonly)$/,
     message: "eval() executes arbitrary code. Avoid or validate input strictly.",
     priority: 30,
     excludeTest: true,
@@ -387,10 +390,31 @@ const TODO_IN_COMMENT_RE = /(?:\/\/|\/\*|(?:^|\s)#|<!--|(?:^|\s)--|^\s*\*|^\s*;|
 /** Text before a match that opens a comment on the same line. */
 const TRAILING_COMMENT_RE = /(?:^|\s)(?:\/\/|#(?=\s|$)|<!--)/;
 
-/** Offset of each line's first character. */
+/** Whether what stands at `col` of a line is in a comment: the line is one, or one opens before it (`x = 1; // token="…"`, `<!-- … -->`). */
+function inComment(line: string, col: number): boolean {
+  return /^\s*(?:\/\/|#|\*|\/\*|<!--)/.test(line) || TRAILING_COMMENT_RE.test(line.slice(0, col));
+}
+
+/**
+ * The code that stands before `col` of line `i`, without the white space it ends with. Before the first word of a line
+ * that is the last line above it that is not blank, or nothing where that one ends in a comment.
+ */
+function codeBefore(lines: readonly string[], i: number, col: number): string {
+  let before = lines[i]!.slice(0, col).trimEnd();
+  for (let above = i - 1; !before && above >= 0; above--) {
+    before = lines[above]!.trimEnd();
+    if (inComment(before, before.length)) return "";
+  }
+  return before;
+}
+
+/** Offset of each line's first character, of the lines `splitAllLines` gives. */
 function startsOfLines(text: string): number[] {
   const out = [0];
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) out.push(i + 1);
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 10 || (c === 13 && text.charCodeAt(i + 1) !== 10)) out.push(i + 1);
+  }
   return out;
 }
 
@@ -452,12 +476,7 @@ export function scanSecurity(
     // A credential is leaked wherever it is written, comments included; every
     // other rule is about code.
     if (!(rule.raw && rule.category === "hardcoded-secret")) {
-      const trimmed = line.trimStart();
-      if (trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith("*") || trimmed.startsWith("/*") || trimmed.startsWith("<!--")) {
-        return;
-      }
-      // A trailing comment (`x = 1; // token="…"`, `<!-- … -->`): the match is not code.
-      if (TRAILING_COMMENT_RE.test(line.slice(0, col))) return;
+      if (inComment(line, col)) return;
     }
     if (!rule.raw && plugin?.securityInLiteral) {
       inLiteral ??= plugin.securityInLiteral(effectiveSource);
@@ -518,6 +537,16 @@ export function scanSecurity(
     }
   };
 
+  // The first match on line `i`, from `m` on, that no word takes away (`notBehind`).
+  const firstCounted = (rule: SecurityRule, i: number, m: RegExpExecArray | null): RegExpExecArray | null => {
+    while (m && rule.notBehind!.test(codeBefore(lines, i, m.index))) {
+      const from = m.index + 1;
+      m = rule.pattern.exec(lines[i]!.slice(from));
+      if (m) m.index += from;
+    }
+    return m;
+  };
+
   // Apply regex rules
   let lineStarts: number[] | null = null;
   let rawLines: string[] | null = null;
@@ -525,6 +554,7 @@ export function scanSecurity(
     if (rule.excludeTest && isTest) continue;
     if (rule.files && !rule.files.test(filePath)) continue;
     const text = rule.raw ? sourceText : effectiveSource;
+    if (rule.holds && !text.includes(rule.holds)) continue;
     // Whole-text gate: a per-line match implies a whole-text match, so a
     // rule that matches nothing in the file skips the per-line loop.
     if (!rule.pattern.test(text)) continue;
@@ -544,7 +574,9 @@ export function scanSecurity(
     }
     const scanned = rule.raw ? (rawLines ??= splitAllLines(sourceText)) : lines;
     for (let i = 0; i < scanned.length; i++) {
-      const m = rule.pattern.exec(scanned[i]!);
+      if (rule.holds && !scanned[i]!.includes(rule.holds)) continue;
+      let m = rule.pattern.exec(scanned[i]!);
+      if (rule.notBehind) m = firstCounted(rule, i, m);
       if (!m) continue;
       if (rule.interpolates && plugin?.securityBoundTemplate) {
         inBoundTemplate ??= plugin.securityBoundTemplate(effectiveSource);

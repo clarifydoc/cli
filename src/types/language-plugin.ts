@@ -510,6 +510,14 @@ export interface SecurityRule {
    * the line is read on. Only for a rule matched line by line.
    */
   interpolates?: boolean;
+  /** A text that every match holds: one without it is not searched. */
+  holds?: string;
+  /**
+   * Asked of the code before a match, without the white space between: a match behind a word it finds is none, and the
+   * rest of the line is read on. Before the first word of a line stands the line above it. Only for a rule matched line
+   * by line, and not a `raw` one.
+   */
+  notBehind?: RegExp;
   /**
    * Match the whole text rather than line by line, for a statement formatted
    * across lines; reported at the line the match starts on. Keep such a

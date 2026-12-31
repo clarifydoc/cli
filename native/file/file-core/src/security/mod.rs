@@ -17,8 +17,8 @@ mod tests;
 
 use std::borrow::Cow;
 
-use js_regex::{column, js_regex, offset_of};
-use model::{cut_text, trim, trim_start, SecurityCategory, SecuritySeverity};
+use js_regex::{js_regex, Match};
+use model::{cut_text, trim, trim_end, trim_start, SecurityCategory, SecuritySeverity};
 
 use crate::flags::Flags;
 use crate::marks::{Mark, Marks};
@@ -67,29 +67,24 @@ pub fn merge(findings: &mut Vec<Finding>, tainted: Tainted, lines: &[&str]) {
 const SNIPPET: usize = 100;
 
 /// The findings of the text of the file at `path`. In test code only the notes count and the rules that say so.
-// port: src/core/security-scanner.ts#scanSecurity@ea1633afebc8
+// port: src/core/security-scanner.ts#scanSecurity@202447267d10
 pub fn scan(source: &Source, marks: &Marks, flags: &Flags, search: &Search, path: &str, in_test: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
     if flags.minified {
         return findings;
     }
     for rule in search.rules.iter().filter(|rule| (rule.in_tests || !in_test) && marks.has(rule.mark) && rule.files.is_none_or(|is_for| is_for(path))) {
-        let pattern = (rule.pattern)();
         match rule.reads {
             Reads::Text => {
                 if (rule.can_match)(source.text().as_str()) {
                     findings.extend(across_lines(source, rule));
                 }
-                continue;
             }
-            Reads::LinesOfMatch if !pattern.test(source.text()) => continue,
-            Reads::LinesOfMatch | Reads::Lines => {}
+            Reads::Lines => findings.extend(marked_rows(source, marks, rule.mark).filter_map(|row| {
+                let found = first_counted(source.all_lines(), rule, row)?;
+                judge(source, rule, row, found.start(), found.as_str())
+            })),
         }
-        findings.extend(marked_rows(source, marks, rule.mark).filter_map(|row| {
-            let line = source.all_lines()[row];
-            let found = (rule.can_match)(line).then(|| pattern.exec(line, 0))??;
-            judge(source, rule, row, found.start(), found.as_str())
-        }));
     }
     findings.extend(notes(source, marks));
     findings
@@ -101,22 +96,40 @@ fn marked_rows<'s>(source: &'s Source, marks: &'s Marks, mark: Mark) -> impl Ite
     marks.places(mark).map(|at| source.row_at(at)).filter(move |row| last.replace(*row) != Some(*row))
 }
 
-/// The findings of a pattern that reads over the ends of lines. Here a line ends at a line feed alone, so in a text with
-/// carriage returns between its lines the line that is judged is another one than the match is on.
-// port: src/core/security-scanner.ts#startsOfLines@4971707deb5e
-// port: src/core/security-scanner.ts#lineIndexAt@a767fafea7df
-fn across_lines(source: &Source, rule: &Rule) -> Vec<Finding> {
-    let text = source.text().as_str();
-    let mut findings = Vec::new();
-    let (mut row, mut read) = (0, 0);
-    for found in (rule.pattern)().match_all(source.text()) {
-        row += text[read..found.start()].matches('\n').count();
-        read = found.start();
-        let line = source.all_lines()[row];
-        let column = offset_of(line, column(text, read)).unwrap_or(line.len());
-        findings.extend(judge(source, rule, row, column, found.as_str()));
+/// The first match of a rule in a line that no word takes away.
+fn first_counted<'s>(lines: &[&'s str], rule: &Rule, row: usize) -> Option<Match<'s>> {
+    let line = lines[row];
+    if !(rule.can_match)(line) {
+        return None;
     }
-    findings
+    let mut found = (rule.pattern)().exec(line, 0)?;
+    while rule.not_behind.is_some_and(|word| word().test(code_before(lines, row, found.start()))) {
+        found = (rule.pattern)().exec(line, found.start() + 1)?;
+    }
+    Some(found)
+}
+
+/// The code before a column of a line, in bytes, without the white space that it ends with. Before the first word of a
+/// line that is the last line above it that is not blank, or nothing where that one ends in a comment.
+// port: src/core/security-scanner.ts#codeBefore@b9a625b5eb82
+fn code_before<'s>(lines: &[&'s str], row: usize, column: usize) -> &'s str {
+    let own = trim_end(&lines[row][..column]);
+    if !own.is_empty() {
+        return own;
+    }
+    let above = lines[..row].iter().rev().map(|line| trim_end(line)).find(|line| !line.is_empty());
+    above.filter(|line| !is_comment(line, line.len())).unwrap_or_default()
+}
+
+/// The findings of a pattern that reads over the ends of lines, each on the line that it begins on.
+fn across_lines(source: &Source, rule: &Rule) -> Vec<Finding> {
+    let begin = source.text().as_str().as_ptr() as usize;
+    let findings = (rule.pattern)().match_all(source.text()).filter_map(|found| {
+        let row = source.row_at(found.start());
+        let column = begin + found.start() - source.all_lines()[row].as_ptr() as usize;
+        judge(source, rule, row, column, found.as_str())
+    });
+    findings.collect()
 }
 
 /// The finding of a match that begins at `column` of a line, in bytes, unless the line says that it is none: a comment, a
@@ -150,6 +163,7 @@ fn judge(source: &Source, rule: &Rule, row: usize, column: usize, found: &str) -
 }
 
 // port: src/core/security-scanner.ts#TRAILING_COMMENT_RE@8e6f92506d89
+// port: src/core/security-scanner.ts#inComment@1a2babbe4ee7
 fn is_comment(line: &str, column: usize) -> bool {
     let own = trim_start(line);
     ["//", "#", "*", "/*", "<!--"].iter().any(|opener| own.starts_with(opener)) || js_regex!(r"(?:^|\s)(?:\/\/|#(?=\s|$)|<!--)").test(&line[..column])

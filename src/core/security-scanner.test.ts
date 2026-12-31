@@ -41,6 +41,26 @@ describe("scanSecurity — sql-injection template rule", () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 
+  it.each([["line feeds", "\n"], ["spaces", " "]])("reads a long run of %s behind SELECT in linear time", (_, blank) => {
+    const source = `const goal = \`\${club}\`;\nconst q = \`select${blank.repeat(30_000)}\${x} from\`;\n`;
+    const started = Date.now();
+    expect(cats(source)).not.toContain("sql-injection");
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("reads the columns of a statement whatever white space stands around them", () => {
+    const one = (statement: string) => scanSecurity(`x;\nq(\`${statement} WHERE id = \${id}\`);\n`, "src/a.ts", "typescript").map((i) => [i.category, i.line]);
+    for (const statement of ["SELECT * FROM clubs", "select id,  name   FROM clubs", "SELECT  id\tFROM clubs", "SELECT\n  id,\n  name FROM clubs"]) {
+      expect(one(statement), statement).toEqual(statement.includes("\n") ? [] : [["sql-injection", 2]]);
+    }
+    for (const statement of ["SELECTFROM clubs", "SELECT FROM clubs", "totalSelected a FROM clubs", "SELECT id FROMAGE"]) expect(one(statement), statement).toEqual([]);
+  });
+
+  it.each([["\\r", "\r"], ["\\n", "\n"], ["\\r\\n", "\r\n"]])("reports a query over lines that end in %s on the line it begins on", (_, end) => {
+    const found = scanSecurity(["// club", "", "db.query(", "  \"SELECT x FROM clubs WHERE id=\" + id);"].join(end), "src/a.ts", "typescript");
+    expect(found.map((i) => [i.category, i.line, i.snippet])).toEqual([["sql-injection", 3, "db.query("]]);
+  });
+
   it("still finds a statement and its interpolation on one line of a large file", () => {
     const body = "SELECT id, name FROM players;\n".repeat(20_000);
     expect(cats(`${body}db.query(\`SELECT * FROM clubs WHERE id = \${id}\`);\n`)).toContain("sql-injection");
@@ -742,6 +762,21 @@ describe("scanSecurity — eval-exec", () => {
     expect(evals("model = Car()\nmodel.eval()\nself.engine.eval(x)\n", "league/a.py", "python")).toBe(0);
     expect(evals("window.eval(code);\neval(code);\n", "src/a.ts", "typescript")).toBe(2);
     expect(evals("garage.eval(code)\n", "src/a.ts", "typescript")).toBe(0);
+  });
+
+  const evalLines = (src: string) => scanSecurity(src, "src/a.js", "javascript").filter((i) => i.category === "eval-exec").map((i) => i.line);
+  it("drops a declaration whose word stands on the line above, whatever else the file holds", () => {
+    expect(evalLines("const y = 1;\nfunction\n eval(x) { return x; }\nwindow.eval(y);\n")).toEqual([4]);
+    expect(evalLines("function\n eval(x) { return x; }\n")).toEqual([]);
+    expect(evalLines("function \r\n\r\n eval(x) { return eval(x); }\n")).toEqual([3]);
+    expect(evalLines("function eval(x) { return eval(x); }\n")).toEqual([1]);
+  });
+
+  it("keeps a call behind another word or behind a comment on the line above", () => {
+    for (const above of ["return", "// the function", "goal(); // a function", " * the function", "myfunction", "function goal() {}"]) {
+      expect(evalLines(`${above}\neval(x);\n`), above).toEqual([2]);
+    }
+    expect(evalLines("function\nx = eval(y);\n")).toEqual([2]);
   });
 });
 
