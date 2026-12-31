@@ -10,11 +10,14 @@
  *  - Of two resources of one type and name in a file (the arms of an `#ifdef`) the first stands. A menu named like a
  *    dialog of the file is `NAME.menu`.
  *
+ * The language of a screen is what `LANGUAGE` states; of one kept once per language in a file the first stands.
+ *
  * Sizes are written in dialog units, a quarter and an eighth of the font's average character. They are given in pixels
  * of the 8 point font those dialogs use (6 × 13), so a screen drawing has the shape of the window.
  */
 
 import type { FunctionInfo, InteractiveElementInfo, ScreenComponentCategory, ScreenComponentInfo, ScreenInfo } from "../../../types/analysis.js";
+import { statedAt } from "./language.js";
 import { tokensOf, type Token } from "./tokens.js";
 
 const DIALOG = /^DIALOG(?:EX)?$/i;
@@ -207,6 +210,8 @@ interface Resource {
   dimensions: ScreenInfo["dimensions"];
   components: ScreenComponentInfo[];
   items: Read[];
+  /** What the `LANGUAGE` statement of its own, else the last one before it, states. */
+  language: string | null;
   line: number;
   endLine: number;
 }
@@ -253,7 +258,7 @@ function statements(tokens: readonly Token[], from: number, to: number, isHead: 
   return out;
 }
 
-function readDialog(tokens: readonly Token[], i: number, open: number, end: number): Omit<Resource, "name" | "line" | "endLine"> {
+function readDialog(tokens: readonly Token[], i: number, open: number, end: number): Omit<Resource, "name" | "language" | "line" | "endLine"> {
   const headers = statements(tokens, i + 2, open, (w) => HEADER.has(w));
   const placed = tokens.slice(i + 2, headers[0]?.at ?? open);
   // The memory options (`LOADONCALL MOVEABLE`) stand before the first number.
@@ -288,7 +293,7 @@ const startsMenuEntry = (tokens: readonly Token[], i: number): boolean => {
   return tokens[i]!.kind === "word" && /^(?:POPUP|MENUITEM)$/i.test(tokens[i]!.text) && !(before?.kind === "mark" && JOINS.has(before.text));
 };
 
-function readMenu(tokens: readonly Token[], open: number, end: number): Omit<Resource, "name" | "line" | "endLine"> {
+function readMenu(tokens: readonly Token[], open: number, end: number): Omit<Resource, "name" | "language" | "line" | "endLine"> {
   const components: ScreenComponentInfo[] = [];
   const items: Read[] = [];
   const parents: ScreenComponentInfo[][] = [components];
@@ -342,13 +347,19 @@ function resourcesOf(lines: string[]): Resource[] {
   if (!/\b(?:DIALOG|MENU)(?:EX)?\b/i.test(text)) return out;
   const tokens = tokensOf(text);
   const names = new Set<string>();
+  let language: string | null = null;
   for (let i = 0; i < tokens.length; i++) {
+    const stated = statedAt(tokens, i);
+    // One that a block follows is for that block alone.
+    if (stated && !(tokens[stated.end] && opens(tokens[stated.end]!))) language = stated.language;
     const isDialog = definesAt(tokens, i, DIALOG);
     if (!isDialog && !definesAt(tokens, i, MENU)) continue;
     const open = blockAfter(tokens, i);
     if (open < 0) continue;
     const end = blockEnd(tokens, open);
     const resource = isDialog ? readDialog(tokens, i, open, end) : readMenu(tokens, open, end);
+    let own: ReturnType<typeof statedAt>;
+    for (let j = i + 2; j < open && !own; j++) own = statedAt(tokens, j);
     const written = tokens[i]!.text;
     const key = `${resource.type} ${written.toLowerCase()}`;
     const line = tokens[i]!.line;
@@ -356,7 +367,7 @@ function resourcesOf(lines: string[]): Resource[] {
     i = end - 1;
     if (!written || names.has(key)) continue;
     names.add(key);
-    out.push({ ...resource, name: written, line, endLine });
+    out.push({ ...resource, name: written, language: own ? own.language : language, line, endLine });
   }
   for (const r of out) if (r.type === "Menu" && names.has(`Dialog ${r.name.toLowerCase()}`)) r.name += ".menu";
   for (const r of out) for (const i of r.items) if (i.id && i.kind.element) i.component.events = [`${eventOf(i.kind)} → ${r.name}.${i.id}`];
@@ -375,6 +386,7 @@ export function winresFunctions(lines: string[]): FunctionInfo[] {
 export function winresScreens(lines: string[], filePath: string): ScreenInfo[] {
   return resourcesOf(lines).map((r) => ({
     name: r.name, formType: r.type, caption: r.caption, dimensions: r.dimensions, components: r.components, filePath, routePath: null, navigatesTo: [],
+    ...(r.language ? { language: r.language } : {}),
   }));
 }
 

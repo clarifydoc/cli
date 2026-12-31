@@ -3,6 +3,7 @@ import type { FileAnalysis } from "../../../types/analysis.js";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { ensureLanguagesLoaded } from "../../registry.js";
 import { readCSource, type Opening } from "./c-source.js";
+import { lastOf } from "./classes.js";
 
 const source = (text: string) => readCSource(extractWithRegex(text, "match/match.c", "c") as FileAnalysis, text);
 const dialogs = (body: string): Opening[] => source(`void ShowMatch(HWND hWnd, int id, BOOL isCup)\n{\n${body}\n}\n`).dialogs;
@@ -293,5 +294,68 @@ void Remember(FARPROC CupProc)\n{\n  lpfnGiven = CupProc;\n  MakeThunk(&lpfnThun
         { resource: "name", isOnlyFound: true, passedOn: { resource: 0, type: 1, procedure: -1 } },
       ]);
     });
+  });
+});
+
+describe("what a C++ file states about its dialogs", () => {
+  beforeAll(() => ensureLanguagesLoaded(["cpp"]));
+  const cpp = (text: string) => readCSource(extractWithRegex(text, "match/box.cpp", "cpp") as FileAnalysis, text);
+  const whole = { line: 1, endLine: 99 };
+
+  it("reads the default of a parameter where the class declares the method, for one with as many parameters", () => {
+    const stated = (methods: string) => cpp(`class Box {\npublic:\n${methods}\n};\n`).defaultOf("open", 2, 1, whole);
+    expect(stated("  void open(int id, DLGPROC proc = Box::boxProc);")).toBe("Box.boxProc");
+    expect(stated("  void open(int id, DLGPROC proc = &boxProc) { show(id, proc); }")).toBe("boxProc");
+    expect(stated("  void open(int id);\n  void open(int id, DLGPROC proc = boxProc);")).toBe("boxProc");
+    expect(stated("  void open(int id, int size, DLGPROC proc = boxProc);")).toBeNull();
+    expect(stated("  void open(int id, DLGPROC proc);")).toBeNull();
+    expect(stated("  void open(int id, DLGPROC proc = NULL);")).toBeNull();
+    expect(stated("  void open(int id, DLGPROC proc = homeProc);\n  void open(char *name, DLGPROC proc = awayProc);")).toBeNull();
+    expect(stated("  void reopen(int id, DLGPROC proc = boxProc);")).toBeNull();
+  });
+
+  it("knows the one method a procedure hands each message to", () => {
+    const handedTo = (body: string) => {
+      const source = cpp(`INT_PTR CALLBACK BoxProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {\n${body}\n}\n`);
+      return source.handsMessagesTo(source.functions[0]!)?.callee ?? null;
+    };
+    expect(handedTo("Box *box = boxOf(hwnd);\nreturn box->onMessage(message, wParam, lParam);")).toBe("box.onMessage");
+    expect(handedTo("Box *box = boxOf(hwnd);\nreturn box->onMessage(hwnd, message, wParam, lParam);")).toBe("box.onMessage");
+    expect(handedTo("Box *box = boxOf(hwnd);\nbox->log(message);\nreturn FALSE;")).toBeNull();
+    expect(handedTo("Box *box = boxOf(hwnd);\nbox->kick(message, wParam);\nreturn box->onMessage(message, wParam, lParam);")).toBeNull();
+  });
+
+  it("reads message maps and the dialog a class names, not what a comment holds", () => {
+    const { maps, ids } = cpp(
+      [
+        "class CBox : public CDialog {",
+        "  enum { IDD = IDD_BOX };",
+        "};",
+        "BEGIN_MESSAGE_MAP(CBox, CDialog)",
+        "  ON_BN_CLICKED(IDC_KICK, &CBox::OnKick)",
+        "  // ON_BN_CLICKED(IDC_PASS, OnPass)",
+        "  ON_COMMAND(ID_SAVE, OnSave)",
+        "  ON_CONTROL(BN_CLICKED, IDC_THROW, OnThrow)",
+        "  ON_NOTIFY(LVN_ITEMCHANGED, IDC_TABLE, OnTable)",
+        "  ON_WM_PAINT()",
+        "END_MESSAGE_MAP()",
+      ].join("\n"),
+    ).mfc();
+    expect(maps).toEqual([
+      {
+        cls: "CBox",
+        entries: [
+          { id: "IDC_KICK", method: "OnKick", isCommand: false },
+          { id: "ID_SAVE", method: "OnSave", isCommand: true },
+          { id: "IDC_THROW", method: "OnThrow", isCommand: false },
+          { id: "IDC_TABLE", method: "OnTable", isCommand: false },
+        ],
+      },
+    ]);
+    expect(ids).toEqual([{ id: "IDD_BOX", line: 2 }]);
+  });
+
+  it("takes the last word of a name", () => {
+    expect(["open", "box.open", "League::Box::open", "this.open"].map(lastOf)).toEqual(["open", "open", "open", "open"]);
   });
 });

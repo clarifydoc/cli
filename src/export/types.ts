@@ -185,6 +185,8 @@ export interface Screen {
   codeFiles?: string[];
   components?: ScreenComponent[];
   invokedBy?: Array<{ filePath: string; symbol: string; line: number }>;
+  language?: string;
+  otherLanguages?: string[];
 }
 
 export interface ScreenComponent {

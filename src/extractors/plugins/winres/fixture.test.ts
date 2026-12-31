@@ -6,7 +6,7 @@ import { analyze as analyzeProject } from "../../../core/analyzer.js";
 import { loadReportSummary } from "../../../core/report-payload.js";
 import { buildMcpServer } from "../../../mcp/server.js";
 
-// Small C programs with their resource scripts: what must link, and the decoys that must stay unlinked. Its README lists both.
+// Small C and C++ programs with their resource scripts: what must link, and the decoys that must stay unlinked. Its README lists both.
 const fixture = resolve(__dirname, "../../../../test-fixtures/sample-winres-league");
 
 describe("test-fixtures/sample-winres-league", () => {
@@ -34,6 +34,43 @@ describe("test-fixtures/sample-winres-league", () => {
 
   it("links the code that opens a dialog, the dialog's procedure, and the code each control runs", () => {
     expect(rows).toEqual([
+      "club/bench.cpp#BenchBox.onMessage -openBox-> club/club.rc#IDD_LINEUP INFERRED",
+      "club/bench.cpp#BenchBox.show -openBox-> club/club.rc#IDD_BENCH INFERRED",
+      "club/bench.cpp#InjuryBox.ask -askBox-> club/club.rc#IDD_INJURY INFERRED",
+      "club/bench.cpp#KitBox.onMessage -openBox-> club/club.rc#IDD_PENALTY INFERRED",
+      "club/bench.cpp#KitBox.show -openTab-> club/club.rc#IDD_KIT INFERRED",
+      "club/club.rc#<component> -IDD_BENCH.IDC_INJURY-> club/bench.cpp#BenchBox.onMessage INFERRED",
+      "club/club.rc#<component> -IDD_BENCH.IDC_KIT-> club/bench.cpp#BenchBox.onMessage INFERRED",
+      "club/club.rc#<component> -IDD_BENCH.IDC_SUBSTITUTE-> club/bench.cpp#BenchBox.onMessage INFERRED",
+      "club/club.rc#<component> -IDD_INJURY.IDOK-> club/bench.cpp#InjuryBox.onMessage INFERRED",
+      "club/club.rc#<component> -IDD_KIT.IDC_NUMBER-> club/bench.cpp#KitBox.onMessage INFERRED",
+      "club/club.rc#<component> -IDD_LINEUP.IDC_NUMBER-> club/bench.cpp#LineupBox.onMessage INFERRED",
+      "club/club.rc#<component> -IDD_PENALTY.IDOK-> club/bench.cpp#PenaltyProc INFERRED",
+      "club/club.rc#IDD_BENCH -onMessage-> club/bench.cpp#BenchBox.onMessage INFERRED",
+      "club/club.rc#IDD_INJURY -onMessage-> club/bench.cpp#InjuryBox.onMessage INFERRED",
+      "club/club.rc#IDD_KIT -onMessage-> club/bench.cpp#KitBox.onMessage INFERRED",
+      "club/club.rc#IDD_LINEUP -onMessage-> club/bench.cpp#LineupBox.onMessage INFERRED",
+      "club/club.rc#IDD_PENALTY -PenaltyProc-> club/bench.cpp#PenaltyProc INFERRED",
+      "coach/coach.cpp#CCoachApp.OnAppAbout -about.DoModal-> coach/coach.rc#IDD_ABOUTBOX INFERRED",
+      "coach/coach.cpp#CCoachApp.OnNotes -m_notes.Create-> coach/coach.rc#IDD_NOTES INFERRED",
+      "coach/coach.cpp#CCoachApp.OnTraining -training.DoModal-> coach/coach.rc#IDD_TRAINING INFERRED",
+      "coach/coach.cpp#CPlanSheet.CPlanSheet -AddPage-> coach/coach.rc#IDD_PAGE_CARDS INFERRED",
+      "coach/coach.cpp#CPlanSheet.CPlanSheet -AddPage-> coach/coach.rc#IDD_PAGE_GOALS INFERRED",
+      "coach/coach.rc#<component> -IDD_DRILL.IDC_START-> coach/training.cpp#CDrillDlg.OnStart INFERRED",
+      "coach/coach.rc#<component> -IDD_TRAINING.IDC_LEVEL-> coach/training.cpp#CTrainingDlg.OnSelchangeLevel INFERRED",
+      "coach/coach.rc#<component> -IDD_TRAINING.IDC_START-> coach/training.cpp#CTrainingDlg.OnStart INFERRED",
+      "coach/coach.rc#<component> -IDD_TRAINING.IDOK-> coach/training.cpp#CTrainingDlg.OnOK INFERRED",
+      "coach/coach.rc#<component> -IDR_COACH.ID_APP_ABOUT-> coach/coach.cpp#CCoachApp.OnAppAbout AMBIGUOUS",
+      "coach/coach.rc#<component> -IDR_COACH.ID_NOTES-> coach/coach.cpp#CCoachApp.OnNotes AMBIGUOUS",
+      "coach/coach.rc#<component> -IDR_COACH.ID_PLAN-> coach/coach.cpp#CCoachApp.OnPlan AMBIGUOUS",
+      "coach/coach.rc#<component> -IDR_COACH.ID_TRAINING-> coach/coach.cpp#CCoachApp.OnTraining AMBIGUOUS",
+      "coach/coach.rc#IDD_ABOUTBOX -CAboutDlg-> coach/coach.cpp#CAboutDlg INFERRED",
+      "coach/coach.rc#IDD_DRILL -CDrillDlg-> coach/training.h#CDrillDlg INFERRED",
+      "coach/coach.rc#IDD_NOTES -CNotesDlg-> coach/coach.h#CNotesDlg INFERRED",
+      "coach/coach.rc#IDD_PAGE_CARDS -CCardsPage-> coach/coach.h#CCardsPage INFERRED",
+      "coach/coach.rc#IDD_PAGE_GOALS -CGoalsPage-> coach/coach.h#CGoalsPage INFERRED",
+      "coach/coach.rc#IDD_TRAINING -OnInitDialog-> coach/training.cpp#CTrainingDlg.OnInitDialog INFERRED",
+      "coach/training.cpp#CTrainingDlg.OnStart -drill.DoModal-> coach/coach.rc#IDD_DRILL INFERRED",
       "cup/cup.c#AskNames -DialogBox-> cup/cup.rc#DLG_NAMES INFERRED",
       "cup/cup.c#CupCommand -DialogBox-> cup/cup.rc#DLG_DRAW INFERRED",
       "cup/cup.c#CupCommand -DialogBox-> cup/cup.rc#DLG_FINAL INFERRED",
@@ -142,6 +179,13 @@ describe("test-fixtures/sample-winres-league", () => {
       "player/player.rc#DLG_INJURY -InjuryProc-> player/start.c#InjuryProc INFERRED",
       "player/player.rc#DLG_STAFF -StaffProc-> player/start.c#StaffProc INFERRED",
       "player/start.c#ShowStaff -DialogBox-> player/player.rc#DLG_STAFF INFERRED",
+      "poster/poster.c#PosterProc -DialogBox-> poster/text/poster_en.rc#IDD_COLOR INFERRED",
+      "poster/poster.c#ShowPoster -DialogBox-> poster/text/poster_en.rc#IDD_POSTER INFERRED",
+      "poster/text/poster_en.rc#<component> -IDD_COLOR.IDOK-> poster/poster.c#ColorProc INFERRED",
+      "poster/text/poster_en.rc#<component> -IDD_POSTER.IDC_COLOR-> poster/poster.c#PosterProc INFERRED",
+      "poster/text/poster_en.rc#<component> -IDD_POSTER.IDC_PRINT-> poster/poster.c#PosterProc INFERRED",
+      "poster/text/poster_en.rc#IDD_COLOR -ColorProc-> poster/poster.c#ColorProc INFERRED",
+      "poster/text/poster_en.rc#IDD_POSTER -PosterProc-> poster/poster.c#PosterProc INFERRED",
       "shared/dialogs/logo.dlg#<component> -DLG_LOGO.IDC_PRINT-> shirts/shirts.c#ShirtCommand AMBIGUOUS",
       "shirts/shirts.c#ShowLogo -DialogBox-> shared/dialogs/logo.dlg#DLG_LOGO INFERRED",
       "stadium/stadium.c#ShowFence -FindResource-> stadium/stadium.rc#DLG_FENCE AMBIGUOUS",
@@ -173,6 +217,21 @@ describe("test-fixtures/sample-winres-league", () => {
 
   it("lists each dialog and menu as a screen with who opens it", () => {
     expect(screens.map((s) => [s.filePath, s.name, s.caption, (s.invokedBy ?? []).map((c) => c.symbol)])).toEqual([
+      ["club/club.rc", "IDD_BENCH", "Bench", ["BenchBox.show"]],
+      ["club/club.rc", "IDD_LINEUP", "Line-up", ["BenchBox.onMessage"]],
+      ["club/club.rc", "IDD_KIT", "Kit", ["KitBox.show"]],
+      ["club/club.rc", "IDD_PENALTY", "Penalty", ["KitBox.onMessage"]],
+      ["club/club.rc", "IDD_INJURY", "Injury", ["InjuryBox.ask"]],
+      ["club/club.rc", "IDD_TABLE", "Table", []],
+      ["coach/coach.rc", "IDR_COACH", null, []],
+      ["coach/coach.rc", "IDD_ABOUTBOX", "About Coach", ["CCoachApp.OnAppAbout"]],
+      ["coach/coach.rc", "IDD_TRAINING", "Training", ["CCoachApp.OnTraining"]],
+      ["coach/coach.rc", "IDD_DRILL", "Drill", ["CTrainingDlg.OnStart"]],
+      ["coach/coach.rc", "IDD_PAGE_GOALS", "Goals", ["CPlanSheet.CPlanSheet"]],
+      ["coach/coach.rc", "IDD_PAGE_CARDS", "Cards", ["CPlanSheet.CPlanSheet"]],
+      ["coach/coach.rc", "IDD_NOTES", "Notes", ["CCoachApp.OnNotes"]],
+      ["coach/tool/tool.rc", "IDD_ABOUTBOX", "About Tool", []],
+      ["coach/tool/tool.rc", "IDD_DRILL", "Drill", []],
       ["cup/cup.rc", "MENU_CUP", null, ["StartCup"]],
       ["cup/cup.rc", "DLG_DRAW", "Cup Draw", ["DrawProc", "CupCommand"]],
       ["cup/cup.rc", "DLG_POOL", "Pool", ["DrawProc"]],
@@ -214,6 +273,12 @@ describe("test-fixtures/sample-winres-league", () => {
       ["player/player.rc", "DLG_PHOTO", null, ["ShowPhoto"]],
       ["player/player.rc", "DLG_YELLOW", null, ["ShowYellow"]],
       ["player/player.rc", "DLG_BENCH", null, ["ShowBench"]],
+      ["poster/text/poster_da.rc", "IDD_POSTER", "Plakat", []],
+      ["poster/text/poster_da.rc", "IDD_COLOR", "Farve", []],
+      ["poster/text/poster_en.rc", "IDD_POSTER", "Poster", ["ShowPoster"]],
+      ["poster/text/poster_en.rc", "IDD_COLOR", "Color", ["PosterProc"]],
+      ["poster/text/poster_fr.rc", "IDD_POSTER", "Affiche", []],
+      ["poster/text/poster_fr.rc", "IDD_COLOR", "Couleur", []],
       ["shared/dialogs/logo.dlg", "DLG_LOGO", "Logo", ["ShowLogo"]],
       ["shirts/shirts.rc", "DLG_SHIRT", null, []],
       ["stadium/stadium.rc", "DLG_SEATS", null, ["ShowSeats"]],
@@ -231,8 +296,28 @@ describe("test-fixtures/sample-winres-league", () => {
     ]);
   });
 
+  it("joins the dialogs kept once per language, and leaves two programs with a dialog of one name alone", () => {
+    const spoken = screens.filter((s) => s.language).map((s) => [s.filePath, s.name, s.language, s.otherLanguages]);
+    expect(spoken).toEqual([
+      ["poster/text/poster_da.rc", "IDD_POSTER", "Danish", undefined],
+      ["poster/text/poster_da.rc", "IDD_COLOR", "Danish", undefined],
+      ["poster/text/poster_en.rc", "IDD_POSTER", "English (US)", ["Danish", "French"]],
+      ["poster/text/poster_en.rc", "IDD_COLOR", "English (US)", ["Danish", "French"]],
+      ["poster/text/poster_fr.rc", "IDD_POSTER", "French", undefined],
+      ["poster/text/poster_fr.rc", "IDD_COLOR", "French", undefined],
+    ]);
+  });
+
   it("draws which menu and which dialog leads to which dialog, and nothing else", () => {
     expect(map).toEqual([
+      "club/club.rc#IDD_BENCH -IDC_INJURY-> club/club.rc#IDD_INJURY",
+      "club/club.rc#IDD_BENCH -IDC_KIT-> club/club.rc#IDD_KIT",
+      "club/club.rc#IDD_BENCH -IDC_SUBSTITUTE-> club/club.rc#IDD_LINEUP",
+      "club/club.rc#IDD_KIT -IDC_NUMBER-> club/club.rc#IDD_PENALTY",
+      "coach/coach.rc#IDD_TRAINING -IDC_START-> coach/coach.rc#IDD_DRILL",
+      "coach/coach.rc#IDR_COACH -ID_APP_ABOUT-> coach/coach.rc#IDD_ABOUTBOX AMBIGUOUS",
+      "coach/coach.rc#IDR_COACH -ID_NOTES-> coach/coach.rc#IDD_NOTES AMBIGUOUS",
+      "coach/coach.rc#IDR_COACH -ID_TRAINING-> coach/coach.rc#IDD_TRAINING AMBIGUOUS",
       "cup/cup.rc#DLG_DRAW -IDC_FLAG-> flags/flags.rc#DLG_WAVE",
       "cup/cup.rc#DLG_DRAW -IDC_NAMES-> cup/cup.rc#DLG_NAMES",
       "cup/cup.rc#DLG_DRAW -IDC_POOL-> cup/cup.rc#DLG_POOL",
@@ -246,6 +331,7 @@ describe("test-fixtures/sample-winres-league", () => {
       "cup/cup.rc#MENU_CUP -IDM_SEMI-> cup/cup.rc#DLG_SEMI",
       "match/match.rc#MENU_MATCH -IDM_LINEUP-> match/match.rc#DLG_LINEUP",
       "match/match.rc#MENU_MATCH -IDM_SCORE-> match/score.dlg",
+      "poster/text/poster_en.rc#IDD_POSTER -IDC_COLOR-> poster/text/poster_en.rc#IDD_COLOR",
     ]);
   });
 

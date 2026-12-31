@@ -695,6 +695,7 @@ function screenDoc(m: Model, path: Array<{ screen: Model; via?: Model }>, reacha
     `[All screens](../README.md) · ${[m.route ? `route ${code(m.route)}` : null, at(s.filePath), m.project ? `in ${m.project}` : null].filter(Boolean).join(" · ")}`,
   ];
   if (s.caption) lines.push("", `Title shown: “${s.caption}”`);
+  if (s.language) lines.push("", `Language: ${s.language}${s.otherLanguages?.length ? `. The same screen is kept in ${s.otherLanguages.join(", ")} too.` : ""}`);
 
   const arrive: string[] = [];
   if (m.entry === "main") arrive.push("The app opens on this screen.");

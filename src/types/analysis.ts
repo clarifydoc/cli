@@ -5519,6 +5519,10 @@ export interface ScreenInfo {
    * `line` the call site. Set by core's screen-callers pass (`core/screen-callers.ts`).
    */
   invokedBy?: Array<{ filePath: string; symbol: string; line: number; callName: string }>;
+  /** The language its texts are in, where the source keeps the screen once per language (`English (US)`). */
+  language?: string;
+  /** The languages of its other copies, which the same code opens: the callers are listed on this one alone. */
+  otherLanguages?: string[];
 }
 
 /**

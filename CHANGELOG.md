@@ -15,8 +15,8 @@ recorded in the git history only.
 
 - **Assembly** (`.asm`, and the `.inc` files it includes): procedures, calls, jumps and includes of MASM, with the
   16-bit and driver macros, linked across files and to and from C by name. A `.def` file says what a program exports.
-- **Windows resource scripts** (`.rc`, `.dlg`): every dialog and menu is a screen with its controls and a drawing. C code
-  that opens a dialog, the procedure that answers it and the function behind a button are linked to it.
+- **Windows resource scripts** (`.rc`, `.dlg`): every dialog and menu is a screen with its controls and a drawing. C and
+  C++ code that opens a dialog, the procedure or MFC class that answers it and the function behind a button are linked to it.
 - `NOTICE` and `THIRD-PARTY-NOTICES.md`: the attribution to keep, and where the license of each component of others is.
 
 ### Fixed

@@ -134,4 +134,31 @@ describe("Windows resource scripts", () => {
     const texts = tokensOf('"say ""go""", "\\"go\\" now", "C:\\", "one " "two" L"three"').filter((t) => t.kind === "string").map((t) => t.text);
     expect(texts).toEqual(['say "go"', '"go" now', "C:\\", "one twothree"]);
   });
+
+  it("gives each screen the language stated last before it, or in its own head", () => {
+    const { screens } = read(
+      [
+        "LANGUAGE LANG_GERMAN, SUBLANG_GERMAN_AUSTRIAN",
+        dialog('    LTEXT "Tore", -1, 1, 1, 10, 8'),
+        "LANGUAGE 9, 1",
+        "DLG_CUP DIALOG 1, 1, 9, 9",
+        "LANGUAGE LANG_DANISH, SUBLANG_DEFAULT",
+        "BEGIN",
+        "END",
+        "DLG_KIT DIALOG 1, 1, 9, 9",
+        "BEGIN",
+        "END",
+        "LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL",
+        "DLG_HORN DIALOG 1, 1, 9, 9",
+        "BEGIN",
+        "END",
+      ].join("\n"),
+    );
+    expect(screens!.map((s) => [s.name, s.language])).toEqual([
+      ["DLG_SCORE", "German (Austrian)"],
+      ["DLG_CUP", "Danish"],
+      ["DLG_KIT", "English (US)"],
+      ["DLG_HORN", undefined],
+    ]);
+  });
 });

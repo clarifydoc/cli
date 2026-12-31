@@ -288,7 +288,60 @@ static inline int open_gate(const char *restrict name, int class) { return lift(
  * Where the two readings of a fixture differ, and why the parser's is the one to keep: `file → [only the patterns,
  * only the parser]`, as `[name, line, calls]`.
  */
-const KNOWN: Record<string, [unknown[], unknown[]]> = {};
+const KNOWN: Record<string, [unknown[], unknown[]]> = {
+  // A comparison of a parameter whose type is no built-in one may call that type's operator.
+  "test-fixtures/sample-winres-league/club/bench.cpp": [
+    [
+      ["PenaltyProc", 6, ["LOWORD", "EndDialog"]],
+      ["LineupBox::onMessage", 34, ["LOWORD"]],
+      ["KitBox::onMessage", 44, ["LOWORD", "openBox"]],
+      ["InjuryBox::onMessage", 54, ["LOWORD"]],
+    ],
+    [
+      ["PenaltyProc", 6, ["message.operator==", "LOWORD", "EndDialog"]],
+      ["LineupBox::onMessage", 34, ["message.operator==", "LOWORD"]],
+      ["KitBox::onMessage", 44, ["message.operator==", "LOWORD", "openBox"]],
+      ["InjuryBox::onMessage", 54, ["message.operator==", "LOWORD"]],
+    ],
+  ],
+  "test-fixtures/sample-winres-league/club/box.cpp": [
+    [["Box::boxProc", 13, ["SetWindowLongPtr", "GetWindowLongPtr", "box.onMessage"]]],
+    [["Box::boxProc", 13, ["message.operator==", "SetWindowLongPtr", "GetWindowLongPtr", "box.onMessage"]]],
+  ],
+  // The parser reads the initializer list of a constructor, and tells a declared object from a call.
+  "test-fixtures/sample-winres-league/coach/coach.cpp": [
+    [
+      ["CAboutDlg::CAboutDlg", 14, []],
+      ["CPlanSheet::CPlanSheet", 18, ["AddPage"]],
+    ],
+    [
+      ["CAboutDlg::CAboutDlg", 14, ["CDialog"]],
+      ["CPlanSheet::CPlanSheet", 18, ["CPropertySheet", "_T", "AddPage"]],
+    ],
+  ],
+  "test-fixtures/sample-winres-league/coach/coach.h": [
+    [
+      ["CGoalsPage::CGoalsPage", 7, []],
+      ["CCardsPage::CCardsPage", 12, []],
+    ],
+    [
+      ["CGoalsPage::CGoalsPage", 7, ["CPropertyPage"]],
+      ["CCardsPage::CCardsPage", 12, ["CPropertyPage"]],
+    ],
+  ],
+  "test-fixtures/sample-winres-league/coach/training.cpp": [
+    [
+      ["CTrainingDlg::CTrainingDlg", 4, []],
+      ["CTrainingDlg::OnStart", 17, ["CDrillDlg", "drill", "drill.DoModal"]],
+      ["CDrillDlg::CDrillDlg", 30, []],
+    ],
+    [
+      ["CTrainingDlg::CTrainingDlg", 4, ["CDialog"]],
+      ["CTrainingDlg::OnStart", 17, ["CDrillDlg", "drill.DoModal"]],
+      ["CDrillDlg::CDrillDlg", 30, ["CDialogEx", "m_count"]],
+    ],
+  ],
+};
 
 describe("C++: ANTLR and the patterns agree on the fixtures", () => {
   const root = resolve(__dirname, "../../../..");

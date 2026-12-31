@@ -2456,6 +2456,8 @@ crate::records! { [S: HasModel] S;
             code_files: List<FileRef> = "codeFiles",
             render_mode: ScreenInfoRenderMode = "renderMode",
             invoked_by: List<ScreenInfoInvokedBy> = "invokedBy",
+            language: Str = "language",
+            other_languages: List<Str> = "otherLanguages",
         }
     }
     ScreenInfoDimensions {

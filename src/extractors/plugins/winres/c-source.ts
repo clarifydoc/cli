@@ -7,16 +7,36 @@ import { escapeRegex } from "../shared/path-utils.js";
 import { withoutDeadCode } from "../shared/preprocessor-branches.js";
 import { callArgsAt, lineIndex } from "../shared/text-scan.js";
 import { readFlow, type Given, type Run } from "./flow.js";
+import { readMfc, type MfcSource } from "./mfc.js";
 import { blockAround, leadOf, reachOf } from "./reach.js";
+
+/** A type as a declaration writes it, and the lines the declaration holds for. */
+export interface WrittenType {
+  type: string;
+  line: number;
+  endLine: number;
+}
+
+/** What a call says of the function it means, beside the name. */
+export interface CallSite {
+  line: number;
+  /** How many arguments it hands over. */
+  args: number;
+}
 
 /** A function of the file and where it stands. */
 export interface CFunction {
   /** The name a link gives it (`Club.open` for a method). */
   symbol: string;
   name: string;
+  /** The class it is a method of, by the name the file gives it. */
+  owner: string | null;
   params: string[];
+  /** The written types of its parameters and locals, where they are known: one for each declaration of the name. */
+  types: ReadonlyMap<string, readonly WrittenType[]>;
   line: number;
   endLine: number;
+  /** What it calls, each with its receiver (`club.open`); a call on an expression is left out. */
   calls: string[];
 }
 
@@ -27,6 +47,8 @@ export interface Opening {
   at: number;
   line: number;
   callName: string;
+  /** The callee with its receiver, as `CFunction.calls` has it (`club.open`); null for one called on an expression. */
+  callee: string | null;
   /** The template as written: a name, a number or a string's text. */
   resource: string;
   quoted: boolean;
@@ -36,6 +58,8 @@ export interface Opening {
   isOnlyFound: boolean;
   /** The procedure that answers it, when the same statement or an assignment before it names one. */
   procedure: string | null;
+  /** The call leaves the procedure's argument out: the parameter's default answers. */
+  isDefaulted: boolean;
   /**
    * The places of the template and the procedure among the function's own parameters: whoever calls it names them. The
    * procedure's is -1 where the function names one itself (`procedure`), or none.
@@ -62,7 +86,7 @@ export interface CSource {
   functions: CFunction[];
   dialogs: Opening[];
   menus: Opening[];
-  /** The openings that calls of `name` make, whose arguments `at` name the dialog. `isFind`: it hands back what it found. */
+  /** The openings that calls of `name` make, on whatever receiver, whose arguments `at` name the dialog. `isFind`: it hands back what it found. */
   callsOf(name: string, at: Places, isFind: boolean): Opening[];
   /** A parameter or a variable of the function's own: no other function gives it a value. */
   owns(variable: string, fn: CFunction): boolean;
@@ -83,8 +107,26 @@ export interface CSource {
   testing(id: string): IdTest[];
   /** The function as it runs for what it is given: what holds at each of its places. */
   runOf(fn: CFunction, given: Given): Run;
-  /** Where a function calls `name`, and where the arguments stand. A member of that name (`club->Show(…)`) is another function. */
-  callsIn(fn: CFunction, name: string): Array<{ at: number; args: Array<{ from: number; to: number }> }>;
+  /** Where a function makes a call of its `calls`, and the arguments. A member of that name (`club->Show(…)`) is another function. */
+  callsIn(fn: CFunction, callee: string): Array<{ at: number; args: Array<{ from: number; to: number; text: string }> }>;
+  /** It has a body in this file, and is not only declared. */
+  hasBody(fn: CFunction): boolean;
+  /**
+   * The procedure that a parameter has by default, where the lines of a class declare a method with that many parameters:
+   * `create(int id, DLGPROC proc = LineupBox::boxProc);`. Two overloads that state another one give none.
+   */
+  defaultOf(method: string, params: number, param: number, within: { line: number; endLine: number }): string | null;
+  /**
+   * The one method to which a procedure hands the message and its `wParam`: `box->onMessage(message, wParam, lParam)`. None
+   * for a procedure that reads the clicks itself: what it hands them to first (`resizer.relay(…)`) is a helper.
+   */
+  handsMessagesTo(fn: CFunction): (CallSite & { callee: string }) | null;
+  /** The call whose name stands at a place. */
+  siteAt(at: number): CallSite;
+  /** The line of a place in the text. */
+  lineAt(at: number): number;
+  /** What it states through the macros of MFC. */
+  mfc(): MfcSource;
 }
 
 const DIALOG_CALL = /\b((?:DialogBox|CreateDialog)(?:Param)?[AW]?)\s*\(/g;
@@ -102,9 +144,17 @@ const ANSWERS_ID = /^(?:LOWORD|HIWORD|LOBYTE|D?WORD|U?INT|int|unsigned|short|lon
 const CASE = /\bcase[\s(]+([A-Za-z_]\w*)[ \t)]*:/g;
 const COMPARED = /==/g;
 
-/** The name an expression ends in, past its casts and `&`: `(FARPROC)LineupProc` → `LineupProc`; null for anything else. */
-function nameAtEnd(expression: string): string | null {
-  let e = expression.trim();
+/** A procedure that reads which control a click is of: its id out of `wParam`, a `case` of one, or a macro that does. */
+const READS_CLICKS = "\\b(?:LOWORD|GET_WM_COMMAND_ID|HANDLE_WM_COMMAND|HANDLE_MSG)\\s*\\(|\\bcase[\\s(]+(?!WM_)[A-Za-z_]";
+
+const CPP_CAST = /^(?:static|reinterpret|const)_cast\s*<[^<>()]*>\s*(?=\()/;
+
+/**
+ * The name an expression ends in, past its casts and `&`: `(FARPROC)LineupProc` → `LineupProc`, and `&LineupBox::boxProc` →
+ * `LineupBox.boxProc`; null for anything else.
+ */
+export function nameAtEnd(expression: string): string | null {
+  let e = expression.trim().replace(CPP_CAST, "");
   while (e.startsWith("(") || e.startsWith("&")) {
     if (e.startsWith("&")) e = e.slice(1).trim();
     else {
@@ -117,8 +167,9 @@ function nameAtEnd(expression: string): string | null {
       // A pair around the whole is no cast.
       e = close >= e.length - 1 ? e.slice(1, -1).trim() : e.slice(close + 1).trim();
     }
+    e = e.replace(CPP_CAST, "");
   }
-  return /^[A-Za-z_]\w*$/.test(e) ? e : null;
+  return /^(?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*$/.test(e) ? e.replace(/^::/, "").replace(/\s*::\s*/g, ".").trim() : null;
 }
 
 /** A string that is the whole argument, past casts and the macros that only spell it: `(LPSTR)"Score"`, `TEXT("Score")`. */
@@ -251,6 +302,11 @@ function declares(lead: string, rest: string): boolean {
   return depth === 0 && /^[\w\s*]*$/.test(lead.slice(last));
 }
 
+/** What a call is made on: `club.`, `this->box->`, `League::`. */
+const RECEIVER = /(?:[A-Za-z_]\w*\s*(?:\.|->|::)\s*)+$/;
+/** A word that may stand before the `::` of a name outside every class: `return ::ShowBox(…)`. */
+const WORD_BEFORE_GLOBAL = /^(?:return|else|do|throw|case|new|delete|co_return|co_await|co_yield)\s*::\s*/;
+
 const CHAINED = /^(?:\s*[\w.>-]+\s*=(?!=))*/;
 
 /** How many locals a name is followed through. */
@@ -293,18 +349,45 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
   };
 
   const functions: CFunction[] = [];
-  const add = (fn: FileAnalysis["functions"][number], symbol: string): void =>
-    void functions.push({
-      symbol, name: fn.name, params: fn.params.map((p) => p.name), line: fn.line, endLine: fn.endLine ?? fn.line,
-      calls: fn.calls.map((c) => c.name),
+  const add = (fn: FileAnalysis["functions"][number], owner: string | null): void => {
+    const types = new Map<string, WrittenType[]>();
+    const endLine = fn.endLine ?? fn.line;
+    const typed = (name: string, type: string | null | undefined, from = fn.line, to = endLine): void => {
+      if (type) types.set(name, [...(types.get(name) ?? []), { type, line: from, endLine: to }]);
+    };
+    for (const p of fn.params) typed(p.name, p.type);
+    for (const l of fn.localTypes ?? []) typed(l.name, l.type, l.line, l.endLine);
+    functions.push({
+      symbol: owner === null ? fn.name : `${owner}.${fn.name}`, name: fn.name, owner, params: fn.params.map((p) => p.name), types,
+      line: fn.line, endLine, calls: fn.calls.filter((c) => !c.receiverCut).map((c) => c.name),
     });
-  for (const fn of file.functions) add(fn, fn.name);
-  for (const cls of file.classes) for (const m of cls.methods) add(m, `${cls.name}.${m.name}`);
+  };
+  for (const fn of file.functions) add(fn, null);
+  for (const cls of file.classes) for (const m of cls.methods) add(m, cls.name);
   /** The smallest function around a line. */
   const around = (line: number): CFunction | null => {
     let best: CFunction | null = null;
     for (const f of functions) if (f.line <= line && line <= f.endLine && (!best || f.line >= best.line)) best = f;
     return best;
+  };
+
+  /** The callee whose name stands at `at`, with its receiver; null where that is no plain name (`clubs[0].open`). */
+  const calleeAt = (at: number, name: string): string | null => {
+    const before = code.slice(Math.max(0, at - 160), at);
+    const receiver = (RECEIVER.exec(before)?.[0] ?? "").replace(WORD_BEFORE_GLOBAL, "");
+    const rest = before.slice(0, before.length - receiver.length).trimEnd();
+    if (/(?:\.|->)$/.test(rest)) return null;
+    // `::Show(…)` is the function outside every class, `make<Club>::of(…)` one of a type that is not read.
+    if (/>\s*::$/.test(rest)) return null;
+    return `${receiver.replace(/\s*(?:\.|->|::)\s*/g, ".")}${name}`;
+  };
+  /** The parameter that holds a message's `wParam`: a procedure's third, a method's by its type. */
+  const wParamOf = (fn: CFunction): string | undefined =>
+    (fn.owner === null ? undefined : fn.params.find((p) => fn.types.get(p)?.[0]?.type === "WPARAM")) ?? fn.params[2];
+  const bodyOf = (fn: CFunction): number => {
+    const from = lineStarts[fn.line - 1] ?? 0;
+    const open = code.indexOf("{", from);
+    return open >= 0 && open < (lineStarts[fn.endLine] ?? code.length) ? open : -1;
   };
 
   /** The first use of a name in the function declares it: null where it does not, else whether as `static`. */
@@ -419,14 +502,14 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
   };
   type Shown = Pick<Opening, "procedure" | "isOnlyFound">;
   /** The openings of a statement whose template is `template`; `shown` says what answers it. */
-  const openingsAt = (callName: string, offset: number, template: Expression, shown: (fn: CFunction) => Shown): Opening[] => {
+  const openingsAt = (callName: string, offset: number, template: Expression, shown: (fn: CFunction) => Shown, isDefaulted = false): Opening[] => {
     const line = lineAt(offset);
     const fn = around(line);
     const named = fn ? resourcesOf(template, fn, offset) : [];
     if (!fn || named.length === 0) return [];
     const { procedure, isOnlyFound } = shown(fn);
     return named.map(({ param, ...resource }) => ({
-      in: fn, at: offset, line, callName, ...resource, isOnlyFound, procedure,
+      in: fn, at: offset, line, callName, callee: calleeAt(offset, callName), ...resource, isOnlyFound, procedure, isDefaulted,
       passedOn: param >= 0 ? { resource: param, type: -1, procedure: procedure ? fn.params.indexOf(procedure) : -1 } : null,
     }));
   };
@@ -492,7 +575,8 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
         type = around(lineAt(m.index))?.params.indexOf(nameAtEnd(stated?.code ?? "") ?? "") ?? -1;
         if (!stated || (type < 0 && !isDialogType(stated))) continue;
       }
-      for (const o of openingsAt(m[1]!, m.index, written(template), isFind ? shownFrom(m.index) : shownHere(args[at.procedure]?.text, m.index))) {
+      const isDefaulted = at.procedure >= args.length;
+      for (const o of openingsAt(m[1]!, m.index, written(template), isFind ? shownFrom(m.index) : shownHere(args[at.procedure]?.text, m.index), isDefaulted)) {
         if (type < 0) out.push(o);
         // The callers name the type: only with the name do they say which dialog.
         else if (o.passedOn) out.push({ ...o, passedOn: { ...o.passedOn, type } });
@@ -608,7 +692,8 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
   const answersId = (callee: string, open: number): boolean => {
     if (ANSWERS_ID.test(callee)) return true;
     const args = callArgsAt(code, open);
-    const id = around(lineAt(open))?.params[2];
+    const fn = around(lineAt(open));
+    const id = fn ? wParamOf(fn) : undefined;
     return id !== undefined && args.length === 1 && nameAtEnd(args[0]!.text) === id;
   };
 
@@ -642,6 +727,7 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
 
   const flows = new Map<CFunction, (given: Given) => Run>();
   let tests: Map<string, IdTest[]> | undefined;
+  let macros: MfcSource | undefined;
   return {
     file,
     functions,
@@ -652,13 +738,13 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
       ...inFields(COMMON_TEMPLATE, "lpTemplateName", "lpfnHook"),
     ]),
     menus: [...openings(LOAD_MENU, { resource: 1, type: -1, procedure: -1 }), ...inFields(CLASS_MENU, "lpszMenuName", "lpfnWndProc")],
-    callsOf: (name, at, isFind) => (code.includes(name) ? openings(new RegExp(`\\b(${escapeRegex(name)})\\s*\\(`, "g"), at, isFind).filter((o) => o.in.name !== name) : []),
+    callsOf: (name, at, isFind) => (code.includes(name) ? openings(new RegExp(`\\b(${escapeRegex(name)})\\s*\\(`, "g"), at, isFind).filter((o) => o.in.name !== name || (o.callee !== name && o.at > bodyOf(o.in) && bodyOf(o.in) >= 0)) : []),
     owns,
     given,
     sendsOn: (fn) =>
       inFunction("\\b(?:Send|Post)Message[AW]?\\s*\\(", fn).some((m) => {
         const args = callArgsAt(code, m.index + m[0].length - 1).map((a) => a.text.trim());
-        return args[1] === "WM_COMMAND" && args[2] !== undefined && args[2] === fn.params[2] && !isForSomeIds(m.index, args[2], fn);
+        return args[1] === "WM_COMMAND" && args[2] !== undefined && args[2] === wParamOf(fn) && !isForSomeIds(m.index, args[2], fn);
       }),
     testing(id) {
       if (!tests) {
@@ -688,10 +774,38 @@ export function readCSource(file: FileAnalysis, sourceText: string): CSource {
       }
       return flow(given);
     },
-    callsIn: (fn, name) =>
-      inFunction(`(?<![\\w.]|->)${escapeRegex(name)}\\s*\\(`, fn).map((m) => ({
+    callsIn(fn, callee) {
+      const name = callee.slice(callee.lastIndexOf(".") + 1);
+      return inFunction(`\\b${escapeRegex(name)}\\s*\\(`, fn).filter((m) => calleeAt(m.index, name) === callee).map((m) => ({
         at: m.index,
-        args: callArgsAt(code, m.index + m[0].length - 1).map(({ at, text }) => ({ from: at, to: at + text.length })),
-      })),
+        args: callArgsAt(code, m.index + m[0].length - 1).map(({ at, text }) => ({ from: at, to: at + text.length, text })),
+      }));
+    },
+    lineAt,
+    siteAt: (at) => ({ line: lineAt(at), args: callArgsAt(code, code.indexOf("(", at)).length }),
+    mfc: () => (macros ??= readMfc(code)),
+    hasBody: (fn) => bodyOf(fn) >= 0,
+    defaultOf(method, params, param, { line, endLine }) {
+      const stated = new Set<string>();
+      const from = lineStarts[line - 1] ?? 0;
+      for (const m of code.slice(from, lineStarts[endLine] ?? code.length).matchAll(new RegExp(`\\b${escapeRegex(method)}\\s*\\(`, "g"))) {
+        const args = callArgsAt(code, from + m.index + m[0].length - 1);
+        const value = args.length === params ? /=([^=]*)$/.exec(args[param]?.text ?? "")?.[1] : undefined;
+        const name = value === undefined || isNothing(value) ? null : nameAtEnd(value);
+        if (name) stated.add(name);
+      }
+      return stated.size === 1 ? [...stated][0]! : null;
+    },
+    handsMessagesTo(fn) {
+      const [, message, wParam] = fn.params;
+      if (!message || !wParam || inFunction(`${READS_CLICKS}|\\b${escapeRegex(wParam)}\\b[\\s)]*==`, fn).length > 0) return null;
+      const to = new Map<string, CallSite>();
+      for (const m of inFunction("(?:\\.|->)\\s*([A-Za-z_]\\w*)\\s*\\(", fn)) {
+        const args = callArgsAt(code, m.index + m[0].length - 1).map((a) => a.text.trim());
+        if (!args.some((a, i) => a === message && args[i + 1] === wParam)) continue;
+        to.set(calleeAt(m.index + m[0].indexOf(m[1]!), m[1]!) ?? `?.${m[1]!}`, { line: lineAt(m.index), args: args.length });
+      }
+      return to.size === 1 ? [...to].map(([callee, site]) => ({ callee, ...site }))[0]! : null;
+    },
   };
 }

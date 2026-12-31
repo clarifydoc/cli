@@ -408,11 +408,14 @@ export function screensTool(ctx: ToolContext): McpTool {
           screen.routePath ? ` @ ${screen.routePath}` : ""
         } (${screen.filePath})`;
         const extra: string[] = [];
+        const languages = cap(screen.otherLanguages ?? [], 6);
         extra.push(
           `    ${facts([
             ["type", screen.formType],
             ["startup", screen.startup],
             ["rendering", screen.renderMode],
+            ["language", screen.language],
+            ["also in", languages.shown.join(", ") + (languages.hidden ? ` … +${languages.hidden}` : "") || undefined],
             ["components", screen.components.length],
             ["navigates to", screen.navigatesTo.length ? screen.navigatesTo.slice(0, 6).join(", ") : undefined],
           ])}`,
