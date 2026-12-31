@@ -120,49 +120,31 @@ describe("Rust through ANTLR", () => {
  * Where the two readings of a fixture differ, and why the parser's is the one to keep: `file → function →
  * [calls only the patterns record, calls only the parser records]`. A method on a call's result is named as the
  * chain from its first call (`args.iter().position`, `Router.new().route()`), which the linker types through
- * declared return types. The patterns name none of these on one line — a bare name after `)` would let any
- * same-named function capture it — and on a chain rustfmt wraps they read each step as a bare method, one per
- * line (`.bind(id)`, `.fetch_all(pool)`). A method on a struct literal is the type's (`ClubShow { id }.with_query()`);
- * a method on a tuple field (`a.1.cmp(…)`) has no name to give.
+ * declared return types. The patterns read three calls of a chain and arguments two deep; a member whose receiver they
+ * cannot name (`"home".to_string()`, `path.extension()?.to_string_lossy()`) is no call of theirs, since any function of
+ * that name would capture it.
  */
 const KNOWN: Record<string, Record<string, [string[], string[]]>> = {
-  "test-fixtures/sample-dead-code/native/src/old_parser.rs": {
-    parse_v1: [[], ["s.trim().to_string"]],
-  },
-  "test-fixtures/sample-dead-code/native/src/parser.rs": {
-    parse: [[], ["input.trim().to_string"]],
-  },
   "test-fixtures/sample-rust-axum/src/admin.rs": {
-    serve: [["service", "wrap", "bind"], ["HttpServer.new().bind", "App.new().service", "App.new().service().service"]],
+    serve: [[], ["HttpServer.new().bind", "run"]],
   },
   "test-fixtures/sample-rust-axum/src/main.rs": {
-    main: [["route", "route_layer", "layer", "with_state"], ["Router.new().route", "Router.new().route().route", "Router.new().route().route().route", "Router.new().route().route().route().route_layer", "Router.new().route().route().route().route_layer().layer", "Router.new().route().route().route().route_layer().layer().with_state", "unwrap"]],
-    auth: [[], ["req.headers().get", "req.headers().get().is_none"]],
+    main: [[], ["to_string", "Router.new().route().route().route().route_layer", "Router.new().route().route().route().route_layer().layer", "Router.new().route().route().route().route_layer().layer().with_state", "unwrap"]],
+    create_car: [[], ["to_string"]],
+    delete_car: [[], ["to_string"]],
   },
   "test-fixtures/sample-rust-axum/src/repo.rs": {
     pool: [[], ["expect"]],
-    list_cars: [["fetch_all"], []],
-    get_car: [["bind", "fetch_optional"], []],
-    create_car: [["bind", "execute"], []],
-    delete_car: [["bind", "execute"], []],
-  },
-  "test-fixtures/sample-rust-traits/app/src/main.rs": {
-    main: [["with_query"], ["ClubShow.with_query"]],
-  },
-  "test-fixtures/sample-rust-cli/src/config.rs": {
-    "Config.from_args": [["unwrap_or_else", "position", "and_then"], ["args.get().map().unwrap_or_else", "args.iter().position", "args.iter().position().and_then", "args.iter().any"]],
-  },
-  "test-fixtures/sample-rust-cli/src/main.rs": {
-    main: [[], ["reporter.write_json().expect"]],
+    list_cars: [[], ["unwrap_or_default"]],
+    get_car: [[], ["unwrap_or"]],
+    create_car: [[], ["ok"]],
+    delete_car: [[], ["ok"]],
   },
   "test-fixtures/sample-rust-cli/src/output.rs": {
-    "Reporter.write_json": [["ok_or", "map_err"], ["output_file.as_ref().ok_or"]],
-    "Reporter.group_by_extension": [["cmp"], ["counts.entry().or_insert"]],
+    "Reporter.write_json": [[], ["output_file.as_ref().ok_or"]],
   },
   "test-fixtures/sample-rust-cli/src/processor.rs": {
-    "FileProcessor.run": [[], ["files.iter().map().sum"]],
-    "FileProcessor.scan_directory": [["map_err"], ["entry.file_name().to_string_lossy", "entry.file_name().to_string_lossy().to_string", "entry.metadata().map_err"]],
-    "FileProcessor.analyze_file": [[], ["content.lines().count"]],
+    "FileProcessor.analyze_file": [[], ["to_string_lossy"]],
   },
 };
 

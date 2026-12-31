@@ -16,11 +16,14 @@ import { extractRustImports } from "./imports.js";
 import { extractRustLocalTypes } from "./locals.js";
 import { extractRustTypeAliases } from "./type-aliases.js";
 import { RUST_CODE } from "./lexicon.js";
-import { callChainPatterns } from "../shared/call-chains.js";
+import { memberChainPatterns } from "../shared/call-chains.js";
 import { isLibraryTypePath, qualifiedSelfCall, qualifiedSelfLeafAt, qualifiedSelfOpen, splitQualifiedSelf } from "./qualified-self.js";
 
-/** A chain's head: a function, a `Type::function` / `Self::function` path — never the tail of a longer path or selector. */
-const RUST_CHAIN_HEAD = String.raw`(?<![\w.:])((?:[A-Z]\w*\s*::\s*)?[A-Za-z_]\w*)`;
+/**
+ * A chain's head: a function, a `Type::function` / `Self::function` path, a member of a value or of an own field
+ * (`self.squad.find(` is `squad.find`) — never the tail of a longer path or selector.
+ */
+const RUST_CHAIN_HEAD = String.raw`(?:(?<![\w.:])|(?<=(?<![\w.:])self\.)(?=\w+\.))((?:[A-Z]\w*\s*::\s*|[A-Za-z_]\w*\.)?[A-Za-z_]\w*)`;
 
 function parseRustReturnType(line: string, nameColumn?: number): string | null {
   // From the function's own name on: a one-line impl declares several (`fn new() -> Club {…} fn save(&self) {…}`).
@@ -33,31 +36,6 @@ function parseRustReturnType(line: string, nameColumn?: number): string | null {
     ?? (/^[^(]*\((?:[^()]|\([^()]*\))*\)/.test(head) ? null : head.match(/->\s*([^{]+?)(?:\s+where\s|\s*\{|\s*;|\s*$)/));
   if (!m || !m[1]) return null;
   return stripRustTypeModifiers(m[1].trim());
-}
-
-/**
- * A method called on a struct literal written over lines (`ReportQuery { … }⏎.list(pool)`): the
- * baseline sees a bare `list`; it is the struct type's method (`ReportQuery.list`, receiver typed).
- */
-function structLiteralReceivers(lines: string[], fns: FunctionInfo[]): FunctionInfo[] {
-  for (const fn of fns) {
-    for (const call of fn.calls) {
-      if (call.name.includes(".") || !new RegExp(`^\\s*\\.${call.name}\\s*[(<]`).test(lines[call.line - 1] ?? "")) continue;
-      let j = call.line - 2;
-      while (j >= 0 && !lines[j]!.trim()) j--;
-      if (j < 0 || !/^\s*\}\s*$/.test(lines[j]!)) continue;
-      let depth = 0;
-      for (; j >= 0; j--) {
-        for (const ch of [...lines[j]!].reverse()) depth += ch === "}" ? 1 : ch === "{" ? -1 : 0;
-        if (depth <= 0) break;
-      }
-      const type = j >= 0 ? /\b([A-Z]\w*)\s*\{\s*$/.exec(lines[j]!)?.[1] : undefined;
-      if (!type) continue;
-      call.name = `${type}.${call.name}`;
-      call.receiverType = type;
-    }
-  }
-  return fns;
 }
 
 /** A struct expression `Club { name }` / `league::Club { name }` constructs its struct (`shared/struct-literals.ts`). */
@@ -90,10 +68,12 @@ export const rustSpec: RegexLangSpec = {
   ],
   blockEnds: RUST_CODE.blockEnds,
   callSourceLines: RUST_CODE.callSourceLines,
+  // A name before a list is taken out of these lines.
+  ownBlocks: /\b(?:fn\s+[;A-Za-z_]|(?:struct|enum|trait)\s+[;A-Z])/,
   // Both post-passes mark tests and add struct-literal calls, never a function of their own.
   postProcessKeepsStructure: true,
   // `#[test]` functions and the helpers of a `#[cfg(test)]` module are test code (inline-tests.ts).
-  postProcessFunctions: (lines, fns) => markRustTests(lines, withStructLiteralCalls(lines, structLiteralReceivers(lines, fns), RUST_LITERALS, "//"), RUST_CODE.blockEnds),
+  postProcessFunctions: (lines, fns) => markRustTests(lines, withStructLiteralCalls(lines, fns, RUST_LITERALS, "//"), RUST_CODE.blockEnds),
   // The methods of an `impl` block build struct literals too.
   postProcessClasses: (lines, classes) => {
     for (const cls of classes) withStructLiteralCalls(lines, cls.methods, RUST_LITERALS, "//");
@@ -166,7 +146,7 @@ export const rustSpec: RegexLangSpec = {
       },
     },
     // A method on a call's result, named as the chain: `Club::new(id).register()` is `Club.new().register`.
-    ...callChainPatterns(RUST_CHAIN_HEAD, (head) => head.replace(/\s*::\s*/, ".")),
+    ...memberChainPatterns(RUST_CHAIN_HEAD, { literals: true }, (head) => head.replace(/\s*::\s*/, ".")),
   ],
 
   /**

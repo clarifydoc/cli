@@ -26,16 +26,21 @@ const TURBOFISH = /::<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>/g;
 /** Keywords and closure-trait types that read like a call: `let (a, b)`, `match (x, y)`, `impl Fn(u8)`. */
 const KEYWORD_PAREN = /\b(?:let|match|in|as|mut|ref|move|unsafe|loop|where|else|dyn|impl|Fn|FnMut|FnOnce)(?=\s*\()/g;
 
+/** The name a function or a tuple struct is declared with, before its list. */
+const DECLARED_NAME = /\b(fn|struct)(\s+)([A-Za-z_]\w*)(?=\s*\()/g;
+
 /**
  * Block ends counted over code only; the call scan reads code with raw and
  * multi-line strings, comments, attribute lines (`#[cfg(test)]`), keyword
- * parentheses and turbofish generics blanked.
+ * parentheses, turbofish generics and the name a declaration gives (`fn rest(`, `struct Cup(`) taken out. A metavariable
+ * is a name of its own, spelled as the parser reads it (`$club.rest()` is `_club.rest()`).
  */
 export const RUST_CODE = braceCodeHooks(RUST_LEXICON, (line) => {
   if (/^\s*#!?\[/.test(line)) return " ".repeat(line.length);
   let out = line.includes("::<") ? line.replace(TURBOFISH, (t) => " ".repeat(t.length)) : line;
-  out = out.replace(KEYWORD_PAREN, (k) => " ".repeat(k.length));
-  return out;
+  if (out.includes("$")) out = out.replace(/\$(?=[A-Za-z_])(?!crate\b)/g, "_");
+  out = out.replace(DECLARED_NAME, (_m, word: string, gap: string, name: string) => word + gap + ";".repeat(name.length));
+  return out.replace(KEYWORD_PAREN, (k) => " ".repeat(k.length));
 });
 
 /**

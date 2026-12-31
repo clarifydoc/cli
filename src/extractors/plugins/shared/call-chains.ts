@@ -33,3 +33,8 @@ export function callChainPatterns(head: string, headName: (raw: string) => strin
   }
   return patterns;
 }
+
+/** `callChainPatterns` for a language whose member calls state what they are called on (`CallPattern.memberCalls`). */
+export function memberChainPatterns(head: string, memberCalls: NonNullable<CallPattern["memberCalls"]>, headName?: (raw: string) => string): CallPattern[] {
+  return callChainPatterns(head, headName).map((pattern) => ({ ...pattern, memberCalls }));
+}

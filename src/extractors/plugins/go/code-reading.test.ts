@@ -87,6 +87,43 @@ describe("Go source is read as code before braces are counted and calls read", (
     );
   });
 
+  it("names a member on the line below by its receiver, and never one without a name as a function", () => {
+    const src = [
+      "package league", // 1
+      "func Play(c *Club) {", // 2
+      "\tc.store.", // 3
+      "\t\tRank(1)", // 4
+      "\tc.Squad(). // the second half", // 5
+      "\t\tTrain(warm(2).Up())", // 6
+      "\tfirst(c)[0].Kick()", // 7
+      "\tKit{Size: 3}.Wash()", // 8
+      "\tall := append(own, c.Bench()...)", // 9
+      "}",
+    ].join("\n");
+    expect(fn(src, "Play").calls.filter((c) => !c.name.endsWith("Kit")).map((c) => `${c.name} ${c.line}:${c.column}${c.receiverCut ? " cut" : ""}`)).toEqual(
+      ["store.Rank 3:3 cut", "c.Squad().Train 5:1", "warm().Up 6:8", "c.Squad 5:1", "warm 6:8", "first 7:1", "c.Bench 9:20", "Kit.Wash 8:1"],
+    );
+  });
+
+  it("reads no call in the type of a function or an interface", () => {
+    const src = [
+      "package league",
+      "func Play(ball any) {",
+      "\tvar pass func(int) error",
+      "\tgo func(goals int) { count(goals) }(1)",
+      "\tdefer func() { rest() }()",
+      "\tif keeper, ok := ball.(interface{ Save(n int) error }); ok {",
+      "\t\tkeeper.Save(1)",
+      "\t}",
+      "\ttype referee interface {",
+      "\t\tWhistle(n int)",
+      "\t}",
+      "\tpass(3)",
+      "}",
+    ].join("\n");
+    expect(callNames(src, "Play")).toEqual(["count", "rest", "keeper.Save", "pass"]);
+  });
+
   it("serves no route a comment holds", () => {
     const src = [
       "package league",

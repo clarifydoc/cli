@@ -1,11 +1,12 @@
 //! The calls of a body: which of those that are found stay, and how they are found in the lines where there is no tree.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
-use file_core::{has, is_keyword, is_keyword_as_written, is_noise, Blanked, Line};
+use file_core::{is_keyword, is_keyword_as_written, is_noise, Blanked, Line};
 use js_regex::js_regex;
 use lookup::LookupMap;
-use model::{is_word, trim_end};
+use model::{is_space, is_word, trim_end, trim_start};
 
 use crate::call::{Call, CallList, ReceiverSource};
 use crate::forms::Forms;
@@ -34,6 +35,18 @@ pub struct FoundCall<'t> {
     pub keeps_noise: bool,
     /// What the text says of its receiver besides the name.
     pub receiver: Option<Box<Receiver<'t>>>,
+}
+
+impl FoundCall<'_> {
+    /// The call of a text that does not last. Such a text says of a receiver what a path says.
+    fn into_owned<'o>(self) -> FoundCall<'o> {
+        let own = |text: Cow<str>| Cow::Owned(text.into_owned());
+        let receiver = self.receiver.map(|receiver| {
+            let Receiver { of, fallback_of, fallback_trait, .. } = *receiver;
+            Box::new(Receiver { of: of.map(own), fallback_of: fallback_of.map(own), fallback_trait: fallback_trait.map(own), nearest: None })
+        });
+        FoundCall { name: own(self.name), leaf: own(self.leaf), fallback_name: self.fallback_name.map(own), receiver, ..self }
+    }
 }
 
 /// What a path, or the nearest of several bindings of a name, says of the receiver of a call.
@@ -151,103 +164,217 @@ pub struct CallLine<'t, 'c> {
     pub code: &'c str,
 }
 
-/// Reads the calls of lines: `from` has a place and a line, and the lines go on behind it up to `to`, from 1.
+/// Reads the calls of lines: `inline` has a row and a place in its line, and the lines of `rows` follow. A line of `rows` is
+/// what `line_at` has for it.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#extractCallsFromBody@58732f2e1100
-pub fn calls_in<'t, L: Language>(forms: &Forms<'t>, inline: Option<(usize, usize)>, rows: std::ops::Range<usize>) -> CallList<'t> {
-    let mut scan = Scan::new::<L>();
+// port: src/extractors/plugins/shared/regex-base.ts#extractCallsFromBody@6338eea09a14
+pub fn calls_in<'t, L: Language>(line_at: &dyn Fn(usize) -> Line<'t>, inline: Option<(usize, usize)>, rows: Range<usize>) -> CallList<'t> {
+    let mut scan = Scan { line_at, recorder: Recorder::new::<L>(), blanked: Blanked::default(), pending: None };
     if let Some((row, from)) = inline {
-        forms.calls(row..row + 1).for_each(|(row, line)| scan.read::<L>(&line, row, from..line.text.len()));
+        scan.take::<L>(row, from);
     }
-    forms.calls(rows).for_each(|(row, line)| scan.read::<L>(&line, row, 0..line.text.len()));
+    rows.for_each(|row| scan.take::<L>(row, 0));
+    scan.flush::<L>();
     scan.recorder.finish()
 }
 
 /// The calls between two places of a file, each a line and a byte of it.
 pub fn calls_between<'t, L: Language>(forms: &Forms<'t>, begin: (usize, usize), end: (usize, usize)) -> CallList<'t> {
-    let mut scan = Scan::new::<L>();
-    for (row, line) in forms.calls(begin.0..end.0 + 1) {
-        let from = if row == begin.0 { begin.1 } else { 0 };
-        let to = if row == end.0 { end.1 } else { line.text.len() };
-        if from < to {
-            scan.read::<L>(&line, row, from..to);
-        }
-    }
-    scan.recorder.finish()
+    let line_at = |row| {
+        let line = forms.call_line(row);
+        if row == end.0 { Line::new(&line.text[..end.1]) } else { line }
+    };
+    calls_in::<L>(&line_at, Some(begin), begin.0 + 1..end.0 + 1)
 }
 
 /// The calls of lines that stand in no form of a file: those of what lies outside of its functions.
 pub fn calls_of_lines<'t, L: Language>(lines: &[Line<'t>]) -> CallList<'t> {
-    let mut scan = Scan::new::<L>();
-    lines.iter().enumerate().for_each(|(row, line)| scan.read::<L>(line, row, 0..line.text.len()));
-    scan.recorder.finish()
+    calls_in::<L>(&|row| lines[row], None, 0..lines.len())
 }
 
-struct Scan<'t> {
+/// How many lines a point joins at the most.
+const JOINED_LINES: usize = 100;
+
+/// How many lines a literal before a point is looked for in.
+const LITERAL_LINES: usize = 1000;
+
+/// A part of a text: what stands from `start` on is the line of `row` from `from` on.
+#[derive(Clone, Copy)]
+struct Part<'t> {
+    start: usize,
+    row: usize,
+    line: Line<'t>,
+    from: usize,
+}
+
+/// A text that calls are read from: a line, or several that a point joins (`club.squad()` and `.train(3)` below it).
+struct Pending<'t> {
+    parts: Vec<Part<'t>>,
+    /// The text and its code, once there are several lines.
+    joined: Option<(String, String)>,
+    /// It ends with a point, so the member stands on the next line.
+    goes_on: bool,
+}
+
+struct Scan<'t, 'l> {
+    line_at: &'l dyn Fn(usize) -> Line<'t>,
     recorder: Recorder<'t>,
     blanked: Blanked,
-    /// Where in the line the calls stand that are read already.
-    taken: Vec<std::ops::Range<usize>>,
+    pending: Option<Pending<'t>>,
 }
 
-impl<'t> Scan<'t> {
-    fn new<L: Language>() -> Scan<'t> {
-        Scan { recorder: Recorder::new::<L>(), blanked: Blanked::default(), taken: Vec::new() }
+impl<'t> Scan<'t, '_> {
+    /// Takes the line of a row: to the text that it goes on with, or as a text of its own.
+    fn take<L: Language>(&mut self, row: usize, from: usize) {
+        let line = (self.line_at)(row);
+        if line.is_comment() {
+            return;
+        }
+        let whole = Line::new(&line.text[from..]);
+        let code = self.blanked.line(&whole);
+        let code = trim_end(code);
+        let head = code.len() - trim_start(code).len();
+        if code.is_empty() {
+            return;
+        }
+        let goes_on = ends_with_point(code);
+        if let Some(text) = self.pending.as_mut().filter(|text| text.parts.len() < JOINED_LINES && (text.goes_on || begins_with_point(&code[head..]))) {
+            let (written, read) = text.joined.get_or_insert_with(|| {
+                let first = Line::new(&text.parts[0].line.text[text.parts[0].from..]);
+                (first.text.to_string(), Blanked::default().line(&first).to_string())
+            });
+            read.truncate(trim_end(read).len());
+            written.truncate(read.len());
+            text.parts.push(Part { start: read.len(), row, line, from: from + head });
+            written.push_str(&whole.text[head..]);
+            read.push_str(&code[head..]);
+            text.goes_on = goes_on;
+            return;
+        }
+        self.flush::<L>();
+        self.pending = Some(Pending { parts: vec![Part { start: 0, row, line, from }], joined: None, goes_on });
     }
 
-    fn read<L: Language>(&mut self, whole: &Line<'t>, row: usize, part: std::ops::Range<usize>) {
-        if !whole.has(has::PAREN) || whole.is_comment() {
-            return;
+    /// Reads the calls of the text that no line goes on with.
+    fn flush<L: Language>(&mut self) {
+        let Some(Pending { parts, joined, .. }) = self.pending.take() else { return };
+        let recorder = &mut self.recorder;
+        match &joined {
+            Some((text, code)) => read::<L>(CallLine { text, code }, &parts, &|row| (self.line_at)(row), &mut |call| recorder.add(call.into_owned())),
+            None => {
+                let Part { line, from, .. } = parts[0];
+                let line = Line::new(&line.text[from..]);
+                read::<L>(CallLine { text: line.text, code: self.blanked.line(&line) }, &parts, self.line_at, &mut |call| recorder.add(call));
+            }
         }
-        let from = part.start;
-        let part = if part == (0..whole.text.len()) { *whole } else { Line::new(&whole.text[part]) };
-        let code = self.blanked.line(&part);
-        let text = part.text;
-        let line = row as u32 + 1;
-        let column = |at: usize| whole.column(from + at) as u32;
-        self.taken.clear();
-        L::own_calls(CallLine { text, code }, &mut |at, call| {
-            self.recorder.add(FoundCall { line, column: column(at.start), ..call });
-            self.taken.push(at);
-        });
-        if code.contains(").") {
-            for (depth, pattern) in L::chains().into_iter().enumerate() {
-                for found in pattern.match_all(code) {
-                    let mut names = (1..=depth + 2).filter_map(|group| found.span(group)).map(|span| &text[span]).collect::<Vec<_>>();
-                    let leaf = names.pop().unwrap_or_default();
-                    let head = L::chain_head(names[0]);
-                    let name = std::iter::once(&*head).chain(names[1..].iter().copied()).flat_map(|name| [name, "()."]).chain([leaf]).collect::<String>();
-                    self.recorder.add(FoundCall { name: name.into(), leaf: leaf.into(), line, column: column(found.start()), ..FoundCall::default() });
-                    self.taken.push(found.range());
+    }
+}
+
+/// A `.` that is no range.
+fn begins_with_point(code: &str) -> bool {
+    code.starts_with('.') && !code.starts_with("..")
+}
+
+fn ends_with_point(code: &str) -> bool {
+    code.ends_with('.') && !code.ends_with("..")
+}
+
+/// The point that the name at a place is a member behind.
+fn point_before(code: &str, at: usize) -> Option<usize> {
+    let before = code[..at].trim_end_matches([' ', '\t']);
+    ends_with_point(before).then(|| before.len() - 1)
+}
+
+/// The type of the literal that ends right before a place in the line of a row: `Kit { size: 3 }`, over lines too.
+fn literal_type<'t>(line_at: &dyn Fn(usize) -> Line<'t>, row: usize, to: usize) -> Option<&'t str> {
+    let mut blanked = Blanked::default();
+    let mut depth = 0;
+    for above in (0..=row).rev().take(LITERAL_LINES) {
+        let line = line_at(above);
+        let code = blanked.line(&line);
+        let code = if above == row { &code[..to] } else { code };
+        for (at, sign) in code.char_indices().rev() {
+            match sign {
+                '}' => depth += 1,
+                '{' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let name = js_regex!(r"\b([A-Z]\w*)$").exec(trim_end(&code[..at]), 0)?.span(1)?;
+                        return Some(&line.text[name]);
+                    }
                 }
+                _ if depth == 0 && !is_space(sign) => return None,
+                _ => {}
             }
         }
-        if !code.contains('(') {
-            return;
+    }
+    None
+}
+
+/// Reads the calls of a text.
+fn read<'x, L: Language>(CallLine { text, code }: CallLine<'x, '_>, parts: &[Part], line_at: &dyn Fn(usize) -> Line<'x>, add: &mut dyn FnMut(FoundCall<'x>)) {
+    if !code.contains('(') {
+        return;
+    }
+    let part_of = |at: usize| parts.iter().rfind(|part| part.start <= at).unwrap_or(&parts[0]);
+    let placed = |at: usize, call: FoundCall<'x>| {
+        let part = part_of(at);
+        FoundCall { line: part.row as u32 + 1, column: part.line.column(at - part.start + part.from) as u32, ..call }
+    };
+    // Where the calls stand that are read already.
+    let mut taken: Vec<Range<usize>> = Vec::new();
+    L::own_calls(CallLine { text, code }, &mut |at, call| {
+        add(placed(at.start, call));
+        taken.push(at);
+    });
+    if code.contains(").") {
+        for (depth, pattern) in L::chains().into_iter().enumerate() {
+            // One may lie in what another one passes.
+            let mut from = 0;
+            while let Some(found) = pattern.exec(code, from) {
+                from = found.start() + 1;
+                let mut names = (1..=depth + 2).filter_map(|group| found.span(group)).map(|span| &text[span]).collect::<Vec<_>>();
+                let leaf = names.pop().unwrap_or_default();
+                let head = L::chain_head(names[0]);
+                let name = std::iter::once(&*head).chain(names[1..].iter().copied()).flat_map(|name| [name, "()."]).chain([leaf]).collect::<String>();
+                add(placed(found.start(), FoundCall { name: name.into(), leaf: leaf.into(), ..FoundCall::default() }));
+            }
         }
-        for found in js_regex!(r"\b([a-zA-Z_]\w*(?:[?!]?\.[a-zA-Z_]\w*)?)\s*\(", "g").match_all(code) {
-            let at = found.start();
-            let before = &code.as_bytes()[..at];
-            // The receiver is what a call or an index gives: it has no name.
-            if before.ends_with(b").") || before.ends_with(b"].") {
-                continue;
-            }
-            let Some(span) = found.span(1) else { continue };
-            let written = &text[span];
-            if before.ends_with(b">::") && is_noise(written) {
-                continue;
-            }
-            if L::claims_leaf(code, at) {
-                continue;
-            }
-            if matches!(before.last(), Some(b'.' | b':' | b'$')) && self.taken.iter().any(|taken| taken.start < at && at < taken.end) {
-                continue;
-            }
-            let name = if written.contains(['?', '!']) { Cow::Owned(written.replacen("?.", ".", 1).replacen("!.", ".", 1)) } else { Cow::Borrowed(written) };
-            let leaf = written.rsplit('.').next().unwrap_or(written);
-            let receiver_cut = name.contains('.') && before.last() == Some(&b'.') && !is_own_head(&code[..at]);
-            self.recorder.add(FoundCall { name, leaf: leaf.into(), line, column: column(at), receiver_cut, ..FoundCall::default() });
+    }
+    for found in js_regex!(r"\b([a-zA-Z_]\w*(?:[?!]?\.[a-zA-Z_]\w*)?)\s*\(", "g").match_all(code) {
+        let at = found.start();
+        let before = &code.as_bytes()[..at];
+        // The receiver is what a call or an index gives: it has no name.
+        if before.ends_with(b").") || before.ends_with(b"].") {
+            continue;
         }
+        let Some(span) = found.span(1) else { continue };
+        let written = &text[span];
+        if before.ends_with(b">::") && is_noise(written) {
+            continue;
+        }
+        if L::claims_leaf(code, at) {
+            continue;
+        }
+        if let Some(point) = point_before(code, at).filter(|_| !written.contains('.')) {
+            let part = part_of(point);
+            let of = if L::TYPED_LITERALS { literal_type(line_at, part.row, point - part.start + part.from) } else { None };
+            if let Some(of) = of {
+                let receiver = Receiver { of: Some(of.into()), ..Receiver::default() };
+                add(placed(
+                    at,
+                    FoundCall { name: [of, ".", written].concat().into(), leaf: written.into(), receiver: Some(receiver.into()), ..FoundCall::default() },
+                ));
+            }
+            continue;
+        }
+        if matches!(before.last(), Some(b'.' | b':' | b'$')) && taken.iter().any(|taken| taken.start < at && at < taken.end) {
+            continue;
+        }
+        let name = if written.contains(['?', '!']) { Cow::Owned(written.replacen("?.", ".", 1).replacen("!.", ".", 1)) } else { Cow::Borrowed(written) };
+        let leaf = written.rsplit('.').next().unwrap_or(written);
+        let receiver_cut = name.contains('.') && before.last() == Some(&b'.') && !is_own_head(&code[..at]);
+        add(placed(at, FoundCall { name, leaf: leaf.into(), receiver_cut, ..FoundCall::default() }));
     }
 }
 
@@ -271,7 +398,7 @@ mod tests {
     fn calls(text: &str, inline: Option<(usize, usize)>) -> Vec<String> {
         let all = blankings(text);
         let forms = all.forms();
-        told(&calls_in::<Pitch>(&forms, inline, inline.map_or(0, |(row, _)| row + 1)..forms.count()))
+        told(&calls_in::<Pitch>(&|row| forms.call_line(row), inline, inline.map_or(0, |(row, _)| row + 1)..forms.count()))
     }
 
     #[test]
@@ -291,6 +418,15 @@ mod tests {
     #[test]
     fn a_member_of_what_a_call_gives_is_a_chain() {
         assert_eq!(calls("club(a(b)).kick(c).goal(); d[0].pass(); (e).pass()", None), ["club().kick 1:0", "club().kick().goal 1:0", "club 1:0", "a 1:5"]);
+    }
+
+    #[test]
+    fn a_point_joins_lines() {
+        assert_eq!(
+            calls("squad()\n  // the coach\n\n  .train(3).\n  rest()\n..kick()", None),
+            ["squad().train 1:0", "squad().train().rest 1:0", "squad 1:0", "kick 6:2"]
+        );
+        assert_eq!(calls("a[0]\n .kick();\nKit {\n  size,\n}.wash()", None), ["Kit.wash 5:2"]);
     }
 
     #[test]

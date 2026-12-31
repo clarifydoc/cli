@@ -45,6 +45,38 @@ describe("Rust methods on a struct literal written over lines", () => {
   });
 });
 
+describe("Rust members by the patterns", () => {
+  const read = async (body: string) => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const fn = extractWithRegex(`fn play(club: Club) {\n${body}\n}\n`, "src/league.rs", "rust").functions.find((f) => f.name === "play")!;
+    return fn.calls.map((c) => `${c.name} ${c.line}:${c.column}`);
+  };
+
+  it("names a member on a line of its own by the chain that it goes on", async () => {
+    expect(await read("    club.keep()\n        // the coach\n\n        .train(3)\n        .rest();")).toEqual(["club.keep().train 2:4", "club.keep().train().rest 2:4", "club.keep 2:4"]);
+    expect(await read("    club\n        .train(warm(1).up());\n    club.\n        rest();")).toEqual(["warm().up 3:15", "club.train 2:4", "warm 3:15", "club.rest 4:4"]);
+    expect(await read("    self.squad\n        .find(1)\n        .kick();")).toEqual(["squad.find().kick 2:9", "squad.find 2:9"]);
+  });
+
+  it("never reads a member of something without a name as a function", async () => {
+    expect(await read(`    self.0.shoot();\n    gate()?.lift(1);\n    "lap".trimmed();\n    match club { _ => 1 }.odd();\n    club.squad[0]\n        .head();`)).toEqual(["gate 3:4"]);
+    // A range selects no member.
+    expect(await read("    for i in 0..total(3) { let k = Kit { ..spare(4) }; }")).toEqual(["total 2:16", "spare 2:43", "Kit 2:35"]);
+  });
+
+  it("names a member of a struct literal by the type", async () => {
+    expect(await read("    league::Club { goals: 1 }.kick();\n    Kit {\n        size: Size { of: 3 },\n    }\n    .wash();")).toEqual(["Club.kick 2:30", "Kit.wash 6:5", "league::Club 2:4", "Kit 3:4", "Size 4:14"]);
+  });
+
+  it("leaves what a nested function and a nested type say to them", async () => {
+    expect(await read("    struct Cup(u32);\n    enum Card { Red(u8) }\n    fn lift(cup: Cup) {\n        polish(cup);\n    }\n    lift(Cup(1));")).toEqual(["lift 7:4", "Cup 7:9"]);
+  });
+
+  it("spells a metavariable as the parser does", async () => {
+    expect(await read("    macro_rules! rest { ($club:ident) => { $club.sleep(); $crate::league::pause(); struct $club(u8); } }")).toEqual(["crate::league::pause 2:59", "_club.sleep 2:43"]);
+  });
+});
+
 describe("Rust qualified-self calls are no bare calls (E-587)", () => {
   const SRC = `pub fn split(b: &[u8], club: &Club) -> u32 {
     let n = <[u8]>::chunks(b, 2).count() as u32;

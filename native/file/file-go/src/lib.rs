@@ -66,7 +66,7 @@ mod reader;
 use file_core::docs::{DocComments, C_STYLE_DOCS};
 use file_core::{Claim, File, Spec};
 use file_module::{Language as Reads, Open};
-use file_program::{blank_group_word, blank_word, BlockStatement, Blocks, Kind, Labels, Language, Lexicon, Quoted, Tail, Taint, CHAIN_END, CHAIN_STEP};
+use file_program::{blank_group_word, blanked_text, cover_word, BlockStatement, Blocks, Kind, Labels, Language, Lexicon, Quoted, Tail, Taint, CHAIN_END, CHAIN_STEP};
 use js_regex::{built, js_regex, JsRegex};
 
 pub const LANGUAGES: [Reads; 1] = [("go", &GO)];
@@ -127,11 +127,19 @@ impl Language for Go {
         taint::taint(text)
     }
 
-    /// `func` of a literal and the word of a group (`var (`) read like calls.
+    /// `func` of a literal, the methods of an interface and the word of a group (`var (`) read like calls. What stands for `func`
+    /// is no name, so the name before it calls nothing: `var pass func(int)`.
     ///
-    // port: src/extractors/plugins/go/index.ts#GO_CODE@0af937ba4f24
+    // port: src/extractors/plugins/go/index.ts#GO_CODE@1199b5dec033
     fn call_code(line: &mut [u8]) {
-        blank_word(line, "func");
+        cover_word(line, "func", b';');
+        let interfaces: Vec<_> = std::str::from_utf8(line)
+            .map(|text| js_regex!(r"\binterface\s*\{[^{}]*\}", "g").match_all(text).map(|found| found.range()).collect())
+            .unwrap_or_default();
+        for at in interfaces {
+            let blank = blanked_text(std::str::from_utf8(&line[at.clone()]).unwrap_or_default());
+            line[at].copy_from_slice(blank.as_bytes());
+        }
         blank_group_word(line, &["import", "var", "const", "type"]);
     }
 
@@ -144,6 +152,11 @@ impl Language for Go {
             built!(JsRegex::new(&[HEAD, CHAIN_STEP, CHAIN_STEP, CHAIN_END].concat(), "g")),
             built!(JsRegex::new(&[HEAD, CHAIN_STEP, CHAIN_STEP, CHAIN_STEP, CHAIN_END].concat(), "g")),
         ]
+    }
+
+    // port: src/extractors/plugins/go/index.ts#goSpec@c7757ff13cd1
+    fn own_block(code: &str) -> Option<usize> {
+        js_regex!(r"^\s*(?:type\s+)?[A-Za-z_]\w*\s+interface\s*\{\s*$").test(code).then_some(0)
     }
 
     fn reference(name: &str) -> std::rc::Rc<JsRegex> {
@@ -167,6 +180,19 @@ mod tests {
         let json = json_of(&LANGUAGES, "go", "package league\n\ntype Club struct {\n\tName string `json:\"name\"`\n}\n\nfunc (c *Club) Go() { c.Stop() }\n");
         assert!(json.contains("\"classes\":[{\"name\":\"Club\""), "{json}");
         assert_eq!(json.matches("\"classes\":").count(), 1);
+    }
+
+    #[test]
+    fn the_type_of_a_function_or_an_interface_calls_nothing() {
+        let read = |text: &str| {
+            testkit::with_forms(text, |forms| {
+                file_program::calls_in::<Go>(&|row| forms.call_line(row), None, 0..forms.count()).iter().map(|call| call.name.to_string()).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(read("var pass func(int) error\ngo func(n int) { count(n) }(1)\nkeeper, ok := ball.(interface{ Save(n int) error })"), ["count"]);
+        assert_eq!(read("c.store.\n\tRank(1)\nc.Squad().\n\tTrain(2)"), ["store.Rank", "c.Squad().Train", "c.Squad"]);
+        assert_eq!(Go::own_block("\ttype referee interface {"), Some(0));
+        assert_eq!(Go::own_block("\tvar referee interface{}"), None);
     }
 
     /// The type stands where it was read first: with the method, or once all are there.

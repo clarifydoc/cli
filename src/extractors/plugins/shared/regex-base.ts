@@ -143,6 +143,13 @@ export interface CallPattern {
    * a namesake, so the language states nothing there.
    */
   argumentsAt?: (lines: readonly string[], row: number, from: number, before?: string) => CallArguments | null;
+  /**
+   * The language names what a member is called on: a name behind a `.` whose receiver no pattern can tell (`self.0.shoot(`,
+   * `open()?.lift(`) is never read as the call of a function. Lines that a `.` joins (`club.squad()⏎.train(3)`, Go's
+   * `store.⏎Rank(1)`) are read as one, and this pattern also finds what lies inside of an earlier match. `literals`: before
+   * the `.` may stand a struct literal, which names the type (`Kit { size: 3 }.wash(` is `Kit.wash`).
+   */
+  memberCalls?: { literals?: true };
 }
 
 /** Additional property detector for class bodies. */
@@ -208,6 +215,11 @@ export interface RegexLangSpec {
    * Called once per declaration, so memoize.
    */
   callSourceLines?: (lines: readonly string[]) => readonly string[];
+  /**
+   * What declares, inside of a body, a function or a type of its own (Rust's nested `fn`, Go's `type Keeper interface`): the
+   * lines of that block are no part of the calls of the body around it. Matched where strings are blanked.
+   */
+  ownBlocks?: RegExp;
   /**
    * The lines the file's declarations and the ends of their blocks are read from: the same lines, each as long, where a
    * line of text that starts like a declaration is no longer one (`<li>Class schedule` in a VB string of several lines).
@@ -708,6 +720,24 @@ function stateVisibility(fn: FunctionInfo, visibility: FnPattern["visibility"], 
   if (v) fn.visibility = v;
 }
 
+/** The lines the calls of a body are read from (`callSourceLines`), without the blocks that are their own (`ownBlocks`). */
+function callLinesOfBody(lines: string[], from: number, to: number, spec: RegexLangSpec): string[] {
+  const all = (spec.callSourceLines?.(lines) ?? lines) as string[];
+  if (!spec.ownBlocks) return all;
+  let out = all;
+  for (let i = from; i < Math.min(to, all.length); i++) {
+    if (isCommentLine(all[i]!, spec.lineCommentPrefixes)) continue;
+    const m = spec.ownBlocks.exec(blankStringLiterals(all[i]!, spec.lineCommentPrefixes));
+    if (!m) continue;
+    if (out === all) out = all.slice();
+    const end = blockEndLine(lines, i, spec);
+    out[i] = all[i]!.slice(0, m.index);
+    out.fill("", i + 1, end);
+    i = Math.max(i, end - 1);
+  }
+  return out;
+}
+
 /** Generic regex-based function extraction driven by a spec. */
 export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): FunctionInfo[] {
   const fns: FunctionInfo[] = [];
@@ -720,7 +750,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
       if (m && m[1] && (keywordNames || !isControlFlowKeyword(m[1])) && (!accept || accept(lines, i))) {
         const endLine = blockEndLine(lines, i, spec);
         const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(line, line.indexOf(m[1], m.index ?? 0) + m[1].length);
-        const callLines = (spec.callSourceLines?.(lines) ?? lines) as string[];
+        const callLines = callLinesOfBody(lines, i + 1, endLine, spec);
         const calls = extractCallsFromBody(callLines, i + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: i, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
         const fn: FunctionInfo = {
           name: rename ? rename(m[1], line) : m[1],
@@ -1057,7 +1087,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
               const methodStart = i + 1 + j;
               const methodEnd = blockEndLine(lines, methodStart, spec);
               const inline = (spec.inlineBodyColumn ?? inlineBodyColumn)(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0) + fm[1].length);
-              const callLines = (spec.callSourceLines?.(lines) ?? lines) as string[];
+              const callLines = callLinesOfBody(lines, methodStart + 1, methodEnd, spec);
               const calls = extractCallsFromBody(callLines, methodStart + 1, methodEnd, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: methodStart, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
               const method: FunctionInfo = {
                 name: rename ? rename(fm[1], bodyLine) : fm[1],
@@ -1764,6 +1794,47 @@ export function textAfterLine(lines: readonly string[], i: number, max: number):
   return text.slice(0, max);
 }
 
+/** A line that a text goes on with: where it starts in the text, and the row and column that this is. */
+interface JoinedLine {
+  start: number;
+  row: number;
+  column: number;
+}
+
+/** How many lines a `.` joins at the most (`CallPattern.memberCalls`): what follows is read as a text of its own. */
+const JOINED_LINES = 100;
+
+/** Where the `.` stands that the name at `at` is a member behind, or -1: a range (`0..total(3)`) selects none. */
+function memberDot(line: string, at: number): number {
+  let k = at - 1;
+  while (k >= 0 && (line[k] === " " || line[k] === "\t")) k--;
+  return k >= 0 && line[k] === "." && line[k - 1] !== "." ? k : -1;
+}
+
+/** Whether a member goes on behind the text: its last sign is a `.` that is no range. */
+function endsWithDot(code: string): boolean {
+  let k = code.length - 1;
+  while (k >= 0 && code[k]!.trim() === "") k--;
+  return k >= 0 && code[k] === "." && code[k - 1] !== ".";
+}
+
+/** How many lines a struct literal before a `.` is looked for in. */
+const LITERAL_LINES = 1000;
+
+/** The type of the struct literal that ends right before column `to` of line `row` (`Kit {⏎size: 3⏎}`), if one does. */
+function literalTypeBefore(lines: readonly string[], row: number, to: number, commentPrefixes: readonly string[]): string | undefined {
+  let depth = 0;
+  for (let i = row; i >= 0 && row - i < LITERAL_LINES; i--) {
+    const line = blankStringLiterals(lines[i]!, commentPrefixes);
+    for (let k = (i === row ? to : line.length) - 1; k >= 0; k--) {
+      if (line[k] === "}") depth++;
+      else if (line[k] === "{" && --depth === 0) return /\b([A-Z]\w*)$/.exec(line.slice(0, k).trimEnd())?.[1];
+      else if (depth === 0 && line[k]!.trim() !== "") return undefined;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Extract function calls from a body region using regex. `inline` adds the
  * text of a declaration line from `column` on — a one-line body.
@@ -1802,9 +1873,21 @@ export function extractCallsFromBody(
   };
 
   const needs = extraCallPatterns.map((cp) => requiredLiterals(cp.pattern));
-  const scanLine = (raw: string, i: number, offset: number): void => {
-    const following: FollowingText = (max) => textAfterLine(lines, i, max);
-    const line = blankStringLiterals(raw, commentPrefixes);
+  const members = extraCallPatterns.find((cp) => cp.memberCalls)?.memberCalls;
+  /** Reads a text that starts at column `offset` of line `i`, `line` with its strings blanked, and goes on with the lines `joined`. */
+  const scanText = (raw: string, line: string, i: number, offset: number, joined: readonly JoinedLine[] = []): void => {
+    const following: FollowingText = (max) => textAfterLine(lines, joined.at(-1)?.row ?? i, max);
+    const placeOf = (at: number): { row: number; column: number } => {
+      let k = joined.length - 1;
+      while (k >= 0 && joined[k]!.start > at) k--;
+      const on = joined[k];
+      return on ? { row: on.row, column: at - on.start + on.column } : { row: i, column: at + offset };
+    };
+    const argumentsOf = (open: number, before?: string): CallArguments | null | undefined => {
+      if (!argumentsAt) return undefined;
+      const { row, column } = placeOf(open);
+      return argumentsAt(lines, row, column + 1, before);
+    };
     // Text a language pattern already read as a call (`CommentView::read(`).
     const matched: Array<[number, number]> = [];
     // Language-specific call patterns first (they produce more-qualified names)
@@ -1822,8 +1905,14 @@ export function extractCallsFromBody(
         let pm: RegExpExecArray | null;
         while ((pm = re.exec(line)) !== null) {
           const built = cp.buildName(pm, raw, following);
-          const args = built.args ?? (built.name && pm[0].endsWith("(") ? argumentsAt?.(lines, i, pm.index + pm[0].length + offset) : undefined);
-          add(built.name, built.leafName, i + 1, pm.index + (built.nameAt ?? 0) + offset, args ? { ...built, args } : built);
+          const args = built.args ?? (built.name && pm[0].endsWith("(") ? argumentsOf(pm.index + pm[0].length - 1) : undefined);
+          const at = placeOf(pm.index + (built.nameAt ?? 0));
+          add(built.name, built.leafName, at.row + 1, at.column, args ? { ...built, args } : built);
+          // What a chain passes is none of its names: the calls in there are read as ever.
+          if (cp.memberCalls) {
+            re.lastIndex = pm.index + 1;
+            continue;
+          }
           if (built.name) matched.push([pm.index, pm.index + pm[0].length]);
           if (pm[0].length === 0) re.lastIndex++;
         }
@@ -1846,6 +1935,14 @@ export function extractCallsFromBody(
       if (m.index >= 3 && CALL_NOISE.has(m[1]) && line.startsWith(">::", m.index - 3)) continue;
       // A leaf a language pattern reads itself (`CallPattern.claimsLeafAt`: Rust's qualified-self path).
       if (leafClaims.length > 0 && leafClaims.some((claims) => claims(line, m!.index))) continue;
+      const at = placeOf(m.index);
+      const dot = members && !m[1].includes(".") ? memberDot(line, m.index) : -1;
+      if (dot >= 0) {
+        const before = placeOf(dot);
+        const type = members!.literals && literalTypeBefore(lines, before.row, before.column, commentPrefixes);
+        if (type) add(`${type}.${m[1]}`, m[1], at.row + 1, at.column, { receiverType: type });
+        continue;
+      }
       // The member half of a path a language pattern recorded whole
       // (`read` of `CommentView::read(`, `Club` of Dart's `make$Club(`): a bare `read` would let any
       // same-named function capture it.
@@ -1858,9 +1955,30 @@ export function extractCallsFromBody(
       const ownHead = /(?:^|[^\w$.])(?:self|this|Self)\s*\.$/.test(line.slice(0, m.index));
       const cut = name.includes(".") && m.index > 0 && line[m.index - 1] === "." && !ownHead;
       const args = baselineArguments?.(raw, m.index + m[0].length, following)
-        ?? argumentsAt?.(lines, i, m.index + m[0].length + offset, name.includes(".") ? undefined : line.slice(Math.max(0, m.index - 8), m.index));
-      add(name, shortName, i + 1, m.index + offset, cut || args ? { ...(cut ? { receiverCut: true } : {}), ...(args ? { args } : {}) } : undefined);
+        ?? argumentsOf(m.index + m[0].length - 1, name.includes(".") ? undefined : line.slice(Math.max(0, m.index - 8), m.index));
+      add(name, shortName, at.row + 1, at.column, cut || args ? { ...(cut ? { receiverCut: true } : {}), ...(args ? { args } : {}) } : undefined);
     }
+  };
+
+  let text: { raw: string; code: string; row: number; offset: number; joined: JoinedLine[] } | undefined;
+  const flush = (): void => {
+    if (text) scanText(text.raw, text.code, text.row, text.offset, text.joined);
+    text = undefined;
+  };
+  const scanLine = (raw: string, row: number, offset: number): void => {
+    const code = blankStringLiterals(raw, commentPrefixes);
+    if (!members) return scanText(raw, code, row, offset);
+    const head = code.search(/\S/);
+    if (head < 0) return;
+    if (text && text.joined.length + 1 < JOINED_LINES && (/^\.(?!\.)/.test(code.slice(head, head + 2)) || endsWithDot(text.code))) {
+      const start = text.code.trimEnd().length;
+      text.joined.push({ start, row, column: head + offset });
+      text.raw = text.raw.slice(0, start) + raw.slice(head);
+      text.code = text.code.slice(0, start) + code.slice(head);
+      return;
+    }
+    flush();
+    text = { raw, code, row, offset, joined: [] };
   };
 
   if (inline && !isCommentLine(lines[inline.line] ?? "", commentPrefixes)) {
@@ -1871,6 +1989,7 @@ export function extractCallsFromBody(
     if (isCommentLine(line, commentPrefixes)) continue;
     scanLine(line, i, 0);
   }
+  flush();
   return calls;
 }
 

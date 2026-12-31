@@ -111,10 +111,9 @@ describe("Go through ANTLR", () => {
  * [calls only the patterns record, calls only the parser records]`.
  */
 const KNOWN: Record<string, Record<string, [string[], string[]]>> = {
-  // A chain wrapped over lines: the patterns read only the line `Scan(` is on, and record the bare leaf —
-  // or nothing, when a raw string or a nested call sits in the arguments.
+  // A list of arguments over lines, or one with a function in a function: the patterns read no chain behind it.
   "test-fixtures/sample-go-gin/store/part_store.go": {
-    GetPart: [["Scan"], ["db.QueryRowContext().Scan"]],
+    GetPart: [[], ["db.QueryRowContext().Scan"]],
     CreatePart: [[], ["db.QueryRowContext().Scan"]],
   },
   "test-fixtures/sample-go-fx/main.go": { main: [[], ["fx.New().Run"]] },

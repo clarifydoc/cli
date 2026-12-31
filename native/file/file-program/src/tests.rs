@@ -47,6 +47,7 @@ impl Language for Pitch {
     const CONDITIONALS: bool = false;
     const WRAPPERS: &'static [&'static str] = &["Kit"];
     const FOLLOWS_IMPORTS: bool = true;
+    const TYPED_LITERALS: bool = true;
     const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", character_literals: false, multiline_strings: false, labels: Labels::Words };
     const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = Some(attribute);
     type Reading<'t> = Reading<'t>;
@@ -64,7 +65,7 @@ impl Language for Pitch {
     }
 
     fn call_code(line: &mut [u8]) {
-        crate::blank_word(line, "play");
+        crate::cover_word(line, "play", b' ');
     }
 
     fn chains() -> [&'static JsRegex; 3] {

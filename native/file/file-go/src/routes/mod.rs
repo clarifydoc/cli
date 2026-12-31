@@ -65,7 +65,7 @@ pub fn function_values<'t>(text: &Text<'t>) -> Option<RouteFact<'t>> {
 /// a byte of it, counted from 0. What follows in the same statement on that line is of the route too, and what stands behind
 /// that is of the function around it.
 pub fn closure_calls<'t>(text: &Text<'t>, begin: (usize, usize), end: (usize, usize)) -> CallList<'t> {
-    let last = text.forms.calls(end.0..end.0 + 1).next().map_or(end.1, |(_, line)| statement_end(line.text, end.1 + 1));
+    let last = statement_end(text.forms.code[end.0].text, end.1 + 1);
     calls_between::<Go>(text.forms, begin, (end.0, last))
 }
 
@@ -106,6 +106,11 @@ mod tests {
             let line = text.raw(0);
             let calls = closure_calls(text, (0, line.find("{ find").unwrap() + 1), (0, line.find("}, audit").unwrap()));
             assert_eq!(calls.iter().map(|call| &*call.name).collect::<Vec<_>>(), ["find", "audit"]);
+        });
+        with_text("r.Get(\"/clubs\", func(c Ctx) { find(c) }).Bind(func(c Ctx) { audit(c) }, key(1)); stop()", |text| {
+            let line = text.raw(0);
+            let calls = closure_calls(text, (0, line.find("{ find").unwrap() + 1), (0, line.find("}).Bind").unwrap()));
+            assert_eq!(calls.iter().map(|call| &*call.name).collect::<Vec<_>>(), ["find", "audit", "key"]);
         });
     }
 

@@ -33,7 +33,7 @@ import { extractGoImports } from "./imports.js";
 import { extractGoResponses } from "./responses.js";
 import { spawnImports } from "../shared/process-spawns.js";
 import { braceCodeHooks, type BraceLexicon } from "../shared/brace-code.js";
-import { callChainPatterns } from "../shared/call-chains.js";
+import { memberChainPatterns } from "../shared/call-chains.js";
 
 /** Go's literal forms: interpreted strings, runes, and backtick raw strings that may span lines. */
 const GO_LEXICON: BraceLexicon = {
@@ -48,12 +48,14 @@ const GO_LEXICON: BraceLexicon = {
 
 /**
  * Block ends counted over code only, and the call scan's lines with raw strings
- * and block comments blanked — and the `func` of a function literal, which
- * `func(t *testing.T) {` would otherwise record as a call, and the keyword of a
- * grouped declaration (`import (`, `var (`, `const (`, `type (`).
+ * and block comments blanked — and the `func` of a function literal or type, which
+ * `func(t *testing.T) {` would otherwise record as a call (signs that are no name stand for it, so the name before it calls
+ * nothing: `var pass func(int)`, `go func() {`), the methods of an interface on one line (`x.(interface{ Rest(int) })`), and
+ * the keyword of a grouped declaration (`import (`, `var (`, `const (`, `type (`).
  */
 const GO_CODE = braceCodeHooks(GO_LEXICON, (line) => {
-  const code = line.includes("func") ? line.replace(/\bfunc\b/g, "    ") : line;
+  let code = line.includes("func") ? line.replace(/\bfunc\b/g, ";;;;") : line;
+  if (code.includes("interface")) code = code.replace(/\binterface\s*\{[^{}]*\}/g, (type) => " ".repeat(type.length));
   return code.replace(/^(\s*)(import|var|const|type)(?=\s*\()/, (_m, indent: string, keyword: string) => indent + " ".repeat(keyword.length));
 });
 
@@ -148,10 +150,12 @@ export const goSpec: RegexLangSpec = {
   // A method called on a call's result, named as the chain — `pb.NewOrderServiceClient(conn).GetOrder(ctx, req)`
   // is `pb.NewOrderServiceClient().GetOrder` (the gRPC stub pass reads that name too).
   callPatterns: [
-    ...callChainPatterns(GO_CHAIN_HEAD),
+    ...memberChainPatterns(GO_CHAIN_HEAD, {}),
   ],
   blockEnds: GO_CODE.blockEnds,
   callSourceLines: GO_CODE.callSourceLines,
+  // The methods of an interface that a function declares for itself.
+  ownBlocks: /^\s*(?:type\s+)?[A-Za-z_]\w*\s+interface\s*\{\s*$/,
   parseReturnType: goReturnType,
 
   /**
@@ -203,14 +207,16 @@ export const goSpec: RegexLangSpec = {
     const code = blankCodeInStrings(GO_CODE.commentFreeLines(lines));
     // A route handled by an inline closure carries its own body's calls.
     const callLines = GO_CODE.callSourceLines(lines) as string[];
+    const codeLines = GO_CODE.codeLines(lines);
     const closureCalls: ClosureCalls = (begin, end) => {
       const last = callLines[end.row]!;
-      callLines[end.row] = last.slice(0, statementEnd(last, end.column + 1));
+      // The end is told on the code: a `;` of the call lines may stand for a word (`func`).
+      callLines[end.row] = last.slice(0, statementEnd(codeLines[end.row]!, end.column + 1));
       const calls = extractCallsFromBody(callLines, begin.row + 1, end.row + 1, ["//"], goSpec.callPatterns, { line: begin.row, column: begin.column }, undefined, goSpec.keywordsCaseSensitive);
       callLines[end.row] = last;
       return calls;
     };
-    const routes = [...extractGoRoutes(code, facts, closureCalls, GO_CODE.codeLines(lines)), ...extractHumaRoutes(code, facts, closureCalls)];
+    const routes = [...extractGoRoutes(code, facts, closureCalls, codeLines), ...extractHumaRoutes(code, facts, closureCalls)];
     if (facts) facts.push(...thriftHandlerFacts(code.join("\n"), "go"), ...grpcRegisterFacts(code.join("\n"), "go"));
     if (facts) {
       const valueNames = goFunctionValueNames(code);

@@ -1,8 +1,9 @@
 //! The functions of a file, from its tree or from its lines, and what the file runs outside of them.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
-use file_core::Line;
+use file_core::{Blanked, Line};
 use js_regex::{escape, js_regex};
 use lookup::{LookupMap, LookupSet};
 
@@ -104,7 +105,7 @@ fn mark_references<L: Language>(forms: &Forms, function: &mut Function) {
 
 /// The functions that the lines declare, each with the calls of its body.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@22f4c9dfeefd
+// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@170c7109d5eb
 pub fn of_lines<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>) -> Vec<Function<'t>> {
     let mut functions = Vec::new();
     for (row, line) in forms.raw.iter().enumerate() {
@@ -122,9 +123,37 @@ pub fn of_line<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, row
     let end = forms.block_end(row);
     let body = program.body_column(row, declared.at + declared.name.len());
     let mut function = of_head::<L>(forms, program, row, Some(declared.at), declared.name.into(), end as u32);
-    function.calls = calls_in::<L>(forms, body.map(|from| (row, from)), row + 1..end);
+    function.calls = calls_of_body::<L>(forms, body.map(|from| (row, from)), row + 1..end);
     program.handler(&mut function);
     function
+}
+
+/// The calls of a body without the ones of the functions and types that it declares.
+///
+// port: src/extractors/plugins/shared/regex-base.ts#callLinesOfBody@036e4d67cb9c
+fn calls_of_body<'t, L: Language>(forms: &Forms<'t>, inline: Option<(usize, usize)>, rows: Range<usize>) -> CallList<'t> {
+    let rows = rows.start..rows.end.min(forms.count()).max(rows.start);
+    let mut own: Vec<(Range<usize>, Line)> = Vec::new();
+    let mut blanked = Blanked::default();
+    let mut row = rows.start;
+    while row < rows.end {
+        let line = forms.call_line(row);
+        let at = if line.is_comment() { None } else { L::own_block(blanked.line(&line)) };
+        let end = at.map_or(row + 1, |_| forms.block_end(row).max(row + 1));
+        own.extend(at.map(|at| (row..end, Line::new(&line.text[..at]))));
+        row = end;
+    }
+    let line_at = |row: usize| match own.iter().find(|(rows, _)| rows.contains(&row)) {
+        Some((rows, head)) => {
+            if rows.start == row {
+                *head
+            } else {
+                Line::new("")
+            }
+        }
+        None => forms.call_line(row),
+    };
+    calls_in::<L>(&line_at, inline, rows)
 }
 
 /// The types of a file, with the functions that are methods in them.
@@ -226,7 +255,7 @@ pub fn setup<'t, L: Language>(forms: &Forms<'t>, draft: &Draft<'t>, outside: Opt
     if !L::SETUP {
         return None;
     }
-    let mut lines: Vec<Line> = forms.calls(0..forms.count()).map(|(_, line)| line).collect();
+    let mut lines: Vec<Line> = (0..forms.count()).map(|row| forms.call_line(row)).collect();
     let spans = draft.members().map(|function| (function.line, function.end_line)).chain(draft.classes.iter().map(|class| (class.line, class.end_line)));
     for (line, end) in spans {
         let end = (end as usize).min(lines.len());

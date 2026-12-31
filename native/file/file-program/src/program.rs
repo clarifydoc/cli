@@ -37,6 +37,8 @@ pub trait Language {
     const FOLLOWS_IMPORTS: bool = false;
     /// A word of the language is one only as it is written, so another way to write it is a name (`keywordsCaseSensitive`).
     const KEYWORDS_AS_WRITTEN: bool = true;
+    /// A member can be called on a literal that names its type: `Kit { size: 3 }.wash()` (`memberCalls.literals`).
+    const TYPED_LITERALS: bool = false;
     /// It has `a ? b : c`.
     const CONDITIONALS: bool;
     /// What runs outside of the functions of a file is a function of its own (`topLevelCalls`).
@@ -77,6 +79,12 @@ pub trait Language {
     /// Reads the calls of a line that only this language writes, before all others, and gives each with the part of the line
     /// that it is.
     fn own_calls<'t>(_line: CallLine<'t, '_>, _add: &mut dyn FnMut(Range<usize>, FoundCall<'t>)) {}
+
+    /// Where in a line a function or a type is declared, inside of a function, whose lines are its own (`ownBlocks`). The strings of
+    /// the line are blanked.
+    fn own_block(_code: &str) -> Option<usize> {
+        None
+    }
 
     /// Whether the name before a bracket is read by `own_calls`, also where that finds no call in it.
     fn claims_leaf(_code: &str, _at: usize) -> bool {

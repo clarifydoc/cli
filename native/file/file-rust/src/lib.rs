@@ -42,7 +42,6 @@ mod rust_code;
 mod security_rules;
 mod source;
 mod state_wrappers;
-mod struct_receivers;
 mod syntax;
 mod taint;
 mod test_modules;
@@ -87,6 +86,7 @@ impl Language for Rust {
     const WRAPPERS: &'static [&'static str] =
         &["Arc", "Box", "Rc", "Cow", "RefCell", "Mutex", "RwLock", "MutexGuard", "OwnedMutexGuard", "RwLockReadGuard", "RwLockWriteGuard", "Ref", "RefMut"];
     const FOLLOWS_IMPORTS: bool = true;
+    const TYPED_LITERALS: bool = true;
     /// So `Case(1)`, a value of an enum, is no call.
     const KEYWORDS_AS_WRITTEN: bool = false;
     const CONDITIONALS: bool = false;
@@ -130,6 +130,10 @@ impl Language for Rust {
         calls::own_calls(line, add);
     }
 
+    fn own_block(code: &str) -> Option<usize> {
+        calls::own_block(code)
+    }
+
     fn claims_leaf(code: &str, at: usize) -> bool {
         qualified_self::is_leaf(code, at)
     }
@@ -160,6 +164,17 @@ mod tests {
         let json = json_of(&LANGUAGES, "rust", "pub struct Club;\n\npub async fn play(club: &Club) -> Kit { club.kick(); }\n");
         assert!(json.contains(r#""name":"play","params":[{"name":"club","type":"Club""#), "{json}");
         assert!(json.contains(r#""isAsync":true"#), "{json}");
+    }
+
+    /// The last line is no Rust, so the lines are read.
+    #[test]
+    fn a_function_does_not_call_what_its_own_ones_do() {
+        let text =
+            "fn play() {\n    struct Cup(u32);\n    enum Card { Red(u8) }\n    fn lift(cup: Cup) {\n        polish(cup);\n    }\n    lift(Cup(1));\n}\n)";
+        let json = json_of(&LANGUAGES, "rust", text);
+        let play = &json[json.find(r#""name":"play""#).unwrap()..json.find(r#""name":"lift","params""#).unwrap_or(json.len())];
+        assert!(play.contains(r#""name":"lift","kind":"internal","target":null,"line":7"#), "{json}");
+        assert!(!play.contains("polish") && !play.contains("Red"), "{json}");
     }
 
     #[test]

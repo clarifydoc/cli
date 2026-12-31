@@ -14,7 +14,7 @@ type Add<'a, 't> = dyn FnMut(Range<usize>, FoundCall<'t>) + 'a;
 
 /// Reads the calls of a line, one way to write them after the other. A path has blanks where type arguments stood.
 ///
-// port: src/extractors/plugins/rust/index.ts#rustSpec@5b514babbb50
+// port: src/extractors/plugins/rust/index.ts#rustSpec@5f8e5576f268
 pub fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut Add<'_, 't>) {
     let CallLine { text, code } = line;
     if !code.contains("::") {
@@ -59,10 +59,10 @@ pub fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut Add<'_, 't>) {
     }
 }
 
-/// A chain begins with a function, or with one of a type.
+/// A chain begins with a function, with one of a type, or with a member of a value or of an own field.
 pub fn chains() -> [&'static JsRegex; 3] {
-    // port: src/extractors/plugins/rust/index.ts#RUST_CHAIN_HEAD@701fcab79e99
-    const HEAD: &str = r"(?<![\w.:])((?:[A-Z]\w*\s*::\s*)?[A-Za-z_]\w*)";
+    // port: src/extractors/plugins/rust/index.ts#RUST_CHAIN_HEAD@3ae20cab1cfa
+    const HEAD: &str = r"(?:(?<![\w.:])|(?<=(?<![\w.:])self\.)(?=\w+\.))((?:[A-Z]\w*\s*::\s*|[A-Za-z_]\w*\.)?[A-Za-z_]\w*)";
     [
         built!(JsRegex::new(&[HEAD, CHAIN_STEP, CHAIN_END].concat(), "g")),
         built!(JsRegex::new(&[HEAD, CHAIN_STEP, CHAIN_STEP, CHAIN_END].concat(), "g")),
@@ -79,11 +79,13 @@ pub fn chain_head(written: &str) -> Cow<'_, str> {
 }
 
 /// Blanks a line that is an attribute, the types that a call is given (`parse::<Club>(`), and what reads like a call:
-/// `let (a, b)`, `match (a, b)`, `impl Fn(u8)`.
+/// `let (a, b)`, `match (a, b)`, `impl Fn(u8)`. The name that a declaration gives (`fn rest(`) is taken out of the line, and `$`
+/// before a metavariable is a part of its name.
 ///
-// port: src/extractors/plugins/rust/lexicon.ts#RUST_CODE@1031cac40d45
+// port: src/extractors/plugins/rust/lexicon.ts#RUST_CODE@e5af5f450b2d
 // port: src/extractors/plugins/rust/lexicon.ts#TURBOFISH@0397c3a7a99f
 // port: src/extractors/plugins/rust/lexicon.ts#KEYWORD_PAREN@65be4bd6f753
+// port: src/extractors/plugins/rust/lexicon.ts#DECLARED_NAME@6781cfba1ccb
 pub fn call_code(line: &mut [u8]) {
     let written = std::str::from_utf8(line).unwrap_or_default();
     let head = written.trim_start_matches(is_space);
@@ -98,7 +100,22 @@ pub fn call_code(line: &mut [u8]) {
     if written.contains("::<") {
         blank_each(line, js_regex!(r"::<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>", "g"));
     }
+    if line.contains(&b'$') {
+        let written = std::str::from_utf8(line).unwrap_or_default();
+        let signs: Vec<_> = js_regex!(r"\$(?=[A-Za-z_])(?!crate\b)", "g").match_all(written).map(|found| found.start()).collect();
+        signs.into_iter().for_each(|at| line[at] = b'_');
+    }
+    let written = std::str::from_utf8(line).unwrap_or_default();
+    let names: Vec<_> = js_regex!(r"\b(fn|struct)(\s+)([A-Za-z_]\w*)(?=\s*\()", "g").match_all(written).filter_map(|found| found.span(3)).collect();
+    names.into_iter().for_each(|at| line[at].fill(b';'));
     blank_each(line, js_regex!(r"\b(?:let|match|in|as|mut|ref|move|unsafe|loop|where|else|dyn|impl|Fn|FnMut|FnOnce)(?=\s*\()", "g"));
+}
+
+/// What declares a function or a type inside of a function. A name before a list is taken out of these lines.
+///
+// port: src/extractors/plugins/rust/index.ts#rustSpec@5f8e5576f268
+pub fn own_block(code: &str) -> Option<usize> {
+    js_regex!(r"\b(?:fn\s+[;A-Za-z_]|(?:struct|enum|trait)\s+[;A-Z])").exec(code, 0).map(|found| found.start())
 }
 
 fn blank_each(line: &mut [u8], pattern: &JsRegex) {
@@ -117,7 +134,7 @@ mod tests {
     /// The calls of a line, each with what is known of its receiver.
     fn read(text: &str) -> Vec<String> {
         with_forms(text, |forms| {
-            let calls = file_program::calls_in::<Rust>(forms, None, 0..forms.count());
+            let calls = file_program::calls_in::<Rust>(&|row| forms.call_line(row), None, 0..forms.count());
             let told = |call: &file_program::Call| match &call.facts().receiver_type {
                 Some(of) => format!("{} {of}", call.name),
                 None => call.name.to_string(),
@@ -142,6 +159,49 @@ mod tests {
         assert_eq!(read("let (a, b) = kick::<Vec<u8>>(match (a) {});\n#[get(a)]\n#![allow(a)]\nplay(move (a), b)"), ["kick", "play"]);
         // Nor is a value whose name is a keyword of another language.
         assert_eq!(read("Case(1); Return(kick(2))"), ["kick"]);
+    }
+
+    /// The calls of a line, each with its place.
+    fn placed(text: &str) -> Vec<String> {
+        with_forms(text, |forms| {
+            let calls = file_program::calls_in::<Rust>(&|row| forms.call_line(row), None, 0..forms.count());
+            calls.iter().map(|call| format!("{} {}:{}", call.name, call.line, call.column)).collect()
+        })
+    }
+
+    #[test]
+    fn a_member_on_a_line_of_its_own_goes_on_with_the_chain() {
+        assert_eq!(
+            placed("club.keep()\n  // the coach\n\n  .train(3)\n  .rest();"),
+            ["club.keep().train 1:0", "club.keep().train().rest 1:0", "club.keep 1:0"]
+        );
+        assert_eq!(placed("club\n  .train(warm(1).up());\nclub.\n  rest();"), ["warm().up 2:9", "club.train 1:0", "warm 2:9", "club.rest 3:0"]);
+        assert_eq!(placed("self.squad\n  .find(1)\n  .kick();"), ["squad.find().kick 1:5", "squad.find 1:5"]);
+    }
+
+    #[test]
+    fn a_member_of_what_has_no_name_is_no_function() {
+        assert_eq!(read("self.0.shoot(); gate()?.lift(1); \"lap\".trimmed(); match club { _ => 1 }.odd();\nclub.squad[0]\n  .head();"), ["gate"]);
+        // A range selects no member.
+        assert_eq!(read("for i in 0..total(3) { let k = Kit { ..spare(4) }; }"), ["total", "spare"]);
+    }
+
+    #[test]
+    fn a_member_of_a_literal_is_one_of_its_type() {
+        assert_eq!(read("league::Club { goals: 1 }.kick();\nKit {\n  size: Size { of: 3 },\n}\n.wash();"), ["Club.kick Club", "Kit.wash Kit"]);
+    }
+
+    #[test]
+    fn what_a_declaration_names_is_not_called() {
+        assert_eq!(read("fn lift(cup: Cup) { polish(cup) }\nstruct Cup(u32);"), ["polish"]);
+        for (line, at) in [("    fn ;;;;(cup: Cup) {", Some(4)), ("pub struct Cup {", Some(4)), ("enum Card {", Some(0)), ("let trait_of = kick();", None)] {
+            assert_eq!(super::own_block(line), at, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_metavariable_is_a_name() {
+        assert_eq!(read("$club.sleep(); $crate::league::pause();"), ["crate::league::pause", "_club.sleep"]);
     }
 
     #[test]

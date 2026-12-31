@@ -149,10 +149,9 @@ impl<'t> Forms<'t> {
         (row..self.count()).map(|row| self.kept(row))
     }
 
-    /// What calls are read from: some of the lines, each with its row.
-    pub fn calls(&self, rows: Range<usize>) -> impl Iterator<Item = (usize, Line<'t>)> + use<'_, 't> {
-        let calls = self.blankings.calls();
-        (rows.start..rows.end.min(self.count())).map(move |row| (row, Line::new(self.rows(calls, row, row + 1))))
+    /// What calls are read from, on a row.
+    pub fn call_line(&self, row: usize) -> Line<'t> {
+        Line::new(self.rows(self.blankings.calls(), row, row + 1))
     }
 
     /// A text that was made and lives as long as the forms do.
@@ -346,14 +345,14 @@ pub fn blanked_text(text: &str) -> String {
 }
 
 /// Blanks a word wherever it stands alone in a line.
-pub fn blank_word(line: &mut [u8], word: &str) {
+pub fn cover_word(line: &mut [u8], word: &str, with: u8) {
     let word = word.as_bytes();
     let mut at = 0;
     while at + word.len() <= line.len() {
         let end = at + word.len();
         let alone = line[at..end] == *word && !(at > 0 && is_word_byte(line[at - 1])) && !line.get(end).is_some_and(|byte| is_word_byte(*byte));
         if alone {
-            line[at..end].fill(b' ');
+            line[at..end].fill(with);
         }
         at += 1;
     }
@@ -383,7 +382,7 @@ pub(crate) mod tests {
 
     pub(crate) fn blankings(text: &str) -> Blankings {
         Blankings::new(text.split('\n'), &LEXICON, |line| {
-            blank_word(line, "func");
+            cover_word(line, "func", b' ');
             blank_group_word(line, &["var"]);
         })
     }
