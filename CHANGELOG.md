@@ -30,6 +30,18 @@ recorded in the git history only.
   hold the analysis up until its deadline, and the file was missing from the map. A method on a line of its own is named by
   what it is called on, and never taken for a function of the same name. The parser that read such files before
   is still there: `--feature antlr:go`, `--feature antlr:rust`.
+- **Go:** a file with a method that has type parameters of its own (`func (c *Club) Pick[T any](…)`) is read by the grammar. A
+  value that goes on over the next lines (`club, err := league.Find(` … `)`) gives its variable a type, so the calls on it
+  are linked. What a comment or a string holds is no field, type or column.
+- **Duplicated code:** two copies are found when an unrelated function of the same outline stands before them, so a report can
+  list more groups than before.
+- **Complexity:** in Rust an `if`, a loop or a `match` counts wherever its value goes. In several languages a method named like
+  an operator (`first.or(second)`) is none.
+- **Dart:** a name that an import hides (`hide signPlayer`) no longer takes the call of its namesake, and an import without
+  `./` reaches a generated module.
+- **Security findings:** a function named `eval` that is declared over two lines is no use of `eval`.
+- **Request input followed into helpers** that an object or a variable holds, and not into a nested function whose parameter has
+  the same name.
 - **Several screens in one file:** the report lists each of them, with the controls of its own, and names the code that
   opens it. The screen specs do the same.
 
