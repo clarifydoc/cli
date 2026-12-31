@@ -159,6 +159,28 @@ func Named(c *gin.Context, repo Repo) {
 `)).toEqual([]);
   });
 
+  it("takes a value as checked where the failing branch answers before it returns", async () => {
+    const src = (branch: string) => `package club
+
+import "net/http"
+
+func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if !slices.Contains(columns, name) {
+${branch}
+	}
+	h.db.Query("SELECT * FROM clubs ORDER BY " + name)
+}
+`;
+    for (const leaves of ["\t\treturn", "\t\thttp.Error(w, \"no\", 400)\n\t\treturn", "\t\t// not a column\n\t\tlog.Print(name)\n\t\t{\n\t\t\tw.WriteHeader(400)\n\t\t\treturn\n\t\t}", "\t\tlog.Print(name)\n\t\tpanic(name)"]) {
+      expect(await findings(src(leaves)), leaves).toEqual([]);
+    }
+    // It answers and goes on; and it returns only sometimes.
+    for (const goesOn of ["\t\thttp.Error(w, \"no\", 400)\n\t\tw.Write(nil)", "\t\tw.WriteHeader(400)\n\t\tif strict {\n\t\t\tlog.Print(name)\n\t\t\treturn\n\t\t}", "\t\tw.WriteHeader(400)\n\t\tdefer func() {\n\t\t\tlog.Print(name)\n\t\t\treturn\n\t\t}()"]) {
+      expect(await findings(src(goesOn)), goesOn).toEqual([`${9 + goesOn.split("\n").length} sql-injection`]);
+    }
+  });
+
   it("follows a URL that begins with no more than a scheme", async () => {
     expect(await findings(`package club
 

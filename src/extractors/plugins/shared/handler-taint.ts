@@ -162,7 +162,8 @@ const MAX_DEPTH = 2;
 
 /** A statement that leaves the function or the iteration: the branch of a failed check ends there (a spec's `exit` adds its own). */
 const EXIT_RE = /^(?:return|throw|raise|break|continue|abort|die|exit|panic|halt|next\s*\(|process\.exit|sys\.exit|os\.Exit|log\.Fatal)\b|\band\s+return\s*$/;
-const BLOCK_RE = /block|suite|body|then|compound|statements|clause/;
+/** A node that only holds statements. Go has two of them for one branch: a `block`, and a `statement_list` in it. */
+const BLOCK_RE = /block|suite|body|then|compound|statements|statement_list|clause/;
 
 /** `if`, `elif`, `else if` node types (not `identifier` or `modifier`). */
 const IF_TYPE_RE = /^(?:elif|else_if|if)(?:_|$)/;

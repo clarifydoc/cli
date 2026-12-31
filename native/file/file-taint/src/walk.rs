@@ -542,10 +542,10 @@ impl<'a> Follower<'_, 'a> {
     ///
     // port: src/extractors/plugins/shared/handler-taint.ts#exits@55411999fe99
     // port: src/extractors/plugins/shared/handler-taint.ts#EXIT_RE@a9c2f6a3c923
-    // port: src/extractors/plugins/shared/handler-taint.ts#BLOCK_RE@e3d3c8367274
+    // port: src/extractors/plugins/shared/handler-taint.ts#BLOCK_RE@d88d2c21d8ee
     // port: src/extractors/plugins/shared/handler-taint.ts#IF_TYPE_RE@deed16105266
     fn leaves(&self, branch: Part) -> bool {
-        if !js_regex!(r"block|suite|body|then|compound|statements|clause").test(branch.kind()) {
+        if !js_regex!(r"block|suite|body|then|compound|statements|statement_list|clause").test(branch.kind()) {
             let text = trim_start(branch.text());
             return js_regex!(
                 r"^(?:return|throw|raise|break|continue|abort|die|exit|panic|halt|next\s*\(|process\.exit|sys\.exit|os\.Exit|log\.Fatal)\b|\band\s+return\s*$"
