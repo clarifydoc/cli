@@ -72,7 +72,7 @@ export function readOther(projectRoot: string, path: string): string | null {
   if (folder === undefined) return readText(abs);
   try {
     const from = relative(projectRoot, abs).split("\\").join("/");
-    return scriptNames(projectRoot, folder, abs).map((name) => `${from}/${name}`).join("\n");
+    return scriptNames(projectRoot, folder, abs).map((name) => (from ? `${from}/${name}` : name)).join("\n");
   } catch {
     return null;
   }

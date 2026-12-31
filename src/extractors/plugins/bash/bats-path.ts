@@ -73,7 +73,7 @@ function pathFolders(text: string, testDir: string, folders: string[], inTests: 
     for (const seg of segments.slice(0, ref)) {
       const own = OWN_DIR.exec(seg);
       if (!own || /[$`*?]/.test(seg.slice(own[0].length))) continue;
-      added.push(posix.normalize(posix.join(testDir, seg.slice(own[0].length))));
+      added.push(posix.normalize(posix.join(testDir || ".", seg.slice(own[0].length))));
     }
     dirs = [...added, ...dirs];
   }
@@ -114,7 +114,7 @@ export function batsPathCommands(raw: string, relativePath: string, projectRoot:
     stamp.update(`${folder}\0${names.join("\0")}\0`);
     for (const name of names) {
       if (own.has(name) || commands.has(name)) continue;
-      commands.set(name, relative(projectRoot, abs).split("\\").join("/") + "/" + name);
+      commands.set(name, posix.join(relative(projectRoot, abs).split("\\").join("/"), name));
     }
   }
   return { commands, stamp: stamp.digest("hex").slice(0, 16) };

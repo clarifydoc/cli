@@ -19,7 +19,7 @@ use file_syntax::{take_call, Complexity, Found, Places, Syntax};
 use file_tree::{LanguageFn, Node, Tree};
 use js_regex::js_regex;
 
-use crate::commands::{is_call, program};
+use crate::commands::{is_call, program, word};
 use crate::imports::Imports;
 use crate::kinds::{kinds, DECISIONS};
 use crate::sources::Sources;
@@ -81,9 +81,10 @@ fn read<'t>(tree: &'t Tree<'t>) -> Found<'t> {
             unnamed_until = node.end_index();
         }
         if kind == kinds.command {
-            let program = program(node, kinds);
+            let word = word(node, kinds);
+            let program = word.and_then(program);
             if is_seen {
-                imports.command(node, program, kinds);
+                imports.command(node, word, kinds);
             }
             let place = places.of(tree.text(), node);
             sources.command(node, program, place, kinds);

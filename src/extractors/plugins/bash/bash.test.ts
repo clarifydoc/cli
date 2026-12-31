@@ -61,6 +61,69 @@ describe("Bash imports", () => {
   });
 });
 
+describe("the folder of a script", () => {
+  const runs = async (lines: string[]): Promise<string[]> => (await analyze(lines.join("\n"))).imports.map((i) => `${i.source}${i.executes ? " (run)" : ""}`);
+
+  it("is known through a variable, wherever the path stands", async () => {
+    expect(await runs([
+      'DIR=$(dirname "$0")',
+      "$DIR/tools/wash.sh",
+      '"$DIR/tools/wax.sh" --all',
+      '"${DIR}"/tools/dry.sh',
+      "sudo $DIR/tools/park.sh",
+      'exec "$DIR/start.sh"',
+      '"$(dirname "$0")/stop.sh"',
+      '"./tools/tow.sh"',
+      'KIT="$DIR/kit.sh"',
+      'source "$KIT"',
+      '"$KIT" --home',
+    ])).toEqual([
+      "./tools/wash.sh (run)", "./tools/wax.sh (run)", "./tools/dry.sh (run)", "./tools/park.sh (run)", "./start.sh (run)", "./stop.sh (run)", "tools/tow.sh (run)",
+      "./kit.sh", "./kit.sh (run)",
+    ]);
+  });
+
+  it("is known in each way to write it, and so is a folder that is named from it", async () => {
+    const spelled = ['$(cd -- "$(dirname -- "$0")" && pwd)', '$( cd "$( dirname "${BASH_SOURCE[0]:-$0}" )" >/dev/null 2>&1 && pwd )', "$(cd -P -- $(dirname $BASH_SOURCE) &> /dev/null; pwd -P)", '"${BASH_SOURCE%/*}"', "${0%/*}"];
+    for (const folder of spelled) expect(await runs([`HERE=${folder}`, "$HERE/wash.sh"]), folder).toEqual(["./wash.sh (run)"]);
+    expect(await runs([
+      'ROOT="$(cd "$(dirname "$0")/../.." && pwd)"',
+      'KITS="$ROOT/kits/"',
+      'HOME_KITS="$(cd "$KITS/home" && pwd)"',
+      '"$ROOT/tools/wash.sh"',
+      ". $KITS/fold.sh",
+      "$HOME_KITS/iron.sh",
+    ])).toEqual(["../../tools/wash.sh (run)", "../../kits/fold.sh", "../../kits/home/iron.sh (run)"]);
+  });
+
+  it("is not that of a file it is given, nor a folder that is not known", async () => {
+    expect(await runs([
+      'CAR=$(cd "$(dirname "$1")" && pwd)',
+      'TEAM=$(cd "$(dirname "$BADGE")" && pwd)',
+      'LAP="$(dirname "$0")/$1"',
+      "$CAR/wash.sh", "$TEAM/wash.sh", "$LAP/wash.sh", "$GARAGE/wash.sh", 'source "$CAR/kit.sh"',
+      'DIR=$(dirname "$0")',
+      "DIR=/opt/garage",
+      "$DIR/wash.sh",
+      "sudo apt install wash",
+      "$DIR",
+    ])).toEqual([]);
+  });
+
+  it("stays known when it is written again from itself", async () => {
+    expect(await runs(["DIR=$(dirname $0)", 'DIR="$(readlink -f "$DIR")"', "$DIR/wash.sh"])).toEqual(["./wash.sh (run)"]);
+  });
+});
+
+describe("the comment below #!", () => {
+  it("is the doc of a function without that line", async () => {
+    const doc = async (lines: string[]): Promise<string | undefined> => (await analyze(lines.join("\n"))).functions[0]!.doc;
+    expect(await doc(["#!/bin/bash", "# Says which club plays.", "kick_off() { play; }"])).toBe("Says which club plays.");
+    expect(await doc(["#!/usr/bin/env bash", "kick_off() { play; }"])).toBeUndefined();
+    expect(await doc(["", "#!home", "# and away.", "kick_off() { play; }"])).toBe("home and away.");
+  });
+});
+
 describe("Bash data access", () => {
   it("reads HTTP clients, a URL's base variable kept apart", async () => {
     const a = await analyze([
@@ -100,9 +163,15 @@ describe("Bash data access", () => {
       "SQL",
       'docker exec db mysql -e "SELECT id FROM cars"',
       'echo "Select a file from disk"',
+      'psql -c "Select a file from disk"',
+      'psql -c "select name from clubs"',
+      "psql <<SQL",
+      'UPDATE "Players" SET cups = 1;',
+      "SQL",
+      'psql -c "DELETE FROM \\"Laps\\""',
     ].join("\n"));
     expect(a.dataSources.map((d) => `${d.name} ${d.entity}@${d.line}`)).toEqual([
-      "INSERT INTO deploys@1", "DELETE FROM sessions@3", "UPDATE stats@4", "SELECT cars@6",
+      "INSERT INTO deploys@1", "DELETE FROM sessions@3", "UPDATE stats@4", "SELECT cars@6", "SELECT clubs@9", "UPDATE Players@11", "DELETE FROM Laps@13",
     ]);
   });
 });

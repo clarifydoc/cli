@@ -158,6 +158,14 @@ describe("a bats command found through PATH", () => {
     expect(out.imports.some((i) => i.executes)).toBe(false);
   });
 
+  it("is found from a test in the root of the project, below that and beside the test", async () => {
+    const test = (folder: string): string => `PATH="\${BATS_TEST_DIRNAME}${folder}:$PATH"\n@test "parks" {\n  run car-park\n}\n`;
+    for (const [folder, script] of [["/bin", "bin/car-park"], ["", "car-park"]] as const) {
+      const a = await analyzeIn({ "club.bats": test(folder), [script]: SCRIPT }, "club.bats");
+      expect(a.imports.filter((i) => i.executes).map((i) => i.source)).toEqual([script]);
+    }
+  });
+
   it("starts again at a PATH that drops the old value, and puts a later folder first", async () => {
     const reset = await analyzeIn({ ...FILES, "test/helper.bash": 'setup() {\n  PATH="${BATS_TEST_DIRNAME}/../libexec:$PATH"\n  PATH=/usr/bin:/bin\n}\n' }, "test/club.bats");
     expect(reset.imports.some((i) => i.executes)).toBe(false);

@@ -1,7 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { DataSourceExtractor } from "../../data-sources/base.js";
 import type { DataSourceInfo, Language } from "../../../types/analysis.js";
-import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
+import { opensStatement, sqlAccessRow, statementAccesses } from "../shared/sql-string-sources.js";
 import { commandArgs, commandName, operandText } from "./commands.js";
 
 /** Programs whose operands (or here-document) are SQL. */
@@ -33,7 +33,7 @@ export class BashDataSourceExtractor extends DataSourceExtractor {
       if (isDbCommand(node, name)) {
         for (const arg of commandArgs(node)) {
           if (arg.type === "string" || arg.type === "raw_string" || arg.type === "word") {
-            sources.push(...sqlSources(operandText(arg), arg.startPosition.row + 1));
+            sources.push(...sqlSources(operandText(arg).replace(/\\"/g, '"'), arg.startPosition.row + 1));
           }
         }
       }
@@ -55,24 +55,21 @@ function isDbCommand(node: Node, name: string | null): boolean {
 /** One data source per SQL statement in `text` (statements split at `;`), lines kept. */
 function sqlSources(text: string, firstLine: number): DataSourceInfo[] {
   if (!/\b(?:SELECT|INSERT|UPDATE|DELETE|MERGE|REPLACE|TRUNCATE|CREATE|DROP|ALTER)\b/i.test(text)) return [];
-  const lines: string[] = [];
-  const starts: number[] = [];
+  const out: DataSourceInfo[] = [];
   let pending = "";
   let start = firstLine;
+  const read = (): void => {
+    if (opensStatement(pending)) for (const hit of statementAccesses(pending)) out.push(sqlAccessRow(hit, hit.routine ? "EXEC" : hit.verb, start));
+    pending = "";
+  };
   text.split("\n").forEach((raw, i) => {
     if (!pending.trim()) start = firstLine + i;
     pending += " " + raw;
-    if (/;\s*$/.test(raw)) {
-      lines.push(literal(pending));
-      starts.push(start);
-      pending = "";
-    }
+    if (/;\s*$/.test(raw)) read();
   });
-  if (pending.trim()) { lines.push(literal(pending)); starts.push(start); }
-  return extractSqlStringDataSources(lines).map((s) => ({ ...s, line: starts[s.line - 1] ?? firstLine }));
+  read();
+  return out;
 }
-
-const literal = (s: string) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').trim()}";`;
 
 /** curl / wget / httpie flags whose value is the next word. */
 const VALUE_FLAGS = new Set([

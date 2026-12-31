@@ -91,6 +91,16 @@ fn a_string_without_an_end_is_not_read_within_a_character() {
 }
 
 #[test]
+fn a_folder_is_known_from_that_of_the_script() {
+    let of = |lines: &[&str]| imports(&lines.join("\n")).join(" ");
+    assert_eq!(of(&["DIR=$(dirname \"$0\")", "$DIR/wash.sh", "\"${DIR}\"/dry.sh --all", "sudo $DIR/wax.sh"]), "!./wash.sh@2 !./dry.sh@3 !./wax.sh@4");
+    assert_eq!(of(&["DIR=\"$(cd -- \"$(dirname -- \"$0\")/..\" >/dev/null 2>&1 && pwd)/\"", "KIT=$DIR/kit.sh", "source $KIT"]), "../kit.sh@3");
+    // One that is made from itself stays known, one that is set to something else does not.
+    assert_eq!(of(&["DIR=${0%/*}", "DIR=$(readlink -f ${DIR})", "$DIR/wash.sh", "DIR=/opt", "$DIR/dry.sh"]), "!./wash.sh@3");
+    assert_eq!(of(&["DIR=$(dirname \"$1\")", "$DIR/wash.sh", "$GARAGE/wash.sh", "LAP=${0%/*}/$1", "$LAP/wash.sh"]), "");
+}
+
+#[test]
 fn a_request_has_a_method_and_an_address() {
     assert_eq!(sources("curl \"$API_URL/clubs/$ID\"\ncurl \"${api:-http://x}/v1/${B}\"\nhttp $URL\nls /clubs"), ["GET /clubs/{ID}@1 API_URL", "GET /v1/{B}@2"]);
     let of = |text: &str| sources(text).join(", ");
@@ -116,6 +126,7 @@ fn a_client_of_a_database_is_given_statements() {
         ["SELECT clubs@1", "SELECT players@1", "DELETE FROM kits@1"]
     );
     assert_eq!(sources("kubectl exec db -- mysql -e '\nSELECT 1\nFROM clubs;\n\nSELECT 2 FROM kits'"), ["SELECT clubs@2", "SELECT kits@5"]);
+    assert_eq!(sources("psql -c 'Select a file from disk'\npsql -c \"DELETE FROM \\\"Laps\\\"\""), ["DELETE FROM Laps@2"]);
     // What is handed to a command comes before what it is given.
     let handed = "cat <<SQL | docker exec -i db mysql \"INSERT INTO shirts VALUES (1)\"\n\nUPDATE clubs\n  SET a = '\\n';\nSELECT 1 FROM kits;\nSQL\ncat <<EOF\nSELECT * FROM nothing\nEOF\n";
     assert_eq!(sources(handed), ["UPDATE clubs@3", "SELECT kits@5", "INSERT INTO shirts@1"]);

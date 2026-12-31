@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use file_core::{Import, Runs};
 use file_tree::Node;
 use js_regex::js_regex;
-use lookup::LookupSet;
+use lookup::LookupMap;
 use model::trim;
 
 use crate::commands::{operand_text, operands};
@@ -16,22 +16,28 @@ use crate::path::is_script;
 #[derive(Default)]
 pub struct Imports<'t> {
     pub found: Vec<Import<'t>>,
-    /// The variables that hold the folder of the script.
-    own_folder: LookupSet<&'t str>,
+    /// The variables that hold a folder or a file known from the folder of the script (`.`, `./..`).
+    folders: LookupMap<&'t str, String>,
 }
 
 impl<'t> Imports<'t> {
-    // port: src/extractors/plugins/bash/imports.ts#BashImportExtractor.collectImports@dc0e1d0de4da
+    /// What a variable holds from here on. One that is set to something else is known no more, unless that is made from
+    /// itself.
+    // port: src/extractors/plugins/bash/imports.ts#BashImportExtractor.collectImports@bbbf6f98df97
+    // port: src/extractors/plugins/bash/imports.ts#setFolder@a475922490a6
     pub fn assignment(&mut self, node: Node<'t>, kinds: &Kinds) {
-        let name = node.child(kinds.name).map_or("", Node::text);
-        let of_script = |value: Node| own_folder(trim(operand_text(value, kinds))).is_some();
-        if !name.is_empty() && node.child(kinds.value).is_some_and(of_script) {
-            self.own_folder.insert(name);
+        let (name, value) = (node.child(kinds.name).map_or("", Node::text), node.child(kinds.value));
+        let Some(value) = value.filter(|_| !name.is_empty()).map(|value| unquoted(operand_text(value, kinds))) else { return };
+        let known = self.folder_at(&value).map(|(folder, end)| (folder, &value[end..]));
+        if let Some((folder, rest)) = known.filter(|(_, rest)| js_regex!(r"^(?:\/[\w.-]+)*\/?$").test(*rest)) {
+            self.folders.insert(name, folder + rest.strip_suffix('/').unwrap_or(rest));
+        } else if !value.contains(&["$", name].concat()) && !value.contains(&["${", name].concat()) {
+            self.folders.remove(name);
         }
     }
 
-    /// `program` is what the command runs.
-    pub fn command(&mut self, node: Node<'t>, program: Option<&'t str>, kinds: &Kinds) {
+    /// `word` is what the command runs, as it is written.
+    pub fn command(&mut self, node: Node<'t>, word: Option<&'t str>, kinds: &Kinds) {
         let name = node.child(kinds.name).map_or("", Node::text);
         let line = node.row() as u32 + 1;
         let first = || operands(node, kinds).next().map(|operand| operand_text(operand, kinds));
@@ -41,29 +47,46 @@ impl<'t> Imports<'t> {
         }
         let path = match first().filter(|_| matches!(name, "bash" | "sh" | "zsh" | "dash" | "ksh")).filter(|path| is_script(path)) {
             Some(path) => self.path(path),
-            None => program.filter(|program| program.contains('/')).and_then(|program| self.path(program)).filter(|path| is_script(path)),
+            // `$DIR/wash.sh`, `./wash.sh`, `tools/wash.sh`: a name alone is looked for in the `PATH`.
+            None => {
+                word.filter(|word| js_regex!(r"^\$|^[.~]?\/|^[\w.-]+\/").test(&*unquoted(word))).and_then(|word| self.path(word)).filter(|path| is_script(path))
+            }
         };
         self.found.extend(path.map(|path| Import { runs: Some(Runs::BehindTheLine), ..Import::new(path, line) }));
     }
 
-    /// Where a path leads: from the folder of the script (`./lib/kit.sh`) where it says so, else from the folder the script
-    /// is run in (`lib/kit.sh`). Nothing for a path from the root, and for one that the shell still has to work out.
-    // port: src/extractors/plugins/bash/imports.ts#BashImportExtractor.scriptPath@66419f5fb293
-    fn path(&self, raw: &'t str) -> Option<Cow<'t, str>> {
-        let mut path = trim(raw);
-        path = path.strip_prefix(['"', '\'']).unwrap_or(path);
-        path = path.strip_suffix(['"', '\'']).unwrap_or(path);
-        let own = own_folder(path).or_else(|| {
-            let variable = js_regex!(r"^\$\{?(\w+)\}?(?=\/)").exec(path, 0)?;
-            self.own_folder.contains(variable.get(1)?).then(|| variable.end())
-        });
-        // What stands behind the folder of the script, with a point for that folder before it.
-        let behind = own.map_or(Cow::Borrowed(path), |end| [".", &path[end..]].concat().into());
-        if js_regex!(r"[$`*?]").test(&*behind) || behind.starts_with(['/', '~']) || behind.is_empty() {
+    /// The known folder that a path starts with, from that of the script, and where it ends.
+    // port: src/extractors/plugins/bash/imports.ts#folderAt@d1764b3f1d7a
+    // port: src/extractors/plugins/bash/imports.ts#FOLDER_RE@219ba6df301a
+    // port: src/extractors/plugins/bash/imports.ts#DIRNAME@1a703c2efdc6
+    fn folder_at(&self, path: &str) -> Option<(String, usize)> {
+        if !path.starts_with('$') {
             return None;
         }
-        let from_here = behind.starts_with(if own.is_some() { "./../" } else { "./" });
-        let path = match behind {
+        let spelled = js_regex!(
+            r"^(?:\$\{?BATS_TEST_DIRNAME\b\}?|\$\{(?:0|BASH_SOURCE(?:\[0\])?)%\/\*\}|\$\(\s*dirname\s+(?:--\s+)?\$\{?(?:0|BASH_SOURCE)\b[^()]*\)|\$\(\s*cd\s+(?:-P\s+)?(?:--\s+)?(?:\$\(\s*dirname\s+(?:--\s+)?\$\{?(?:0|BASH_SOURCE)\b[^()]*\)|\$\{?(\w+)\}?)((?:\/[\w.-]+)*)\/?\s*(?:[&\d]?>\s*(?:\/dev\/null|&\d)\s*)*(?:&&|;)\s*pwd(?:\s+-P)?\s*\))"
+        );
+        if let Some(found) = spelled.exec(path, 0) {
+            let from = found.get(1).map_or(Some("."), |variable| self.folders.get(variable).map(String::as_str))?;
+            return Some(([from, found.get(2).unwrap_or_default()].concat(), found.end()));
+        }
+        let variable = js_regex!(r"^\$\{?(\w+)\}?(?=\/|$)").exec(path, 0)?;
+        Some((self.folders.get(variable.get(1)?)?.clone(), variable.end()))
+    }
+
+    /// Where a path leads: from the folder of the script (`./lib/kit.sh`) where it says so, else from the folder the script
+    /// is run in (`lib/kit.sh`). Nothing for a path from the root, and for one that the shell still has to work out.
+    // port: src/extractors/plugins/bash/imports.ts#scriptPath@36cf9a4b5004
+    fn path(&self, raw: &'t str) -> Option<Cow<'t, str>> {
+        let written = unquoted(raw);
+        let known = self.folder_at(&written).map(|(folder, end)| folder + &written[end..]);
+        let is_known = known.is_some();
+        let path = known.map_or(written, Cow::Owned);
+        if js_regex!(r"[$`*?]").test(&*path) || path.starts_with(['/', '~']) || path.is_empty() {
+            return None;
+        }
+        let from_here = path.starts_with(if is_known { "./../" } else { "./" });
+        let path = match path {
             path if !from_here => path,
             Cow::Borrowed(path) => path[2..].into(),
             Cow::Owned(path) => path[2..].to_string().into(),
@@ -72,11 +95,13 @@ impl<'t> Imports<'t> {
     }
 }
 
-/// The end of a spelling of the folder that the script lies in, where a text begins with one: `$(dirname "$0")`.
-// port: src/extractors/plugins/bash/imports.ts#SCRIPT_DIR_RE@093f5a6fab88
-fn own_folder(text: &str) -> Option<usize> {
-    if !text.starts_with('$') {
-        return None;
+/// The text as the shell joins it: `"${DIR}"/wash.sh` is one path.
+// port: src/extractors/plugins/bash/imports.ts#unquoted@8ab5021984a2
+fn unquoted(text: &str) -> Cow<'_, str> {
+    let text = trim(text);
+    if text.contains(['"', '\'']) {
+        text.replace(['"', '\''], "").into()
+    } else {
+        text.into()
     }
-    js_regex!(r#"^(?:\$\{?BATS_TEST_DIRNAME\}?|\$\(\s*dirname\s+["']?\$(?:0|\{?BASH_SOURCE(?:\[0\])?\}?)["']?\s*\)|\$\{BASH_SOURCE(?:\[0\])?%\/\*\}|\$\(\s*cd\s+["']?\$\(\s*dirname\s+[^)]*\)["']?\s*(?:&&|;)\s*pwd\s*\))"#).exec(text, 0).map(|found| found.end())
 }

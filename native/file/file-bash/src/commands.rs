@@ -49,12 +49,18 @@ pub fn operand_text<'t>(node: Node<'t>, kinds: &Kinds) -> &'t str {
     }
 }
 
-/// The program that a command runs, behind a wrapper the one it wraps. Nothing where the shell works the name out.
-// port: src/extractors/plugins/bash/commands.ts#commandName@781be5018350
-pub fn program<'t>(command: Node<'t>, kinds: &Kinds) -> Option<&'t str> {
-    let mut name = command.child(kinds.name)?.text();
-    if WRAPPERS.contains(&name) {
-        name = operands(command, kinds).map(Node::text).find(|text| !js_regex!(r"^-|^\w+=|^\d+[smhd]?$").test(*text))?;
+/// What a command runs as it is written, behind a wrapper the operand that it wraps.
+// port: src/extractors/plugins/bash/commands.ts#commandWord@3819762c4dd7
+pub fn word<'t>(command: Node<'t>, kinds: &Kinds) -> Option<&'t str> {
+    let name = command.child(kinds.name)?.text();
+    if !WRAPPERS.contains(&name) {
+        return Some(name);
     }
+    operands(command, kinds).map(Node::text).find(|text| !js_regex!(r"^-|^\w+=|^\d+[smhd]?$").test(*text))
+}
+
+/// The program that a command with this word runs. Nothing where the shell works the name out.
+// port: src/extractors/plugins/bash/commands.ts#commandName@0f1aaa04c035
+pub fn program(name: &str) -> Option<&str> {
     js_regex!(r"^[A-Za-z_][\w.+-]*$|^[.~]?\/|^[\w.-]+\/").test(name).then_some(name)
 }

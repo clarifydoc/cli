@@ -97,8 +97,8 @@ fn a_command_can_be_a_script_on_the_path() {
     let (json, asked) = answer("garage/club.bats", again, &[kit, ("garage/", "garage/club-park")]);
     assert_eq!(asked, ["garage/kit.bash", "garage/", "../"]);
     assert_eq!(runs(&json), ["garage/club-park@5"]);
-    // A script at the root has a path that begins there.
-    assert_eq!(runs(&answer("club.bats", "PATH=$BATS_TEST_DIRNAME:$PATH\nkickoff\n", &[("./", "/kickoff")]).0), ["/kickoff@2"]);
+    // A script at the root is its name.
+    assert_eq!(runs(&answer("club.bats", "PATH=$BATS_TEST_DIRNAME:$PATH\nkickoff\n", &[("./", "kickoff")]).0), ["kickoff@2"]);
     // A folder can be said over the name that the project's own one has on the disk.
     let over = "PATH=$BATS_TEST_DIRNAME/../../league/bin:$PATH\nkickoff\n";
     assert_eq!(runs(&answer("garage/club.bats", over, &[("../league/bin/", "bin/kickoff")]).0), ["bin/kickoff@2"]);
@@ -112,5 +112,5 @@ fn a_test_reads_no_more_than_eight_helpers() {
     let project: Vec<(&str, &str)> = paths.iter().zip(&texts).map(|(path, text)| (path.as_str(), text.as_str())).collect();
     let (_, asked) = answer("club.bats", &text, &project);
     assert_eq!(asked[..10], paths);
-    assert_eq!(asked[10..], ["/7/", "/6/", "/5/", "/4/", "/3/", "/2/", "/1/", "/0/"]);
+    assert_eq!(asked[10..], ["7/", "6/", "5/", "4/", "3/", "2/", "1/", "0/"]);
 }

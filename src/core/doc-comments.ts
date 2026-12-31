@@ -93,7 +93,8 @@ function commentAbove(lines: readonly string[], at: number, spec: DocCommentSpec
   const body: string[] = [];
   for (let j = i; j >= 0; j--) {
     const t = lines[j]!.trim();
-    if (!starts(t, prefix)) break;
+    // `#!/bin/sh` in the first line says what runs the file.
+    if (!starts(t, prefix) || (j === 0 && t.startsWith("#!"))) break;
     body.unshift(t.slice(prefix.length));
   }
   return clean(body);

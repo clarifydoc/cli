@@ -25,7 +25,7 @@ pub struct Sources<'t> {
 
 impl<'t> Sources<'t> {
     /// `program` is what the command runs, `place` its line and its column.
-    // port: src/extractors/plugins/bash/data-sources.ts#BashDataSourceExtractor.visitNode@6afd192a8356
+    // port: src/extractors/plugins/bash/data-sources.ts#BashDataSourceExtractor.visitNode@0ad017adb7c9
     // port: src/extractors/plugins/bash/data-sources.ts#isDbCommand@e01fce0fdef0
     pub fn command(&mut self, node: Node<'t>, program: Option<&'t str>, (line, column): (u32, u32), kinds: &Kinds) {
         let client = program.filter(|program| matches!(*program, "curl" | "wget" | "http" | "https"));
@@ -38,7 +38,7 @@ impl<'t> Sources<'t> {
         if is_client {
             self.clients.push(node.index());
             for operand in operands(node, kinds).filter(|operand| [kinds.string, kinds.raw_string, kinds.word].contains(&operand.kind())) {
-                self.statements(node.index(), operand_text(operand, kinds), operand.row());
+                self.statements(node.index(), &operand_text(operand, kinds).replace("\\\"", "\""), operand.row());
             }
         }
     }
@@ -69,8 +69,7 @@ impl<'t> Sources<'t> {
 
     /// The tables of each statement in a text that begins in this row, each with the line its statement begins in. A
     /// statement ends with a line that ends in `;`.
-    // port: src/extractors/plugins/bash/data-sources.ts#sqlSources@e141ed0880c6
-    // port: src/extractors/plugins/bash/data-sources.ts#literal@e198beffed17
+    // port: src/extractors/plugins/bash/data-sources.ts#sqlSources@7192713ad7ef
     fn statements(&mut self, at: usize, text: &str, row: usize) {
         if !js_regex!(r"\b(?:SELECT|INSERT|UPDATE|DELETE|MERGE|REPLACE|TRUNCATE|CREATE|DROP|ALTER)\b", "i").test(text) {
             return;
@@ -78,7 +77,6 @@ impl<'t> Sources<'t> {
         let mut statement = String::new();
         let mut begin = row;
         let mut read = |statement: &str, begin: usize| {
-            let statement = trim(statement);
             if opens_statement(statement) {
                 self.found.extend(accesses(statement).into_iter().map(|access| (at, access.record(begin as u32 + 1))));
             }
@@ -89,11 +87,7 @@ impl<'t> Sources<'t> {
                 begin = row + n;
             }
             statement.push(' ');
-            // It is read as the text of a program, where these two are escaped.
-            line.split_inclusive(['\\', '"']).for_each(|part| match part.strip_suffix(['\\', '"']) {
-                Some(before) => statement.extend([before, "\\", &part[before.len()..]]),
-                None => statement.push_str(part),
-            });
+            statement.push_str(line);
             if trim_end(line).ends_with(';') {
                 read(&statement, begin);
                 statement.clear();

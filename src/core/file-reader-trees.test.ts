@@ -189,6 +189,12 @@ const FILES: Record<string, string> = {
     "  elif [[ -n $x ]]; then case $x in a) shoot;; b|c) pass;; esac", "  fi", "  inner() { throw_in; }", "}", "function rest ( halftime )", 'swap() { :; } > "$(target)"', "Club.find; kit.map; 🏆 \"é\"; go-far", "",
   ].join("\n"),
   "garage/imports.sh": 'DIR=$(cd "$(dirname "$0")" && pwd)\nsource "$DIR/lib/kit.sh"\n. ./lines.sh\nsource pitch/goal.sh\nsource ./\nsource /etc/profile\nbash tidy.sh\n./run/away.sh a\nsource pitch/goal.sh\nsource vue/x.sh\n',
+  "garage/folders.sh": [
+    "#!/bin/bash", "# Says which club plays.", "kick_off() { play; }", "DIR=$(dirname \"$0\")", "$DIR/tools/wash.sh", '"${DIR}"/tools/dry.sh --all', 'sudo "$DIR/park.sh"', "HERE=\"$( cd -P -- \"$(dirname -- \"${BASH_SOURCE[0]:-$0}\")\" >/dev/null 2>&1 && pwd -P )/\"",
+    'ROOT="$(cd "$HERE/../.." && pwd)"', "KIT='$ROOT/kits/kit.sh'", 'source "$KIT"', '"${0%/*}/stop.sh"', '"./tools/tow.sh"', 'DIR="$(readlink -f "${DIR}")"', "$DIR/é.sh; $DIR/still.sh", "DIR=/opt/garage", "$DIR/none.sh; $GARAGE/none.sh; $DIR",
+    'CAR=$(cd "$(dirname "$1")" && pwd)', "$CAR/none.sh", "",
+  ].join("\n"),
+  "garage/tables.sh": 'psql -c "Select a file from disk"\npsql -c "DELETE FROM \\"Laps\\""\npsql <<SQL\nUPDATE "Players" SET cups = 1;\nSQL\n',
   "garage/requests.sh": 'curl -X POST -d x "$API_URL/clubs/$ID"\nwget --method=delete https://league.example/a\nhttp PUT /b\ncurl -sS "${api:-http://x}/v1/${B}"\n',
   "garage/statements.sh": 'psql -c "SELECT * FROM clubs JOIN players ON 1 = 1; DELETE FROM kits"\ncat <<SQL | mysql -e "INSERT INTO shirts VALUES (1)"\nUPDATE clubs\n  SET a = 1;\nSELECT 1 FROM kits k, shirts;\nSQL\nsqlite3 x.db "CALL train(1)"\n',
   "garage/handed.sh": 'source <<< "$kit" ./kit.sh\nbash <<< "x" tidy.sh\ncat <<EOF\nSELECT * FROM fans\nEOF\nmysql -e "x"\n',
@@ -205,6 +211,8 @@ const FILES: Record<string, string> = {
   "tests/tools.sh": "PATH=$BATS_TEST_DIRNAME/bin:$PATH\n",
   "tests/over.bats": 'PATH="$BATS_TEST_DIRNAME/../../clarifydoc-trees/libexec:$PATH"\n@test "a" {\n  run club-park\n}\n',
   "tests/own.bats": '@test "a" {\n  pass() { :; }\n  PATH="$BATS_TEST_DIRNAME/../libexec:$PATH"\n}\n@test "b" {\n  run club-park\n}\n',
+  "root.bats": 'PATH="$BATS_TEST_DIRNAME/libexec:$BATS_TEST_DIRNAME:$PATH"\n@test "a" {\n  run club-park\n  run car-park\n}\n',
+  "car-park": "#!/bin/sh\n",
   "tests/bin/kickoff": "#!/bin/sh\n",
   "libexec/club-park": "#!/bin/sh\n",
   "garage/club.go": [
@@ -300,6 +308,10 @@ describe("the languages whose grammar is in a module in Rust", () => {
     expect(of("garage/broken-twice.sh").parseErrors!.nodes).toBe(1);
     expect(of("garage/handed.sh").imports.map(({ source }) => source)).toEqual(["kit.sh", "tidy.sh"]);
     expect(of("garage/handed.sh").dataSources).toEqual([]);
+    expect(of("garage/folders.sh").functions.map(({ doc }) => doc).filter(Boolean)).toEqual(["Says which club plays."]);
+    expect(of("garage/folders.sh").imports.map(({ source }) => source)).toEqual(["./tools/wash.sh", "./tools/dry.sh", "./park.sh", "../../kits/kit.sh", "./stop.sh", "tools/tow.sh", "./é.sh", "./still.sh"]);
+    expect(of("garage/tables.sh").dataSources.map(({ name, target }) => `${name} ${target}`)).toEqual(["DELETE FROM Laps", "UPDATE Players"]);
+    expect(of("root.bats").imports.map(({ source }) => source)).toEqual(["libexec/club-park", "car-park"]);
     const test = of("tests/club.bats");
     expect(test.functions.flatMap(({ testCase }) => (testCase ? [testCase.title] : []))).toEqual(["setup", 'parks the "club"', "é"]);
     expect(test.imports.filter(({ executes }) => executes).map(({ source }) => source)).toEqual(["libexec/club-park", "bin/table", "libexec/club-sell", "tests/bin/kickoff"]);

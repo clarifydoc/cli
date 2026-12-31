@@ -58,7 +58,7 @@ impl<'t> Docs<'t> {
 
     /// What the comment above a line says, counted from 1.
     // port: src/core/doc-comments.ts#attachDocComments@b6167f18c268
-    // port: src/core/doc-comments.ts#commentAbove@178fc69e60f6
+    // port: src/core/doc-comments.ts#commentAbove@33597b7942ea
     pub fn above(&self, line: u32) -> Option<String> {
         let mut rows = self.lines.get(..line as usize)?.split_last()?.1;
         while let Some((last, above)) = rows.split_last() {
@@ -80,7 +80,9 @@ impl<'t> Docs<'t> {
             return None;
         }
         let prefix = self.of.line.iter().find(|prefix| last.starts_with(**prefix))?;
-        let first = rows.iter().rposition(|row| !trim(row).starts_with(prefix)).map_or(0, |row| row + 1);
+        // `#!/bin/sh` in the first line says what runs the file.
+        let is_other = |(n, row): (usize, &&str)| !trim(row).starts_with(prefix) || (n == 0 && trim(row).starts_with("#!"));
+        let first = rows.iter().enumerate().rposition(is_other).map_or(0, |row| row + 1);
         first_sentence(rows[first..].iter().map(|row| &trim(row)[prefix.len()..]))
     }
 
@@ -249,8 +251,9 @@ mod tests {
     fn what_is_no_prose_documents_nothing() {
         for comment in ["# Copyright League", "# shellcheck\n#", "# TODO kick", "# if (ball) {", "# go", "# 1234", "# --- 1 ---", "#!/bin/sh"] {
             let is_said = said(&format!("{comment}\nkickoff")).is_some();
-            assert_eq!(is_said, comment.contains("shellcheck") || comment.contains("bin"), "{comment}");
+            assert_eq!(is_said, comment.contains("shellcheck"), "{comment}");
         }
+        assert_eq!(said("#!/bin/sh\n# Starts the match\nkickoff"), Some("Starts the match".into()));
     }
 
     #[test]

@@ -150,7 +150,8 @@ fn closed(bytes: &[u8], at: usize) -> Option<usize> {
 }
 
 /// What one statement touches: first what it is about, the table it writes or the first source of a read, then the others.
-// port: src/extractors/plugins/shared/sql-string-sources.ts#statementAccessesOne@305598a640e0
+// port: src/extractors/plugins/shared/sql-string-sources.ts#statementAccessesOne@3e3fa008549e
+// port: src/extractors/plugins/shared/sql-string-sources.ts#PROSE_SELECT_RE@f1cb160e973b
 // port: src/extractors/plugins/shared/sql-string-sources.ts#SYSTEM_QUALIFIED_RE@7a3bb01b4c0b
 // port: src/extractors/plugins/shared/sql-string-sources.ts#VERB_MODIFIER_RE@8704ee8963ec
 // port: src/extractors/plugins/shared/sql-string-sources.ts#WRITE_RE@dd5e9c1d86e9
@@ -165,6 +166,10 @@ fn accesses_of_one(text: &str) -> Vec<Access> {
     }
     let Some((start, word)) = statement_start(statement) else { return Vec::new() };
     let own = &statement[start..];
+    // "Select a file from disk" is a sentence.
+    if js_regex!(r"^[Ss]elect\s+(?:an?|the|your)(?:\s+[\w-]+)+?\s+from\s").test(own) {
+        return Vec::new();
+    }
     // A write behind its tables of one statement reads what those read.
     let with = start > 0 && opens_with(statement).is_some() && !starts_with(word, "SELECT");
     let with = with.then(|| js_regex!(r"\bWITH\b", "i").exec(statement, 0)).flatten();

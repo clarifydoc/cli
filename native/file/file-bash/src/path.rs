@@ -11,7 +11,7 @@ const MAX_HELPERS: usize = 8;
 
 /// The scripts by their names, each with its path in the project, or what is to be known first. The first folder of the
 /// `PATH` wins, and a command that the test or a helper defines is none of a folder.
-// port: src/extractors/plugins/bash/bats-path.ts#batsPathCommands@d0f5f8afdb55
+// port: src/extractors/plugins/bash/bats-path.ts#batsPathCommands@cfd0c7959cc0
 pub fn scripts<'t>(file: &File<'t>) -> Result<LookupMap<&'t str, &'t str>, Vec<String>> {
     let path = file.path.replace('\\', "/");
     let test_folder = Some(posix::dirname(&path)).filter(|folder| *folder != ".").unwrap_or("");
@@ -35,7 +35,8 @@ pub fn scripts<'t>(file: &File<'t>) -> Result<LookupMap<&'t str, &'t str>, Vec<S
             asks.push(asked);
             continue;
         };
-        for (path, name) in found.unwrap_or("").split('\n').filter_map(|path| Some((path, path.rsplit_once('/')?.1))) {
+        for path in found.unwrap_or("").split('\n').filter(|path| !path.is_empty()) {
+            let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
             if !own.contains(name) {
                 scripts.entry(name).or_insert(path);
             }
@@ -93,7 +94,7 @@ fn helpers<'t>(file: &File<'t>, test_folder: &str) -> Result<Vec<&'t str>, Vec<S
 
 /// Puts the folders that a text names before the `PATH` in front of those known. One that drops the old `PATH` begins
 /// again. What stands in the body of one test is that test's own and says nothing of the file.
-// port: src/extractors/plugins/bash/bats-path.ts#pathFolders@974370c3915c
+// port: src/extractors/plugins/bash/bats-path.ts#pathFolders@c9e0362ba176
 fn put_before(folders: &mut Vec<String>, text: &str, test_folder: &str, has_tests: bool) {
     let mut is_in_test = false;
     for line in text.split('\n') {
@@ -121,7 +122,7 @@ fn put_before(folders: &mut Vec<String>, text: &str, test_folder: &str, has_test
         let added = parts[..old].iter().filter_map(|part| {
             let own = js_regex!(r"^\$\{?BATS_TEST_DIRNAME\}?(?=\/|$)").exec(*part, 0)?;
             let below = &part[own.end()..];
-            (!below.contains(['$', '`', '*', '?'])).then(|| posix::join(test_folder, below))
+            (!below.contains(['$', '`', '*', '?'])).then(|| posix::join(if test_folder.is_empty() { "." } else { test_folder }, below))
         });
         folders.splice(0..0, added.collect::<Vec<_>>());
     }

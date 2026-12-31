@@ -30,18 +30,19 @@ export function operandText(node: Node): string {
 }
 
 /**
- * The program a `command` node runs: its name, or — behind a wrapper
+ * What a `command` node runs, as it is written: its name, or — behind a wrapper
  * (`sudo`, `env X=1`, `timeout 5`) — the first operand that is no flag,
- * assignment or number. Null for a name the shell computes (`"$cmd" …`).
+ * assignment or number.
  */
+export function commandWord(node: Node): string | null {
+  const name = node.childForFieldName("name")?.text ?? null;
+  if (name === null || !WRAPPERS.has(name)) return name;
+  return commandArgs(node).find((a) => !/^-|^\w+=|^\d+[smhd]?$/.test(a.text))?.text ?? null;
+}
+
+/** The program a `command` node runs. Null for a name the shell computes (`"$cmd" …`). */
 export function commandName(node: Node): string | null {
-  const nameNode = node.childForFieldName("name");
-  if (!nameNode) return null;
-  let name = nameNode.text;
-  if (WRAPPERS.has(name)) {
-    const next = commandArgs(node).find((a) => !/^-|^\w+=|^\d+[smhd]?$/.test(a.text));
-    if (!next) return null;
-    name = next.text;
-  }
+  const name = commandWord(node);
+  if (name === null) return null;
   return /^[A-Za-z_][\w.+-]*$|^[.~]?\/|^[\w.-]+\//.test(name) && !name.startsWith("$") ? name : null;
 }

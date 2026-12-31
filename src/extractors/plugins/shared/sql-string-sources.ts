@@ -165,6 +165,9 @@ function notATable(t: string): boolean {
   return NOT_A_TABLE.has(t.toUpperCase()) && !ENTITY_SPELLING.has(t);
 }
 
+/** "Select a file from disk": what is picked has an article and nothing that only SQL has. In capitals it is `SELECT a b FROM t`. */
+const PROSE_SELECT_RE = /^[Ss]elect\s+(?:an?|the|your)(?:\s+[\w-]+)+?\s+from\s/;
+
 interface PendingStatement {
   text: string;
   line: number;
@@ -329,7 +332,7 @@ export function routineCalled(text: string, storedProcedure = false): string | n
 }
 
 /** True when `text` opens a statement the scanner reads. */
-function opensStatement(text: string): boolean {
+export function opensStatement(text: string): boolean {
   return SQL_START_RE.test(text) || CTE_START_RE.test(text) || procedureCall(text) !== null;
 }
 
@@ -498,7 +501,7 @@ function statementAccessesOne(raw: string): SqlStatementAccess[] {
   const proc = procedureCall(stmt);
   if (proc) return [{ verb: "EXEC", table: proc, routine: true }];
   const start = statementStart(stmt);
-  if (!start) return [];
+  if (!start || PROSE_SELECT_RE.test(stmt.slice(start.index!))) return [];
   const sql = stmt.slice(start.index!);
   // A write after CTEs reads what their bodies read: the sources are scanned from the `WITH`.
   const sourceSql = start.index! > 0 && /^\s*\(?\s*WITH\b/i.test(stmt) && !/^SELECT/i.test(start[1]!) ? stmt.slice(stmt.search(/\bWITH\b/i)) : sql;
