@@ -12,6 +12,7 @@ use crate::element_types::collection_built;
 use crate::initializer::{initializer_type, names_of, single_call, spaceless, Constructors};
 use crate::syntax::bracket_delta;
 use crate::text::Text;
+use crate::whole::whole_statement;
 
 /// The name of the package: what the first statement behind the comments says.
 ///
@@ -103,7 +104,7 @@ impl Record for Typed<'_> {
 
 /// The variables of the package with a type. One that is declared twice is left out.
 ///
-// port: src/extractors/plugins/go/locals.ts#goPackageVars@865702bebb81
+// port: src/extractors/plugins/go/locals.ts#goPackageVars@c53b99ab1dca
 pub fn typed<'t>(text: &Text<'t>, constructors: Option<&Constructors<'t>>) -> Vec<Typed<'t>> {
     let mut all: Ordered<&'t str, Option<Typed<'t>>> = Ordered::default();
     let mut add = |name: &'t str, of: Option<Cow<'t, str>>, line: u32, from: Option<Cow<'t, str>>| {
@@ -133,18 +134,32 @@ pub fn typed<'t>(text: &Text<'t>, constructors: Option<&Constructors<'t>>) -> Ve
         }
     };
     let mut in_block = false;
+    // How deep a line of the group stands in the brackets of a value: what it holds there declares nothing.
+    let mut depth = 0;
+    let whole = |row: usize, code: &'t str| whole_statement(text, code, row + 1..text.count());
     for row in 0..text.count() {
-        let code = text.blanked(row);
-        if in_block {
-            if trim_start(code).starts_with(')') {
+        if !in_block && !text.forms.kept(row).starts_with("var") {
+            continue;
+        }
+        let code = text.kept_blanked(row);
+        let found = if in_block {
+            let is_inside = depth > 0;
+            if !is_inside && trim_start(code).starts_with(')') {
                 in_block = false;
-            } else if let Some(found) = js_regex!(r"^\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$").exec(code, 0) {
-                read(found.get(1).unwrap_or_default(), found.get(2).unwrap_or_default(), row as u32 + 1);
+                continue;
             }
-        } else if !code.starts_with("var") {
+            depth += bracket_delta(code);
+            if is_inside {
+                continue;
+            }
+            js_regex!(r"^\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$").exec(whole(row, code), 0)
         } else if js_regex!(r"^var\s*\(\s*$").test(code) {
-            in_block = true;
-        } else if let Some(found) = js_regex!(r"^var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$").exec(code, 0) {
+            (in_block, depth) = (true, 0);
+            continue;
+        } else {
+            js_regex!(r"^var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$").exec(whole(row, code), 0)
+        };
+        if let Some(found) = found {
             read(found.get(1).unwrap_or_default(), found.get(2).unwrap_or_default(), row as u32 + 1);
         }
     }
@@ -200,5 +215,12 @@ mod tests {
                 "12 c Car None"
             ]
         );
+    }
+
+    #[test]
+    fn a_value_of_several_lines_holds_no_variable() {
+        let source = "/*\nvar ghost Club\n*/\nvar (\n\thome = league.Open(Config{\n\t\tName: \"(\",\n\t\tSize int,\n\t})\n\tcars = []*Car{\n\t\tfirst,\n\t}\n\tkit Kit\n)\nvar last = NewClub(\n\t1)";
+        let told = with_text(source, |text| typed(text, None).iter().map(|of| format!("{} {} {} {:?}", of.line, of.name, of.of, of.from)).collect::<Vec<_>>());
+        assert_eq!(told, ["5 home  Some(\"league.Open()\")", "9 cars []*Car None", "12 kit Kit None", "14 last  Some(\"NewClub()\")"]);
     }
 }

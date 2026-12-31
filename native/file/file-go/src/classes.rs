@@ -35,7 +35,7 @@ struct Around<'e, 't> {
 /// The types of a file, and which function is a method of which of them. A type that another file declares has a class for
 /// the methods of this one.
 ///
-// port: src/extractors/plugins/go/classes.ts#extractGoClasses@f36e87bc9bf2
+// port: src/extractors/plugins/go/classes.ts#extractGoClasses@a2e1c594d1be
 pub fn classes<'t>(text: &Text<'t>, functions: &mut [Function<'t>]) -> (Vec<Class<'t>>, Vec<(usize, usize)>) {
     let mut classes = types::types(text);
     let own = classes.len();
@@ -180,7 +180,7 @@ impl<'e, 't> Around<'e, 't> {
 
         let written = signature.as_ref().map_or_else(LookupMap::new, |signature| written_types(&signature.params));
         let given = Given { env: &self.env, receiver, written, library: &self.library };
-        let scope = Scope::read(&body, function.params.clone(), given);
+        let scope = Scope::read(text, &body, function.params.clone(), given);
         // A name that a function without a name binds too is its parameter there.
         let literals = Literals::read(body.text, body.line);
         let mut literal_lines = LiteralLines::new();

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use file_program::{add_once, Body, Local, Param};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
-use model::{trim, trim_start, Ordered};
+use model::{split_top_level, trim, trim_start, Ordered, Split};
 
 use crate::element_types::{collection_built, element_of, element_type, expression_type, holder_type, literal_type, named_type, names_type, Env, Kind};
 use crate::initializer::{
@@ -13,6 +13,8 @@ use crate::initializer::{
     Constructors,
 };
 use crate::syntax::{closing, is_type_keyword, without_space};
+use crate::text::Text;
+use crate::whole::{declares_by_value, whole_statement};
 
 /// The receiver of a method.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,8 +94,8 @@ fn bare(of: &str) -> &str {
 impl<'e, 't> Scope<'e, 't> {
     /// Reads a body.
     ///
-    // port: src/extractors/plugins/go/locals.ts#extractGoLocalTypes@820cb131cbab
-    pub fn read(body: &Body<'t>, params: Vec<Param<'t>>, given: Given<'e, 't>) -> Self {
+    // port: src/extractors/plugins/go/locals.ts#extractGoLocalTypes@e9e9457eb0d9
+    pub fn read(text: &Text<'t>, body: &Body<'t>, params: Vec<Param<'t>>, given: Given<'e, 't>) -> Self {
         let mut scope = Scope {
             given,
             params,
@@ -108,8 +110,14 @@ impl<'e, 't> Scope<'e, 't> {
             holders: Ordered::default(),
             aliases: Ordered::default(),
         };
-        for line in body.lines().filter(|line| line.contains('=') || line.contains("var")) {
-            statements(line).into_iter().for_each(|statement| scope.statement(statement));
+        let first = body.line as usize - 1;
+        let end = first + body.raw.len();
+        for (at, line) in body.lines().enumerate().filter(|(_, line)| line.contains('=') || line.contains("var")) {
+            for own in statements(line) {
+                // The lines behind are read for the names that they declare in their turn.
+                let statement = if declares_by_value(own) { whole_statement(text, own, first + at + 1..end) } else { own };
+                scope.statement(statement, own);
+            }
         }
         scope
     }
@@ -190,7 +198,7 @@ impl<'e, 't> Scope<'e, 't> {
 
     /// `Pick[*Club](raw)` and `Pick(raw)`: the type arguments that a call writes, and the types of its arguments.
     ///
-    // port: src/extractors/plugins/go/locals.ts#genericCall@9e353976187f
+    // port: src/extractors/plugins/go/locals.ts#genericCall@394c041dffa8
     fn generic_call(&self, value: &'t str) -> Option<GenericCall<'t>> {
         let text = without_end(value);
         let head = js_regex!(r"^([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?\s*(\[)?").exec(text, 0)?;
@@ -211,7 +219,7 @@ impl<'e, 't> Scope<'e, 't> {
         if !rest.starts_with('(') || closing(rest, 0)? + 1 != rest.len() {
             return None;
         }
-        let types: Vec<Option<Cow<'t, str>>> = listed(&rest[1..rest.len() - 1]).into_iter().map(|argument| self.argument_type(argument)).collect();
+        let types: Vec<Option<Cow<'t, str>>> = arguments(&rest[1..rest.len() - 1]).into_iter().map(|argument| self.argument_type(argument)).collect();
         call.argument_types = types.iter().any(Option::is_some).then_some(types);
         (!call.type_arguments.is_empty() || call.argument_types.is_some()).then_some(call)
     }
@@ -285,7 +293,8 @@ impl<'e, 't> Scope<'e, 't> {
         }
     }
 
-    fn statement(&mut self, statement: &'t str) {
+    /// `own` is what the line of the statement holds of it.
+    fn statement(&mut self, statement: &'t str, own: &'t str) {
         if let Some(range) = js_regex!(r"^\s*for\s+([A-Za-z_]\w*)\s*(?:,\s*([A-Za-z_]\w*)\s*)?:=\s*range\s+(.+?)\s*\{?\s*$").exec(statement, 0) {
             return self.range(range.get(1).unwrap_or_default(), range.get(2), range.get(3).unwrap_or_default());
         }
@@ -294,11 +303,11 @@ impl<'e, 't> Scope<'e, 't> {
                 return;
             }
         }
-        let mut rest = statement;
+        let mut rest = own;
         let short = js_regex!(r"^\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=\s*(.*)$").exec(statement, 0);
         if let Some(short) = short.filter(|_| !js_regex!(r"^\s*(?:if|for|switch|select|go|defer|return|case)\b").test(statement)) {
-            rest = short.get(2).unwrap_or_default();
-            self.initialize_all(&names_of(short.get(1).unwrap_or_default()), rest);
+            rest = own.split_once(":=").map_or("", |(_, value)| value);
+            self.initialize_all(&names_of(short.get(1).unwrap_or_default()), short.get(2).unwrap_or_default());
         } else if let Some(var) = js_regex!(r"^\s*var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$").exec(statement, 0) {
             let names = names_of(var.get(1).unwrap_or_default());
             let tail = trim(var.get(2).unwrap_or_default());
@@ -439,6 +448,15 @@ impl<'e, 't> Scope<'e, 't> {
     }
 }
 
+/// The arguments of a call. Behind the comma that ends them stands none; another empty one is a string of several lines.
+fn arguments(list: &str) -> Vec<&str> {
+    let mut all = split_top_level(list, Split { trim: true, ..Split::default() });
+    if all.last() == Some(&"") {
+        all.pop();
+    }
+    all
+}
+
 /// A name whose type the callee of a call has.
 fn typed_by<'t>(name: &'t str, from: &Cow<'t, str>, generic: Option<&GenericCall<'t>>) -> Local<'t> {
     let generic = generic.cloned().unwrap_or_default();
@@ -492,7 +510,7 @@ mod tests {
             let params = params.iter().map(|(name, of)| Param { name: (*name).into(), of: Some((*of).into()), ..Param::default() }).collect();
             let body = text.body(0, lines, None);
             let given = Given { env: &env, receiver: Some(Receiver { name: Some("l"), of: "League" }), written: LookupMap::new(), library: &library };
-            let scope = Scope::read(&body, params, given);
+            let scope = Scope::read(text, &body, params, given);
             let tell = |local: Local| {
                 let mut told = format!("{} {}", local.name, local.of);
                 for (sign, text) in [("<-", local.from), ("=", local.alias_of), ("in ", local.element_of)] {
@@ -544,6 +562,17 @@ mod tests {
             ["a <-NewCar()"; 0]
         );
         assert_eq!(told("if a, ok := lo.ErrorsAs[Foul](x); ok {\nif a, ok := lo.ErrorsAs[Foul](y); ok {", &[]), ["a Foul"]);
+    }
+
+    #[test]
+    fn a_value_goes_on_over_lines() {
+        let source = "a, err := NewClub(Car{\n\tName: \"x\",\n})\nb := repo.\n\tFind(\n\tid)\nif c := l.repo.Find(\n\tid,\n); c {\nfor _, d := range l.All(\n) {\ne := []*Car{\n{},\n}\nf := e[0]\ng := Pick(\n`\n`, &Car{},\n)";
+        assert_eq!(
+            told(source, &[]),
+            ["a *Club", "err error", "f *Car", "b <-repo.Find()", "c <-l.repo.Find()", "g <-Pick() [] [None, Some(\"*Car\")]", "d <-l.All() element"]
+        );
+        // What a function inside declares is read on its own lines.
+        assert_eq!(told("a := l.With(func() {\n\ta := 5\n\tb := &Car{}\n})\nc := NewClub(\n", &[]), ["b *Car"]);
     }
 
     #[test]

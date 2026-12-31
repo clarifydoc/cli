@@ -153,6 +153,16 @@ impl<'t> Text<'t> {
         self.blanked.row(row)
     }
 
+    /// Without comments and strings of several lines, and with each string blanked.
+    pub fn kept_blanked(&self, row: usize) -> &'t str {
+        let kept = self.forms.kept(row);
+        if kept.contains(['"', '\'']) {
+            self.forms.hold(Blanked::default().strings(&Line::new(kept)).to_owned())
+        } else {
+            kept
+        }
+    }
+
     /// The body of a function: what stands on the line of its declaration from `inline` on, and the lines behind that one.
     pub fn body(&self, line: u32, end_line: u32, inline: Option<usize>) -> Body<'t> {
         let alone = |line: &str| Blanked::default().strings(&Line::new(without_comment(line))).to_owned();

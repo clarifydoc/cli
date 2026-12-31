@@ -32,35 +32,8 @@ import { goSignature, goSignatureNamedAt, goStatedResult, groupedParams, parseGo
 import { extractGoImports } from "./imports.js";
 import { extractGoResponses } from "./responses.js";
 import { spawnImports } from "../shared/process-spawns.js";
-import { braceCodeHooks, covered, type BraceLexicon } from "../shared/brace-code.js";
+import { GO_CODE } from "./code-lines.js";
 import { memberChainPatterns } from "../shared/call-chains.js";
-
-/** Go's literal forms: interpreted strings, runes, and backtick raw strings that may span lines. */
-const GO_LEXICON: BraceLexicon = {
-  lineComments: ["//"],
-  blockComment: { open: "/*", close: "*/" },
-  strings: [
-    { open: '"', close: '"', escapes: true, multiline: false },
-    { open: "`", close: "`", escapes: false, multiline: true },
-  ],
-  charLiterals: true,
-};
-
-/**
- * Block ends counted over code only, and the call scan's lines with raw strings
- * and block comments blanked. So is what else reads like a call there: the `func` of a
- * function literal or type (`func(t *testing.T) {`; covered, so that the name before it
- * calls nothing either: `var pass func(int)`), the type of a list or a map that a value is
- * turned into (`[]byte(text)`), the methods of an interface on one line
- * (`x.(interface{ Rest(int) })`), and the keyword of a grouped declaration (`import (`,
- * `var (`, `const (`, `type (`).
- */
-const GO_CODE = braceCodeHooks(GO_LEXICON, (line) => {
-  let code = line.includes("func") ? line.replace(/\bfunc\b/g, covered) : line;
-  if (code.includes("interface")) code = code.replace(/\binterface\s*\{[^{}]*\}/g, (type) => " ".repeat(type.length));
-  if (code.includes("]")) code = code.replace(/(?<=\])[A-Za-z_][\w.]*(?=\s*\()/g, covered);
-  return code.replace(/^(\s*)(import|var|const|type)(?=\s*\()/, (_m, indent: string, keyword: string) => indent + " ".repeat(keyword.length));
-}, { coverStrings: true });
 
 /** A chain's head: a function, or a package or variable member — never the tail of a longer selector. */
 const GO_CHAIN_HEAD = String.raw`(?<![\w.])((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*)`;

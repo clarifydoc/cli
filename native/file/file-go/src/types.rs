@@ -14,15 +14,16 @@ use crate::signature::{grouped_params, method_lists, stated_result};
 use crate::syntax::{bracket_delta, statements};
 use crate::text::Text;
 
-/// The structs, interfaces and other types with a name, alone and in groups. One that a function declares is not told.
+/// The structs, interfaces and other types with a name, alone and in groups. One that a function declares is not told, and
+/// what a comment or a string holds is none, nor a brace of one.
 ///
-// port: src/extractors/plugins/go/classes.ts#scanTypeDeclarations@e1bd90f3adbc
+// port: src/extractors/plugins/go/classes.ts#scanTypeDeclarations@8ac7d5a832ef
 pub fn types<'t>(text: &Text<'t>) -> Vec<Class<'t>> {
     let mut all = Vec::new();
     let mut in_group = false;
     let mut row = 0;
     while row < text.count() {
-        let line = text.plain(row);
+        let line = text.forms.kept(row);
         if line.starts_with("type") && js_regex!(r"^type\s*\(\s*$").test(line) {
             in_group = true;
         } else if in_group && line.starts_with(')') {
@@ -42,7 +43,7 @@ pub fn types<'t>(text: &Text<'t>) -> Vec<Class<'t>> {
 fn declaration<'t>(text: &Text<'t>, row: usize, line: &'t str, all: &mut Vec<Class<'t>>) -> usize {
     let head = js_regex!(r"^(?:type\s+|\s+)([A-Za-z_]\w*)(?:\[((?:[^[\]]|\[[^[\]]*\])*)\])?\s+(struct|interface)\s*\{").exec(line, 0);
     let Some(head) = head else { return named_type(text, row, line, all) };
-    let end = file_core::brace_end(&text.forms.raw, row);
+    let end = text.forms.block_end(row);
     let name = head.get(1).unwrap_or_default();
     let list = head.get(2).unwrap_or_default();
     let mut class = declared(name, row, end);
@@ -82,7 +83,7 @@ fn declared<'t>(name: &'t str, row: usize, end: usize) -> Class<'t> {
 /// `type Status int`, `type Handler func(c Club) error`: a type over another that is no struct and no interface. Another name
 /// for a type (`type A = B`) is no type of its own.
 ///
-// port: src/extractors/plugins/go/classes.ts#namedTypeDeclaration@8d6f9de0a17d
+// port: src/extractors/plugins/go/classes.ts#namedTypeDeclaration@743f83bd0c7a
 // port: src/extractors/plugins/go/classes.ts#NAMED_TYPE_RE@f880a9db2f6d
 // port: src/extractors/plugins/go/classes.ts#TYPE_PARAMETER_LIST_RE@ec1a68b9288f
 // port: src/extractors/plugins/go/classes.ts#NAMED_UNDERLYING_RE@2b1bcdfafab1
@@ -97,7 +98,7 @@ fn named_type<'t>(text: &Text<'t>, row: usize, line: &'t str, all: &mut Vec<Clas
     let mut end = row + 1;
     let mut depth = bracket_delta(line);
     while depth > 0 && end < text.count() {
-        depth += bracket_delta(text.plain(end));
+        depth += bracket_delta(text.forms.kept(end));
         end += 1;
     }
     if is_alias {
@@ -126,10 +127,10 @@ struct Segment<'t> {
 
 /// The members of a body, without comments: a line can have several, and one of several lines is joined.
 ///
-// port: src/extractors/plugins/go/classes.ts#bodySegments@b579df94ddce
+// port: src/extractors/plugins/go/classes.ts#bodySegments@82b35801bd4e
 fn segments<'t>(text: &Text<'t>, row: usize, open: usize, end: usize) -> Vec<Segment<'t>> {
     let mut all = Vec::new();
-    let head = text.plain(row);
+    let head = text.forms.kept(row);
     if end == row + 1 {
         if let Some(close) = head.rfind('}').filter(|close| *close > open) {
             add_members(&mut all, head[open + 1..close].into(), end, end);
@@ -140,7 +141,7 @@ fn segments<'t>(text: &Text<'t>, row: usize, open: usize, end: usize) -> Vec<Seg
     // A member that goes on, the line that it begins on, and how many brackets of it are open.
     let mut joined: Option<(String, usize, i32)> = None;
     for row in row + 1..end.saturating_sub(1).min(text.count()) {
-        let line = text.plain(row);
+        let line = text.forms.kept(row);
         let delta = bracket_delta(line);
         joined = match joined.take() {
             Some((mut member, from, depth)) => {
@@ -161,7 +162,7 @@ fn segments<'t>(text: &Text<'t>, row: usize, open: usize, end: usize) -> Vec<Seg
         };
     }
     if end > row + 1 {
-        let last = text.plain(end - 1);
+        let last = text.forms.kept(end - 1);
         if let Some(close) = last.rfind('}').filter(|close| *close > 0) {
             add_members(&mut all, last[..close].into(), end, end);
         }
@@ -259,5 +260,11 @@ mod tests {
             "12-12 Box Some(Type)",
         ];
         assert_eq!(told(source), all);
+    }
+
+    #[test]
+    fn a_comment_or_a_string_declares_nothing() {
+        let source = "type Match struct { /* one of { */\n\tRow /* é */ int // {\n\tTag string /* was:\n\tGhost string\n\t*/\n}\n/*\ntype Ghost struct {}\n*/\nconst page = `\ntype Phantom struct {`\ntype Whistle struct { Loud bool }";
+        assert_eq!(told(source), ["1-6 Match None; Row int; Tag string", "12-12 Whistle None; Loud bool"]);
     }
 }

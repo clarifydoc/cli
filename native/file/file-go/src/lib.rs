@@ -57,6 +57,7 @@ mod text;
 mod thrift_handlers;
 mod types;
 mod where_fields;
+mod whole;
 mod xorm;
 
 /// The walk of the tree, which the module of `native/go-reader` has too.
@@ -98,7 +99,7 @@ struct Go;
 
 impl Language for Go {
     const GRAMMAR: &'static str = "go";
-    // port: src/extractors/plugins/go/index.ts#GO_LEXICON@74b5fe887382
+    // port: src/extractors/plugins/go/code-lines.ts#GO_LEXICON@74b5fe887382
     const LEXICON: Lexicon = Lexicon {
         line_comment: "//",
         block_comment: ("/*", "*/"),
@@ -133,7 +134,7 @@ impl Language for Go {
     /// so the name before it calls nothing: `var pass func(int)`. The type of a list that a value is turned into
     /// (`[]byte(text)`) calls nothing either.
     ///
-    // port: src/extractors/plugins/go/index.ts#GO_CODE@102a5119f79d
+    // port: src/extractors/plugins/go/code-lines.ts#GO_CODE@102a5119f79d
     fn call_code(line: &mut [u8]) {
         cover_word(line, "func");
         spans_of(line, js_regex!(r"\binterface\s*\{[^{}]*\}", "g"), 0).into_iter().for_each(|at| blank_range(line, at));

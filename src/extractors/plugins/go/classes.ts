@@ -2,6 +2,7 @@ import type { CallInfo, ClassInfo, FunctionInfo, ParamInfo, PropertyInfo } from 
 import { findEndLine, type ParamParser } from "../shared/regex-base.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { goFuncVarParams, goInlineBodyColumn } from "./func-vars.js";
+import { GO_CODE } from "./code-lines.js";
 import { GO_PREDECLARED_TYPES, extractGoLocalTypes, goPackageVars, initializerType, type GoBodyReading, type GoConstructors } from "./locals.js";
 import { addExpressionReceiverCalls, type GoTypeEnv } from "./element-types.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
@@ -47,7 +48,7 @@ function callSiteRegex(name: string, member: string): RegExp {
  *   (`r := NewPgRepo()`) take its result type (see locals.ts).
  */
 export function extractGoClasses(lines: string[], fns: FunctionInfo[], parseParam: ParamParser): ClassInfo[] {
-  const classes = scanTypeDeclarations(lines, parseParam);
+  const classes = scanTypeDeclarations(GO_CODE.commentFreeLines(lines), GO_CODE.codeLines(lines) as string[], parseParam);
   const constructors = sameFileConstructors(lines, fns);
 
   const structs = new Map<string, ClassInfo>();
@@ -368,14 +369,14 @@ const NAMED_TYPE_RE = /^(?:type\s+|\s+)([A-Za-z_]\w*)(?:\[((?:[^[\]]|\[[^[\]]*\]
  * type's own text. The declaration ends where its brackets close (a func type's parameters may wrap lines). An alias
  * whose body spans lines (`type ( A = struct { … } )`) answers where it ends, so its fields are not read as declarations.
  */
-function namedTypeDeclaration(lines: string[], i: number, line: string): ClassInfo | { skipTo: number } | null {
+function namedTypeDeclaration(lines: readonly string[], i: number, line: string): ClassInfo | { skipTo: number } | null {
   const m = NAMED_TYPE_RE.exec(line);
   if (!m) return null;
   const alias = m[3] !== undefined;
   if (!alias && /^(?:struct|interface)\b/.test(m[4]!)) return null;
   let endLine = i + 1;
   let depth = bracketDelta(line);
-  while (depth > 0 && endLine < lines.length) depth += bracketDelta(stripGoComment(lines[endLine++]!));
+  while (depth > 0 && endLine < lines.length) depth += bracketDelta(lines[endLine++]!);
   if (alias) return { skipTo: endLine };
   const arrayLength = m[2] !== undefined && !TYPE_PARAMETER_LIST_RE.test(m[2]);
   const cls: ClassInfo = {
@@ -400,12 +401,15 @@ function namedTypeDeclaration(lines: string[], i: number, line: string): ClassIn
 /** The one named type a defined type is written over: `Whistle[Match]`, `pkg.Base`, `base` (its bare name is the group). */
 const NAMED_UNDERLYING_RE = /^(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)(?:\[[^\]]*\])?$/;
 
-/** Struct and interface declarations, top-level and in `type ( … )` groups. */
-function scanTypeDeclarations(lines: string[], parseParam: ParamParser): ClassInfo[] {
+/**
+ * Struct and interface declarations, top-level and in `type ( … )` groups. `lines` hold no comment and no string of several
+ * lines, and `code` no string at all: a brace there closes a type.
+ */
+function scanTypeDeclarations(lines: readonly string[], code: string[], parseParam: ParamParser): ClassInfo[] {
   const out: ClassInfo[] = [];
   let inGroup = false;
   for (let i = 0; i < lines.length; i++) {
-    const line = stripGoComment(lines[i]!);
+    const line = lines[i]!;
     if (/^type\s*\(\s*$/.test(line)) { inGroup = true; continue; }
     if (inGroup && /^\)/.test(line)) { inGroup = false; continue; }
     // Outside a group only column-0 `type` declarations count: a function's
@@ -421,7 +425,7 @@ function scanTypeDeclarations(lines: string[], parseParam: ParamParser): ClassIn
       }
       continue;
     }
-    const endLine = findEndLine(lines, i, "brace");
+    const endLine = findEndLine(code, i, "brace");
     const open = line.indexOf("{", m.index + m[0].length - 1);
     const cls: ClassInfo = {
       name: m[1]!,
@@ -463,11 +467,11 @@ interface Segment { text: string; line: number; endLine: number }
 
 /**
  * The members of a struct/interface body at its own depth, one per field or
- * method spec, comments stripped. A one-line body (`struct{ a int; b string }`)
+ * method spec. A one-line body (`struct{ a int; b string }`)
  * splits on `;`; a member wrapped over several lines is joined.
  */
-function bodySegments(lines: string[], declIdx: number, open: number, endLine: number): Segment[] {
-  const decl = stripGoComment(lines[declIdx]!);
+function bodySegments(lines: readonly string[], declIdx: number, open: number, endLine: number): Segment[] {
+  const decl = lines[declIdx]!;
   const out: Segment[] = [];
   const push = (text: string, line: number, end: number) => {
     for (const part of splitGoStatements(text)) {
@@ -484,7 +488,7 @@ function bodySegments(lines: string[], declIdx: number, open: number, endLine: n
   let pending: Segment | null = null;
   let depth = 0;
   for (let i = declIdx + 1; i < Math.min(endLine - 1, lines.length); i++) {
-    const text = stripGoComment(lines[i]!);
+    const text = lines[i]!;
     const delta = bracketDelta(text);
     if (pending) {
       pending.text += " " + text.trim();
@@ -501,7 +505,7 @@ function bodySegments(lines: string[], declIdx: number, open: number, endLine: n
     push(text, i + 1, i + 1);
   }
   // The closing line may carry a last member (`  Name string }`).
-  const last = stripGoComment(lines[endLine - 1] ?? "");
+  const last = lines[endLine - 1] ?? "";
   const closeAt = last.lastIndexOf("}");
   if (endLine - 1 > declIdx && closeAt > 0) push(last.slice(0, closeAt), endLine, endLine);
   return out;

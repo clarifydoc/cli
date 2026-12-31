@@ -1,7 +1,8 @@
 import type { FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
-import { GO_TYPE_KEYWORDS, matchingClose, stripGoComment } from "./syntax.js";
+import { GO_CODE, wholeStatement } from "./code-lines.js";
+import { bracketDelta, GO_TYPE_KEYWORDS, matchingClose, stripGoComment } from "./syntax.js";
 import { collectionBuilt, elementHolderType, goCollection, goElementInit, goExprType, namedGoType, namesGoType, structLiteralType, type GoTypeEnv } from "./element-types.js";
 
 type LocalTypes = NonNullable<FunctionInfo["localTypes"]>;
@@ -42,6 +43,8 @@ const TYPE_SWITCH_GUARD_RE = /\.\(\s*type\s*\)\s*\{?\s*$/;
 const ERR_USE_RE = /(?<![\w.])err\s*\.|(?::=|[^=!<>:]=)\s*&?err\b(?!\s*[.(])|&err\b/;
 /** `var a, b T`, `var a T = rhs`, `var a = rhs`. */
 const VAR_DECL_RE = /^\s*var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$/;
+/** A statement that declares names by a value, which may go on over the lines behind it. */
+const VALUE_DECL_RE = /^\s*(?:(?:(?:else\s+)?(?:if|switch|for)\s+)?[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s*:=|var\s[^=(]*=)/;
 /** Any other `:=` on the line — `if v, ok := …;`, `for _, u := range …`, `switch x := v.(type)`. */
 const ANY_SHORT_DECL_RE = /([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*:=/g;
 
@@ -181,11 +184,13 @@ export function extractGoLocalTypes(
     set.add(call);
   };
 
-  for (const raw of bodyLines) {
+  for (const [at, raw] of bodyLines.entries()) {
     if (!raw.includes("=") && !raw.includes("var")) continue;
-    for (const statement of statements(blankStringLiterals(stripGoComment(raw)))) {
+    for (const own of statements(blankStringLiterals(stripGoComment(raw)))) {
+      // The value of a declaration may go on over the next lines, which are read for the names they declare in their turn.
+      const statement = VALUE_DECL_RE.test(own) ? wholeStatement(own, (n) => codeLine(GO_CODE.commentFreeLines(bodyLines)[at + 1 + n])) : own;
       // What is left to scan for declarations whose type is not read.
-      let rest = statement;
+      let rest = own;
       // `for _, c := range clubs {` — the variable is the collection's element.
       const range = RANGE_RE.exec(statement);
       if (range) {
@@ -244,7 +249,7 @@ export function extractGoLocalTypes(
       if (short && !/^\s*(?:if|for|switch|select|go|defer|return|case)\b/.test(statement)) {
         const names = splitNames(short[1]!);
         names.forEach((n, i) => recordInit(n, short[2]!, i, names.length));
-        rest = short[2]!;
+        rest = own.slice(own.indexOf(":=") + 2);
       } else {
         const v = VAR_DECL_RE.exec(statement);
         if (v) {
@@ -348,7 +353,9 @@ function genericCall(rhs: string, env: GoTypeEnv, typeOfName: (name: string) => 
     rest = rest.slice(close + 1).trimStart();
   }
   if (!rest.startsWith("(") || matchingClose(rest, 0) !== rest.length - 1) return null;
-  const args = splitTopLevel(rest.slice(1, -1), { trim: true, dropBlank: true });
+  const args = splitTopLevel(rest.slice(1, -1), { trim: true });
+  // Behind the comma that ends a list stands none; another empty one is a string of several lines.
+  if (args.at(-1) === "") args.pop();
   const argTypes = args.map((a) => {
     const lit = /^&/.test(a) ? structLiteralType(a) : null;
     const type = lit ? `*${lit}` : (structLiteralType(a) ?? goExprType(a, env, typeOfName));
@@ -391,6 +398,9 @@ function rangeSource(expr: string): string | null {
   }
   return calls > 0 ? out : null;
 }
+
+/** A line without comments (`commentFreeLines`) with what its strings hold blanked. */
+const codeLine = (line: string | undefined): string | undefined => (line === undefined ? undefined : blankStringLiterals(line));
 
 /** A type without its pointer: `*Club` and `Club` are one for a member call. */
 const bareType = (type: string): string => type.replace(/^[*&]/, "");
@@ -520,7 +530,8 @@ export function initializerType(rhs: string, index: number, count: number, const
 /**
  * The package-level variables of a file whose type it states or its initializer gives: `var squad []Club`,
  * `var first = &Club{}`, `var registry = map[string]*Club{}`, `var home = NewClub()` (a same-file constructor), also
- * inside a `var ( … )` block. Name → type as written, with the line. A name declared twice is left out.
+ * inside a `var ( … )` block. Name → type as written, with the line. A name declared twice is left out. What stands in
+ * the brackets of a value of several lines (the fields of a literal) declares nothing.
  */
 export function goPackageVars(lines: readonly string[], constructors?: GoConstructors): Array<{ name: string; type: string; line: number; from?: string }> {
   const out = new Map<string, { type: string; line: number; from?: string } | null>();
@@ -544,18 +555,26 @@ export function goPackageVars(lines: readonly string[], constructors?: GoConstru
       for (const n of names) add(n, type && !type.startsWith("(") ? type : null, line);
     }
   };
+  const code = GO_CODE.commentFreeLines(lines);
   let inBlock = false;
-  for (let i = 0; i < lines.length; i++) {
-    const code = blankStringLiterals(stripGoComment(lines[i] ?? ""));
-    if (inBlock) {
-      if (/^\s*\)/.test(code)) { inBlock = false; continue; }
-      const m = /^\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$/.exec(code);
-      if (m) read(splitNames(m[1]!), m[2]!, i + 1);
-      continue;
-    }
-    if (/^var\s*\(\s*$/.test(code)) { inBlock = true; continue; }
-    const m = /^var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$/.exec(code);
+  let depth = 0;
+  const readAt = (i: number, line: string, pattern: RegExp): void => {
+    const m = pattern.exec(wholeStatement(line, (n) => codeLine(code[i + 1 + n])));
     if (m) read(splitNames(m[1]!), m[2]!, i + 1);
+  };
+  for (let i = 0; i < code.length; i++) {
+    if (!inBlock && !code[i]!.startsWith("var")) continue;
+    const line = blankStringLiterals(code[i]!);
+    if (inBlock) {
+      if (depth === 0) {
+        if (/^\s*\)/.test(line)) { inBlock = false; continue; }
+        readAt(i, line, /^\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$/);
+      }
+      depth += bracketDelta(line);
+    } else if (/^var\s*\(\s*$/.test(line)) {
+      inBlock = true;
+      depth = 0;
+    } else readAt(i, line, /^var\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(.*)$/);
   }
   return [...out].filter((e): e is [string, { type: string; line: number }] => e[1] !== null).map(([name, v]) => ({ name, ...v }));
 }
