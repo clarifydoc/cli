@@ -11,10 +11,10 @@ use crate::records::TypeReference;
 
 /// The complexity of each function, which has a body of its own: one, and one for each branch, logical operator and conditional value in its body.
 ///
-// port: src/extractors/shared/complexity-defaults.ts#REGEX_COMPLEXITY_DEFAULT@36d41261292a
+// port: src/extractors/shared/complexity-defaults.ts#REGEX_COMPLEXITY_DEFAULT@13fba7f95a5b
 // port: src/core/control-flow-regex.ts#TERNARY@1d5d6b3c5ad2
 // port: src/core/control-flow-regex.ts#ternaryCount@312b3ef771d0
-// port: src/core/complexity-regex.ts#computeRegexComplexity@c87c793b9cea
+// port: src/core/complexity-regex.ts#computeRegexComplexity@262c3bdf3cbc
 pub fn complexities(lines: &[Line], functions: &[Function], blanked: &mut Blanked) -> Vec<u32> {
     functions.iter().map(|function| complexity(lines, function.line, function.end_line, true, blanked)).collect()
 }
@@ -47,7 +47,7 @@ fn count(code: &str, ends: bool, conditional: bool) -> Option<u32> {
                 if ends && word.eq_ignore_ascii_case(b"end") && closes(&code[at + len..]) {
                     return None;
                 }
-                found += u32::from(decides(word));
+                found += u32::from(decides(word) || is_logical_word(bytes, at, len));
                 at += len;
                 continue;
             }
@@ -85,11 +85,18 @@ fn decides(word: &[u8]) -> bool {
             | b"cond"
             | b"loop"
             | b"select"
-            | b"and"
-            | b"or"
-            | b"andalso"
-            | b"orelse"
     )
+}
+
+/// Whether the word at a place is a logical operator, and no method of that name (`first.or(second)`).
+///
+// port: src/extractors/shared/complexity-defaults.ts#REGEX_COMPLEXITY_DEFAULT@13fba7f95a5b
+pub fn is_logical_word(text: &[u8], at: usize, len: usize) -> bool {
+    match &text[at..at + len] {
+        b"and" | b"or" => at == 0 || text[at - 1] != b'.' || text.get(at + len) == Some(&b'.'),
+        b"andalso" | b"orelse" => at == 0 || text[at - 1] != b'.',
+        _ => false,
+    }
 }
 
 /// Whether the word that an `end` closes stands behind it.
@@ -140,20 +147,20 @@ mod tests {
         let code = js_regex!(r"\bend\s+(?:if|do|select|while|for|case|match|loop|try|with)\b", "gi").replace(code, " ");
         let branches =
             js_regex!(r"\b(?:if|elif|elsif|elseif|for|foreach|while|until|unless|case|when|match|catch|rescue|except|guard|cond|loop|select)\b", "g");
-        let logical = js_regex!(r"&&|\|\||\b(?:and|or|andalso|orelse)\b", "g");
+        let logical = js_regex!(r"&&|\|\||(?<!\.)\b(?:and|or|andalso|orelse)\b|(?<=\.)(?:and|or)(?=\.)", "g");
         let conditional = js_regex!(r"(?<=\s)\?(?=\s)", "g");
         [branches, logical, conditional].map(|pattern| pattern.match_all(code.as_str()).count() as u32).iter().sum()
     }
 
     #[test]
     fn the_decisions_are_those_of_the_patterns() {
-        const PIECES: [&str; 26] = [
+        const PIECES: [&str; 27] = [
             "@if", " ", " ", "and", "or", "else-if", "elseif", "&", "|", "&&", "?", " ? ", "end", "END", "if", "If", "_", "é", "\u{a0}", "for", "with",
-            "select", "-", "loop", "(", "9",
+            "select", "-", "loop", "(", "9", ".",
         ];
         each_text(&PIECES, 8, |code| {
             assert_eq!(decisions(code, true), plain(code), "{code:?}");
-            assert_eq!(decisions(code, false), plain(&code.replace('?', ".")), "{code:?}");
+            assert_eq!(decisions(code, false), plain(&code.replace('?', "!")), "{code:?}");
         });
     }
 

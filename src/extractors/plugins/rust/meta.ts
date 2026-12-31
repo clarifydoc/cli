@@ -6,6 +6,7 @@ import { rustNestResolver } from "./nest-resolver.js";
 import { rustTestModuleResolver } from "./test-modules.js";
 import { rustSpec } from "./index.js";
 import { cargoPackages } from "./packages.js";
+import { RUST_WORDS } from "./control-flow.js";
 import { rustManifest } from "./manifest.js";
 import { RustEntityExtractor } from "./entities.js";
 import { rustRequestSchema } from "./request-schema.js";
@@ -39,7 +40,7 @@ export const rustMeta: LanguagePluginMeta = {
   // A `match` stands behind an assignment as often as alone, and its arms are `pattern if guard => expression,`.
   regexControlFlow: extendRegexControlFlow(
     [{ match: /^(?:let\b.*?|[\w.[\]*]+\s*[-+*/%&|^]?)=\s*match\b\s*\(?\s*(.*?)\s*\)?\s*\{?\s*$/, type: "switch_statement" }],
-    { quotes: ['"'], characterLiterals: true, case: /^(.*?)=>(.*)$/, armGuard: /\bif\b([^]*)/, fallthrough: false },
+    { quotes: ['"'], characterLiterals: true, case: /^(.*?)=>(.*)$/, labelsOverLines: true, fallthrough: false, expressions: RUST_WORDS },
   ),
   ...rustManifest,
   regexSpec: rustSpec,

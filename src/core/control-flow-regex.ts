@@ -12,6 +12,7 @@ import {
 } from "../extractors/shared/control-flow-defaults.js";
 import { keepInterpolations, opensBraceHoles } from "../extractors/plugins/shared/regex-base.js";
 import { buildFromBody, type FunctionRef } from "./control-flow.js";
+import { expressionComplexity } from "./expression-complexity.js";
 
 /**
  * Control flow for languages with no parser.
@@ -338,6 +339,8 @@ interface ScanLine {
   depth: number;
   /** Depth change this line causes. */
   delta: number;
+  /** It goes on with a block that is no choice: the `else` of an `if` in an arm, which begins no arm. */
+  continues?: boolean;
 }
 
 /**
@@ -417,7 +420,7 @@ function scanKeywordLines(
     const recorded = delta.middle && !asArm ? Math.max(0, depth - 1) : Math.max(0, depth - leadingClose);
     for (let k = 0; k < close && stack.length > 0; k++) stack.pop();
     for (const name of delta.open) if (stack.length < MAX_DEPTH * 2) stack.push(name);
-    lines.push({ row: firstRow + i, raw: raws[i] ?? "", code, shown: shown[i] ?? "", counted: counted[i] ?? "", depth: recorded, delta: stack.length - depth });
+    lines.push({ row: firstRow + i, raw: raws[i] ?? "", code, shown: shown[i] ?? "", counted: counted[i] ?? "", depth: recorded, delta: stack.length - depth, continues: delta.middle && spec.armBlocks !== undefined && !asArm });
   }
   return lines;
 }
@@ -1027,20 +1030,22 @@ function switchBody(
   );
   const label = withIndices(spec.case ?? /^(?:case\s+([^:]*)|default)\s*:?/);
 
-  const starts: { from: number; index: number; text: string | undefined; guard: string; behind: number | undefined }[] = [];
+  const starts: { from: number; index: number; text: string | undefined; behind: number | undefined }[] = [];
   for (let i = from; i < to; i++) {
     const line = lines[i]!;
-    if (line.depth > (lines[from]?.depth ?? 0)) continue;
+    if (line.continues || line.depth > (lines[from]?.depth ?? 0)) continue;
     const hit = label.exec(line.code.trim());
     if (!hit) continue;
     // A label that is only a string literal (`when 'Contact'`) was blanked to spaces: read it from the raw line.
     // A second capture is the arm's statement on the label's own line (`{:error, e} -> raise e`, `when 1 then x`).
     const text = hit[1] === undefined ? undefined : shownCapture(hit, 1, line.code, line.shown) || line.raw.trim();
     const behind = hit.indices![2] && indentOf(line.code) + hit.indices![2][0];
-    const begins = spec.armGuard ? labelStart(lines, from, i, behind) : i;
-    const guard = spec.armGuard?.exec([...lines.slice(begins, i).map((l) => l.counted), line.counted.slice(0, behind)].join("\n"))?.[1] ?? "";
-    starts.push({ from: begins, index: i, text, guard, behind });
+    const begins = spec.labelsOverLines ? labelStart(lines, from, i, behind) : i;
+    starts.push({ from: begins, index: i, text, behind });
   }
+
+  // A block between keywords may run statements before its first arm (`with … do … else`), or have no arm at all.
+  if (spec.armBlocks) parseRange(lines, from, starts[0]?.from ?? to, spec, depth + 1, body);
 
   starts.forEach((start, n) => {
     const end = n + 1 < starts.length ? starts[n + 1]!.from : to;
@@ -1048,7 +1053,6 @@ function switchBody(
     const lastLine = lines[Math.max(start.index, end - 1)]!;
     const isDefault = start.text === undefined;
     const arm = node(isDefault ? "switch_default" : "switch_case", line, lastLine, start.text ?? "default");
-    arm.counted = start.guard;
     if (!isDefault) arm.add(node("value", line, line, start.text!), "value");
     if (start.behind !== undefined) cutBefore(line, start.behind);
     parseRange(lines, start.behind === undefined ? start.index + 1 : start.index, end, spec, depth + 1, arm);
@@ -1118,17 +1122,24 @@ function countsTernaries(language: Language): boolean {
  * the graph is drawn from — what a regex-path language had no way to report.
  * Cognitive follows the parsed tier's rules (`measureBody` in complexity-analyzer.ts):
  * a branch, loop, switch or `catch` adds 1 plus its nesting; an `else`/`else if`
- * continuation adds 1 without it; every logical operator adds 1, a guard's of an arm too; a closure deepens
+ * continuation adds 1 without it; every logical operator adds 1; a closure deepens
  * the nesting of what it contains. `lines` is the whole file, split once;
  * `logical` is the language's operator pattern (default: its complexity table's).
+ * A language whose constructs are expressions is read by `expressionComplexity`, which counts the decisions of the
+ * cyclomatic number too.
  */
 export function regexStructureMetrics(
   lines: readonly string[],
   language: Language,
   fn: FunctionRef,
   logical: RegExp | null = logicalOpsOf(language),
-): { cognitive: number; nestingDepth: number } | null {
+): { cognitive: number; nestingDepth: number; decisions?: number } | null {
   const spec = regexControlFlowFor(language);
+  if (spec?.expressions) {
+    if (fn.endLine < fn.line || fn.line > lines.length) return null;
+    const views = blankViews(lines.slice(Math.max(0, fn.line - 1), fn.endLine).join("\n"), spec);
+    return expressionComplexity(views.code, views.shown, spec.expressions);
+  }
   const body = spec ? buildRegexBody(lines, measuring(spec), fn) : null;
   if (!body) return null;
   let cognitive = 0;
@@ -1175,9 +1186,6 @@ export function regexStructureMetrics(
         count(n.childForFieldName("condition"));
         for (const c of n.children) if (c.type !== "condition" && c.type !== "value") walk(c, nesting + 1);
         return;
-      case "switch_case":
-        count(n);
-      // falls through
       default:
         for (const c of n.children) walk(c, nesting);
     }

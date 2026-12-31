@@ -46,17 +46,6 @@ pub struct BlockStatement {
     pub word: &'static str,
     pub tail: Tail,
     pub kind: Kind,
-    /// Whether the word stands behind the `=` of an assignment: `let goals = match shot {`.
-    pub assigned: bool,
-}
-
-/// How an arm of a switch begins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Labels {
-    /// `case 1:` and `default:`.
-    Words,
-    /// `Some(shot) if shot.high =>`, on one line or several.
-    Arrows,
 }
 
 /// The part of a line, from its first sign on, that decides what a statement does.
@@ -66,37 +55,13 @@ pub type Span = (usize, usize);
 ///
 // port: src/core/control-flow-regex.ts#classify@5ff72e90f1eb
 pub fn statement(line: &str, own: &[BlockStatement]) -> Option<(Kind, Option<Span>)> {
-    let ours = own.iter().filter_map(|statement| {
-        let from = if statement.assigned { behind_assignment(line, statement.word)? } else { behind_word(line, 0, statement.word)? };
-        Some((statement.kind, statement.tail, from))
-    });
+    let ours = own.iter().filter_map(|statement| Some((statement.kind, statement.tail, behind_word(line, statement.word)?)));
     ours.chain(shared(line)).find_map(|(kind, tail, from)| fits(line, from, tail).map(|head| (kind, head)))
 }
 
-/// The place behind a word that stands at a place.
-fn behind_word(line: &str, at: usize, word: &str) -> Option<usize> {
-    let end = at + word.len();
-    (line[at..].starts_with(word) && !line.as_bytes().get(end).is_some_and(|byte| is_word_byte(*byte))).then_some(end)
-}
-
-/// The place behind a word whose value goes to a variable, a field or an element.
-fn behind_assignment(line: &str, word: &str) -> Option<usize> {
-    let behind = |equals: usize| behind_word(line, line.len() - trim_start(&line[equals + 1..]).len(), word);
-    let declared = &line[..line.find(LINE_ENDS).unwrap_or(line.len())];
-    let declares = behind_word(line, 0, "let").is_some();
-    let kept = declared.match_indices('=').filter(|_| declares).find_map(|(at, _)| behind(at));
-    kept.or_else(|| behind(line.len() - assigned(line)?.len()))
-}
-
-/// The rest of a line from the `=` on that gives a variable, a field or an element its value.
-fn assigned(line: &str) -> Option<&str> {
-    let target = line.bytes().take_while(|byte| is_word_byte(*byte) || matches!(byte, b'.' | b'[' | b']' | b'*')).count();
-    if target == 0 {
-        return None;
-    }
-    let rest = trim_start(&line[target..]);
-    let rest = rest.strip_prefix(['-', '+', '*', '/', '%', '&', '|', '^']).unwrap_or(rest);
-    rest.starts_with('=').then_some(rest)
+/// The place behind the word that a line begins with.
+fn behind_word(line: &str, word: &str) -> Option<usize> {
+    (line.starts_with(word) && !line.as_bytes().get(word.len()).is_some_and(|byte| is_word_byte(*byte))).then_some(word.len())
 }
 
 /// The statement of the languages with braces: its kind, what has to follow, and where its word ends.
@@ -231,19 +196,9 @@ pub fn handler(line: &str) -> Option<Handler> {
 
 /// Whether a line is the label of an arm.
 ///
-// port: src/core/control-flow-regex.ts#switchBody@c9f0ccdfef2f
+// port: src/core/control-flow-regex.ts#switchBody@abd655f3d8c9
 pub fn is_label(line: &str) -> bool {
     line.starts_with("default") || line.strip_prefix("case").is_some_and(|rest| rest.starts_with(is_space))
-}
-
-/// The place behind the arrow of an arm's label.
-pub fn behind_arrow(line: &str) -> Option<usize> {
-    line.find("=>").map(|at| at + 2)
-}
-
-/// The condition of the guard in a label.
-pub fn guard(label: &str) -> Option<&str> {
-    js_regex!(r"\bif\b([^]*)").first_group(label)
 }
 
 /// A condition in brackets and what it guards on the same line: `(ready) kick()`.
@@ -297,7 +252,7 @@ mod tests {
         })
     }
 
-    const OWN: [BlockStatement; 1] = [BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch, assigned: false }];
+    const OWN: [BlockStatement; 1] = [BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch }];
 
     #[test]
     fn a_line_begins_the_statement_that_the_patterns_find() {
@@ -314,35 +269,10 @@ mod tests {
         for line in ["select {", "select", "select x {", "if (a) && (b) {", "if (a", "for {"] {
             assert_eq!(statement(line, &OWN), plain(line), "{line:?}");
         }
-        let own = [("@pass", Tail::Any, Kind::Jump), ("if", Tail::Open, Kind::LoopBefore)].map(|(word, tail, kind)| BlockStatement {
-            word,
-            tail,
-            kind,
-            assigned: false,
-        });
+        let own = [("@pass", Tail::Any, Kind::Jump), ("if", Tail::Open, Kind::LoopBefore)].map(|(word, tail, kind)| BlockStatement { word, tail, kind });
         assert_eq!(statement("@pass on", &own), Some((Kind::Jump, None)));
         assert_eq!((statement("@passed", &own), statement("if {", &own)), (None, Some((Kind::LoopBefore, None))));
         assert_eq!(statement("if x {", &own), Some((Kind::If, Some((3, 4)))));
-    }
-
-    #[test]
-    fn a_switch_whose_value_is_kept_is_found_behind_its_assignment() {
-        let pattern = js_regex!(r"^(?:let\b.*?|[\w.[\]*]+\s*[-+*/%&|^]?)=\s*match\b\s*\(?\s*(.*?)\s*\)?\s*\{?\s*$");
-        let own = [BlockStatement { word: "match", tail: Tail::Head, kind: Kind::Switch, assigned: true }];
-        let mut found = 0;
-        for len in [3, 5, 8] {
-            each_text(
-                &["let", "let ", "match", "match ", "=", " = ", "a", "[", "]", "*", ".", "+", "|", " ", "(", ")", "{", "é", ":", "\r", "\u{a0}"],
-                len,
-                |text| {
-                    let line = model::trim(text);
-                    let expected = pattern.exec(line, 0).and_then(|found| found.span(1)).map(|head| (Kind::Switch, Some((head.start, head.end))));
-                    found += usize::from(expected.is_some());
-                    assert_eq!(statement(line, &own), expected.or_else(|| statement(line, &[])), "{line:?}");
-                },
-            );
-        }
-        assert!(found > 1_000, "{found}");
     }
 
     #[test]

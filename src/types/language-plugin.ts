@@ -775,11 +775,8 @@ export interface LanguageRegexControlFlowSpec {
    * on the label's own line; it may open a block (`Some(kit) => if kit.clean {`).
    */
   case?: RegExp;
-  /**
-   * The guard in an arm's label (`Some(kit) if kit.clean && home =>`), capturing its condition: its operators count,
-   * the guard itself is no branch. A label of such a language may run over several lines.
-   */
-  armGuard?: RegExp;
+  /** Whether the label of an arm may run over several lines (`Some(kit)⏎ if kit.clean && home =>`). */
+  labelsOverLines?: boolean;
   /** Whether an arm runs on into the next one, as in C (default). */
   fallthrough?: boolean;
   /**
@@ -820,7 +817,21 @@ export interface LanguageRegexControlFlowSpec {
    * valid body, only the first of each. The scan reads this text instead of the raw one.
    */
   sourceView?(text: string): string;
+  /**
+   * The words of a language whose constructs are expressions and stand anywhere in a line (`let goals = if home { 2 }
+   * else { 1 }`), each with what it does. Its complexity is read from these words and the brackets
+   * (core/expression-complexity.ts); the graph still comes from the statements of the lines.
+   */
+  expressions?: ReadonlyMap<string, ExpressionRole>;
 }
+
+/**
+ * What a word does in a language whose constructs are expressions. No value ends with one of these words.
+ * `branch`, `loop`, `each` (a loop whose head begins with a pattern) and `choice` (a block of arms, `pattern => value`) decide
+ * something, and `else` goes on with a branch. `function` begins one, `type` a block of members. `pattern` puts one into a
+ * head up to its `=`, `value` ends the one of an `each`. The brace behind a `block` word opens no construct's block. A `plain` word does nothing else.
+ */
+export type ExpressionRole = "branch" | "else" | "loop" | "each" | "choice" | "function" | "type" | "pattern" | "value" | "block" | "plain";
 
 /** See `LanguageRegexControlFlowSpec.blockDelta`. */
 export type BlockDelta = (code: string) => { open: readonly string[]; middle?: boolean };

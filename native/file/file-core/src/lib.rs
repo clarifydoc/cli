@@ -45,7 +45,7 @@ pub use frameworks::FrameworkHints;
 pub use http_verbs::is_http_verb;
 pub use lines::{has, Line, Texts};
 pub use marks::{Mark, Word};
-pub use measures::{complexity, type_references};
+pub use measures::{complexity, is_logical_word, type_references};
 pub use of_text::{is_test, OfText};
 pub use params::{list_from, param_list, split_list};
 pub use path_params::{inferred_param, joined_path, path_param_names};

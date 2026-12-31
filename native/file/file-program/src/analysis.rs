@@ -249,7 +249,7 @@ fn frameworks<'h>(hints: &'h FrameworkHints, imports: &[Import]) -> Vec<&'h str>
     hints.of(imports.iter().map(|import| &*import.source))
 }
 
-// port: src/core/complexity-regex.ts#computeRegexComplexity@c87c793b9cea
+// port: src/core/complexity-regex.ts#computeRegexComplexity@262c3bdf3cbc
 fn write_complexities<L: Language>(out: &mut Writer, forms: &Forms, draft: &Draft) {
     let mut blanked = Blanked::default();
     let functions = draft.functions.iter().map(|function| (None, function));
@@ -265,10 +265,14 @@ fn write_complexities<L: Language>(out: &mut Writer, forms: &Forms, draft: &Draf
                 Some(class) => out.key("functionName").text(&[class, ".", &function.name].concat()),
                 None => out.key("functionName").text(&function.name),
             }
-            out.key("complexity").whole(complexity(&forms.raw, function.line, function.end_line, L::CONDITIONALS, &mut blanked).into());
+            let measured = metrics::of::<L>(forms, function.line, function.end_line);
+            let decisions = measured.as_ref().and_then(|measured| measured.decisions);
+            let ways =
+                decisions.map_or_else(|| complexity(&forms.raw, function.line, function.end_line, L::CONDITIONALS, &mut blanked), |decisions| 1 + decisions);
+            out.key("complexity").whole(ways.into());
             out.key("line").whole(function.line.into());
             out.key("endLine").whole(function.end_line.into());
-            if let Some(measured) = metrics::of::<L>(forms, function.line, function.end_line) {
+            if let Some(measured) = measured {
                 out.key("cognitive").whole(measured.cognitive.into());
                 out.key("nestingDepth").whole(measured.nesting_depth.into());
             }

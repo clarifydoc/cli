@@ -25,13 +25,13 @@ export const DEFAULT_COMPLEXITY: LanguageComplexitySpec = {
 /**
  * The regex path's complexity vocabulary (core/complexity-regex.ts): the
  * C-family keywords plus the script languages' `elif`/`elsif`/`unless`/
- * `until`/`when`/`rescue` spellings, the logical operators, and the block
- * closers that repeat an opener's keyword (VB `End If`, Fortran `END DO`),
- * which open nothing. A plugin overrides it with `RegexLangSpec.complexity`.
+ * `until`/`when`/`rescue` spellings, the logical operators (Fortran's `.and.` too, no
+ * method of that name: `first.or(second)`), and the block closers that repeat an
+ * opener's keyword (VB `End If`, Fortran `END DO`), which open nothing. A plugin overrides it with `RegexLangSpec.complexity`.
  */
 export const REGEX_COMPLEXITY_DEFAULT = {
   branches:
     /\b(?:if|elif|elsif|elseif|for|foreach|while|until|unless|case|when|match|catch|rescue|except|guard|cond|loop|select)\b/g,
-  logicalOps: /&&|\|\||\b(?:and|or|andalso|orelse)\b/g,
+  logicalOps: /&&|\|\||(?<!\.)\b(?:and|or|andalso|orelse)\b|(?<=\.)(?:and|or)(?=\.)/g,
   closers: /\bend\s+(?:if|do|select|while|for|case|match|loop|try|with)\b/gi,
 };

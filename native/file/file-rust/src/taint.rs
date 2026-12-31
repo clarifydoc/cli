@@ -12,7 +12,7 @@ use tree_sitter::{Parser, Tree};
 ///
 // port: src/extractors/plugins/rust/taint.ts#rustTaint@5a8bebb36684
 pub fn taint(text: &str) -> Option<Taint<'_>> {
-    // port: src/extractors/plugins/rust/meta.ts#rustMeta@2436a7d51771
+    // port: src/extractors/plugins/rust/meta.ts#rustMeta@35983e05505b
     if !js_regex!(r"\b(?:axum|actix_web|rocket|poem)\b").test(text) {
         return None;
     }

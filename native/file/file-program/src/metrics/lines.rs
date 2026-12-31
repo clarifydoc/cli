@@ -13,6 +13,8 @@ pub struct Views {
     code: String,
     /// The same with what a string on one line computes: `${…}`, `#{…}`, `\(…)`. None: no string computes anything.
     counted: Option<String>,
+    /// Where its strings and characters begin.
+    literals: Vec<usize>,
 }
 
 /// One line of a body.
@@ -34,7 +36,7 @@ impl Views {
     pub fn of(text: &str, lexicon: &Lexicon, blocks: &Blocks) -> Self {
         let bytes = text.as_bytes();
         let mut code = bytes.to_vec();
-        let mut computed = Vec::new();
+        let (mut computed, mut literals) = (Vec::new(), Vec::new());
         let (open, close) = lexicon.block_comment;
         let mut at = 0;
         while let Some(&byte) = bytes.get(at) {
@@ -52,9 +54,11 @@ impl Views {
                 at = comment;
             } else if blocks.character_literals && byte == b'\'' {
                 let end = at + character(&text[at..]).unwrap_or(0);
+                literals.extend((end > at).then_some(at));
                 blank(&mut code[at..end], &text[at..end]);
                 at = end.max(at + 1);
             } else if blocks.quotes.contains(&byte) {
+                literals.push(at);
                 let (end, is_closed) = string(text, at, blocks.multiline_strings, &mut code);
                 if is_closed && byte != b'`' {
                     computed.extend(computed_in(text, at + 1, end - 1));
@@ -70,7 +74,15 @@ impl Views {
             computed.iter().for_each(|&at: &usize| counted[at] = bytes[at]);
             whole(counted)
         });
-        Views { code: whole(code), counted }
+        Views { code: whole(code), counted, literals }
+    }
+
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    pub fn literals(&self) -> &[usize] {
+        &self.literals
     }
 
     /// The lines of the text.
@@ -156,13 +168,6 @@ impl<'v> BodyLine<'v> {
         self.code.len() - trim_start(self.code).len()
     }
 
-    /// What stands in it from a place on: the statement of an arm behind the arm's label.
-    ///
-    // port: src/core/control-flow-regex.ts#cutBefore@3cb51ae1438a
-    pub fn behind(self, at: usize) -> Self {
-        BodyLine { code: &self.code[at..], counted: &self.counted[at..], ..self }
-    }
-
     /// Whether nothing but brackets and what separates statements stands in it.
     ///
     // port: src/core/control-flow-regex.ts#isPunctuationOnly@f18378d729d1
@@ -175,9 +180,8 @@ impl<'v> BodyLine<'v> {
 mod tests {
     use super::*;
     use crate::forms::tests::LEXICON;
-    use crate::metrics::Labels;
 
-    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"`", character_literals: false, multiline_strings: true, labels: Labels::Words };
+    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"`", character_literals: false, multiline_strings: true, expressions: None };
 
     #[test]
     fn comments_and_strings_are_no_code() {

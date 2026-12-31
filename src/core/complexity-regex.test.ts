@@ -26,6 +26,14 @@ describe("regex-path complexity", () => {
     expect(row).toMatchObject({ functionName: "Handle", complexity: 5, line: 1, endLine: 11, paramCount: 1 });
   });
 
+  it("takes a method named like an operator for none", () => {
+    const decisions = (line: string) => computeRegexComplexity(["func kick() {", line, "}"], analysis([fn("kick", 1, 3)]), spec, false)[0]!.complexity - 1;
+    expect(decisions("  first.or(second).and(third); Team.orelse (fourth)")).toBe(0);
+    // Lua's words, Fortran's between its points.
+    expect(decisions("  home or away and (near) orelse(far) and best.or_none")).toBe(4);
+    expect(decisions("  home .and. (away .or. near)")).toBe(2);
+  });
+
   it("names a method by its class and matches case-insensitively when asked", () => {
     const src = `Class Svc
   Sub Run()

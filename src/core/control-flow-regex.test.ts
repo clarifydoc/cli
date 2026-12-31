@@ -523,6 +523,11 @@ describe("regex tier — operators are counted in code", () => {
     expect(cognitive("perl", ["sub label {", '  if ($a) { print "home or away"; } # a && b', "  return 1;", "}"])).toBe(1);
   });
 
+  it("counts no method named like an operator", () => {
+    expect(cognitive("swift", ["func best() -> Kit {", "  return first.or(second).and(third)", "}"])).toBe(0);
+    expect(cognitive("lua", ["function best(a, b)", "  return a and (b) or 1", "end"])).toBe(2);
+  });
+
   it("counts what a string computes", () => {
     expect(cognitive("ruby", ["def label(a, b)", '  puts "club #{a || b} or none"', "end"])).toBe(1);
     expect(cognitive("swift", ["func label() -> String {", '  return "club \\(a || b) || none"', "}"])).toBe(1);
@@ -549,6 +554,31 @@ describe("regex tier — operators are counted in code", () => {
   });
 });
 
+describe("regex tier — an `else` in the arm of a choice", () => {
+  const measures = (language: string, lines: string[]) => {
+    const m = regexStructureMetrics(lines, language as Language, { name: "f", line: 1, endLine: lines.length }, REGEX_COMPLEXITY_DEFAULT.logicalOps);
+    return [m?.cognitive, m?.nestingDepth];
+  };
+
+  it("belongs to the `if` before it, and to the choice where that holds it", () => {
+    // case 1, if 2, else 1, if 3
+    const elixir = ["def kick(shot) do", "  case shot do", "    :high ->", "      if home do", "        1", "      else", "        if near, do: 2", "      end", "    _ -> 3", "  end", "end"];
+    expect(measures("elixir", elixir)).toEqual([7, 3]);
+    const ruby = ["def kick(shot)", "  case shot", "  when :high", "    if home", "      1", "    else", "      return 2 if near", "    end", "  else", "    3 if far", "  end", "end"];
+    // … and the arm of the last `else` holds an if 2
+    expect(measures("ruby", ruby)).toEqual([9, 3]);
+    // with 1, else no more, if 2
+    expect(measures("elixir", ["def kick(shot) do", "  with {:ok, a} <- shot do", "    a", "  else", "    :low -> if home, do: 1", "  end", "end"])).toEqual([3, 2]);
+  });
+
+  it("counts what a `with` does before its `else`, and without one", () => {
+    // with 1, if 2, else 1
+    const body = ["def kick(shot) do", "  with {:ok, a} <- shot do", "    if a do", "      1", "    else", "      2", "    end"];
+    expect(measures("elixir", [...body, "  end", "end"])).toEqual([4, 2]);
+    expect(measures("elixir", [...body, "  else", "    :low -> if home, do: 1", "  end", "end"])).toEqual([6, 2]);
+  });
+});
+
 describe("regex tier — arms that stand behind an arrow", () => {
   const measures = (language: string, lines: string[]) => {
     const m = regexStructureMetrics(lines, language as Language, { name: "f", line: 1, endLine: lines.length }, REGEX_COMPLEXITY_DEFAULT.logicalOps);
@@ -570,8 +600,8 @@ describe("regex tier — arms that stand behind an arrow", () => {
     expect(rust("match s {", "  Shot::High(a) => a.ready && a.home,", "  Shot::Low =>", "    s.near || s.far,", "  _ => false,", "}")).toEqual([3, 1]);
     // match 1, if 2, else if 1, operator 1, else 1, if 3
     expect(rust("match s {", "  Shot::High(a) => if a {", "    1", "  } else if b || c {", "    2", "  } else {", "    if d {", "      3", "    }", "  },", "  _ => 4,", "}")).toEqual([9, 3]);
-    // match 1, if 2 with its operator 1
-    expect(rust("match s {", "  Shot::High(a) => if a && b { 1 } else { 2 },", "  _ => return 4,", "}")).toEqual([4, 2]);
+    // match 1, if 2 with its operator 1, else 1
+    expect(rust("match s {", "  Shot::High(a) => if a && b { 1 } else { 2 },", "  _ => return 4,", "}")).toEqual([5, 2]);
     // match 1, closure, if 3
     expect(rust("match s {", "  Shot::High(a) => a.iter().any(|b| {", "    if b {", "      return true;", "    }", "    false", "  }),", "  _ => false,", "}")).toEqual([4, 3]);
   });

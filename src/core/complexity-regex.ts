@@ -16,7 +16,7 @@ import { regexStructureMetrics, ternaryCount } from "./control-flow-regex.js";
  * compiled — and its directive lines count nothing. Cognitive complexity and nesting depth come from the
  * structure the regex control-flow scanner synthesizes, for every language that
  * declares a `regexControlFlow` spec; a language without one leaves them absent,
- * as the type allows.
+ * as the type allows. A spec whose constructs are `expressions` gives the decisions of the first number too.
  */
 export function computeRegexComplexity(lines: string[], analysis: FileAnalysis, spec: RegexLangSpec, caseInsensitive: boolean): ComplexityInfo[] {
   const flags = caseInsensitive ? "gi" : "g";
@@ -75,9 +75,9 @@ export function computeRegexComplexity(lines: string[], analysis: FileAnalysis, 
   const measure = (fn: FunctionInfo, name: string): void => {
     // A test suite's body is its tests, each measured on its own.
     if (!fn.endLine || fn.endLine < fn.line || fn.name === "<setup>" || fn.testCase?.kind === "suite") return;
-    const n = countRange(fn.line, Math.min(fn.endLine, lines.length) - 1, blocksIn(fn.line, fn.endLine));
     // Same operator vocabulary as the cyclomatic count above, so the two numbers agree on what an operator is.
     const structure = regexStructureMetrics(lines, analysis.language, { name, line: fn.line, endLine: fn.endLine }, logical);
+    const n = structure?.decisions ?? countRange(fn.line, Math.min(fn.endLine, lines.length) - 1, blocksIn(fn.line, fn.endLine));
     out.push({
       functionName: name,
       complexity: 1 + n,
