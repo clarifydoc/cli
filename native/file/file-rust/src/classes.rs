@@ -131,7 +131,7 @@ impl<'t> Reader<'t, '_> {
         };
         function.params.iter_mut().filter_map(|param| param.of.as_mut()).for_each(write);
         function.locals.iter_mut().map(|local| &mut local.of).for_each(write);
-        element_types::add(function, &self.forms.raw, self.plain, &self.stated, around.own);
+        element_types::add(function, self.forms, self.plain, &self.stated, around.own);
         if let Some(used) = self.used {
             state_wrappers::add(function, used);
         }
@@ -155,7 +155,7 @@ impl<'t> Reader<'t, '_> {
         }
     }
 
-    // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@c7e22d5de856
+    // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@a023f9c05036
     fn read_declaration(&self, class: &mut Class<'t>) {
         let row = class.line as usize - 1;
         class.restricted_to = self.privacy.scope_of(class.line, &class.name, Item::Type).map(Into::into);
@@ -457,7 +457,7 @@ fn condition(decorators: &[Cow<str>]) -> Option<String> {
 
 /// The types of a file. The functions that are methods of them move into them.
 ///
-// port: src/extractors/plugins/rust/classes.ts#extractRustClasses@c7e22d5de856
+// port: src/extractors/plugins/rust/classes.ts#extractRustClasses@a023f9c05036
 pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
     let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default(), used: program.once.used() };
     let mut classes = declared(forms, program);

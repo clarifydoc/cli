@@ -39,8 +39,8 @@ struct Site {
 /// A call has the last two names of its path: `self.kit.wash()` and `kit.wash()` are the same, and the second is left out as a
 /// name that is known. Where `kit` is a parameter or a local too, its type would count for the field. So such a call gets what
 /// it is made on, and the one that was left out is added. Where nothing says what the path begins with, the call stays as it is:
-/// a local often goes into a field of its own name. `raw` are the lines of the function, `text` the same as bodies are
-/// read.
+/// a local often goes into a field of its own name. `raw` are the lines of the function, `text` the same without comments
+/// and strings.
 ///
 // port: src/extractors/plugins/rust/path-receivers.ts#addPathReceivers@cab7504166e0
 pub fn add(function: &mut Function, raw: &[Line], text: &str) {
@@ -140,7 +140,6 @@ fn state_owner(call: &mut Call, owner: &str, is_typed: bool) {
 mod tests {
     use super::*;
     use crate::testkit::{record, with_forms};
-    use crate::text::plain;
     use file_program::Param;
 
     #[test]
@@ -159,7 +158,7 @@ mod tests {
             function.params = vec![param("kit", "Shirt"), param("stage", "Stage")];
             calls.iter().for_each(|&(name, line, column)| function.calls.push(Call::new(name, line, column)));
             held.iter().for_each(|&(name, line, column)| function.calls.hold(Call::new(name, line, column)));
-            add(&mut function, &forms.raw, plain(forms).text);
+            add(&mut function, &forms.raw, forms.code_text);
             (function.calls.iter().map(record).collect(), function.calls.held().map(record).collect())
         })
     }
@@ -175,6 +174,16 @@ mod tests {
         assert_eq!(list, [on(2, 20, "kit.wash", from_self), on(4, 2, "kit.fold", ""), on(3, 2, "kit.wash", "")]);
         let from_stage = r#","receiverUntyped":true,"receiverFrom":{"from":"stage.kit","member":true}"#;
         assert_eq!(held, [on(5, 8, "kit.get", from_stage)]);
+    }
+
+    #[test]
+    fn a_comment_and_a_string_make_no_call() {
+        let text =
+            "fn play(&self, kit: Shirt) {\n  /* self.kit.wash(); */ kit.wash(); /*\n  self.kit.wash() */\n  show(r#\"{\"a\": \"self.kit.wash()\"}\"#);\n}";
+        let (list, _) = read(text, &[("kit.wash", 2, 25)], &[]);
+        assert_eq!(list, [r#"{"name":"kit.wash","kind":"internal","target":null,"line":2,"column":25}"#]);
+        let (list, _) = read("fn play(&self, kit: Shirt) {\n  open(\"ftp://kits\"); kit.wash(); self /* own */ .kit.wash();\n}", &[("kit.wash", 2, 22)], &[]);
+        assert_eq!(list.len(), 2);
     }
 
     #[test]

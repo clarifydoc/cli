@@ -2,9 +2,10 @@ import { addRustElementTypes, type RustTypeEnv } from "./element-types.js";
 import { addWrappedStates, usedPaths } from "./state-wrappers.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { stripAngleGroups } from "../shared/path-utils.js";
+import { blankedText } from "../shared/brace-code.js";
 import { blankStringAwareComments } from "../shared/text-scan.js";
 import { itemsInMacros, restrictedScope } from "./module-privacy.js";
-import { splitRustList } from "./lexicon.js";
+import { RUST_LEXICON, splitRustList } from "./lexicon.js";
 import { rustMemberEffects, rustStaticMuts } from "./member-effects.js";
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 import { classHolders } from "../../../core/class-nesting.js";
@@ -59,6 +60,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
   const typeEnv: RustTypeEnv = {
     fields: new Map(classes.flatMap((c) => c.properties.filter((p) => p.type).map((p) => [`${c.name}.${p.name}`, p.type!] as const))),
     returns: new Map(fns.filter((f) => f.returnType && /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\b/.test(lines[f.line - 1] ?? "")).map((f) => [f.name, f.returnType!] as const)),
+    code: blankedText(lines, RUST_LEXICON).split("\n"),
     used: usedPaths(lines),
   };
   const stubs = new Map<string, ClassInfo>();

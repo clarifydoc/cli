@@ -64,6 +64,23 @@ impl Club {
     fn chain(&self, spare: Option<Shirt>) {
         self.spare.unwrap().wash();
     }
+    fn in_a_comment(&self, kit: &Shirt) {
+        /* self.kit.get(); */
+        kit.get();
+        kit.wash(); /* once
+        self.kit.wash() */
+    }
+    fn in_a_text(&self, kit: &Shirt) {
+        let help = r#"{"expr": "self.kit.get()"}"#;
+        kit.get();
+        let more = "how to:
+            self.kit.wash()
+        ";
+        kit.wash();
+    }
+    fn behind_a_comment(&self, kit: &Shirt) {
+        kick("https://league.example/kits"); kit.wash(); self /* own */ .kit.wash();
+    }
 }
 
 fn of_another(clubs: Vec<Club>, kit: &Shirt) {
@@ -108,6 +125,12 @@ describe("Rust calls on a field that shares its name with a parameter or a local
   it("stand beside the calls on the parameter itself", () => {
     expect(targets("field_then_param")).toEqual(["Kit.wash", "Shirt.wash"]);
     expect(targets("param_then_field")).toEqual(["Kit.get", "Shirt.get"]);
+  });
+
+  it("are none in a comment or a string", () => {
+    expect(targets("in_a_comment")).toEqual(["Shirt.get", "Shirt.wash"]);
+    expect(targets("in_a_text")).toEqual(["Shirt.get", "Shirt.wash"]);
+    expect(targets("behind_a_comment")).toEqual(["Kit.wash", "Shirt.wash"]);
   });
 
   it("have no type where the value they are read from has none", () => {

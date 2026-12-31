@@ -16,6 +16,8 @@ export interface RustTypeEnv {
   fields: ReadonlyMap<string, string>;
   /** Free functions of this file → their return type as written. */
   returns: ReadonlyMap<string, string>;
+  /** The lines of the file without comments and strings, each column where it was. */
+  code: readonly string[];
   /** What the file's `use` lines name, where it uses a framework that wraps shared state (state-wrappers.ts). */
   used?: UsedPaths | null;
 }
@@ -264,13 +266,13 @@ function closureNames(params: string): string[] {
  * (`{ name, type }`), plus `receiverType` on calls whose chain ends on a known class.
  */
 export function addRustElementTypes(fn: FunctionInfo, bodyLines: readonly string[], env: RustTypeEnv, selfType: string | null): void {
-  const clean = bodyLines.map((l) => blankStringLiterals(l.replace(/\/\/.*$/, "")));
-  const code = clean.join("\n");
-  addTypesOfValues(fn, clean, code, env, selfType);
-  addPathReceivers(fn, code);
+  const codeLines = env.code.slice(fn.line - 1, fn.endLine);
+  addTypesOfValues(fn, bodyLines.map((l) => blankStringLiterals(l.replace(/\/\/.*$/, ""))), codeLines, env, selfType);
+  addPathReceivers(fn, codeLines.join("\n"));
 }
 
-function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], code: string, env: RustTypeEnv, selfType: string | null): void {
+function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], codeLines: readonly string[], env: RustTypeEnv, selfType: string | null): void {
+  const code = clean.join("\n");
   if (!/\bfor\b|\|[^|]*\||\blet\b|\bmatch\b|\[|\.unwrap|\.lock/.test(code)) return;
   const bound = new Map<string, Set<string | null>>();
   // Names a `for` binds over a field or a call's result the file does not type, and how often each name is bound.
@@ -374,18 +376,18 @@ function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], code: stri
     if (own || !selfType || (owner === "" && hasSelf && bound.has(head))) return own;
     return env.fields.get(`${selfType}.${head}`) ?? null;
   };
+  let body = "";
   const starts: number[] = [];
-  for (let i = 0, at = 0; i < clean.length; at += clean[i++]!.length + 1) starts.push(at);
   // Calls whose receiver chain ends on a known class: `map.get(&k).unwrap().promote()`, `shared.lock().unwrap().promote()`.
   for (const call of fn.calls as CallInfo[]) {
     if (call.receiverType || call.receiverUntyped) continue;
     const parts = call.name.split(".");
     if (parts.length < 3 || !parts.slice(1, -1).every((p) => /^[a-z_]\w*\(\)$/.test(p))) continue;
-    const row = call.line - fn.line;
-    const column = call.column ?? 0;
-    // A line is cut at a `//`, the one of a URL as well: of a call behind it nothing is known.
-    const owner = column > clean[row]!.length ? null : ownerBefore(code, starts[row]! + column);
-    let t = typeOfHead(parts[0]!, owner);
+    if (starts.length === 0) {
+      body = codeLines.join("\n");
+      for (let i = 0, at = 0; i < codeLines.length; at += codeLines[i++]!.length + 1) starts.push(at);
+    }
+    let t = typeOfHead(parts[0]!, ownerBefore(body, starts[call.line - fn.line]! + (call.column ?? 0)));
     for (const step of parts.slice(1, -1)) {
       if (!t) break;
       t = stepType(t, step.replace(/\(\)$/, ""));

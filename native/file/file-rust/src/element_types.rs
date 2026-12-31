@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use file_core::Line;
-use file_program::{add_once, Call, Code, Function, Local};
+use file_program::{add_once, Call, Code, Forms, Function, Local};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{closing, trim, trim_end, trim_start, Hidden, Ordered};
@@ -223,20 +223,21 @@ fn takes_items(member: &str) -> bool {
     )
 }
 
-/// Adds the types of the names that a body binds, and of the receivers of its calls. `raw` are the lines of the file, `plain`
-/// is the file as bodies are read.
+/// Adds the types of the names that a body binds, and of the receivers of its calls. `plain` is the file as bodies are read.
+/// What a call is made on is read of the text without comments and strings, where each column is as it was.
 ///
-// port: src/extractors/plugins/rust/element-types.ts#addRustElementTypes@1bb64e3066ae
-pub fn add<'t>(function: &mut Function<'t>, raw: &[Line], plain: &Code<'t>, stated: &Stated<'t>, own: Option<&'t str>) {
+// port: src/extractors/plugins/rust/element-types.ts#addRustElementTypes@93256829f17d
+pub fn add<'t>(function: &mut Function<'t>, forms: &'t Forms<'t>, plain: &Code<'t>, stated: &Stated<'t>, own: Option<&'t str>) {
     let row = function.line as usize - 1;
-    let text = plain.rows(row, (function.end_line as usize).min(plain.count())).0;
-    let raw = &raw[row.min(raw.len())..];
-    add_types(function, raw, text, stated, own);
-    path_receivers::add(function, raw, text);
+    let end = (function.end_line as usize).min(plain.count());
+    let code = forms.rows(forms.code_text, row, end);
+    let raw = &forms.raw[row.min(forms.count())..];
+    add_types(function, raw, (plain.rows(row, end).0, code), stated, own);
+    path_receivers::add(function, raw, code);
 }
 
-// port: src/extractors/plugins/rust/element-types.ts#addTypesOfValues@23fe5d152951
-fn add_types<'t>(function: &mut Function<'t>, raw: &[Line], text: &'t str, stated: &Stated<'t>, own: Option<&'t str>) {
+// port: src/extractors/plugins/rust/element-types.ts#addTypesOfValues@a8209f0f05ac
+fn add_types<'t>(function: &mut Function<'t>, raw: &[Line], (text, code): (&'t str, &str), stated: &Stated<'t>, own: Option<&'t str>) {
     if !js_regex!(r"\bfor\b|\|[^|]*\||\blet\b|\bmatch\b|\[|\.unwrap|\.lock").test(text) {
         return;
     }
@@ -264,16 +265,15 @@ fn add_types<'t>(function: &mut Function<'t>, raw: &[Line], text: &'t str, state
         }
         names.read_closures(segment.text);
     }
-    type_receivers(function, raw, text, &names);
+    type_receivers(function, raw, code, js_regex!(r"\bself\b").test(text), &names);
     add_indexed_calls(function, raw, text, &names);
     add_locals(function, &names);
 }
 
 /// `club.kits().first().wash()`: the type of what the call is made on, where each part before it is known.
-fn type_receivers<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, names: &Names<'t, '_>) {
+fn type_receivers<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, has_self: bool, names: &Names<'t, '_>) {
     let first = function.line;
     let mut starts: Vec<usize> = Vec::new();
-    let has_self = js_regex!(r"\bself\b").test(text);
     for call in function.calls.iter_mut() {
         if !call.name.contains("()") || call.facts().receiver_type.as_deref().is_some_and(|of| !of.is_empty()) || call.facts().receiver_untyped {
             continue;
@@ -287,10 +287,7 @@ fn type_receivers<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, nam
             starts.extend(std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)));
         }
         let row = (call.line - first) as usize;
-        let at = starts[row] + byte_of(&raw[row], call.column as usize);
-        // A line is cut at a `//`, the one of a URL as well: of a call behind it nothing is known.
-        let end = starts.get(row + 1).map_or(text.len(), |next| next - 1);
-        let owner = if at > end { None } else { owner_before(text, at) };
+        let owner = owner_before(text, starts[row] + byte_of(&raw[row], call.column as usize));
         let mut of = names.of_head(head, owner.as_deref(), has_self);
         for step in steps {
             of = of.filter(|of| !of.is_empty()).and_then(|of| step_from(of, step.trim_end_matches("()")));
@@ -432,7 +429,7 @@ mod tests {
         with_forms(text, |forms| {
             let mut function = Function::new("rank", 1, forms.count() as u32);
             function.params = vec![Param { name: "clubs".into(), of: Some("&[Club]".into()), ..Param::default() }];
-            add(&mut function, &forms.raw, &plain(forms), &stated(), Some("League"));
+            add(&mut function, forms, &plain(forms), &stated(), Some("League"));
             function.locals.iter().map(record).collect()
         })
     }
@@ -468,19 +465,19 @@ mod tests {
             let mut function = Function::new("rank", 1, 4);
             function.params = vec![Param { name: "clubs".into(), of: Some("Vec<Club>".into()), ..Param::default() }];
             function.calls.push(Call::new("clubs.first().unwrap().play", 2, 1));
-            add(&mut function, &forms.raw, &plain(forms), &stated(), Some("League"));
+            add(&mut function, forms, &plain(forms), &stated(), Some("League"));
             let calls: Vec<_> = function.calls.iter().map(|call| (&*call.name, call.line, call.column, call.receiver_type().unwrap_or(""))).collect();
             assert_eq!(calls, [("clubs.first().unwrap().play", 2, 1, "Club"), ("clubs[].play", 2, 15, "Club"), ("clubs[].play", 3, 2, "Club")]);
         });
     }
 
     #[test]
-    fn a_call_behind_the_place_where_a_line_is_cut_is_typed_by_its_name() {
+    fn a_call_behind_a_url_is_typed_by_its_name() {
         with_forms("fn rank() {\n  let a = clubs; kick(\"é://club\", clubs.first().unwrap().play()); }", |forms| {
             let mut function = Function::new("rank", 1, 2);
             function.params = vec![Param { name: "clubs".into(), of: Some("Vec<Club>".into()), ..Param::default() }];
             function.calls.push(Call::new("clubs.first().unwrap().play", 2, 34));
-            add(&mut function, &forms.raw, &plain(forms), &stated(), Some("League"));
+            add(&mut function, forms, &plain(forms), &stated(), Some("League"));
             assert_eq!(function.calls.iter().next().and_then(|call| call.receiver_type()), Some("Club"));
         });
     }
