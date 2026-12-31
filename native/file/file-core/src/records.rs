@@ -345,7 +345,7 @@ impl<'a> Facts<'a> {
         }
         self.put("classes", &classes);
         self.put("entityRelations", relations);
-        // port: src/core/type-reference-extractor.ts#emitClassRefs@025b8f70b1f1
+        // port: src/core/type-reference-extractor.ts#emitClassRefs@23cfe2282990
         for class in &classes {
             let own = of_class.get(class.name).map_or(&[][..], |own| own);
             if let Some(name) = class.extends {

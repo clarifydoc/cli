@@ -45,7 +45,7 @@ impl Cx<'_, '_> {
         self.caches.flow.parents.get_or_try(class, || self.stated_parent(class))
     }
 
-    // port: src/core/symbol-linker.ts#parentClassOf@b60e6c2af3ae
+    // port: src/core/symbol-linker.ts#parentClassOf@2b5d273b91ae
     fn stated_parent(self, class: TypeRef) -> Res<Option<TypeRef>> {
         let Told::Is(written) = self.stated_base(class.name, class.file)? else { return Ok(None) };
         let written = self.run.texts.get(written);
@@ -85,7 +85,7 @@ impl Cx<'_, '_> {
     /// The class `base` that the path `written` leads to from `file`. Through a whole module (`league.Ground`) it is the one
     /// that no function holds, and none where functions hold them all. A language whose nested classes are members of their
     /// owner has that read by the path already.
-    // port: src/core/symbol-linker.ts#baseInModule@55be8a7480ce
+    // port: src/core/symbol-linker.ts#baseInModule@5d56f3f1cc40
     fn base_in_module(self, written: &str, file: FileId, base: TypeRef) -> Res<Option<TypeRef>> {
         if base.file == file || self.nested_are_members(file) {
             return Ok(Some(base));

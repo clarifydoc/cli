@@ -35,7 +35,7 @@ impl<'r, 'm> ClassIndex<'r, 'm> {
     /// The class that a supertype means which a file writes, in the header of a class where one is given: the one that its
     /// package or namespace holds, then a class of the file, then what an import binds the name or what stands before it to,
     /// then the rules of [`TypeResolver`].
-    // port: src/core/class-index.ts#buildClassIndex@1415063b09f4
+    // port: src/core/class-index.ts#buildClassIndex@445cbd2c0190
     pub fn resolve(&self, from: FileId, written: &str, header: Option<Id<ClassInfo>>) -> Res<Option<ClassRef>> {
         let (cx, texts) = (self.cx, &self.cx.run.texts);
         // A text that nobody holds is the name of no class.

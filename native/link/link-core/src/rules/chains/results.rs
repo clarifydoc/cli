@@ -52,7 +52,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// What a function gives that is declared with the type. `by` is the function: its lines say which of two classes of one
     /// name in its file the type means. An awaited type loses the task or promise around it first.
-    // port: src/core/symbol-linker.ts#returnedPoint@9da2766105f7
+    // port: src/core/symbol-linker.ts#returnedPoint@735f6f9230d2
     pub(crate) fn returned_point(
         self,
         return_type: Option<Text>,

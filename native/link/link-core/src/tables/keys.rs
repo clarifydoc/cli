@@ -21,7 +21,7 @@ pub(crate) fn type_leaf(written: &str) -> &str {
 }
 
 /// The own name of a supertype as it is written: `Base` of `Base<T>`, `club.Base`, `App\Base` and `Base(metaclass=M)`.
-// port: src/core/symbol-linker.ts#writtenTypeLeaf@f0724ce93b6a
+// port: src/core/symbol-linker.ts#writtenTypeLeaf@914dd98d1739
 pub(crate) fn written_type_leaf(written: &str) -> &str {
     let bare = before_brackets(written);
     let part = model::trim(bare).rsplit(['.', '\\']).next().unwrap_or("");

@@ -66,7 +66,7 @@ import { getLanguageForFile } from "../parsers/language-map.js";
 import { packageMatchingFor } from "../extractors/registry.js";
 import { declaresSchemaTypes, factsFor, hooksFor, loadedFactsFor, packageEcosystemsOf, packageKeysOf, sharedFacts } from "./plugin-facts.js";
 import { buildImportDirectoryResolver, narrowedImportBindings, packageRootLookup, packageRootsOf, packagesOfLanguage, type ImportDirectoryResolver } from "./import-directories.js";
-import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace } from "./typed-receivers.js";
+import { SELF_HEADS, bareSupertypeName, declaredSupertypes, isConstructor, sameTypeSpace, writtenPath } from "./typed-receivers.js";
 import { inOrdinalOrder } from "./ordinal.js";
 import { splitTopLevel } from "../extractors/shared/split-top-level.js";
 import { destructuredProps } from "../extractors/shared/destructuring.js";
@@ -10289,7 +10289,7 @@ function qualifierFits(ctx: LinkContext, written: string, file: string): boolean
 function baseInModule(ctx: LinkContext, written: string, file: string, base: { typeName: string; typeFile: string }): string | null {
   const analysis = ctx.analysisAt.get(file)!;
   if (base.typeFile === file || factsFor(analysis.language as Language)?.nestedClassesAreMembers) return base.typeName;
-  const path = written.replace(/[<[(].*$/s, "").trim().split(/\.|::|\\/);
+  const path = writtenPath(written);
   if (path.length < 2 || moduleDeclaring(ctx, analysis, path[path.length - 2]!, base.typeName) !== base.typeFile) return base.typeName;
   return moduleMemberKey(ctx, base.typeFile, base.typeName);
 }
@@ -10339,7 +10339,7 @@ function parentClassOf(ctx: LinkContext, className: string, classFile: string): 
     // a function holds: the module a namespace import binds to the qualifier, where that file declares the name (its
     // module-level one); else, where the file has no other class of the name and no import binds the qualifier, the one
     // other file's that declares it.
-    const path = written.replace(/[<[(].*$/s, "").trim().split(/\.|::|\\/);
+    const path = writtenPath(written);
     const owner = path.length > 1 ? path[path.length - 2]! : undefined;
     // Through a class only where the whole qualifier is the file's own (`Outer.Club`; `league.Outer.Club` is the module's).
     const throughClass = owner !== undefined && analysis.classes.some((c) => c.name === path[0]);
@@ -11534,7 +11534,7 @@ const CLASS_FILES_CAP = 32;
 
 /** A supertype's own name as written (`Base<T>`, `pkg.Base`, `App\Base`, `Base(metaclass=M)` → `Base`). */
 function writtenTypeLeaf(t: string): string {
-  return t.replace(/[<[(].*$/s, "").trim().split(/\.|::|\\/).pop() ?? "";
+  return writtenPath(t).pop()!;
 }
 
 /** `file\0className` → the class declaration, for direct member lookups; of a function's own class and one no function holds, the latter. */
@@ -19072,6 +19072,18 @@ function receiverTypeRefuses(
 }
 
 /**
+ * The class that the prefix of a whole module leads a receiver to (`away.Club.open().train()`, `away.Club().train().kick()`,
+ * `away.Club.first.train()`). A path without a call has to go on through a member of the class.
+ */
+function classBehindPrefix(ctx: LinkContext, analysis: FileAnalysis, receiver: readonly ChainSegment[]): { typeName: string; typeFile: string } | null {
+  const [head, cls, after] = receiver;
+  if (!head || !cls || !after || head.call || !analysis.imports.some((i) => i.isNamespace && i.specifiers.includes(head.name))) return null;
+  const ref = moduleQualifiedType(ctx, `${head.name}.${cls.name}`, cls.name, analysis.filePath);
+  if (!ref || receiver.some((r) => r.call)) return ref;
+  return ctx.classAt.get(memberKey(ref.typeFile, ref.typeName))?.properties.some((p) => p.name === after.name) ? ref : null;
+}
+
+/**
  * Where a receiver chain ends: its head as the enclosing callable scopes it
  * (or a constructed instance, an own method's result, a project class), then
  * each further segment as a member of the previous one's class — a field
@@ -19201,16 +19213,10 @@ function chainPoint(
         }
       }
     }
-    // `away.Club.open().train()`, `away.Club().train().kick()`, `away.Club.first.train()`: the class that the prefix of a whole
-    // module leads to. A path without a call has to go on through a member of the class.
-    if (!point && receiver.length >= 3 && !head.call && analysis.imports.some((i) => i.isNamespace && i.specifiers.includes(head.name))) {
-      const cls = receiver[1]!.name;
-      const ref = moduleQualifiedType(ctx, `${head.name}.${cls}`, cls, sourceFile);
-      const goesOn = receiver.some((r) => r.call) || (ref && ctx.classAt.get(memberKey(ref.typeFile, ref.typeName))?.properties.some((p) => p.name === receiver[2]!.name));
-      if (ref && goesOn) {
-        point = { ...ref, member: "", consumer, container: false };
-        rest = receiver.slice(depth > 0 && !receiver[1]!.call && receiver[2]!.call && isConstructorCall(analysis.language, receiver[2]!.name) ? 3 : 2);
-      }
+    const prefixed = point ? null : classBehindPrefix(ctx, analysis, receiver);
+    if (prefixed) {
+      point = { ...prefixed, member: "", consumer, container: false };
+      rest = receiver.slice(depth > 0 && !receiver[1]!.call && receiver[2]!.call && isConstructorCall(analysis.language, receiver[2]!.name) ? 3 : 2);
     }
     // `Factory::getInstance()->run()` — a call on a project class itself; `PlayerService.instance.add()` — a
     // static member of one.
@@ -21378,6 +21384,7 @@ function returnedPoint(
 ): InjectionPoint | null {
   if (!returnType) return null;
   const pointOf = (ref: Pick<InjectionPoint, "typeName" | "typeFile">): InjectionPoint => ({ ...ref, member: "", consumer: receiver.consumer, container: false });
+  const libraryPoint = (typeName: string): InjectionPoint => ({ ...pointOf({ typeName, typeFile: null }), library: true });
   let written = returnType.trim();
   if (awaited) {
     const language = (ctx.languageOf.get(declFile) ?? "") as Language;
@@ -21395,7 +21402,7 @@ function returnedPoint(
   const typeName = receiverTypeName(written, (ctx.languageOf.get(declFile) ?? "") as Language);
   if (!typeName) return null;
   const atPath = by?.returnPath ? returnedAtPath(ctx, by.returnPath, typeName, declFile, by.line) : undefined;
-  if (atPath !== undefined) return atPath ? pointOf(atPath) : { ...pointOf({ typeName, typeFile: null }), library: true };
+  if (atPath !== undefined) return atPath ? pointOf(atPath) : libraryPoint(typeName);
   const declared = by && !/[.:]/.test(written) ? ctx.analysisAt.get(declFile) : undefined;
   const local = declared && functionTwin(declared, by!.line, typeName, !by!.returnsOwnClass);
   if (local) return pointOf({ typeName: classKey(local), typeFile: declFile });
@@ -21409,7 +21416,7 @@ function returnedPoint(
   // One with type arguments may stand for what it holds (`web::Data<Club>`).
   if (byPath === null) {
     const holds = /^\s*</.test(written.slice(written.lastIndexOf(typeName) + typeName.length));
-    return holds || !hasHiddenNamesake(ctx, typeName, declFile) ? null : { ...pointOf({ typeName, typeFile: null }), library: true };
+    return holds || !hasHiddenNamesake(ctx, typeName, declFile) ? null : libraryPoint(typeName);
   }
   // `Club.Kit` where a nested class is an attribute of its owner: the one that owner has, not a namesake.
   const path = factsFor(ctx.languageOf.get(declFile) as Language)?.nestedClassesAreMembers ? pathTo(written, typeName) : [];
@@ -23559,15 +23566,15 @@ function pathTypeRef(ctx: LinkContext, written: string, typeName: string, file: 
   if (reached.length > 0 || head === rule.ownModule) return undefined;
   if (declaresAtFileLevel(ctx, analysis, typeName)) return null;
   if (!hasHiddenNamesake(ctx, typeName, file)) return undefined;
-  const paths = pathFromImports(analysis, receiverType.split(rule.separator), rule.separator);
+  const paths = pathsBefore(analysis, receiverType.split(rule.separator), rule.separator);
   // `tempfile::TempDir`: a library's type, of which the project declares parts at most. With the hidden namesakes gone the
   // bare name would settle for the one they leave.
-  const library = (paths.length > 0 ? paths : [head]).every((source) => handsLibraryType(ctx, analysis, source, typeName));
+  const library = paths.every((source) => handsLibraryType(ctx, analysis, source, typeName));
   const open = declarationCandidates(ctx.classAt, typeName, nameableClassFiles(ctx, typeName, file).filter((f) => !library || ctx.classAt.get(memberKey(f, typeName))?.extension === true), "declared");
   if (library) return open.length === 1 ? { typeName, typeFile: open[0]! } : open.length > 1 ? undefined : null;
   // `league::Club` of `league.rs`, or of `league/club.rs`: a module hands on what the files below it declare. A path that
   // leads nowhere the linker can follow says nothing, and the bare name's rules choose.
-  const modules = (paths.length > 0 ? paths : [head]).map((path) => path.split(rule.separator).at(-1)!);
+  const modules = paths.map((path) => path.split(rule.separator).at(-1)!);
   const named = open.filter((f) => modules.includes(moduleNameOf(f, manifest.directoryIndexStems) ?? "") || f.split("/").slice(0, -1).some((dir) => modules.includes(dir)));
   return named.length === 1 ? { typeName, typeFile: named[0]! } : undefined;
 }
@@ -23587,9 +23594,7 @@ function handsLibraryType(ctx: LinkContext, analysis: FileAnalysis, source: stri
 function pathOfLibrary(ctx: LinkContext, analysis: FileAnalysis, written: string, typeName: string): boolean {
   const separator = factsFor(analysis.language as Language)?.pathCallTypesNeedScope?.separator;
   const segs = separator ? writtenNameOf(written, typeName, separator)?.split(separator) : undefined;
-  if (!separator || !segs || segs.length < 2) return false;
-  const paths = pathFromImports(analysis, segs, separator);
-  return (paths.length > 0 ? paths : [segs.slice(0, -1).join(separator)]).every((source) => handsLibraryType(ctx, analysis, source, typeName));
+  return !!separator && !!segs && segs.length > 1 && pathsBefore(analysis, segs, separator).every((source) => handsLibraryType(ctx, analysis, source, typeName));
 }
 
 /** The first name of type `typeName` in a type as written, with the path in front of it (`Result<spare::Store, Store>` → `spare::Store`). */
@@ -23814,6 +23819,12 @@ function followPath(ctx: LinkContext, analysis: FileAnalysis, segs: readonly str
 /** The module path in front of a written type with its head spelled out as each import binding it does (`g` of `use crate::garage as g;` → `crate::garage`). */
 const pathFromImports = (analysis: FileAnalysis, segs: readonly string[], separator: string): string[] =>
   analysis.imports.filter((imp) => imp.specifiers.includes(segs[0]!)).map((imp) => [imp.source, ownValue(imp.aliases, segs[0]!) ?? segs[0]!, ...segs.slice(1, -1)].join(separator));
+
+/** The module paths a written type may stand behind: those of the imports binding its first name, else the one it is written with. */
+const pathsBefore = (analysis: FileAnalysis, segs: readonly string[], separator: string): string[] => {
+  const paths = pathFromImports(analysis, segs, separator);
+  return paths.length > 0 ? paths : [segs.slice(0, -1).join(separator)];
+};
 
 /** The files declaring `typeName` that the path `receiverType` leads to from `analysis` (`followPath`), in one walk however many files declare the name. */
 function pathReaches(ctx: LinkContext, analysis: FileAnalysis, receiverType: string, typeName: string, separator: string): readonly string[] {

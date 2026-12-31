@@ -39,7 +39,7 @@ pub fn before_brackets(written: &str) -> &str {
 
 /// The simple name of a supertype as written: `Base<T>`, `App.Domain.IRepo`, `\\App\\Repo\\IRepo`, `Mod::Name`, `Base(…)`. An empty
 /// last part is passed over.
-// port: src/core/typed-receivers.ts#bareSupertypeName@40b8ea2153f6
+// port: src/core/typed-receivers.ts#bareSupertypeName@2d6bb1760c5f
 pub fn bare_supertype_name(written: &str) -> &str {
     let bare = before_brackets(written);
     let parts = trim(bare).split(['\\', '.']).flat_map(|part| part.split("::"));

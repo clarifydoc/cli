@@ -52,7 +52,7 @@ struct References<'o, 'a> {
 }
 
 impl References<'_, '_> {
-    // port: src/core/type-reference-extractor.ts#emitClassRefs@025b8f70b1f1
+    // port: src/core/type-reference-extractor.ts#emitClassRefs@23cfe2282990
     fn class(&mut self, class: &Class, relations: &[&Relation], outer: Placeholders) {
         let mut unknown = outer;
         unknown.push(&class.type_parameters);
@@ -77,7 +77,7 @@ impl References<'_, '_> {
         }
     }
 
-    // port: src/core/type-reference-extractor.ts#emitFunctionRefs@e326cce7718f
+    // port: src/core/type-reference-extractor.ts#emitFunctionRefs@aba6ac122c26
     fn signature(&mut self, function: &Function, symbol: &str, class: Option<&str>, outer: &[&[Cow<str>]]) {
         let mut unknown = outer.to_vec();
         unknown.push(&function.type_parameters);

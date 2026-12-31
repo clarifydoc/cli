@@ -90,8 +90,7 @@ function emitClassRefs(cls: ClassInfo, a: FileAnalysis, language: Language, refs
   for (const prop of cls.properties ?? []) {
     if (!prop.type) continue;
     const at = refs.length;
-    emitTypeRefs(prop.type, "field", { ...baseCtx, sourceSymbol: `${classSymbol}.${prop.name}` }, refs);
-    keepWrittenPath(refs, at, prop.typePath);
+    emitWrittenType(prop.type, prop.typePath, "field", { ...baseCtx, sourceSymbol: `${classSymbol}.${prop.name}` }, refs);
     // A member the reader says never sees its class's type parameters (a static field) keeps them as project names.
     dropShadowed(refs, at, prop.seesOuterTypeParameters === false ? undefined : shadow);
   }
@@ -131,6 +130,13 @@ function keepWrittenPath(refs: TypeReference[], from: number, path: string | und
   }
 }
 
+/** `emitTypeRefs` of a type that may be written through its namespace (`keepWrittenPath`). */
+function emitWrittenType(type: string, path: string | undefined, kind: TypeUsageKind, ctx: TypeRefContext, refs: TypeReference[]): void {
+  const start = refs.length;
+  emitTypeRefs(type, kind, ctx, refs);
+  keepWrittenPath(refs, start, path);
+}
+
 /** The names a class's or function's own type-parameter list binds. */
 function boundNames(decl: { typeParameterNames?: string[]; typeParameters?: string[]; generic?: { typeParams: string[] } }): ReadonlySet<string> | undefined {
   const names = [...(decl.typeParameterNames ?? []), ...(decl.typeParameters ?? []), ...(decl.generic?.typeParams ?? [])];
@@ -153,17 +159,8 @@ function emitFunctionRefs(
   const ctx: TypeRefContext = { filePath, language, line: fn.line, sourceSymbol, sourceClass };
   const own = boundNames(fn);
   const start = refs.length;
-  for (const param of fn.params ?? []) {
-    if (!param.type) continue;
-    const at = refs.length;
-    emitTypeRefs(param.type, "parameter", ctx, refs);
-    keepWrittenPath(refs, at, param.typePath);
-  }
-  if (fn.returnType) {
-    const at = refs.length;
-    emitTypeRefs(fn.returnType, "return", ctx, refs);
-    keepWrittenPath(refs, at, fn.returnTypePath);
-  }
+  for (const param of fn.params ?? []) if (param.type) emitWrittenType(param.type, param.typePath, "parameter", ctx, refs);
+  if (fn.returnType) emitWrittenType(fn.returnType, fn.returnTypePath, "return", ctx, refs);
   // `pick<Player>(p: Player): Player`: the name is the function's placeholder, whatever class of that name the project has.
   // A member the reader says never sees its class's type parameters (`class Squad<Player> { static make(p: Player) }`).
   const outer = fn.seesOuterTypeParameters === false ? undefined : classShadow;

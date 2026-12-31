@@ -212,8 +212,12 @@ export function declaredSupertypes(cls: ClassInfo, analysis: FileAnalysis): stri
 /** `Base<T>` / `App.Domain.IRepo` / `\\App\\Repo\\IRepo` / `Mod::Name` → the simple name. */
 export function bareSupertypeName(raw: string | null | undefined): string {
   if (!raw) return "";
-  const noGenerics = raw.replace(/[<[(].*$/s, "").trim();
-  return noGenerics.split(/\\|::|\./).filter(Boolean).pop() ?? "";
+  return writtenPath(raw).filter(Boolean).pop() ?? "";
+}
+
+/** The names of the path a type is written with, without what its brackets hold: `league.Club<T>`, `League\Club`, `league::Club` → `league`, `Club`. */
+export function writtenPath(written: string): string[] {
+  return written.replace(/[<[(].*$/s, "").trim().split(/\\|::|\./);
 }
 
 /** The prefixes that alone lead to what their import brings in (Dart `import 'club.dart' as away;`). */

@@ -34,7 +34,7 @@ impl<'m> Cx<'_, 'm> {
     /// The file of the type that a path in the file leads to (`crate::spare::Store`, `spare::Store` under `use crate::spare;`):
     /// the one declaration that the path reaches. [`Told::Nothing`] where it reaches none while the file declares a type of the
     /// name itself, which no path out of it means. [`Told::Unsaid`] where the written type is no such path.
-    // port: src/core/symbol-linker.ts#pathTypeRef@4f82e6f8fbaa
+    // port: src/core/symbol-linker.ts#pathTypeRef@6267b58eefee
     pub(crate) fn path_type_ref(self, written: &str, name: Text, file: FileId, line: Option<u32>) -> Res<Told<FileId>> {
         let Some((rule, separator)) = self.scope_rule(file).filter(|(_, separator)| written.contains(separator)) else { return Ok(Told::Unsaid) };
         let (run, model, analysis) = (self.run, self.run.model(), self.run.analysis(file));
@@ -76,11 +76,7 @@ impl<'m> Cx<'_, 'm> {
         if !self.has_hidden_namesake(name, file)? {
             return Ok(Told::Unsaid);
         }
-        let mut paths = self.path_from_imports(file, segments, separator);
-        if paths.is_empty() {
-            paths.push(head);
-        }
-        self.path_past_hidden(name, file, &paths, separator)
+        self.path_past_hidden(name, file, &self.paths_before(file, segments, separator), separator)
     }
 
     /// The type of a path that leads to no file, where the file cannot name some of its namesakes. With those gone the bare
@@ -116,19 +112,12 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// Whether the path that a type is written with (`kit::Club`) is a library's, by every import that binds its first name.
-    // port: src/core/symbol-linker.ts#pathOfLibrary@33ee8b4e0734
+    // port: src/core/symbol-linker.ts#pathOfLibrary@06913fb5eae8
     pub(crate) fn path_of_library(self, written: &str, name: Text, file: FileId) -> Res<bool> {
         let Some((_, separator)) = self.scope_rule(file) else { return Ok(false) };
         let Some(receiver) = written_name_of(written, self.run.texts.get(name), separator) else { return Ok(false) };
         let segments: Vec<&str> = receiver.split(separator).collect();
-        if segments.len() < 2 {
-            return Ok(false);
-        }
-        let mut paths = self.path_from_imports(file, &segments, separator);
-        if paths.is_empty() {
-            paths.push(segments[..segments.len() - 1].join(separator));
-        }
-        self.each_hands_library_type(name, file, &paths)
+        Ok(segments.len() > 1 && self.each_hands_library_type(name, file, &self.paths_before(file, &segments, separator))?)
     }
 
     fn each_hands_library_type(self, name: Text, file: FileId, paths: &[String]) -> Res<bool> {
@@ -194,6 +183,18 @@ impl<'m> Cx<'_, 'm> {
             front.iter().chain(rest).copied().collect::<Vec<_>>().join(separator)
         });
         spelled.collect()
+    }
+
+    /// The module paths that a written type may stand behind: those of the imports that bind its first name, else the one it is
+    /// written with.
+    // port: src/core/symbol-linker.ts#pathsBefore@aff13a98ab6c
+    fn paths_before(self, file: FileId, segments: &[&str], separator: &str) -> Vec<String> {
+        let paths = self.path_from_imports(file, segments, separator);
+        if paths.is_empty() {
+            vec![segments[..segments.len() - 1].join(separator)]
+        } else {
+            paths
+        }
     }
 
     /// The files that declare the type and that the path leads to, in one walk however many files declare the name.

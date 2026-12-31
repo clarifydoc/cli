@@ -76,7 +76,7 @@ impl<'m> Cx<'_, 'm> {
     /// What the receiver is. `depth` counts the calls that were followed to type a local. `awaited` says that the value is
     /// awaited: its last call gives what its task resolves to. `branches` takes the types that the branches of the head give
     /// it, where they differ.
-    // port: src/core/symbol-linker.ts#chainPoint@e1ce0e43c8c8
+    // port: src/core/symbol-linker.ts#chainPoint@59adc0fcc519
     pub(crate) fn chain_point(
         self,
         place: Place,
@@ -307,6 +307,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// The class that the prefix of a whole module leads to (`away.Club.open().train()`, `away.Club().train().kick()`,
     /// `away.Club.first.train()`). A path without a call has to go on through a member of the class.
+    // port: src/core/symbol-linker.ts#classBehindPrefix@87e5a0ec2946
     fn class_behind_prefix(self, asked: Asked) -> Res<Option<Head>> {
         let Asked { place, receiver, depth, .. } = asked;
         let Place { file, consumer, .. } = place;

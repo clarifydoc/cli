@@ -3,7 +3,7 @@ import type { ClassIndex, ClassRef, ImportIndex, SupertypeRef } from "../types/p
 import { closestByDir } from "./definition-pick.js";
 import { createWrittenSupertypes, type OutsideImports } from "./written-supertypes.js";
 import { buildFilePathMap, resolveTarget } from "../extractors/shared/link-scoring.js";
-import { bareSupertypeName, declaredSupertypes, sameTypeSpace } from "./typed-receivers.js";
+import { bareSupertypeName, declaredSupertypes, sameTypeSpace, writtenPath } from "./typed-receivers.js";
 
 /** How deep `ancestors` follows a chain before giving up — real hierarchies are far shallower. */
 const MAX_DEPTH = 8;
@@ -92,8 +92,8 @@ export function buildClassIndex(analyses: readonly FileAnalysis[], importIndex: 
     // An import binding names the file: `from .base import BaseViewSet`, or a
     // module alias qualifying the name (`base.BaseViewSet`, `import base`), or
     // the whole dotted module an import binds (`league.base.Club` on `import league.base`).
-    const segments = written.replace(/[<[(].*$/s, "").trim().split(/\\|::|\./);
-    const head = segments[0] ?? "";
+    const segments = writtenPath(written);
+    const head = segments[0]!;
     const qualifier = segments.length > 2 && !/\\|::/.test(written) ? segments.slice(0, -1).join(".") : "";
     for (const binding of new Set([name, qualifier, head])) {
       if (!binding) continue;
@@ -134,7 +134,7 @@ export function buildClassIndex(analyses: readonly FileAnalysis[], importIndex: 
         const name = bareSupertypeName(written);
         if (!name) continue;
         const target = resolve(ref.filePath, written, ref.cls);
-        const head = written.replace(/[<[(].*$/s, "").trim().split(/\\|::|\./)[0] ?? "";
+        const head = writtenPath(written)[0]!;
         out.push({
           written,
           name,
