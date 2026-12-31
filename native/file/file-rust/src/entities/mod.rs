@@ -8,6 +8,7 @@ mod sea_orm;
 mod tests;
 
 use file_program::{statements, Class, Draft, Entities, Field, Texts};
+use file_core::Line;
 use js_regex::js_regex;
 
 /// What begins a comment in the lines that are read here.
@@ -21,12 +22,13 @@ pub fn entities<'t>(texts: &Texts<'t>, _draft: &Draft<'t>) -> Entities<'t> {
     if !js_regex!(r"\btable!\s*\{|\bdiesel\b|\bQueryable\b|\bInsertable\b|\bDeriveEntityModel\b|\bsea_orm\b").test(texts.text) {
         return Entities::default();
     }
-    find(&texts.forms.raw.iter().map(|line| line.text).collect::<Vec<_>>())
+    let texts_of = |lines: &[Line<'t>]| lines.iter().map(|line| line.text).collect::<Vec<_>>();
+    find(&texts_of(&texts.forms.raw), &texts_of(&texts.forms.code))
 }
 
-fn find<'t>(lines: &[&str]) -> Entities<'t> {
+fn find<'t>(lines: &[&str], code: &[&str]) -> Entities<'t> {
     let statements = statements(lines.iter().copied(), COMMENTS);
-    let mut found = Entities { entities: diesel::tables(lines), relations: diesel::relations(&statements) };
+    let mut found = Entities { entities: diesel::tables(lines, code), relations: diesel::relations(&statements) };
     sea_orm::read(lines, &statements, &mut found);
     found
 }

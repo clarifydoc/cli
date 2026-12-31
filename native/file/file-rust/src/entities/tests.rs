@@ -1,10 +1,16 @@
 use file_program::{Relation, Said};
 
 use super::*;
+use crate::testkit::with_forms;
 
 fn read(text: &str) -> Entities<'static> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    find(&lines)
+    let texts_of = |lines: &[Line]| lines.iter().map(|line| line.text.to_owned()).collect::<Vec<_>>();
+    let (raw, code) = with_forms(text, |forms| (texts_of(&forms.raw), texts_of(&forms.code)));
+    find(&borrowed(&raw), &borrowed(&code))
+}
+
+fn borrowed(lines: &[String]) -> Vec<&str> {
+    lines.iter().map(String::as_str).collect()
 }
 
 /// `name first-last: column type, ..`
@@ -42,14 +48,19 @@ fn a_table_is_an_entity() {
 
 #[test]
 fn a_block_ends_with_its_brace() {
-    // The macro is looked for in comments as well.
-    let text = "table! { /* } */\n  clubs { /*\n } */ id -> Int4, // }\n    name -> \"}\", /* a */ }\n}\n// table!\ncar {\n}";
+    let text = "table! { /* } */\n  clubs { /*\n } */ id -> Int4, // }\n    name -> \"}\", /* a */ }\n}\ntable! //\ncar {\n}";
     assert_eq!(told(text), ["Club 1-5 diesel+diesel-table:clubs: name \"}\"", "Car 6-8 diesel+diesel-table:car: "]);
     // One that nothing closes goes on to the end, and a `table!` without a brace is none.
     assert_eq!(told("table! {\n  cars (id) {\n    id -> Int4,\n"), ["Car 1-4 diesel+diesel-table:cars: id Int4"]);
     assert_eq!(told("table!\ncars"), [""; 0]);
     // A comment that goes on hides what stands in it.
     assert_eq!(told("table! {\n  cars {\n/*\n }\n}\n*/ }\n}\n}"), ["Car 1-7 diesel+diesel-table:cars: "]);
+}
+
+#[test]
+fn a_table_in_a_comment_is_none() {
+    let text = "//! table! { ... }\n/// table!\n/* table! { */\nlet says = \"table! {\";\ntable! {\n  clubs (id) {\n    id -> Int4,\n  }\n}\n// table! {\ntable! {\n  kits {\n    id -> Int4,\n  }\n}";
+    assert_eq!(told(text), ["Club 5-9 diesel+diesel-table:clubs: id Int4", "Kit 11-15 diesel+diesel-table:kits: id Int4"]);
 }
 
 #[test]
@@ -77,7 +88,7 @@ fn a_model_is_an_entity() {
                 pub(crate) note: Option<String>,\n    pub kits: Vec<Box<league::Kit>>, pub shirt: &'static mut str,\n    #[sea_orm(has_many = \"x\")]\n    pub goals: i32,\n    \
                 pub club: Related<Club>,\n    pub id: i64,\n    pub by: HashMap<String, Player>,\n    pub at: (i32, i32),\n    pub none: Option< >,\n}\n\
                 #[derive(DeriveEntityModel)] struct player { name: String, age: i32 }\nstruct Car { id: i32 }\n#[sea_orm(table_name = NAME)]\nstruct Model;";
-    let report = "Match_report 4-16 sea-orm: id i32, note String, kits Kit, shirt static, by Player, at i32, none -";
+    let report = "Match_report 4-16 sea-orm: id i32, note String, kits Kit, shirt str, by Player, at i32, none -";
     // A block that opens and closes on its line goes on behind it.
     assert_eq!(told(text), [report, "Player 17-20 sea-orm: name String, age i32", "Model 20-20 sea-orm: "]);
 }

@@ -104,9 +104,9 @@ fn split_top_level(text: &str) -> Vec<&str> {
 
 /// The type of a column without `&` and `Option`, and without what stands around it.
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.cleanType@210551b260a3
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.cleanType@8dad9c2235e3
 fn clean_type(written: &str) -> Option<String> {
-    let of = js_regex!(r"&\s*(?:mut\s+)?", "g").replace(trim(written).trim_end_matches(','), "");
+    let of = js_regex!(r"&\s*(?:'\w+\s+)?(?:mut\s+)?", "g").replace(trim(written).trim_end_matches(','), "");
     let of = trim(&of);
     let of = js_regex!(r"^Option\s*<\s*([^]+)\s*>$").first_group(of).map_or(of, trim);
     if of.is_empty() {

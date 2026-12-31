@@ -184,6 +184,8 @@ pub trait PlayerRepo: Send + Sync {
     expect(repo.structural).toBeUndefined();
     expect(repo.methods.map((m) => [m.name, m.line])).toEqual([["load", 3], ["save", 4], ["describe", 8]]);
     expect(repo.methods[0]!.calls).toEqual([]);
+    // The parameters of `save` are no fields of the trait.
+    expect(repo.properties).toEqual([]);
     expect(a.functions).toEqual([]);
   });
 });

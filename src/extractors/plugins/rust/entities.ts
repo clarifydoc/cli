@@ -1,4 +1,6 @@
 import { EntityExtractor, type EntityExtractContext, type EntityExtractResult } from "../../entities/base.js";
+import { blankedText } from "../shared/brace-code.js";
+import { RUST_LEXICON } from "./lexicon.js";
 import { underscore } from "../shared/inflection.js";
 import type { FileAnalysis, ClassInfo, EntityRelation, Language, PropertyInfo } from "../../../types/analysis.js";
 
@@ -136,10 +138,12 @@ export class RustEntityExtractor extends EntityExtractor {
    * predicates on their own lines).
    */
   private extractDieselTables(lines: string[], out: ClassInfo[]): void {
+    // One in a comment (the example of a doc comment) is no table, and has no block of its own.
+    const code = blankedText(lines, RUST_LEXICON).split("\n");
     for (let i = 0; i < lines.length; i++) {
       // Note: no trailing `\b` — `table!` is followed by `!` then whitespace,
       // and there is no word boundary between `!` and a space.
-      if (!/\btable!/.test(lines[i] ?? "")) continue;
+      if (!/\btable!/.test(code[i] ?? "")) continue;
       const block = this.blockFrom(lines, i);
       if (!block) continue;
 
@@ -608,15 +612,13 @@ export class RustEntityExtractor extends EntityExtractor {
     // Drop a trailing comma residue.
     t = t.replace(/(?<!,),+$/, "").trim();
     // Strip leading + inner references.
-    t = t.replace(/^&\s*(?:mut\s+)?/, "").trim();
-    t = t.replace(/&\s*(?:mut\s+)?/g, "").trim();
+    t = t.replace(/&\s*(?:'\w+\s+)?(?:mut\s+)?/g, "").trim();
 
     let optional = false;
     const optMatch = /^Option\s*<\s*([^]+)\s*>$/.exec(t);
     if (optMatch) {
       optional = true;
       t = optMatch[1].trim();
-      t = t.replace(/^&\s*(?:mut\s+)?/, "").trim();
     }
     if (t.length === 0) return { type: null, optional };
 

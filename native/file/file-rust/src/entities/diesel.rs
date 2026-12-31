@@ -12,14 +12,14 @@ use super::{column, entity, COMMENTS};
 /// How many statements the type of a `belongs_to` can stand behind it, with its own.
 const NEAR: usize = 8;
 
-/// The entities of the `table!` blocks.
+/// The entities of the `table!` blocks. `code`: the lines without comments and strings, as one in a comment is no table.
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselTables@0b537357d4b0
-pub fn tables<'t>(lines: &[&str]) -> Vec<Class<'t>> {
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselTables@9f263538e03c
+pub fn tables<'t>(lines: &[&str], code: &[&str]) -> Vec<Class<'t>> {
     let mut all = Vec::new();
     let mut row = 0;
     while row < lines.len() {
-        let block = Some(row).filter(|&row| js_regex!(r"\btable!").test(lines[row])).and_then(|row| Block::from(lines, row));
+        let block = Some(row).filter(|&row| js_regex!(r"\btable!").test(code[row])).and_then(|row| Block::from(lines, row));
         let Some(block) = block else {
             row += 1;
             continue;

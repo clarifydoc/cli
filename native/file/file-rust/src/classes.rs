@@ -157,11 +157,13 @@ impl<'t> Reader<'t, '_> {
         }
     }
 
-    // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@9385af5d019e
+    // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@c7e22d5de856
     fn read_declaration(&self, class: &mut Class<'t>) {
         let row = class.line as usize - 1;
         class.restricted_to = self.privacy.scope_of(class.line, &class.name, Item::Type).map(Into::into);
         if class.kind == Some(ClassKind::Interface) {
+            // What looks like a field is a parameter of a method that is written over lines.
+            class.fields.clear();
             return;
         }
         for name in derived(&class.decorators) {
@@ -457,7 +459,7 @@ fn condition(decorators: &[Cow<str>]) -> Option<String> {
 
 /// The types of a file. The functions that are methods of them move into them.
 ///
-// port: src/extractors/plugins/rust/classes.ts#extractRustClasses@9385af5d019e
+// port: src/extractors/plugins/rust/classes.ts#extractRustClasses@c7e22d5de856
 pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
     let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default(), used: program.once.used() };
     let mut classes = declared(forms, program);
@@ -530,6 +532,15 @@ mod tests {
             assert_eq!((methods(club), club.implements.as_slice()), (vec!["play", "fmt"], &["fmt::Display".into()][..]));
             assert_eq!((club.methods[0].implements.as_deref(), club.methods[1].implements.as_deref()), (None, Some("fmt::Display")));
             assert_eq!(functions.iter().map(|function| &*function.name).collect::<Vec<_>>(), ["inner", "alone"]);
+        });
+    }
+
+    #[test]
+    fn a_trait_has_no_fields() {
+        let text = "trait Shop {\n    fn sell(\n        &self,\n        kit: &Kit,\n    ) -> bool;\n}\nstruct Kit {\n    size: u8,\n}\n";
+        with_classes(text, |classes, _| {
+            let fields = |class: &Class| class.fields.iter().map(|field| field.name.to_string()).collect::<Vec<_>>();
+            assert_eq!(classes.iter().map(fields).collect::<Vec<_>>(), [vec![], vec!["size".to_owned()]]);
         });
     }
 

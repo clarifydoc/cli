@@ -39,7 +39,11 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
   for (const cls of classes) {
     const scope = scopeOf(cls.line, cls.name, "type");
     if (scope) cls.restrictedTo = scope;
-    if (cls.kind === "interface") continue;
+    if (cls.kind === "interface") {
+      // A trait has no fields: what looks like one is a parameter of a method that is written over lines.
+      cls.properties = [];
+      continue;
+    }
     for (const trait of derivedTraits(cls.decorators)) if (!cls.implements.includes(trait)) cls.implements.push(trait);
     if (cls.line === cls.endLine && cls.properties.length === 0) readInlineFields(lines[cls.line - 1] ?? "", cls, spec);
     const head = declarationHead(lines, cls.line - 1);
