@@ -5,13 +5,12 @@
 
 use std::borrow::Cow;
 
-use file_core::Line;
 use file_program::{add_once, Call, Code, Forms, Function, Local};
-use js_regex::js_regex;
+use js_regex::{js_regex, offset_of};
 use lookup::{LookupMap, LookupSet};
 use model::{closing, trim, trim_end, trim_start, Hidden, Ordered};
 
-use crate::path_receivers::{self, owner_before};
+use crate::path_receivers::{self, head_of, owner_before};
 use crate::syntax::closing_in_code;
 use crate::type_steps::{bare, class_of, payload, step_from, yield_of, Stated, Yield};
 
@@ -98,7 +97,7 @@ impl<'t> Names<'t, '_> {
 
     /// The type of what a chain begins with: `self.kit`, `stage.kit`, or `kit` alone.
     fn of_head(&self, head: &str, owner: Option<&str>, has_self: bool, stores: impl Fn(&str) -> bool) -> Option<Cow<'t, str>> {
-        let first = owner.and_then(|owner| owner.split('.').next()).unwrap_or_default();
+        let first = owner.map(head_of).unwrap_or_default();
         // A field that another file declares has the type of the parameter that goes into it here.
         if owner == Some("self") && self.own.is_some_and(|own| self.stated.field(own, head).is_none()) && stores(head) {
             return self.of_name(head).filter(|of| !of.is_empty());
@@ -230,18 +229,17 @@ fn takes_items(member: &str) -> bool {
 /// Adds the types of the names that a body binds, and of the receivers of its calls. `plain` is the file as bodies are read.
 /// What a call is made on is read of the text without comments and strings, where each column is as it was.
 ///
-// port: src/extractors/plugins/rust/element-types.ts#addRustElementTypes@93256829f17d
+// port: src/extractors/plugins/rust/element-types.ts#addRustElementTypes@eee2edb877f0
 pub fn add<'t>(function: &mut Function<'t>, forms: &'t Forms<'t>, plain: &Code<'t>, stated: &Stated<'t>, own: Option<&'t str>) {
     let row = function.line as usize - 1;
     let end = (function.end_line as usize).min(plain.count());
     let code = forms.rows(forms.code_text, row, end);
-    let raw = &forms.raw[row.min(forms.count())..];
-    add_types(function, raw, (plain.rows(row, end).0, code), stated, own);
-    path_receivers::add(function, raw, code);
+    add_types(function, forms, (plain.rows(row, end).0, code), stated, own);
+    path_receivers::add(function, forms, code);
 }
 
-// port: src/extractors/plugins/rust/element-types.ts#addTypesOfValues@716f365e1123
-fn add_types<'t>(function: &mut Function<'t>, raw: &[Line], (text, code): (&'t str, &str), stated: &Stated<'t>, own: Option<&'t str>) {
+// port: src/extractors/plugins/rust/element-types.ts#addTypesOfValues@e9582b17f73d
+fn add_types<'t>(function: &mut Function<'t>, forms: &Forms, (text, code): (&'t str, &str), stated: &Stated<'t>, own: Option<&'t str>) {
     if !js_regex!(r"\bfor\b|\|[^|]*\||\blet\b|\bmatch\b|\[|\.unwrap|\.lock").test(text) {
         return;
     }
@@ -269,15 +267,15 @@ fn add_types<'t>(function: &mut Function<'t>, raw: &[Line], (text, code): (&'t s
         }
         names.read_closures(segment.text);
     }
-    type_receivers(function, raw, code, js_regex!(r"\bself\b").test(text), &names);
-    add_indexed_calls(function, raw, text, &names);
+    type_receivers(function, forms, code, js_regex!(r"\bself\b").test(text), &names);
+    add_indexed_calls(function, forms, text, &names);
     add_locals(function, &names);
 }
 
-/// `club.kits().first().wash()`: the type of what the call is made on, where each part before it is known.
-fn type_receivers<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, has_self: bool, names: &Names<'t, '_>) {
-    let first = function.line;
-    let mut starts: Vec<usize> = Vec::new();
+/// `club.kits().first().wash()`: the type of what the call is made on, where each part before it is known. `text` is the function
+/// without comments and strings.
+fn type_receivers<'t>(function: &mut Function<'t>, forms: &Forms, text: &str, has_self: bool, names: &Names<'t, '_>) {
+    let first = forms.start_of(function.line as usize - 1);
     let params: Vec<&str> = function.params.iter().map(|param| &*param.name).collect();
     for call in function.calls.iter_mut() {
         if !call.name.contains("()") || call.facts().receiver_type.as_deref().is_some_and(|of| !of.is_empty()) || call.facts().receiver_untyped {
@@ -288,11 +286,9 @@ fn type_receivers<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, has
         if steps.is_empty() || !steps.iter().all(|step| js_regex!(r"^[a-z_]\w*\(\)$").test(*step)) {
             continue;
         }
-        if starts.is_empty() {
-            starts.extend(std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)));
-        }
-        let row = (call.line - first) as usize;
-        let owner = owner_before(text, starts[row] + byte_of(&raw[row], call.column as usize));
+        let row = call.line as usize - 1;
+        let line = forms.raw[row].text;
+        let owner = owner_before(text, forms.start_of(row) - first + offset_of(line, call.column as usize).unwrap_or(line.len()));
         let mut of = names.of_head(head, owner.as_deref(), has_self, |name| params.contains(&name) && stores(text, name));
         for step in steps {
             of = of.filter(|of| !of.is_empty()).and_then(|of| step_from(of, step.trim_end_matches("()")));
@@ -309,22 +305,11 @@ fn stores(text: &str, name: &str) -> bool {
     stored.match_all(text).any(|found| found.get(1) == Some(name) && found.get(2) == Some(name))
 }
 
-/// The byte of a line that has a column.
-fn byte_of(line: &Line, column: usize) -> usize {
-    let mut left = column;
-    let is_before = |c: &char| {
-        let is_before = left > 0;
-        left = left.saturating_sub(c.len_utf16());
-        is_before
-    };
-    line.text.chars().take_while(is_before).map(char::len_utf8).sum()
-}
-
 /// `clubs[0].promote()` is a call on an item of `clubs`.
 ///
 // port: src/extractors/plugins/rust/element-types.ts#addIndexedCalls@87b91529a778
-fn add_indexed_calls<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, names: &Names<'t, '_>) {
-    for ((line, code), written) in (function.line..).zip(text.split('\n')).zip(raw).filter(|((_, code), _)| code.contains("].")) {
+fn add_indexed_calls<'t>(function: &mut Function<'t>, forms: &Forms, text: &str, names: &Names<'t, '_>) {
+    for (line, code) in (function.line..).zip(text.split('\n')).filter(|(_, code)| code.contains("].")) {
         for told in js_regex!(r"(?<![\w.)\]])((?:self\s*\.\s*)?[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", "g").match_all(code) {
             let Some(end) = closing_in_code(code, told.end() - 1) else { continue };
             let Some(member) = js_regex!(r"^\s*\.\s*([a-z_]\w*)\s*\(").first_group(&code[end + 1..]) else { continue };
@@ -335,7 +320,7 @@ fn add_indexed_calls<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, 
             if function.calls.iter().any(|call| call.line == line && call.name == name) {
                 continue;
             }
-            let mut call = Call::new(name, line, written.column(told.start()) as u32);
+            let mut call = Call::new(name, line, forms.raw[line as usize - 1].column(told.start()) as u32);
             call.facts_mut().receiver_type = Some(class.to_owned().into());
             call.facts_mut().receiver_is_element = true;
             function.calls.push(call);

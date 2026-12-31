@@ -2,8 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::Line;
-use file_program::{Call, Function, ReceiverSource};
+use file_program::{Call, Forms, Function, ReceiverSource};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{is_word, trim_end};
@@ -48,11 +47,10 @@ struct Named {
 /// A call has the last two names of its path: `self.kit.wash()` and `kit.wash()` are the same, and the second is left out as a
 /// name that is known. Where `kit` is a parameter or a local too, its type would count for the field. So such a call gets what
 /// it is made on, and the one that was left out is added. Where nothing says what the path begins with, the call stays as it is:
-/// a local often goes into a field of its own name. `raw` are the lines of the function, `text` the same without comments
-/// and strings.
+/// a local often goes into a field of its own name. `text` is the function without comments and strings.
 ///
-// port: src/extractors/plugins/rust/path-receivers.ts#addPathReceivers@cab7504166e0
-pub fn add(function: &mut Function, raw: &[Line], text: &str) {
+// port: src/extractors/plugins/rust/path-receivers.ts#addPathReceivers@36d91968be4e
+pub fn add(function: &mut Function, forms: &Forms, text: &str) {
     // Each name, and whether its type is known. Of one without a type is known at most what call gives it, and the linker may
     // not find that one.
     let mut known: LookupMap<&str, bool> = LookupMap::new();
@@ -75,8 +73,8 @@ pub fn add(function: &mut Function, raw: &[Line], text: &str) {
     if all.is_empty() {
         return;
     }
-    let owner = |at: usize| owner_before(text, at).filter(|owner| owner.is_empty() || is_typed(owner) || known.contains_key(head_of(owner)));
-    let order = read_sites(&names, &mut all, function.line, raw, text, owner);
+    let is_known = |owner: &str| matches!(head_of(owner), "" | "self") || known.contains_key(head_of(owner));
+    let order = read_sites(&names, &mut all, forms, (forms.start_of(function.line as usize - 1), text), is_known);
     let listed = function.calls.len();
     let mut calls: Vec<&mut Call> = function.calls.all_mut().collect();
     let mut left_out = Vec::new();
@@ -120,39 +118,40 @@ impl Site {
     }
 }
 
-fn head_of(path: &str) -> &str {
+/// The first name of a path: `self` of `self.league.club`.
+///
+// port: src/extractors/plugins/rust/path-receivers.ts#headOf@6caa77e8254c
+pub fn head_of(path: &str) -> &str {
     path.split('.').next().unwrap_or_default()
 }
 
-/// Adds the places where a body has calls of these names. The names that have one, in the order of the first.
+/// Adds the places where a body has calls of these names, and what each is read of, where that is known. The body begins at
+/// `first` of the file. The names that have a place, in the order of the first.
 fn read_sites(
     names: &LookupMap<String, usize>,
     all: &mut [Named],
-    first_line: u32,
-    raw: &[Line],
-    text: &str,
-    owner: impl Fn(usize) -> Option<String>,
+    forms: &Forms,
+    (first, text): (usize, &str),
+    is_known: impl Fn(&str) -> bool,
 ) -> Vec<usize> {
     let mut order = Vec::new();
-    let (mut row, mut start) = (0, 0);
     for found in js_regex!(r"\b([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*(?:\(|::\s*<)", "g").match_all(text) {
         let name = [found.get(1).unwrap_or_default(), found.get(2).unwrap_or_default()].join(".");
         let Some(&at) = names.get(&name) else { continue };
-        while let Some(end) = text[start..found.start()].find('\n') {
-            row += 1;
-            start += end + 1;
-        }
+        let row = forms.row_of(first + found.start());
+        let column = forms.raw[row].column(first + found.start() - forms.start_of(row));
+        let owner = owner_before(text, found.start()).filter(|owner| is_known(owner));
         if all[at].sites.is_empty() {
             order.push(at);
         }
-        all[at].sites.push(Site { line: first_line + row as u32, column: raw[row].column(found.start() - start) as u32, owner: owner(found.start()) });
+        all[at].sites.push(Site { line: row as u32 + 1, column: column as u32, owner });
     }
     order
 }
 
 /// Says what a call is made on, where its name does not say all of it.
 ///
-// port: src/extractors/plugins/rust/path-receivers.ts#stateOwner@8df882e34f1c
+// port: src/extractors/plugins/rust/path-receivers.ts#stateOwner@5e6b71de3cf0
 fn state_owner(call: &mut Call, owner: &str, is_typed: bool) {
     let from = Cow::Owned([owner, ".", head_of(&call.name)].concat());
     let facts = call.facts_mut();
@@ -183,7 +182,7 @@ mod tests {
             function.params = vec![param("kit", "Shirt"), param("stage", "Stage")];
             calls.iter().for_each(|&(name, line, column)| function.calls.push(Call::new(name, line, column)));
             held.iter().for_each(|&(name, line, column)| function.calls.hold(Call::new(name, line, column)));
-            add(&mut function, &forms.raw, forms.code_text);
+            add(&mut function, forms, forms.code_text);
             (function.calls.iter().map(record).collect(), function.calls.held().map(record).collect())
         })
     }

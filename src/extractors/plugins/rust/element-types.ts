@@ -1,7 +1,8 @@
 import type { UsedPaths } from "./state-wrappers.js";
 import type { CallInfo, FunctionInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
-import { addPathReceivers, ownerBefore } from "./path-receivers.js";
+import { lineStarts } from "../shared/text-scan.js";
+import { addPathReceivers, headOf, ownerBefore } from "./path-receivers.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 
 /**
@@ -266,12 +267,14 @@ function closureNames(params: string): string[] {
  * (`{ name, type }`), plus `receiverType` on calls whose chain ends on a known class.
  */
 export function addRustElementTypes(fn: FunctionInfo, bodyLines: readonly string[], env: RustTypeEnv, selfType: string | null): void {
-  const codeLines = env.code.slice(fn.line - 1, fn.endLine);
-  addTypesOfValues(fn, bodyLines.map((l) => blankStringLiterals(l.replace(/\/\/.*$/, ""))), codeLines, env, selfType);
-  addPathReceivers(fn, codeLines.join("\n"));
+  const body = env.code.slice(fn.line - 1, fn.endLine).join("\n");
+  const starts = lineStarts(body);
+  addTypesOfValues(fn, bodyLines.map((l) => blankStringLiterals(l.replace(/\/\/.*$/, ""))), body, starts, env, selfType);
+  addPathReceivers(fn, body, starts);
 }
 
-function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], codeLines: readonly string[], env: RustTypeEnv, selfType: string | null): void {
+/** `body` is the function without comments and strings, `starts` where each line of it begins. */
+function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], body: string, starts: readonly number[], env: RustTypeEnv, selfType: string | null): void {
   const code = clean.join("\n");
   if (!/\bfor\b|\|[^|]*\||\blet\b|\bmatch\b|\[|\.unwrap|\.lock/.test(code)) return;
   const bound = new Map<string, Set<string | null>>();
@@ -369,7 +372,7 @@ function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], codeLines:
   const hasSelf = /\bself\b/.test(code);
   /** The type of what a chain begins with: `self.kit`, `stage.kit`, or `kit` alone. */
   const typeOfHead = (head: string, owner: string | null): string | null => {
-    const first = owner?.split(".")[0];
+    const first = headOf(owner ?? "");
     // A field that another file declares has the type of the parameter that goes into it here.
     if (owner === "self" && selfType && !env.fields.has(`${selfType}.${head}`) && storesParam(head)) return typeOfName(head);
     if (first && (first === "self" || typeOfName(first))) return type(`${owner}.${head}`);
@@ -378,8 +381,6 @@ function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], codeLines:
     if (own || !selfType || (owner === "" && hasSelf && bound.has(head))) return own;
     return env.fields.get(`${selfType}.${head}`) ?? null;
   };
-  let body = "";
-  const starts: number[] = [];
   /** Whether the body has `self.kit = kit`, with a parameter of the name. */
   const storesParam = (name: string): boolean =>
     fn.params.some((p) => p.name === name) && [...body.matchAll(/(?<![\w.])self\s*\.\s*([a-z_]\w*)\s*=\s*([a-z_]\w*)\s*[;,}]/g)].some((m) => m[1] === name && m[2] === name);
@@ -388,10 +389,6 @@ function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], codeLines:
     if (call.receiverType || call.receiverUntyped) continue;
     const parts = call.name.split(".");
     if (parts.length < 3 || !parts.slice(1, -1).every((p) => /^[a-z_]\w*\(\)$/.test(p))) continue;
-    if (starts.length === 0) {
-      body = codeLines.join("\n");
-      for (let i = 0, at = 0; i < codeLines.length; at += codeLines[i++]!.length + 1) starts.push(at);
-    }
     let t = typeOfHead(parts[0]!, ownerBefore(body, starts[call.line - fn.line]! + (call.column ?? 0)));
     for (const step of parts.slice(1, -1)) {
       if (!t) break;
