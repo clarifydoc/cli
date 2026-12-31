@@ -74,7 +74,7 @@ pub fn class_of(of: &str) -> Option<&str> {
 }
 
 fn leaf(path: &str) -> &str {
-    path.rsplit("::").next().unwrap_or(path)
+    path.split("::").last().unwrap_or(path)
 }
 
 /// What a loop over a value hands out.

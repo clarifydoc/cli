@@ -50,7 +50,7 @@ pub fn last_segment(path: &str) -> Option<&str> {
 ///
 // port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.columnPathToSnake@1e5924454520
 pub fn column_of_path(path: &str) -> String {
-    snake(trim(path).rsplit("::").next().unwrap_or_default())
+    snake(trim(path).split("::").last().unwrap_or_default())
 }
 
 // port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.snake@498884960c0f

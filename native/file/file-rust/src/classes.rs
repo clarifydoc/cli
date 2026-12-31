@@ -242,7 +242,7 @@ fn derived(decorators: &[Cow<str>]) -> Vec<String> {
     let mut out = Vec::new();
     for attribute in decorators {
         let Some(list) = js_regex!(r"^derive\s*\(([\s\S]*)\)\s*$").first_group(trim(attribute)) else { continue };
-        let names = split_list(list).into_iter().filter_map(|path| trim(path).rsplit("::").next().map(trim));
+        let names = split_list(list).into_iter().filter_map(|path| trim(path).split("::").last().map(trim));
         out.extend(names.filter(|name| js_regex!(r"^[A-Za-z_]\w*$").test(*name)).map(str::to_owned));
     }
     out

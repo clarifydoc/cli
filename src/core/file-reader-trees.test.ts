@@ -177,8 +177,9 @@ const RUST_WEB: Record<string, string> = {
     "async fn club(Path((q, page)): Path<(String, u32)>, State(db): State<Db>, body: String) -> impl IntoResponse {", '    let mut line = format!("é🏆 {}", q);', '    line.push_str("a");', "    Command::new(&line);", '    Command::new("sh").arg("-c")', '        .arg(format!("kick {body}"));', "    if !is_valid_kit(&body) { return Err(1); }", "    Command::new(body);", "    wash(1, &q);", "    bays::store(page, q.trim());",
     '    let to = match page { 1 => "/", _ => &q };', "    Redirect::to(to)", "}", "", "fn wash(turns: u8, car: &str) {", "    let name = car.to_owned();", "    Command::new(name);", "}", "",
   ].join("\n"),
+  // A path is cut from its start: three colons stand in what a macro is given.
+  "garage/src/odd.rs": '#[derive(kits:::Home, league::Away)]\nstruct Car;\npass! {\nuse kits:::home;\n}\nfn app() -> Router {\n    Router::new().nest("/a", clubs::all())\n}\n',
   // The grammar takes `&raw.len()` for an error, so nothing of it is followed; its functions are read all the same.
-  "garage/src/odd.rs": 'pass! {\nuse kits:::home;\n}\nfn app() -> Router {\n    Router::new().nest("/a", clubs::all())\n}\n',
   "garage/src/raw.rs": "async fn club(axum::Json(q): axum::Json<String>) {\n    pass(&raw.len());\n    Command::new(q);\n}\n",
 };
 /** The files of a project, those that are read by a grammar and those that they name. */

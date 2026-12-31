@@ -123,7 +123,7 @@ impl Modules<'_, '_> {
     fn binds(&self, root: &str) -> bool {
         self.imported.contains_key(root)
             || self.inline.iter().any(|module| module.path.split("::").next() == Some(root))
-            || self.imports.iter().any(|import| import.source.rsplit("::").next() == Some(root) && import.source.split("::").next() != Some(root))
+            || self.imports.iter().any(|import| import.source.split("::").last() == Some(root) && import.source.split("::").next() != Some(root))
     }
 
     /// `core::kit::Ball::new` is a call of a type of the project where `core` is a module of it.
@@ -154,7 +154,7 @@ impl Modules<'_, '_> {
         is_library_root(head)
             || match self.imported.get(head) {
                 Some(source) => is_foreign(source),
-                None => self.imports.iter().any(|import| import.source.rsplit("::").next() == Some(head) && is_foreign(&import.source)),
+                None => self.imports.iter().any(|import| import.source.split("::").last() == Some(head) && is_foreign(&import.source)),
             }
     }
 

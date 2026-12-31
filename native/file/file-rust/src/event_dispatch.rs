@@ -15,7 +15,7 @@ pub fn registrations<'t>(forms: &Forms<'t>) -> Vec<MessageHandler<'t>> {
     let group = |found: &js_regex::Match<'t>, group| found.get(group).unwrap_or_default();
     all.map(|found| MessageHandler {
         message: [group(&found, 1), "::", group(&found, 2)].concat().into(),
-        handler: group(&found, 3).rsplit("::").next().unwrap_or_default().into(),
+        handler: group(&found, 3).split("::").last().unwrap_or_default().into(),
         line: forms.row_of(found.start()) as u32 + 1,
     })
     .collect()

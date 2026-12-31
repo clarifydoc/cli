@@ -28,7 +28,7 @@ pub fn crates<'t>(text: &'t str, imports: &[Import<'t>]) -> Vec<&'t str> {
         });
     }
     for import in imports {
-        let parts = import.source.split("::").next().into_iter().chain(import.source.rsplit("::").next());
+        let parts = import.source.split("::").next().into_iter().chain(import.source.split("::").last());
         parts.chain(import.specifiers.iter().map(|name| &**name)).for_each(|name| {
             known.insert(name);
         });

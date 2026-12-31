@@ -116,7 +116,7 @@ impl Bounds {
 /// A bound that says what a type can do in general, and never which members a call reaches.
 // port: src/extractors/plugins/rust/classes.ts#MARKER_BOUNDS@2f49fe121444
 fn is_marker(bound: &str) -> bool {
-    let name = bound[..bound.find('<').unwrap_or(bound.len())].rsplit("::").next();
+    let name = bound[..bound.find('<').unwrap_or(bound.len())].split("::").last();
     matches!(
         name.unwrap_or_default(),
         "Send"
