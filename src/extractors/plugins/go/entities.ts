@@ -1,5 +1,6 @@
 import { EntityExtractor, type EntityExtractContext, type EntityExtractResult } from "../../entities/base.js";
 import { mapStructFilterColumns } from "./struct-columns.js";
+import { splitGoStatements } from "./syntax.js";
 import { simpleTypeName, stripTypeModifiers } from "../../shared/type-parser.js";
 import type { ClassInfo, EntityRelation, FileAnalysis, Language, PropertyInfo } from "../../../types/analysis.js";
 
@@ -350,24 +351,11 @@ export class GoEntityExtractor extends EntityExtractor {
       const name = m[1]!;
       const startLine = i + 1;
 
-      // Net braces opened on the declaration line (after `struct {`), counting
-      // the `struct {` brace itself. Carry any unterminated string/backtick
-      // state forward so a multiline raw tag (or a `{`/`}` inside a tag) does
-      // not corrupt the struct boundary.
-      const sameLineRest = m[2] ?? "";
-      const opener = this.scanBraces(sameLineRest, null);
-      let depth = 1 + opener.depth;
-      let strState: string | null = opener.inStr;
+      let scan = this.scanLine(m[2] ?? "", 1, null);
 
-      // Single-line struct: `type X struct {}` or `type X struct { A int }`.
-      if (depth <= 0) {
-        const inner = sameLineRest.replace(/\}.*$/, "");
-        const body = inner.trim()
-          ? this.logicalLines([inner], { lineComment: GO_LINE_COMMENT }).map((ll) => ({
-              text: ll.text,
-              line: startLine,
-            }))
-          : [];
+      // Single-line struct: `type X struct {}` or `type X struct { A int; B int }`.
+      if (scan.closed) {
+        const body = splitGoStatements(scan.code).filter((text) => text.trim()).map((text) => ({ text, line: startLine }));
         structs.push({ name, startLine, endLine: startLine, body, unterminated: false });
         continue;
       }
@@ -375,6 +363,8 @@ export class GoEntityExtractor extends EntityExtractor {
       // Multiline struct: collect the physical lines of the body, then collapse
       // them into balanced logical statements in one pass.
       const physical: string[] = [];
+      /** The line of the body where the raw string began that is still open. */
+      let rawFrom = -1;
       let endLine = startLine;
       let unterminated = true;
       let j = i + 1;
@@ -384,23 +374,20 @@ export class GoEntityExtractor extends EntityExtractor {
         // top-level declaration, so a malformed struct never claims another's
         // body/line range. Suppressed while inside a multiline raw string so a
         // `type ... struct {` literally written inside a tag can't trip it.
-        if (!strState && (open.test(this.stripLineComment(text, GO_LINE_COMMENT)) || /^\s*func\s/.test(text))) {
+        if (!scan.open && (open.test(this.stripLineComment(text, GO_LINE_COMMENT)) || /^\s*func\s/.test(text))) {
           endLine = j; // cap just before the new declaration
           break;
         }
-        const scan = this.scanBraces(text, strState);
-        const net = scan.depth;
-        strState = scan.inStr;
-        if (depth + net <= 0) {
-          // Closing brace on this line; keep any field content preceding it.
-          const beforeClose = text.replace(/\}[^}]*$/, "");
-          if (beforeClose.trim()) physical.push(beforeClose);
+        const inRaw = scan.open === "`" && rawFrom >= 0;
+        scan = this.scanLine(text, scan.depth, scan.open);
+        if (inRaw) physical[rawFrom] += ` ${scan.code}`;
+        else rawFrom = physical.length;
+        physical.push(inRaw ? "" : scan.code);
+        if (scan.closed) {
           endLine = j + 1;
           unterminated = false;
           break;
         }
-        depth += net;
-        physical.push(text);
       }
 
       // Unterminated struct: cap endLine at the last consumed line so it never
@@ -420,33 +407,40 @@ export class GoEntityExtractor extends EntityExtractor {
   }
 
   /**
-   * Scan one line for net brace depth, ignoring braces inside strings/backticks,
-   * carrying string state IN and OUT so a raw backtick tag (or any string) that
-   * spans multiple physical lines is handled correctly. `inStr` is the open
-   * quote char at the start of the line (null when not inside a string).
+   * One line without its comments, read from `depth` braces deep and up to the brace that closes the last of them
+   * (`closed`). A brace or a quote in a comment or a string is no code. `open` is what a line leaves open for the next
+   * one, a raw string or a block comment; a string of another kind ends with its line.
    */
-  private scanBraces(text: string, inStr: string | null): { depth: number; inStr: string | null } {
-    let depth = 0;
+  private scanLine(text: string, depth: number, open: "`" | "/*" | null): { code: string; depth: number; open: "`" | "/*" | null; closed: boolean } {
+    let code = "";
+    let quote: string | null = open === "`" ? open : null;
+    let inComment = open === "/*";
     for (let k = 0; k < text.length; k++) {
-      const ch = text[k];
-      if (inStr) {
-        if (ch === inStr) inStr = null;
-        else if (ch === "\\" && inStr !== "`") k++; // skip escaped char (not in raw strings)
+      const ch = text[k]!;
+      if (inComment) {
+        if (!text.startsWith("*/", k)) continue;
+        inComment = false;
+        k++;
         continue;
       }
-      if (ch === '"' || ch === "'" || ch === "`") {
-        inStr = ch;
+      if (quote) {
+        if (ch === quote) quote = null;
+        else if (ch === "\\" && quote !== "`") code += text[k++]!;
+        code += text[k] ?? "";
         continue;
       }
-      if (ch === "{") depth++;
-      else if (ch === "}") depth--;
+      if (text.startsWith("//", k)) break;
+      if (text.startsWith("/*", k)) {
+        inComment = true;
+        k++;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+      else if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) return { code, depth, open: null, closed: true };
+      code += ch;
     }
-    return { depth, inStr };
-  }
-
-  /** Net change in brace depth for a single line (no carried string state). */
-  private netBraces(text: string): number {
-    return this.scanBraces(text, null).depth;
+    return { code, depth, open: inComment ? "/*" : quote === "`" ? "`" : null, closed: false };
   }
 
   // ── Field parsing ─────────────────────────────────────────────────────────
@@ -794,8 +788,6 @@ export class GoEntityExtractor extends EntityExtractor {
 
   private findBeegoRegistered(lines: string[]): Set<string> {
     const names = new Set<string>();
-    // Match a whole RegisterModel[...](<args>) call, capturing the arg list.
-    const callRe = /RegisterModel(?:WithPrefix|WithSuffix)?\s*\(([\s\S]*?)\)\s*$/;
     // Within the arg list: new(&?X), &X{}, or bare X{}.
     const modelRe = /(?:new\(\s*&?([A-Za-z_][\w.]*)\s*\)|&\s*([A-Za-z_][\w.]*)\s*\{|\b([A-Za-z_][\w.]*)\s*\{\s*\})/g;
 
@@ -803,27 +795,14 @@ export class GoEntityExtractor extends EntityExtractor {
     const logical = this.logicalLines(lines, { lineComment: GO_LINE_COMMENT });
     for (const ll of logical) {
       const text = ll.text;
-      if (!/RegisterModel/.test(text)) continue;
-      // The args may contain nested parens (new(...)); take everything between
-      // the first `(` after RegisterModel and the matching close.
-      const startIdx = text.search(/RegisterModel(?:WithPrefix|WithSuffix)?\s*\(/);
-      if (startIdx < 0) continue;
-      const parenIdx = text.indexOf("(", startIdx);
-      const close = this.matchBracket(text, parenIdx);
-      const args = close > parenIdx ? text.slice(parenIdx + 1, close) : text.slice(parenIdx + 1);
-      let m: RegExpExecArray | null;
-      modelRe.lastIndex = 0;
-      while ((m = modelRe.exec(args)) !== null) {
-        const raw = m[1] ?? m[2] ?? m[3];
-        if (raw) names.add(this.refType(raw));
-      }
-      // Fall back to the simple tail regex for odd single-arg forms.
-      const tail = callRe.exec(text);
-      if (tail) {
-        modelRe.lastIndex = 0;
-        let t: RegExpExecArray | null;
-        while ((t = modelRe.exec(tail[1]!)) !== null) {
-          const raw = t[1] ?? t[2] ?? t[3];
+      // The body of a function is one statement, and it may register one model after another.
+      for (const call of text.matchAll(/"(?:[^"\\\n]|\\.)*"|`[^`]*`|'(?:[^'\\\n]|\\.)*'|RegisterModel(?:WithPrefix|WithSuffix)?\s*\(/g)) {
+        if (!call[0].startsWith("R")) continue; // a string or a rune, whatever it says
+        // The args may contain nested parens (new(...)): take everything up to the matching close.
+        const from = call.index! + call[0].length;
+        const close = this.matchBracket(text, from - 1);
+        for (const model of text.slice(from, close > 0 ? close : undefined).matchAll(modelRe)) {
+          const raw = model[1] ?? model[2] ?? model[3];
           if (raw) names.add(this.refType(raw));
         }
       }
@@ -850,29 +829,20 @@ export class GoEntityExtractor extends EntityExtractor {
       if (!m) continue;
       const recv = m[1]!;
 
-      // Capture the function body by tracking brace depth from the signature.
-      let depth = 0;
-      let started = false;
+      // Capture the function body, without its comments, up to the brace that closes it.
       const body: string[] = [];
+      let scan: ReturnType<GoEntityExtractor["scanLine"]> = { code: "", depth: 0, open: null, closed: false };
       let j = i;
-      for (; j < lines.length; j++) {
-        const text = lines[j]!;
-        const before = depth;
-        depth += this.netBraces(text);
-        if (!started && depth > before) started = true;
-        if (started) {
-          if (j > i) body.push(text);
-          else {
-            const braceIdx = text.indexOf("{");
-            if (braceIdx >= 0) body.push(text.slice(braceIdx + 1));
-          }
-        }
-        if (started && depth <= 0) break;
+      for (; j < lines.length && !scan.closed; j++) {
+        const started = scan.depth > 0;
+        scan = this.scanLine(lines[j]!, scan.depth, scan.open);
+        const from = started ? 0 : scan.code.indexOf("{") + 1;
+        if (started || from > 0) body.push(scan.code.slice(from));
       }
       const existing = out.get(recv) ?? [];
       existing.push(body.join("\n"));
       out.set(recv, existing);
-      i = Math.max(i, j);
+      i = Math.max(i, j - 1);
     }
     return out;
   }

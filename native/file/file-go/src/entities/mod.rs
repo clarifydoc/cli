@@ -167,7 +167,7 @@ fn table_names<'t>(text: &Text<'t>) -> LookupMap<&'t str, Option<&'t str>> {
 
 /// The models that a file registers: `orm.RegisterModel(new(Club), &Player{})`.
 ///
-// port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.findBeegoRegistered@6ac7770441e6
+// port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.findBeegoRegistered@5e29b762323e
 fn registered<'t>(text: &Text<'t>) -> LookupSet<&'t str> {
     let mut models = LookupSet::new();
     let whole = text.forms.text;
@@ -176,20 +176,20 @@ fn registered<'t>(text: &Text<'t>) -> LookupSet<&'t str> {
         return models;
     }
     for statement in statements(text.forms.raw.iter().map(|line| line.text), structs::COMMENTS) {
-        let Some(call) = js_regex!(r"RegisterModel(?:WithPrefix|WithSuffix)?\s*\(").exec(&*statement.text, 0) else { continue };
-        let call = call.range();
+        // The body of a function is one statement, and it may register one model after another.
+        let calls = js_regex!(r#""(?:[^"\\\n]|\\.)*"|`[^`]*`|'(?:[^'\\\n]|\\.)*'|RegisterModel(?:WithPrefix|WithSuffix)?\s*\("#, "g");
+        // A string and a rune are read as well, so that nothing in them is a call.
+        let calls: Vec<_> = calls.match_all(&*statement.text).filter(|call| call.as_str().starts_with('R')).map(|call| call.end()).collect();
+        if calls.is_empty() {
+            continue;
+        }
         let statement = text.forms.keep(statement.text);
-        let end = matching_bracket(statement, call.end - 1).unwrap_or(statement.len());
-        let mut read = |arguments: &'t str| {
+        for from in calls {
+            let end = matching_bracket(statement, from - 1).unwrap_or(statement.len());
             let model = js_regex!(r"(?:new\(\s*&?([A-Za-z_][\w.]*)\s*\)|&\s*([A-Za-z_][\w.]*)\s*\{|\b([A-Za-z_][\w.]*)\s*\{\s*\})", "g");
-            for model in model.match_all(arguments).filter_map(|model| model.first_of(1..=3)) {
+            for model in model.match_all(&statement[from..end]).filter_map(|model| model.first_of(1..=3)) {
                 models.insert(ref_type(model));
             }
-        };
-        read(&statement[call.end..end]);
-        // Up to the last bracket of the statement.
-        if let Some(arguments) = js_regex!(r"RegisterModel(?:WithPrefix|WithSuffix)?\s*\(([\s\S]*?)\)\s*$").first_group(statement) {
-            read(arguments);
         }
     }
     models

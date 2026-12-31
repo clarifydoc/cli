@@ -6,7 +6,7 @@ use lookup::LookupMap;
 
 use super::entity;
 use super::fields::{on_one_line, ref_type, Member};
-use super::structs::{open_braces, Struct};
+use super::structs::{Place, Struct};
 use crate::text::Text;
 
 /// The bodies of the methods `Fields()` and `Edges()`, by the type that they belong to.
@@ -16,7 +16,7 @@ pub struct Schemas<'t> {
 }
 
 impl<'t> Schemas<'t> {
-    // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.collectEntMethod@8a49bafe3a5d
+    // port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.collectEntMethod@6f52e5a87fb1
     pub fn of(text: &Text<'t>) -> Self {
         Schemas { fields: bodies(text, "Fields"), edges: bodies(text, "Edges") }
     }
@@ -39,37 +39,30 @@ impl<'t> Schemas<'t> {
     }
 }
 
-/// The bodies of a method, each from behind its first brace to the end of the line that closes it. One that opens none on
-/// its line has the next block of the file for a body.
+/// The bodies of a method, each without its comments, from behind its first brace up to the one that closes it. One that
+/// opens none on its line has the next block of the file for a body.
 fn bodies<'t>(text: &Text<'t>, name: &str) -> LookupMap<&'t str, Vec<&'t str>> {
     let head = format!(r"^\s*func\s*\(\s*(?:[A-Za-z_]\w*\s+)?\*?([A-Za-z_]\w*)\s*\)\s*{name}\s*\(");
     let head = js_regex::dynamic(&head, "").expect("a name is a pattern");
     let mut all: LookupMap<&str, Vec<&str>> = LookupMap::new();
     let count = text.count();
-    let mut next = 0;
-    while next < count {
-        let row = next;
-        next += 1;
+    let mut row = 0;
+    while row < count {
         let line = text.raw(row);
-        let Some(of) = Some(line).filter(|line| line.contains(name)).and_then(|line| head.first_group(line)) else { continue };
-        let mut depth = 0;
-        let mut begin = None;
-        let mut end = text.forms.text.len();
-        for at in row..count {
-            let line = text.raw(at);
-            let (more, _) = open_braces(line, None);
-            depth += more;
-            if begin.is_none() && more > 0 {
-                let brace = if at == row { line.find('{').map_or(0, |brace| brace + 1) } else { 0 };
-                begin = Some(text.forms.start_of(at) + brace);
-            }
-            next = at + 1;
-            if begin.is_some() && depth <= 0 {
-                end = text.forms.start_of(at) + line.len();
-                break;
-            }
+        let Some(of) = Some(line).filter(|line| line.contains(name)).and_then(|line| head.first_group(line)) else {
+            row += 1;
+            continue;
+        };
+        let mut place = Place::default();
+        let mut body = Vec::new();
+        while row < count && !place.is_closed {
+            let is_open = place.depth > 0;
+            let code = place.read(text.raw(row));
+            let from = if is_open { Some(0) } else { code.find('{').map(|brace| brace + 1) };
+            body.extend(from.map(|from| code[from..].to_string()));
+            row += 1;
         }
-        all.entry(of).or_default().push(begin.map_or("", |begin| &text.forms.text[begin..end]));
+        all.entry(of).or_default().push(text.forms.hold(body.join("\n")));
     }
     all
 }

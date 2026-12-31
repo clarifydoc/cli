@@ -51,3 +51,54 @@ describe("Go entity relations across files", () => {
     expect(migration.entityRelations).toEqual([]);
   });
 });
+
+describe("Go entities and what a struct's lines say", () => {
+  const read = (source: string): string[] => {
+    const analysis = file("club/models.go", []);
+    const { entities } = new GoEntityExtractor().extract({ lines: source.split("\n"), analysis } as never);
+    return entities.map((e) => `${e.name} ${e.line}-${e.endLine}: ${e.properties.map((p) => `${p.name} ${p.type}`).join(", ")}`);
+  };
+  const CAP = "\ntype Cap struct {\n\tgorm.Model\n\tPeak string\n}\n";
+
+  it("takes no quote and no brace of a comment for code", () => {
+    const glove = (comment: string) => read(`type Glove struct {\n\tgorm.Model\n\tSize string ${comment}\n\tGrip int\n}\n${CAP}`);
+    for (const comment of ["// the keeper's size", "// one of {", "// or }", "/* a keeper's { */", "// `", "/* the\n\tkeeper's { */"]) {
+      const rows = comment.includes("\n") ? 1 : 0;
+      expect(glove(comment), comment).toEqual([`Glove 1-${5 + rows}: Size string, Grip int`, `Cap ${7 + rows}-${10 + rows}: Peak string`]);
+    }
+  });
+
+  it("keeps what looks like a comment or a brace in a tag", () => {
+    expect(read("type Kit struct { gorm.Model; Color string `gorm:\"default:'}'\"`; Link string `gorm:\"default:'https://kits'\"` }\n" + CAP)).toEqual(["Kit 1-1: Color string, Link string", "Cap 3-6: Peak string"]);
+    expect(read("type Kit struct {\n\tColor string `gorm:\"column:shade;\n\t\tdefault:'}';\n\t\tcomment:the club's //\"`\n\tLink string }\n" + CAP)).toEqual(["Kit 1-5: Color string, Link string", "Cap 7-10: Peak string"]);
+  });
+
+  it("reads a schema whose methods stand on one line, and no column in a comment", () => {
+    expect(read(`type Player struct {
+	ent.Schema
+}
+
+func (Player) Fields() []ent.Field { return []ent.Field{field.String("name"), field.Int("caps")} }
+
+type Club struct {
+	ent.Schema
+}
+
+func (Club) Fields() []ent.Field {
+	return []ent.Field{
+		field.String("title"), // the club's {
+		// field.String("motto"),
+	}
+}
+func (Club) Hooks() []ent.Hook { return hook(field.String("no")) }
+`)).toEqual(["Player 1-3: name String, caps Int", "Club 7-9: title String"]);
+  });
+
+  it("reads every model that a function registers, and none that another call takes", () => {
+    const types = ["Player", "Club", "Bench", "Seat"].map((name) => `type ${name} struct { ID int }\n`).join("");
+    const names = (body: string) => read(types + body).map((e) => e.split(" ")[0]);
+    expect(names("func init() {\n\torm.RegisterModel(new(Player))\n\torm.RegisterModelWithPrefix(\"a_\", new(Club),\n\t\t&Bench{})\n\tuse(new(Seat))\n}\n")).toEqual(["Player", "Club", "Bench"]);
+    expect(names("var _ = kick(orm.RegisterModel(new(Player)), new(Seat))\n")).toEqual(["Player"]);
+    expect(names("func init() {\n\tlog.Print(\"orm.RegisterModel(new(Seat))\", '\"', `RegisterModel(new(Bench))`)\n\torm.RegisterModel(new(Club))\n}\n")).toEqual(["Club"]);
+  });
+});
