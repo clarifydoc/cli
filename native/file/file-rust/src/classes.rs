@@ -128,7 +128,7 @@ impl<'t> Reader<'t, '_> {
         function.params.iter_mut().filter_map(|param| param.of.as_mut()).for_each(write);
         function.locals.iter_mut().map(|local| &mut local.of).for_each(write);
         if function.end_line > function.line {
-            element_types::add(function, self.plain, &self.stated, around.own);
+            element_types::add(function, &self.forms.raw, self.plain, &self.stated, around.own);
         }
     }
 

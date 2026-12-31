@@ -207,10 +207,11 @@ fn takes_items(member: &str) -> bool {
     )
 }
 
-/// Adds the types of the names that a body binds, and of the receivers of its calls. `plain` is the file as bodies are read.
+/// Adds the types of the names that a body binds, and of the receivers of its calls. `raw` are the lines of the file, `plain`
+/// is the file as bodies are read.
 ///
 // port: src/extractors/plugins/rust/element-types.ts#addRustElementTypes@6e3f798b9ec9
-pub fn add<'t>(function: &mut Function<'t>, plain: &Code<'t>, stated: &Stated<'t>, own: Option<&'t str>) {
+pub fn add<'t>(function: &mut Function<'t>, raw: &[Line], plain: &Code<'t>, stated: &Stated<'t>, own: Option<&'t str>) {
     let row = function.line as usize - 1;
     let text = plain.rows(row, (function.end_line as usize).min(plain.count())).0;
     if !js_regex!(r"\bfor\b|\|[^|]*\||\blet\b|\bmatch\b|\[|\.unwrap|\.lock").test(text) {
@@ -241,7 +242,7 @@ pub fn add<'t>(function: &mut Function<'t>, plain: &Code<'t>, stated: &Stated<'t
         names.read_closures(segment.text);
     }
     type_receivers(function, &names);
-    add_indexed_calls(function, text, &names);
+    add_indexed_calls(function, &raw[row..], text, &names);
     add_locals(function, &names);
 }
 
@@ -269,8 +270,8 @@ fn type_receivers<'t>(function: &mut Function<'t>, names: &Names<'t, '_>) {
 /// `clubs[0].promote()` is a call on an item of `clubs`.
 ///
 // port: src/extractors/plugins/rust/element-types.ts#addIndexedCalls@87b91529a778
-fn add_indexed_calls<'t>(function: &mut Function<'t>, text: &str, names: &Names<'t, '_>) {
-    for (line, code) in (function.line..).zip(text.split('\n')).filter(|(_, code)| code.contains("].")) {
+fn add_indexed_calls<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, names: &Names<'t, '_>) {
+    for ((line, code), written) in (function.line..).zip(text.split('\n')).zip(raw).filter(|((_, code), _)| code.contains("].")) {
         for told in js_regex!(r"(?<![\w.)\]])((?:self\s*\.\s*)?[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)\s*\[", "g").match_all(code) {
             let Some(end) = closing(code, told.end() - 1, Hidden::strings("", ""), model::BRACKETS) else { continue };
             let Some(member) = js_regex!(r"^\s*\.\s*([a-z_]\w*)\s*\(").first_group(&code[end + 1..]) else { continue };
@@ -281,7 +282,7 @@ fn add_indexed_calls<'t>(function: &mut Function<'t>, text: &str, names: &Names<
             if function.calls.iter().any(|call| call.line == line && call.name == name) {
                 continue;
             }
-            let mut call = Call::new(name, line, Line::new(code).column(told.start()) as u32);
+            let mut call = Call::new(name, line, written.column(told.start()) as u32);
             call.facts_mut().receiver_type = Some(class.to_owned().into());
             call.facts_mut().receiver_is_element = true;
             function.calls.push(call);
@@ -386,7 +387,7 @@ mod tests {
         with_forms(text, |forms| {
             let mut function = Function::new("rank", 1, forms.count() as u32);
             function.params = vec![Param { name: "clubs".into(), of: Some("&[Club]".into()) }];
-            add(&mut function, &plain(forms), &stated(), Some("League"));
+            add(&mut function, &forms.raw, &plain(forms), &stated(), Some("League"));
             function.locals.iter().map(record).collect()
         })
     }
@@ -418,13 +419,13 @@ mod tests {
 
     #[test]
     fn calls_on_items_have_a_type() {
-        with_forms("fn rank() {\n  let a = clubs[0].play(1);\n  self.clubs[a[1]].play();\n}", |forms| {
+        with_forms("fn rank() {\n  let a = \"é\", clubs[0].play(1);\n  self.clubs[a[1]].play();\n}", |forms| {
             let mut function = Function::new("rank", 1, 4);
             function.params = vec![Param { name: "clubs".into(), of: Some("Vec<Club>".into()) }];
             function.calls.push(Call::new("clubs.first().unwrap().play", 2, 1));
-            add(&mut function, &plain(forms), &stated(), Some("League"));
+            add(&mut function, &forms.raw, &plain(forms), &stated(), Some("League"));
             let calls: Vec<_> = function.calls.iter().map(|call| (&*call.name, call.line, call.column, call.receiver_type().unwrap_or(""))).collect();
-            assert_eq!(calls, [("clubs.first().unwrap().play", 2, 1, "Club"), ("clubs[].play", 2, 10, "Club"), ("clubs[].play", 3, 2, "Club")]);
+            assert_eq!(calls, [("clubs.first().unwrap().play", 2, 1, "Club"), ("clubs[].play", 2, 15, "Club"), ("clubs[].play", 3, 2, "Club")]);
         });
     }
 
