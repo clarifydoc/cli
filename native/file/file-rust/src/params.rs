@@ -44,21 +44,20 @@ fn type_params_open(line: &str, name: &str) -> Option<usize> {
     js_regex!(r"\bfn\s+(\w+)\s*<", "g").match_all(line).find(|found| found.get(1) == Some(name)).map(|found| found.end() - 1)
 }
 
-/// What stands behind the `>` that closes the type parameters opened at a place. The `>` of an arrow and what a default value in
-/// braces compares close nothing,
-/// nor does a character (`Letter<'>'>`).
+/// What stands behind the `>` that closes the type parameters opened at a place. The `>` of an arrow, what a default value in
+/// braces compares and a character (`Letter<'>'>`) close nothing.
 ///
 // port: src/extractors/plugins/rust/params.ts#behindTypeParams@2ae702189dcd
 fn behind_type_params(text: &str, open: usize) -> Option<&str> {
     let bytes = text.as_bytes();
     let (mut angles, mut braces) = (0, 0);
-    let mut behind_character = open;
-    for (at, byte) in bytes.iter().enumerate().skip(open) {
-        if at < behind_character {
-            continue;
-        }
+    let mut at = open;
+    while let Some(byte) = bytes.get(at) {
         match byte {
-            b'\'' => behind_character = at + character_literal(&text[at..]).unwrap_or(1),
+            b'\'' => {
+                at += character_literal(&text[at..]).unwrap_or(1);
+                continue;
+            }
             b'{' => braces += 1,
             b'}' => braces -= 1,
             _ if braces > 0 => {}
@@ -70,6 +69,7 @@ fn behind_type_params(text: &str, open: usize) -> Option<&str> {
                 }
             }
         }
+        at += 1;
     }
     None
 }
