@@ -10,7 +10,7 @@ use crate::source::{raw_open, string_end};
 /// The text with each raw string (`r#"…"#`) and each string of several lines as one string `"…"` for each of its lines. A quote
 /// in a comment or in a character opens nothing.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#normalizeRawStrings@0201746cca38
+// port: src/extractors/plugins/rust/data-sources.ts#normalizeRawStrings@dc5fb232f284
 pub fn on_their_lines(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
     let mut out = String::new();
@@ -44,11 +44,11 @@ fn character(text: &str) -> Option<usize> {
     let escaped = of.strip_prefix('\\');
     let mut rest = escaped.unwrap_or(of).chars();
     let is_one = |c: &char| match escaped {
-        Some(_) => !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'),
+        // The TypeScript looks at four units, where an escaped one of two has no room.
+        Some(_) => !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') && c.len_utf16() == 1,
         None => !matches!(c, '\'' | '\n'),
     };
-    // One that JavaScript counts as two is none.
-    rest.next().filter(is_one).filter(|c| c.len_utf16() == 1)?;
+    rest.next().filter(is_one)?;
     rest.as_str().strip_prefix('\'').map(|rest| text.len() - rest.len())
 }
 
@@ -97,6 +97,7 @@ mod tests {
     fn a_quote_in_a_comment_or_a_character_opens_nothing() {
         let text = "// \"a\n'\"' '\\\"' '\\'' b'\"' \"é\" '\u{1f3c6}' 'a / r";
         assert_eq!(on_their_lines(text), text);
+        assert_eq!(on_their_lines("['\u{1f3c6}', '\"']\nb"), "['\u{1f3c6}', '\"']\nb");
         // One that is no single character opens the string after it.
         assert_eq!(on_their_lines("'\u{1f3c6}\"'\n'"), "'\u{1f3c6}\"'\"\n\"'\"");
     }

@@ -16,6 +16,10 @@ describe("blankRustCodeStrings", () => {
     expect(out).toContain("kick();");
   });
 
+  it("reads a character outside the basic plane as one", () => {
+    expect(blankRustCodeStrings("quote! { ['🏆', '{'] } goal('🏆', '\"') \"\nx\"")).toBe(`quote! {${" ".repeat(13)}} goal('🏆', '"') "\n "`);
+  });
+
   it("blanks multi-line string text and keeps lines, columns and one-line strings", () => {
     const src = 'let a = "/api/x";\nlet s = r#"\nfn fake() {}\n"#;\nlet c = \'"\'; // "not a string\nlet t = "a\nfn also_fake() {}";';
     const out = blankRustCodeStrings(src);

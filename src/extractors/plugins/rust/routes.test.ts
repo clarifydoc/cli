@@ -486,6 +486,7 @@ pub fn config(cfg: &mut ServiceConfig) {
 
 describe("Rust data sources", () => {
   it("normalizes r#\"...\"# raw strings into per-line quoted fragments", () => {
+    expect(normalizeRawStrings(`['🏆', '"']\nb`)).toBe(`['🏆', '"']\nb`);
     const norm = normalizeRawStrings('sqlx::query(r#"SELECT id\nFROM cars"#)');
     expect(norm.split("\n")).toEqual(['sqlx::query("SELECT id"', '"FROM cars")']);
   });

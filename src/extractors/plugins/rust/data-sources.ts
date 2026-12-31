@@ -42,8 +42,8 @@ export function normalizeRawStrings(text: string): string {
       const stop = end < 0 ? text.length : end;
       out += text.slice(i, stop);
       i = stop - 1;
-    } else if (c === "'" && /^'(?:\\.|[^\\'\n])'/.test(text.slice(i, i + 4))) {
-      const lit = /^'(?:\\.|[^\\'\n])'/.exec(text.slice(i, i + 4))![0];
+    } else if (c === "'" && /^'(?:\\.|[^\\'\n])'/u.test(text.slice(i, i + 4))) {
+      const lit = /^'(?:\\.|[^\\'\n])'/u.exec(text.slice(i, i + 4))![0];
       out += lit;
       i += lit.length - 1;
     } else if (c === '"') {
