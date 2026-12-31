@@ -123,6 +123,8 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   // How a program is read by its tree and its lines (native/file/file-program).
   "regexSpec.keywordsCaseSensitive": (isSensitive) => isSensitive === true,
   "regexSpec.callPatterns.claimsLeafAt": true,
+  "regexSpec.callPatterns.memberCalls": true,
+  "regexSpec.ownBlocks": true,
   "regexSpec.attributeLine": true,
   "regexSpec.indentBased": (isIndented) => isIndented === false,
   "regexSpec.functionPatterns.keywordNames": (keywords) => keywords === true,
