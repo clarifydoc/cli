@@ -591,6 +591,11 @@ void ownHeld() { Club.first.train(); }
 void library() { kit.Club.open().train(); }
 void libraryHeld() { kit.Club.first.train(); }
 `,
+      "lib/season.dart": `import 'away/club.dart' as away${show};
+import 'package:football_kit/football_kit.dart' as kit${show};
+class Season { void go() { away.Club.first.train(); } }
+class KitSeason { void go() { kit.Club.first.train(); } }
+`,
     });
   }, 60_000);
   afterAll(async () => { await scan.done(); });
@@ -599,6 +604,11 @@ void libraryHeld() { kit.Club.first.train(); }
 
   it.each([["called", "Club.train"], ["calledTwice", "Player.kick"], ["held", "Club.train"], ["heldTwice", "Club.train"], ["built", "Player.kick"], ["builtField", "Club.train"]])("%s", (caller, member) => {
     expect(targets(caller, member.slice(member.indexOf(".") + 1))).toEqual([`lib/away/club.dart ${member}`]);
+  });
+
+  it("the class of the chain is one that the caller refers to, a library's is not", () => {
+    const edges = (scan.summary.classGraph?.edges ?? []).filter((e) => e.source.startsWith("lib/season.dart::")).map((e) => `${e.source} ${e.target}`);
+    expect(edges.filter((e) => e.includes("/club.dart") || e.includes("/match.dart"))).toEqual(["lib/season.dart::Season lib/away/club.dart::Club"]);
   });
 
   it("the file's own class keeps the chains without the prefix, and a library's class has none", () => {

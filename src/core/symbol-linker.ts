@@ -24573,10 +24573,13 @@ function importedLibraryClassIn(ctx: LinkContext, source: FileAnalysis, typeName
 /**
  * Whether the qualifier a type is written behind (`clubs.Club`) is what an import of a library binds: a package that is
  * no directory of the repository where a package is the scope, else a module every import binding the name takes from
- * one (`boundByLibraryImport`). A language whose qualifiers may be a package path or an outer class is not judged.
+ * one (`boundByLibraryImport`), or the import's own prefix (Dart `as kit`). A language whose qualifiers may be a package
+ * path or an outer class is not judged.
  */
 function qualifierIsLibrary(ctx: LinkContext, source: FileAnalysis, qualifier: string, typeName: string): boolean {
   if (packageScoped(source.language)) return headNamesForeignPackage(source, qualifier, ctx);
+  const prefixing = source.imports.filter((imp) => imp.isNamespace && imp.namesOnly && imp.specifiers.includes(qualifier));
+  if (prefixing.length > 0) return prefixing.every((imp) => ctx.nameScope.libraryImport(source, imp, qualifier));
   return !!factsFor(source.language as Language)?.importsBindNames && typeTakenFromLibrary(ctx, source, typeName, qualifier);
 }
 

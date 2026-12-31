@@ -6,7 +6,7 @@ use crate::shape::behind;
 use crate::tables::LibraryTypes;
 use crate::{Cx, Res};
 use link_api::{NumberTable, Text};
-use model::{said, ExportInfoKind, FileId, LibraryNameReason};
+use model::{said, ExportInfoKind, FileId, ImportInfo, LibraryNameReason};
 
 /// Whether the path that a type is written with can hold the character.
 fn in_path(byte: u8) -> bool {
@@ -45,13 +45,23 @@ pub(super) fn written_names<'w>(written: &'w str, name: &'w str) -> Vec<&'w str>
 }
 
 impl Cx<'_, '_> {
-    /// Whether a qualifier that a type is written behind (`clubs.Club`) is what an import takes from a library. Where it may be
-    /// a package path or the class around the type, it is not judged.
-    // port: src/core/symbol-linker.ts#qualifierIsLibrary@c538f2728c95
+    /// Whether a qualifier that a type is written behind (`clubs.Club`) is what an import takes from a library, or the prefix
+    /// of one (Dart `as kit`). Where it may be a package path or the class around the type, it is not judged.
+    // port: src/core/symbol-linker.ts#qualifierIsLibrary@291ca5e70f66
     fn qualifier_is_library(self, file: FileId, qualifier: Text, name: Text) -> Res<bool> {
         let language = self.run.language_of(file);
         if package_scoped(self.run, language) {
             return self.head_names_foreign_package(file, qualifier);
+        }
+        let prefixing = |import: &&ImportInfo| import.is_namespace && import.names_only.is_some() && self.run.specifiers(import).has(qualifier);
+        let mut prefixing = self.run.imports_of(file).iter().filter(prefixing).peekable();
+        if prefixing.peek().is_some() {
+            for import in prefixing {
+                if !self.binds_library(file, import.source.into(), qualifier)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
         }
         Ok(imports_bind_names(self.run, language) && self.type_taken_from_library(file, name, qualifier)?)
     }

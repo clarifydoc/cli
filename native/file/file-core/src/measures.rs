@@ -98,10 +98,10 @@ fn closes(behind: &str) -> bool {
 }
 
 /// The types that the functions name in a call of one of their members, each once a line. A function is its name and its
-/// calls, a call its name and its line.
+/// calls, a call its name and its line. No language that is read here has an import prefix that leads to a class.
 ///
-// port: src/core/type-reference-extractor.ts#extractTypeReferences@c16784f31b0f
-// port: src/core/type-reference-extractor.ts#emitClassMethodCallRefs@759e37d8da1d
+// port: src/core/type-reference-extractor.ts#extractTypeReferences@c6e043913295
+// port: src/core/type-reference-extractor.ts#emitClassMethodCallRefs@e469c88e8225
 pub fn type_references<'f, C>(functions: impl Iterator<Item = (&'f str, C)>, builtin_types: &[&str]) -> Vec<TypeReference<'f>>
 where
     C: Iterator<Item = (&'f str, u32)>,

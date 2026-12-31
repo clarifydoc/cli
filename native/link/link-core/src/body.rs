@@ -111,7 +111,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     ///
     /// The tests are those of the TypeScript in its order, and so are the steps. The name is `site.name`, the text of the
     /// call until a rule asks again under another one.
-    // port: src/core/symbol-linker.ts#resolveCallToDefinitionBody@eb9dfcba1a03
+    // port: src/core/symbol-linker.ts#resolveCallToDefinitionBody@3c2e51324996
     pub fn resolve_call_to_definition_body(self, site: Site<'m>) -> Res<Option<Link>> {
         let (ControlFlow::Continue(link) | ControlFlow::Break(link)) = self.step_by_step(site)?;
         Ok(link)

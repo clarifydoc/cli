@@ -216,6 +216,11 @@ export function bareSupertypeName(raw: string | null | undefined): string {
   return noGenerics.split(/\\|::|\./).filter(Boolean).pop() ?? "";
 }
 
+/** The prefixes that alone lead to what their import brings in (Dart `import 'club.dart' as away;`). */
+export function importPrefixes(a: FileAnalysis): ReadonlySet<string> {
+  return new Set(a.imports.flatMap((i) => (i.isNamespace && i.namesOnly ? i.specifiers : [])));
+}
+
 /**
  * Could code in file `a` (language `langA`) name a type defined in file `b`?
  * Same language family by extension, or — where a format has no family

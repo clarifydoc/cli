@@ -15,7 +15,7 @@ import {
 import { isBuiltinType } from "../extractors/shared/builtin-types.js";
 import { classEncloses } from "./class-nesting.js";
 import { dropShadowed } from "../extractors/shared/type-ref-helpers.js";
-import { declaredSupertypes } from "./typed-receivers.js";
+import { declaredSupertypes, importPrefixes } from "./typed-receivers.js";
 import { manifestFor } from "../extractors/registry.js";
 
 /**
@@ -43,19 +43,20 @@ export function extractTypeReferences(a: FileAnalysis, language: Language): Type
   const refs: TypeReference[] = [];
 
   const outerOf = outerShadows(a.classes);
+  const prefixes = importPrefixes(a);
   for (const cls of a.classes) {
     emitClassRefs(cls, a, language, refs, outerOf(cls));
     // Class-method calls inside this class body: `User.find(id)`, `Foo.new(x)`.
     // The leading PascalCase identifier is the class being used.
     for (const method of cls.methods ?? []) {
-      emitClassMethodCallRefs(method.calls, language, a.filePath, method.line, `${cls.name}.${method.name}`, cls.name, refs);
+      emitClassMethodCallRefs(method.calls, language, a.filePath, method.line, `${cls.name}.${method.name}`, cls.name, refs, prefixes);
     }
   }
   for (const fn of a.functions) {
     // Top-level functions have no enclosing class — pass undefined so file
     // nodes are used as the source in the class graph aggregator.
     emitFunctionRefs(fn, a.filePath, language, fn.name, undefined, refs);
-    emitClassMethodCallRefs(fn.calls, language, a.filePath, fn.line, fn.name, undefined, refs);
+    emitClassMethodCallRefs(fn.calls, language, a.filePath, fn.line, fn.name, undefined, refs, prefixes);
   }
 
   return refs;
@@ -224,6 +225,14 @@ function packagePathClass(name: string): { typeName: string; rawType: string } |
   return { typeName: segments[at]!, rawType: segments.slice(0, at + 1).join(".") };
 }
 
+/** The class a longer call names behind an import prefix (`away.Club.open().train`), and that path as written (`away.Club`). */
+function prefixedClass(name: string, prefixes: ReadonlySet<string>): { typeName: string; rawType: string } | null {
+  const dot = name.indexOf(".");
+  if (dot < 1 || !prefixes.has(name.slice(0, dot))) return null;
+  const typeName = DOT_CALL.exec(name.slice(dot + 1))?.[1];
+  return typeName ? { typeName, rawType: `${name.slice(0, dot)}.${typeName}` } : null;
+}
+
 /**
  * A `Class.method(…)` or `Class::method(…)` call references `Class`; emitted
  * once per type per symbol. One-level chains only, since `a.b.c` is usually
@@ -237,6 +246,7 @@ function emitClassMethodCallRefs(
   sourceSymbol: string,
   sourceClass: string | undefined,
   refs: TypeReference[],
+  prefixes: ReadonlySet<string>,
 ): void {
   if (!calls || calls.length === 0) return;
   const seen = new Set<string>();
@@ -247,7 +257,8 @@ function emitClassMethodCallRefs(
     const dotMatch = call.name.match(DOT_CALL);
     const colonMatch = call.name.match(COLON_CALL);
     const byPackage = !dotMatch && !colonMatch && packaged ? packagePathClass(call.name) : null;
-    const typeName = dotMatch?.[1] ?? colonMatch?.[1] ?? byPackage?.typeName;
+    const byPath = byPackage ?? (dotMatch || colonMatch ? null : prefixedClass(call.name, prefixes));
+    const typeName = dotMatch?.[1] ?? colonMatch?.[1] ?? byPath?.typeName;
     if (!typeName) continue;
     if (isBuiltinType(typeName, language)) continue;
 
@@ -258,7 +269,7 @@ function emitClassMethodCallRefs(
     seen.add(key);
 
     const ref: TypeReference = {
-      rawType: byPackage?.rawType ?? typeName,
+      rawType: byPath?.rawType ?? typeName,
       typeName,
       usageKind: "instantiation",
       sourceFile: filePath,

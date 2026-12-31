@@ -17,7 +17,7 @@ type Placeholders<'a> = Vec<&'a [Cow<'a, str>]>;
 
 /// Writes them as a list, where there are any.
 ///
-// port: src/core/type-reference-extractor.ts#extractTypeReferences@c16784f31b0f
+// port: src/core/type-reference-extractor.ts#extractTypeReferences@c6e043913295
 pub fn write(out: &mut Writer, draft: &Draft, relations: &[Relation], builtin_types: &[&str], path: &str) {
     let mut writer = References { out, builtin_types, path, is_open: false };
     let is_generic = |class: &&Class| !class.type_parameters.is_empty();
