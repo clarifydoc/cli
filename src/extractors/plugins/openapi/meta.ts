@@ -1,5 +1,5 @@
 import type { LanguagePluginMeta } from "../../../types/language-plugin.js";
-import { splitLines } from "../../shared/source-lines.js";
+import { documentLines } from "../../shared/source-lines.js";
 import { extractAsyncApi, isAsyncApiDocument } from "./asyncapi.js";
 import { extractSchemaFragment, openapiSpec } from "./index.js";
 import { openapiManifest } from "./manifest.js";
@@ -76,7 +76,7 @@ export const openapiMeta: LanguagePluginMeta = {
         sourceText: rawSource,
         language: "openapi",
         postExtract(analysis) {
-          const { classes, relations, dataSources } = extractAsyncApi(splitLines(rawSource));
+          const { classes, relations, dataSources } = extractAsyncApi(documentLines(rawSource));
           analysis.classes = classes;
           if (relations.length > 0) analysis.entityRelations = relations;
           if (dataSources.length > 0) analysis.busContracts = dataSources;
@@ -91,7 +91,7 @@ export const openapiMeta: LanguagePluginMeta = {
       language: "openapi",
       postExtract(analysis) {
         const name = relativePath.split("/").pop()!.replace(/\.ya?ml$/i, "");
-        const { classes, relations } = extractSchemaFragment(splitLines(rawSource), name);
+        const { classes, relations } = extractSchemaFragment(documentLines(rawSource), name);
         analysis.classes = classes;
         if (relations.length > 0) analysis.entityRelations = relations;
       },

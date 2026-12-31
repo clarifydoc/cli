@@ -8,7 +8,7 @@ use js_regex::{js_regex, units, Text};
 // port: src/extractors/shared/source-lines.ts#MAX_READ_RUN@658d99568156
 const MAX_READ_RUN: usize = 256;
 // port: src/extractors/shared/source-lines.ts#MAX_READ_LINE@d9271c87e085
-const MAX_READ_LINE: usize = 100_000;
+pub(crate) const MAX_READ_LINE: usize = 100_000;
 
 /// A file's text, whole and in lines.
 pub struct Source<'t> {
@@ -52,9 +52,21 @@ impl<'t> Source<'t> {
 
     /// The lines as a reader of lines gets them: a long run of white space cut, and a line that is still too long empty.
     ///
-    // port: src/extractors/shared/source-lines.ts#splitLines@e78e05070f7e
+    // port: src/extractors/shared/source-lines.ts#splitLines@f4f0a063a2b9
     pub fn lines(&self) -> Vec<Cow<'t, str>> {
-        self.all.iter().map(|line| read_line(line)).collect()
+        self.bounded_lines(MAX_READ_LINE)
+    }
+
+    /// The lines of a description of an interface or another document. One in JSON keeps every line, however long: it is
+    /// parsed whole, and a tool often writes it on a single one.
+    // port: src/extractors/shared/source-lines.ts#documentLines@7d94eb6dd20f
+    pub fn document_lines(&self) -> Vec<Cow<'t, str>> {
+        self.bounded_lines(if js_regex!(r"^\s*\{").test(self.text) { usize::MAX } else { MAX_READ_LINE })
+    }
+
+    // port: src/extractors/shared/source-lines.ts#boundedLines@d6220cfe112e
+    fn bounded_lines(&self, longest: usize) -> Vec<Cow<'t, str>> {
+        self.all.iter().map(|line| read_line(line, longest)).collect()
     }
 
     /// Eight bytes at a time: a line is longer than that, and every text comes through here.
@@ -95,7 +107,7 @@ impl<'t> Source<'t> {
 }
 
 // port: src/extractors/shared/source-lines.ts#LONG_RUN@765c2036471a
-fn read_line(line: &str) -> Cow<'_, str> {
+fn read_line(line: &str, longest: usize) -> Cow<'_, str> {
     if line.len() <= MAX_READ_RUN || units(line) <= MAX_READ_RUN {
         return Cow::Borrowed(line);
     }
@@ -103,7 +115,7 @@ fn read_line(line: &str) -> Cow<'_, str> {
         let text = run.as_str();
         text.char_indices().nth(MAX_READ_RUN).map_or(text, |(end, _)| &text[..end])
     });
-    if units(&cut) > MAX_READ_LINE {
+    if longest < cut.len() && units(&cut) > longest {
         return Cow::Borrowed("");
     }
     if cut.len() == line.len() {

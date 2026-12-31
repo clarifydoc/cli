@@ -2,6 +2,7 @@ import type { ClassInfo, EntityRelation, PropertyInfo, RouteInfo, RouteParamBind
 import { applyRouteMeta, type GuardAttr } from "../../shared/route-metadata.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
 import { newSpecNode, parseSpecDocument, type SpecNode } from "../../shared/spec-document.js";
+import { documentLines } from "../../shared/source-lines.js";
 import { ownValue } from "../../shared/own-value.js";
 
 /**
@@ -432,6 +433,7 @@ export function extractSchemaFragment(lines: string[], name: string): { classes:
 export const openapiSpec: RegexLangSpec = {
   language: "openapi",
   extensions: [".yaml", ".yml", ".json"],
+  splitLines: documentLines,
   functionPatterns: [],
   classPatterns: [],
   importPatterns: [],

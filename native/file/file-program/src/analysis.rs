@@ -91,8 +91,8 @@ fn without_end_mark(text: &str) -> &str {
     text[blank..].find('\x1a').map_or(text, |mark| &text[..blank + mark])
 }
 
-// port: src/core/regex-extractor.ts#extractWithRegex@75acc6731223
-// port: src/core/regex-file.ts#analyzeRegexFile@5d58d104e69f
+// port: src/core/regex-extractor.ts#extractWithRegex@d1b94f354274
+// port: src/core/regex-file.ts#analyzeRegexFile@1a550460dadc
 fn analysis<'t, L: Language>(
     file: &File<'t>,
     spec: &Spec,

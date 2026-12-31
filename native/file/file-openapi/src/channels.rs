@@ -36,25 +36,27 @@ fn broker_of(protocol: &str) -> Option<Cow<'static, str>> {
     }
 }
 
-/// A reference has a `%` that begins no letter. TypeScript cannot read such a file either.
-#[derive(Debug, PartialEq)]
-pub struct Malformed;
+/// A part of a reference without its `%` codes; as it is written where one of them begins no letter.
+// port: src/extractors/plugins/openapi/asyncapi.ts#decodedSegment@c641da88d10c
+fn decoded(text: &str) -> Cow<'_, str> {
+    without_codes(text).map_or(text.into(), Cow::Owned)
+}
 
-/// `decodeURIComponent`.
-fn decoded(text: &str) -> Result<Cow<'_, str>, Malformed> {
+/// `decodeURIComponent`, where the text has a `%`. Nothing where that throws.
+fn without_codes(text: &str) -> Option<String> {
     if !text.contains('%') {
-        return Ok(text.into());
+        return None;
     }
     let mut bytes = Vec::with_capacity(text.len());
     let mut parts = text.split('%');
     bytes.extend(parts.next().unwrap_or_default().bytes());
     for part in parts {
-        let digits = part.get(..2).filter(|digits| digits.bytes().all(|digit| digit.is_ascii_hexdigit())).ok_or(Malformed)?;
-        bytes.push(u8::from_str_radix(digits, 16).map_err(|_| Malformed)?);
+        let digits = part.get(..2).filter(|digits| digits.bytes().all(|digit| digit.is_ascii_hexdigit()))?;
+        bytes.push(u8::from_str_radix(digits, 16).ok()?);
         bytes.extend(part[2..].bytes());
     }
     // A letter whose bytes are not all there makes the whole no text.
-    String::from_utf8(bytes).map(Cow::Owned).map_err(|_| Malformed)
+    String::from_utf8(bytes).ok()
 }
 
 /// `/` in a key is `~1` in a reference, and `~` is `~0`.
@@ -67,37 +69,35 @@ fn unescaped<'t>(text: Cow<'t, str>, escaped: &str, sign: &str) -> Cow<'t, str> 
 }
 
 /// What a reference in the document is to.
-// port: src/extractors/plugins/openapi/asyncapi.ts#pointer@8b41ae91ba4e
-fn pointed<'d>(root: Node<'d>, to: Option<&str>) -> Result<Option<Node<'d>>, Malformed> {
-    let Some(way) = to.and_then(|to| to.strip_prefix("#/")) else { return Ok(None) };
+// port: src/extractors/plugins/openapi/asyncapi.ts#pointer@463a48c4080d
+fn pointed<'d>(root: Node<'d>, to: Option<&str>) -> Option<Node<'d>> {
+    let way = to?.strip_prefix("#/")?;
     let mut at = root;
     for part in way.split('/') {
-        let key = unescaped(unescaped(decoded(part)?, "~1", "/"), "~0", "~");
-        let Some(next) = at.get(&key) else { return Ok(None) };
-        at = next;
+        let key = unescaped(unescaped(decoded(part), "~1", "/"), "~0", "~");
+        at = at.get(&key)?;
     }
-    Ok(Some(at))
+    Some(at)
 }
 
 /// What a node is a reference to, from one to the next, or the node itself.
 // port: src/extractors/plugins/openapi/asyncapi.ts#deref@02412651c681
-fn resolved<'d>(root: Node<'d>, node: Node<'d>) -> Result<Node<'d>, Malformed> {
+fn resolved<'d>(root: Node<'d>, node: Node<'d>) -> Node<'d> {
     let mut at = node;
     for _ in 0..4 {
-        match pointed(root, at.text("$ref"))? {
+        match pointed(root, at.text("$ref")) {
             Some(next) if next != at => at = next,
             _ => break,
         }
     }
-    Ok(at)
+    at
 }
 
 /// The key that a reference ends with.
-// port: src/extractors/plugins/openapi/asyncapi.ts#refKey@89bcd7c5ce3d
-fn last_key(node: Node<'_>) -> Result<Option<Cow<'_, str>>, Malformed> {
-    let Some(to) = node.text("$ref").filter(|to| to.starts_with("#/")) else { return Ok(None) };
-    let key = decoded(to.rsplit('/').next().unwrap_or_default())?;
-    Ok(Some(unescaped(key, "~1", "/")))
+// port: src/extractors/plugins/openapi/asyncapi.ts#refKey@f347463cecc4
+fn last_key(node: Node<'_>) -> Option<Cow<'_, str>> {
+    let to = node.text("$ref").filter(|to| to.starts_with("#/"))?;
+    Some(unescaped(decoded(to.rsplit('/').next().unwrap_or_default()), "~1", "/"))
 }
 
 /// A channel as code names it: what is filled in later is a hole.
@@ -149,108 +149,107 @@ pub struct Channels<'d> {
 
 impl<'d> Channels<'d> {
     // port: src/extractors/plugins/openapi/asyncapi.ts#extractAsyncApi@5ce4f0de7d85
-    pub fn read(root: Node<'d>) -> Result<Channels<'d>, Malformed> {
+    pub fn read(root: Node<'d>) -> Channels<'d> {
         let below = |of: Option<Node<'d>>, key: &str| of.and_then(|of| of.get(key)).into_iter().flat_map(|of| of.children());
         let entities: Vec<_> = named_schemas(root).map(|(name, schema)| (Cow::Borrowed(name), schema)).collect();
         let names = entities.iter().map(|(name, _)| name.clone()).collect();
         let mut channels = Channels { root, servers: LookupMap::new(), brokers: Vec::new(), entities, names, contracts: Vec::new() };
         let mut brokers = Vec::new();
         for (name, server) in below(Some(root), "servers") {
-            brokers.push(resolved(root, server)?.text("protocol").and_then(broker_of));
+            brokers.push(resolved(root, server).text("protocol").and_then(broker_of));
             channels.servers.insert(name, brokers.last().cloned().flatten());
         }
         channels.brokers = once(brokers.iter());
         for (key, message) in below(root.get("components"), "messages") {
-            channels.message(Some(key), message)?;
+            channels.message(Some(key), message);
         }
         if root.text("asyncapi").is_some_and(|version| version.starts_with('3')) {
             for (_, operation) in below(Some(root), "operations") {
-                channels.operation(operation)?;
+                channels.operation(operation);
             }
         } else {
             for (address, channel) in below(Some(root), "channels") {
-                channels.channel(address, resolved(root, channel)?)?;
+                channels.channel(address, resolved(root, channel));
             }
         }
-        Ok(channels)
+        channels
     }
 
     /// An operation of version 3: what the application does, and the channel it does it with.
-    fn operation(&mut self, written: Node<'d>) -> Result<(), Malformed> {
-        let operation = resolved(self.root, written)?;
+    fn operation(&mut self, written: Node<'d>) {
+        let operation = resolved(self.root, written);
         let sends = match operation.text("action") {
             Some("send") => true,
             Some("receive") => false,
-            _ => return Ok(()),
+            _ => return,
         };
-        let Some(named) = operation.get("channel") else { return Ok(()) };
-        let channel = resolved(self.root, named)?;
+        let Some(named) = operation.get("channel") else { return };
+        let channel = resolved(self.root, named);
         let address = match channel.text("address") {
             Some(address) => Some(address.into()),
-            None => last_key(named)?,
+            None => last_key(named),
         };
-        let Some(address) = address.filter(|address| !address.is_empty() && address != "null") else { return Ok(()) };
+        let Some(address) = address.filter(|address| !address.is_empty() && address != "null") else { return };
         // Without messages of its own it is about all that the channel has.
-        let messages = match operation.get("messages").and_then(|messages| messages.list()) {
-            Some(own) => own.map(|message| self.message(None, message)).collect::<Result<Vec<_>, _>>()?,
+        let messages: Vec<_> = match operation.get("messages").and_then(|messages| messages.list()) {
+            Some(own) => own.map(|message| self.message(None, message)).collect(),
             None => {
                 let all = channel.get("messages").into_iter().flat_map(|messages| messages.children());
-                all.map(|(key, message)| self.message(Some(key), message)).collect::<Result<_, _>>()?
+                all.map(|(key, message)| self.message(Some(key), message)).collect()
             }
         };
-        self.contract(channel, &address, sends, messages, written.line())
+        self.contract(channel, &address, sends, messages, written.line());
     }
 
     /// A channel of version 2, which speaks of what a client does: the application receives what a client publishes.
-    fn channel(&mut self, address: &str, channel: Node<'d>) -> Result<(), Malformed> {
+    fn channel(&mut self, address: &str, channel: Node<'d>) {
         for (verb, sends) in [("publish", false), ("subscribe", true)] {
             if let Some(operation) = channel.get(verb) {
-                let message = resolved(self.root, operation)?.get("message");
-                let messages = self.messages(message)?;
-                self.contract(channel, address, sends, messages, operation.line())?;
+                let message = resolved(self.root, operation).get("message");
+                let messages = self.messages(message);
+                self.contract(channel, address, sends, messages, operation.line());
             }
         }
-        Ok(())
     }
 
     /// One message, or each of those that it can be.
     // port: src/extractors/plugins/openapi/asyncapi.ts#messagesIn@bfe933403ef3
-    fn messages(&mut self, written: Option<Node<'d>>) -> Result<Vec<Message<'d>>, Malformed> {
-        let Some(written) = written else { return Ok(Vec::new()) };
+    fn messages(&mut self, written: Option<Node<'d>>) -> Vec<Message<'d>> {
+        let Some(written) = written else { return Vec::new() };
         match written.get("oneOf").and_then(|each| each.list()).or_else(|| written.list()) {
             Some(each) => each.map(|message| self.message(None, message)).collect(),
-            None => Ok(vec![self.message(None, written)?]),
+            None => vec![self.message(None, written)],
         }
     }
 
     /// Reads a message. One that says itself what it holds is an entity with its name.
     // port: src/extractors/plugins/openapi/asyncapi.ts#messageOf@8505c093198d
-    fn message(&mut self, key: Option<&'d str>, written: Node<'d>) -> Result<Message<'d>, Malformed> {
-        let message = resolved(self.root, written)?;
+    fn message(&mut self, key: Option<&'d str>, written: Node<'d>) -> Message<'d> {
+        let message = resolved(self.root, written);
         let name = match message.text("name").or_else(|| message.text("messageId")).or(key) {
             Some(name) => Some(name.into()),
-            None => last_key(written)?,
+            None => last_key(written),
         };
-        let Some(held) = message.get("payload") else { return Ok(name) };
+        let Some(held) = message.get("payload") else { return name };
         if let Some(schema) = held.text("$ref").and_then(ref_name) {
-            return Ok(Some(schema.into()));
+            return Some(schema.into());
         }
-        let held = resolved(self.root, held)?;
+        let held = resolved(self.root, held);
         if let Some(name) = name.as_ref().filter(|name| js_regex!(r"^[A-Za-z_]\w*$").test(&***name)) {
             if (held.get("properties").is_some() || held.get("allOf").is_some()) && self.names.insert(name.clone()) {
                 self.entities.push((name.clone(), held));
             }
         }
-        Ok(name)
+        name
     }
 
     /// Takes down what is sent or received, for each message and each broker that the channel is served by.
-    fn contract(&mut self, channel: Node, address: &str, sends: bool, messages: Vec<Message<'d>>, line: u32) -> Result<(), Malformed> {
+    fn contract(&mut self, channel: Node, address: &str, sends: bool, messages: Vec<Message<'d>>, line: u32) {
         let mut known = Vec::new();
         for server in channel.get("servers").into_iter().flat_map(|servers| servers.items()) {
             let name = match server.value() {
                 Some(name) => Some(name.into()),
-                None => last_key(server)?,
+                None => last_key(server),
             };
             known.extend(name.filter(|name| !name.is_empty()).and_then(|name| self.servers.get(&*name)));
         }
@@ -263,7 +262,6 @@ impl<'d> Channels<'d> {
             let contract = |message: &Message<'d>| Contract { sends, target: target.clone(), line, broker: broker.clone(), message: message.clone() };
             self.contracts.extend(messages.iter().map(contract));
         }
-        Ok(())
     }
 
     pub fn entities(&self) -> Vec<Class<'_>> {
@@ -291,15 +289,27 @@ fn once<'b, 'd: 'b>(brokers: impl Iterator<Item = &'b Option<Cow<'d, str>>>) -> 
 mod tests {
     use file_core::pieces::{json_of, list};
 
-    use super::{address_of, broker_of, decoded, Malformed};
+    use super::{address_of, broker_of, decoded};
 
     #[test]
     fn a_reference_is_decoded_as_a_uri() {
-        assert_eq!(decoded("match.finished"), Ok("match.finished".into()));
-        assert_eq!(decoded("club%2Fplayers%20of%C3%A9"), Ok("club/players ofé".into()));
-        for bad in ["%", "goal%2", "goal%zz", "%C3", "%C3a", "%80", "%ED%A0%80", "%+1a"] {
-            assert_eq!(decoded(bad), Err(Malformed), "{bad}");
+        assert_eq!(decoded("match.finished"), "match.finished");
+        assert_eq!(decoded("club%2Fplayers%20of%C3%A9"), "club/players ofé");
+        for bad in ["%", "goal%2", "%41goal%zz", "%C3", "%C3a", "%80", "%ED%A0%80", "%+1a"] {
+            assert_eq!(decoded(bad), bad);
         }
+    }
+
+    #[test]
+    fn a_reference_that_is_no_uri_costs_no_other() {
+        let json = json_of(
+            &crate::LANGUAGES,
+            "openapi",
+            "asyncapi: 2.6.0\nchannels:\n  lost: { publish: { message: { $ref: '#/components/messages/Lost%2' } } }\n  goals: { publish: { message: { $ref: '#/components/messages/Goal' } } }\ncomponents:\n  messages:\n    Goal: { name: GoalScored }\n",
+        );
+        let contracts = list(&json, "busContracts", "lineCount");
+        assert!(contracts.contains(r#""entity":"Lost%2""#), "{contracts}");
+        assert!(contracts.contains(r#""entity":"GoalScored""#), "{contracts}");
     }
 
     #[test]

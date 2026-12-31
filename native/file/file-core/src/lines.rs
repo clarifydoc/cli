@@ -116,6 +116,11 @@ impl<'t> Texts<'t> {
         Texts(source.lines())
     }
 
+    /// As a document is read: see `Source::document_lines`.
+    pub fn of_document(source: &Source<'t>) -> Self {
+        Texts(source.document_lines())
+    }
+
     pub fn lines(&self) -> Vec<Line<'_>> {
         self.0.iter().map(|text| Line::new(text)).collect()
     }

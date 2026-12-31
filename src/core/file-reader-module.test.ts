@@ -69,6 +69,7 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   "complexity.logicalOpNodes": true,
   // Comments of lines that begin with `#`, and those of C.
   docComments: (docs) => docs === HASH_DOCS || docs === C_STYLE_DOCS,
+  "regexSpec.splitLines": true,
   "regexSpec.functionPatterns": true,
   "regexSpec.functionPatterns.pattern": true,
   "regexSpec.functionPatterns.isExported": true,
@@ -272,13 +273,13 @@ describe("the file reader in Rust", () => {
   });
 
   it("leaves a file that it cannot read to the TypeScript, which says what is wrong with it", async () => {
-    const malformed = 'asyncapi: 2.0.0\nchannels: { a: { publish: { message: { $ref: "#/%zz" } } } }\n';
+    const nested = readerFile("garage/nested.yaml", `openapi: 3.0.0\nx-kit: ${"[".repeat(15_000)}${"]".repeat(15_000)}\npaths: { /clubs: { get: {} } }\n`);
     const said: string[] = [];
     vi.stubEnv("CLARIFYDOC_ENGINE", "rust");
-    await expect(readByPatterns(readerFile("garage/malformed.yaml", malformed), (message) => void said.push(message))).rejects.toThrow(URIError);
-    expect(said.join()).toContain("malformed");
+    await expect(readByPatterns(nested, (message) => void said.push(message))).rejects.toThrow(RangeError);
+    expect(said.join()).toContain("it is nested too deep");
     vi.stubEnv("CLARIFYDOC_ENGINE", "both");
-    await expect(readByPatterns(readerFile("garage/malformed.yaml", malformed), (message) => void said.push(message))).rejects.toThrow(URIError);
+    await expect(readByPatterns(nested)).rejects.toThrow("both fail");
   });
 
   it("finds something of each kind in these cases", async () => {

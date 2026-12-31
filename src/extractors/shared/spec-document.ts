@@ -14,6 +14,7 @@
 // yaml). JSON specs are parsed as JSON and folded into the same shape.
 
 import { parseJson } from "../../core/cut-text.js";
+import { MAX_READ_LINE } from "./source-lines.js";
 
 export interface SpecNode {
   value: string | null;
@@ -164,34 +165,66 @@ function parseYaml(lines: string[]): SpecNode {
   return root;
 }
 
-/** Fold parsed JSON into the SpecNode shape, tracking a best-effort line. */
-function fromJson(obj: unknown, lines: string[], key: string, fromLine: number): SpecNode {
-  const line = key ? findLine(lines, key, fromLine) : fromLine;
+/**
+ * Fold parsed JSON into the SpecNode shape, with the line each key is found on. A key or a text longer than a line may be
+ * is none: nothing that is read of a document is as long, and the patterns that read them are not made for it.
+ */
+function fromJson(obj: unknown, keys: KeyLines, key: string, fromLine: number): SpecNode {
+  const line = key ? keys.find(key, fromLine) : fromLine;
   const node = newSpecNode(line);
   if (obj && typeof obj === "object" && !Array.isArray(obj)) {
     for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-      node.children.set(k, fromJson(v, lines, k, line));
+      if (k.length <= MAX_READ_LINE) node.children.set(k, fromJson(v, keys, k, line));
     }
   } else if (Array.isArray(obj)) {
     node.items = [];
     for (const el of obj) {
-      const item = fromJson(el, lines, "", line);
+      const item = fromJson(el, keys, "", line);
       node.items.push(item);
       // Surface a $ref buried in an array (schema `allOf`) at this node.
       surfaceRef(node, item);
     }
   } else if (obj != null) {
-    node.value = String(obj);
+    const value = String(obj);
+    if (value.length <= MAX_READ_LINE) node.value = value;
   }
   return node;
 }
 
-function findLine(lines: string[], key: string, fromLine: number): number {
-  const needle = `"${key}"`;
-  for (let i = Math.max(0, fromLine - 1); i < lines.length; i++) {
-    if (lines[i]!.includes(needle)) return i + 1;
+/**
+ * The lines that hold a key in quotes. The text is gone through once, however many keys are asked for: a key is what
+ * stands between two quotes that follow each other, up to its own first quote.
+ */
+class KeyLines {
+  private readonly rows = new Map<string, number[]>();
+
+  constructor(private readonly lines: string[]) {
+    lines.forEach((line, i) => {
+      let from = line.indexOf('"') + 1;
+      if (from === 0) return;
+      for (let to = line.indexOf('"', from); to >= 0; to = line.indexOf('"', from)) {
+        const text = line.slice(from, to);
+        const rows = this.rows.get(text);
+        if (!rows) this.rows.set(text, [i + 1]);
+        else if (rows[rows.length - 1] !== i + 1) rows.push(i + 1);
+        from = to + 1;
+      }
+    });
   }
-  return fromLine;
+
+  /** The first line from `from` on that holds the key, else `from`. */
+  find(key: string, from: number): number {
+    const quote = key.indexOf('"');
+    const rows = this.rows.get(quote < 0 ? key : key.slice(0, quote)) ?? [];
+    let low = 0;
+    for (let high = rows.length; low < high; ) {
+      const middle = (low + high) >> 1;
+      if (rows[middle]! < from) low = middle + 1;
+      else high = middle;
+    }
+    if (quote < 0) return rows[low] ?? from;
+    return rows.slice(low).find((row) => this.lines[row - 1]!.includes(`"${key}"`)) ?? from;
+  }
 }
 
 const PARSE_CACHE = new WeakMap<string[], SpecNode>();
@@ -202,7 +235,7 @@ function parsedOf(lines: string[]): SpecNode {
     const text = lines.join("\n");
     if (/^\s*\{/.test(text)) {
       try {
-        root = fromJson(parseJson(text), lines, "", 1);
+        root = fromJson(parseJson(text), new KeyLines(lines), "", 1);
       } catch {
         root = newSpecNode(1);
       }

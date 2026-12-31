@@ -35,12 +35,25 @@ const LONG_RUN = new RegExp(String.raw`\s{${MAX_READ_RUN + 1},}`, "g");
  * {@link MAX_READ_LINE} as an empty one.
  */
 export function splitLines(sourceText: string): string[] {
+  return boundedLines(sourceText, MAX_READ_LINE);
+}
+
+/**
+ * The lines of an API description or another document. One in JSON keeps every line, however long: it is parsed whole,
+ * no pattern reads its lines, and a tool often writes it on a single one. A document in YAML is read line by line with
+ * patterns, so it has the bounds of {@link splitLines}.
+ */
+export function documentLines(sourceText: string): string[] {
+  return boundedLines(sourceText, /^\s*\{/.test(sourceText) ? Infinity : MAX_READ_LINE);
+}
+
+function boundedLines(sourceText: string, longest: number): string[] {
   const lines = splitAllLines(sourceText);
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i]!;
     if (line.length <= MAX_READ_RUN) continue;
     line = line.replace(LONG_RUN, (run) => run.slice(0, MAX_READ_RUN));
-    lines[i] = line.length > MAX_READ_LINE ? "" : line;
+    lines[i] = line.length > longest ? "" : line;
   }
   return lines;
 }

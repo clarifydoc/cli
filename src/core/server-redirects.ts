@@ -1,4 +1,5 @@
 import type { FileAnalysis, RouteInfo, SymbolLink } from "../types/analysis.js";
+import { splitLines } from "../extractors/shared/source-lines.js";
 import { routeHandlers, type Span } from "./route-handlers.js";
 
 /**
@@ -35,7 +36,7 @@ export function attachServerRedirects(
   const linesOf = new Map<string, string[]>();
   const lines = (file: string): string[] => {
     let l = linesOf.get(file);
-    if (!l) linesOf.set(file, (l = (sourceOf(file) ?? "").split("\n")));
+    if (!l) linesOf.set(file, (l = splitLines(sourceOf(file) ?? "")));
     return l;
   };
   // Route lines per file, to cut a body shared by several inline routes at the next one.

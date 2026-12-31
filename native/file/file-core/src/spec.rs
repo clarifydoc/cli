@@ -33,6 +33,8 @@ pub struct Spec {
     /// Asked before anything of a file is read. Nothing: every file with its ending is
     /// one of its own.
     pub claim: Option<fn(&File) -> Claim>,
+    /// Whether its files are documents, of which one in JSON is read whole: a line is never too long there.
+    pub is_document: bool,
     pub functions: &'static [Pattern],
     pub imports: &'static [ImportPattern],
     pub calls: &'static [CallPattern],
@@ -87,6 +89,7 @@ impl Spec {
     pub const NONE: Spec = Spec {
         read: None,
         claim: None,
+        is_document: false,
         functions: &[],
         imports: &[],
         calls: &[],

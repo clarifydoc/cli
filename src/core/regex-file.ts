@@ -172,7 +172,7 @@ function analyzeRegexFile(file: RegexFile, prepared: PreprocessOutcome | null, f
   const { source: rawSource, relativePath } = file;
   const { sourceText, language } = prepared ?? { sourceText: rawSource, language: file.language };
   const { read, taint } = parts;
-  const lines = splitLines(sourceText);
+  const lines = (regexSpecFor(language)?.splitLines ?? splitLines)(sourceText);
   const analysis = extractWithRegex(sourceText, relativePath, language, lines, read?.parsed);
   if (read) analysis.frontEnd = read.frontEnd;
   // A table of macro calls (`CLUB(Rovers, 1902)`) holds no function: nothing that parses out of it is one.

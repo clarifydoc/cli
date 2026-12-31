@@ -28,7 +28,7 @@ export function extractWithRegex(
   sourceText: string,
   filePath: string,
   language: Language,
-  /** The source already split by `splitLines`, when the caller has it. */
+  /** The source already split into lines, when the caller has it. */
   presplit?: string[],
   parsed?: ParsedStructure,
 ): FileAnalysis {
@@ -36,7 +36,7 @@ export function extractWithRegex(
   const spec = regexSpecFor(language);
   if (!spec) return analysis;
 
-  const lines = presplit ?? splitLines(sourceText);
+  const lines = presplit ?? (spec.splitLines ?? splitLines)(sourceText);
 
   const structure = readStructure(lines, spec, parsed);
   analysis.functions = structure.functions;

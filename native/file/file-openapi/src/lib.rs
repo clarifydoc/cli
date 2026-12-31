@@ -15,9 +15,9 @@ use claim::{described, Described};
 /// The language of this crate by its name in an analysis.
 pub const LANGUAGES: [(&str, &Spec); 1] = [("openapi", &OPENAPI)];
 
-const OPENAPI: Spec = Spec { claim: Some(claim::claim), facts: Some(read), ..Spec::NONE };
+const OPENAPI: Spec = Spec { claim: Some(claim::claim), is_document: true, facts: Some(read), ..Spec::NONE };
 
-// port: src/extractors/plugins/openapi/index.ts#openapiSpec@5a50a80828b3
+// port: src/extractors/plugins/openapi/index.ts#openapiSpec@228b9811c168
 fn read(reading: &Reading, facts: &mut Facts) {
     let Ok(document) = Document::read(reading) else { return facts.fail("it is nested too deep") };
     let root = document.root();
@@ -34,10 +34,9 @@ fn read(reading: &Reading, facts: &mut Facts) {
     }
 }
 
-// port: src/extractors/plugins/openapi/meta.ts#openapiMeta.preprocess@0a67e6f39350
+// port: src/extractors/plugins/openapi/meta.ts#openapiMeta.preprocess@892c4c9a9d21
 fn read_channels(root: Node, declared: &[Relation], facts: &mut Facts) {
-    // In the words of TypeScript, which cannot read such a file either: the two are taken to fail alike.
-    let Ok(channels) = Channels::read(root) else { return facts.fail("URI malformed") };
+    let channels = Channels::read(root);
     let relations = channels.relations();
     facts.after();
     facts.classes(channels.entities(), if relations.is_empty() { declared } else { &relations });

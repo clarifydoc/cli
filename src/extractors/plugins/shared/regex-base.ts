@@ -323,6 +323,9 @@ export interface RegexLangSpec {
    * copies it onto the route naming this handler, as for request access.
    */
   extractResponses?: (bodyLines: string[], fn: { name: string; params: ParamInfo[] }) => RouteResponseInfo[];
+  /** Splits the text into the lines that every reader of the spec gets, for a format whose lines no pattern reads.
+   *  Absent: `splitLines`, which blanks a line that is too long for patterns. */
+  splitLines?: (sourceText: string) => string[];
   /** Extract routes. `filePath` is the project-relative path (needed by
    *  convention-routed/static formats — e.g. an HTML page's URL is its path).
    *  `fns` are the file's top-level functions, already extracted. `facts`

@@ -28,7 +28,7 @@ fn begun(text: &str) -> (&str, Option<&str>) {
 }
 
 /// What the file describes, or nothing.
-// port: src/extractors/plugins/openapi/meta.ts#openapiMeta.preprocess@0a67e6f39350
+// port: src/extractors/plugins/openapi/meta.ts#openapiMeta.preprocess@892c4c9a9d21
 pub fn described(text: &str, path: &str) -> Option<Described> {
     if describes_requests(text) {
         Some(Described::Requests)

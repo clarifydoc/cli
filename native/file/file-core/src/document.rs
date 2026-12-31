@@ -4,10 +4,12 @@
 
 use std::borrow::Cow;
 
+use js_regex::units;
 use lookup::LookupMap;
 use model::{array_index, is_space, number, trim, trim_end, trim_start, Kind, Read, Reader};
 
 use crate::lines::Line;
+use crate::source::MAX_READ_LINE;
 use crate::spec::Reading;
 
 /// A document. Its first node is the root.
@@ -155,7 +157,7 @@ impl<'d> Node<'d> {
 
 impl<'t> Document<'t> {
     /// Reads the lines of a file. A text that begins with `{` is JSON, and a broken one says nothing.
-    // port: src/extractors/shared/spec-document.ts#parsedOf@4fe9f60aac87
+    // port: src/extractors/shared/spec-document.ts#parsedOf@a6992ae013c5
     pub fn read(reading: &'t Reading) -> Result<Document<'t>, TooDeep> {
         let lines = reading.lines;
         if lines.iter().find(|line| !line.is_blank()).map_or(0, Line::first) != b'{' {
@@ -196,7 +198,7 @@ impl<'t> Document<'t> {
         }
     }
 
-    // port: src/extractors/shared/spec-document.ts#fromJson@5bd984cb403c
+    // port: src/extractors/shared/spec-document.ts#fromJson@7fe93397cbfb
     fn json(text: &'t str) -> Read<Result<Document<'t>, TooDeep>> {
         let mut reader = Reader::foreign(text);
         let mut document = Document::empty();
@@ -214,13 +216,15 @@ impl<'t> Document<'t> {
             let child = document.add(0);
             if kind == Kind::Object {
                 let key = reader.key()?;
-                document.at(node).children.set(key, child);
+                if is_read(&key) {
+                    document.at(node).children.set(key, child);
+                }
             } else {
                 document.at(node).items.get_or_insert_default().push(child);
             }
             let kind = reader.kind()?;
             document.at(child).value = match kind {
-                Kind::Text => Some(reader.text()?),
+                Kind::Text => Some(reader.text()?).filter(|text| is_read(text)),
                 Kind::Number => Some(match reader.any_number()? {
                     value if value.is_finite() => number(value).into(),
                     value => if value > 0.0 { "Infinity" } else { "-Infinity" }.into(),
@@ -249,7 +253,8 @@ impl<'t> Document<'t> {
 
     /// Gives each node of a text in JSON its line: the first one, from that of the node around it on, that holds its key in
     /// quotes. An item is on the line of its list. The key can stand there as a text or between two others as well.
-    // port: src/extractors/shared/spec-document.ts#findLine@03fc732a6478
+    // port: src/extractors/shared/spec-document.ts#KeyLines.constructor@f2c65b27cdb5
+    // port: src/extractors/shared/spec-document.ts#KeyLines.find@521cbf729502
     fn placed(mut self, lines: &[Line]) -> Document<'t> {
         // A key is found as what stands between two quotes that follow each other, up to its own first quote.
         let head = |key: &str| key.find('"').unwrap_or(key.len());
@@ -401,6 +406,12 @@ impl<'t> Document<'t> {
             self.at(node).value = Some(unquoted(text).into());
         }
     }
+}
+
+/// Whether a key or a text in JSON is no longer than a line may be. Nothing that is read of a document is as long, and the
+/// patterns that read them are not made for it.
+fn is_read(text: &str) -> bool {
+    text.len() <= MAX_READ_LINE || units(text) <= MAX_READ_LINE
 }
 
 /// What is left to do of a list or an object in brackets.

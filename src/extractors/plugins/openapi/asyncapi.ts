@@ -58,12 +58,21 @@ export function brokerOfProtocol(protocol: string | null | undefined): string | 
   return p ? (ownValue(BROKER_BY_PROTOCOL, p) ?? p) : undefined;
 }
 
+/** A segment of a reference without its `%` codes; as it is written where they are none (`#/components/messages/%zz`). */
+function decodedSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 /** A `#/a/b~1c` pointer into the document. */
 function pointer(root: SpecNode, ref: string | null | undefined): SpecNode | undefined {
   if (!ref?.startsWith("#/")) return undefined;
   let cur: SpecNode | undefined = root;
   for (const seg of ref.slice(2).split("/")) {
-    cur = cur?.children.get(decodeURIComponent(seg).replace(/~1/g, "/").replace(/~0/g, "~"));
+    cur = cur?.children.get(decodedSegment(seg).replace(/~1/g, "/").replace(/~0/g, "~"));
     if (!cur) return undefined;
   }
   return cur;
@@ -82,7 +91,7 @@ function deref(root: SpecNode, node: SpecNode): SpecNode {
 
 function refKey(node: SpecNode): string | null {
   const ref = node.children.get("$ref")?.value;
-  return ref?.startsWith("#/") ? decodeURIComponent(ref.split("/").pop()!).replace(/~1/g, "/") : null;
+  return ref?.startsWith("#/") ? decodedSegment(ref.split("/").pop()!).replace(/~1/g, "/") : null;
 }
 
 /** `{playerId}` channel parameters are holes: `*` (the form code's destinations use), and a one-level `+` on an MQTT topic. */
