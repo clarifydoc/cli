@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use file_core::facts::keys::{write_keys, Order};
 use file_core::{stands_for_another, Record};
 use lookup::{LookupMap, LookupSet};
 use model::Writer;
@@ -29,10 +30,7 @@ pub struct Relation<'t> {
     pub optional: Option<bool>,
     pub orm: &'static str,
     pub confidence: &'static str,
-    /// The TypeScript says it before the mapper.
-    pub confidence_first: bool,
-    /// The TypeScript says the key before the inverse field.
-    pub key_first: bool,
+    pub order: Order,
 }
 
 /// A name that a record can have, not have, or say to be unknown.
@@ -61,25 +59,27 @@ impl<'t> Said<'t> {
 
 impl Record for Relation<'_> {
     fn write(&self, out: &mut Writer) {
-        out.key("fromEntity").text(&self.from_entity);
-        out.key("fromField").text(&self.from_field);
-        out.key("toEntity").text(&self.to_entity);
-        out.key("cardinality").text(self.cardinality);
-        let (inverse, key) = (("inverseField", &self.inverse_field), ("foreignKey", &self.foreign_key));
-        for (name, said) in if self.key_first { [key, inverse] } else { [inverse, key] } {
-            said.write(name, out);
-        }
-        self.join_table.write("joinTable", out);
-        if let Some(optional) = self.optional {
-            out.key("optional").boolean(optional);
-        }
-        if self.confidence_first {
-            out.key("confidence").text(self.confidence);
-        }
-        out.key("orm").text(self.orm);
-        if !self.confidence_first {
-            out.key("confidence").text(self.confidence);
-        }
+        write_keys(
+            self,
+            &[
+                ("fromEntity", |of, key, out| out.key(key).text(&of.from_entity)),
+                ("fromField", |of, key, out| out.key(key).text(&of.from_field)),
+                ("toEntity", |of, key, out| out.key(key).text(&of.to_entity)),
+                ("cardinality", |of, key, out| out.key(key).text(of.cardinality)),
+                ("inverseField", |of, key, out| of.inverse_field.write(key, out)),
+                ("foreignKey", |of, key, out| of.foreign_key.write(key, out)),
+                ("joinTable", |of, key, out| of.join_table.write(key, out)),
+                ("optional", |of, key, out| {
+                    if let Some(optional) = of.optional {
+                        out.key(key).boolean(optional);
+                    }
+                }),
+                ("orm", |of, key, out| out.key(key).text(of.orm)),
+                ("confidence", |of, key, out| out.key(key).text(of.confidence)),
+            ],
+            &self.order,
+            out,
+        );
     }
 }
 
@@ -129,7 +129,7 @@ fn drop_relation_fields(classes: &mut [Class], relations: &[Relation]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::class::{Field, Layout};
+    use crate::class::Field;
     use file_core::pieces::json;
 
     fn class(name: &'static str, line: u32, fields: &[&'static str]) -> Class<'static> {
@@ -138,7 +138,7 @@ mod tests {
     }
 
     fn entity(name: &'static str, line: u32, fields: &[&'static str]) -> Class<'static> {
-        Class { markers: vec!["entity".into(), "mapper".into()], layout: Layout::Entity, ..class(name, line, fields) }
+        Class { line, end_line: line, fields: class(name, line, fields).fields, ..Class::entity(name, "mapper") }
     }
 
     fn fields<'c>(class: &'c Class) -> Vec<&'c str> {
@@ -193,11 +193,16 @@ mod tests {
             foreign_key: Said::Nothing,
             join_table: Said::Name("squads".into()),
             optional: None,
-            confidence_first: true,
+            order: vec![("confidence", "optional")],
             ..relation
         };
         assert_eq!(json(&relation), [head, r#""inverseField":"Club","joinTable":"squads","confidence":"EXTRACTED","orm":"mapper"}"#].concat());
-        relation = Relation { foreign_key: Said::Unknown, join_table: Said::Nothing, key_first: true, ..relation };
+        relation = Relation {
+            foreign_key: Said::Unknown,
+            join_table: Said::Nothing,
+            order: vec![("foreignKey", "cardinality"), ("confidence", "optional")],
+            ..relation
+        };
         assert_eq!(json(&relation), [head, r#""foreignKey":null,"inverseField":"Club","confidence":"EXTRACTED","orm":"mapper"}"#].concat());
     }
 }

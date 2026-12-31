@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use file_core::docs::one_spaced;
-use file_program::{by_place, tell, tell_made, Class, ClassKind, Code, Forms, Function, Layout};
+use file_program::{by_place, tell, tell_made, Class, ClassKind, Code, Forms, Function};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{trim, trim_start};
@@ -227,8 +227,7 @@ impl<'t> Reader<'t, '_> {
             let (line, end) = (row as u32 + 1, self.forms.block_end(row) as u32);
             let owner = owners.get(block.own).map(|all| all.seen(line, end)).or_else(|| others.get(block.own).copied()).unwrap_or_else(|| {
                 others.insert(block.own, classes.len());
-                let layout = Layout::KindBehindTheEnd;
-                classes.push(Class { name: block.own.into(), is_exported: true, is_extension: true, line, end_line: end, layout, ..Class::default() });
+                classes.push(Class { name: block.own.into(), is_exported: true, is_extension: true, line, end_line: end, ..Class::default() });
                 classes.len() - 1
             });
             let class = &mut classes[owner];
@@ -285,7 +284,7 @@ impl<'t> Reader<'t, '_> {
                 || function.decorators.iter().any(|attribute| js_regex!(r"^(?:unsafe\s*\(\s*)?(?:no_mangle|export_name)\b").test(&**attribute));
             if !is_open {
                 function.restricted_to = self.privacy.scope_of(function.line, &function.name, Item::Function).map(Into::into);
-                function.restricted_late = true;
+                function.order.push(("restrictedTo", "localTypes"));
             }
         }
     }
@@ -307,7 +306,9 @@ impl<'t> Reader<'t, '_> {
         for (at, owner) in moves {
             if let Some(asked) = &asked[*owner] {
                 // Its own `impl` can name no types where the trait does: `impl dyn Ranked<u8>`.
-                functions[*at].type_parameters_late = functions[*at].type_parameters.is_empty();
+                if functions[*at].type_parameters.is_empty() {
+                    functions[*at].order.push(("typeParameterNames", "cfg"));
+                }
                 read(&mut functions[*at], asked);
             }
         }
@@ -546,9 +547,9 @@ mod tests {
         let mut classes = [Class::default()];
         move_methods(&mut classes, &mut functions, &[(0, 0), (2, 0)], true);
         let read =
-            |functions: &[Function]| functions.iter().map(|function| (function.name.to_string(), function.end_line, function.flow_last)).collect::<Vec<_>>();
-        assert_eq!(read(&classes[0].methods), [("sign".into(), 3, true), ("rest".into(), 4, false)]);
-        assert_eq!(read(&functions), [("sign".into(), 3, true)]);
+            |functions: &[Function]| functions.iter().map(|function| (function.name.to_string(), function.end_line, function.order.len())).collect::<Vec<_>>();
+        assert_eq!(read(&classes[0].methods), [("sign".into(), 3, 2), ("rest".into(), 4, 0)]);
+        assert_eq!(read(&functions), [("sign".into(), 3, 2)]);
     }
 
     #[test]

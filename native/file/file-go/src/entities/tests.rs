@@ -8,7 +8,7 @@ fn told_at(path: &str, text: &str) -> (Vec<String>, Vec<String>) {
     let entity = |of: &Class| {
         let columns: Vec<_> = of.fields.iter().map(|field| format!("{} {}", field.name, field.of.as_deref().unwrap_or("-"))).collect();
         let table = of.table.as_deref().unwrap_or("-");
-        assert!(of.is_exported && of.layout == file_program::Layout::Entity && of.markers[0] == "entity");
+        assert!(of.is_exported && of.order[0] == ("tableName", "name") && of.markers[0] == "entity");
         format!("{} {} {}-{} {table}: {} -> {}", of.markers[1], of.name, of.line, of.end_line, columns.join(", "), of.implements.join(", "))
     };
     with_text(text, |read| {

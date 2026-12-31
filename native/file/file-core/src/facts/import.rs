@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use model::Writer;
 
-use super::keys::{flag, text_list};
+use super::keys::{flag, text_list, write_keys, Order};
 use crate::records::Record;
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -23,10 +23,9 @@ pub struct Import<'t> {
     pub in_scope: bool,
     /// The file runs the other one, and takes nothing of it over.
     pub runs: bool,
-    /// The TypeScript writes that before the line.
-    pub runs_first: bool,
     /// The project calls it by this name; the file has another one.
     pub rewritten: bool,
+    pub order: Order,
 }
 
 impl<'t> Import<'t> {
@@ -47,24 +46,34 @@ impl<'t> Import<'t> {
 
 impl Record for Import<'_> {
     fn write(&self, out: &mut Writer) {
-        out.key("source").text(&self.source);
-        text_list(out.key("specifiers"), &self.specifiers);
-        out.key("isDefault").boolean(false);
-        out.key("isNamespace").boolean(self.is_namespace);
-        out.key("isType").boolean(false);
-        flag(out, "executes", self.runs && self.runs_first);
-        out.key("line").whole(self.line.into());
-        if !self.aliases.is_empty() {
-            out.key("aliases").object(|out| self.told_aliases().for_each(|(name, own)| out.key(name).text(own)));
-        }
-        flag(out, "glob", self.is_glob);
-        if self.in_scope {
-            out.key("inScope").object(|out| {
-                out.key("module").text(&self.source);
-            });
-        }
-        flag(out, "executes", self.runs && !self.runs_first);
-        flag(out, "rewritten", self.rewritten);
+        write_keys(
+            self,
+            &[
+                ("source", |of, key, out| out.key(key).text(&of.source)),
+                ("specifiers", |of, key, out| text_list(out.key(key), &of.specifiers)),
+                ("isDefault", |_, key, out| out.key(key).boolean(false)),
+                ("isNamespace", |of, key, out| out.key(key).boolean(of.is_namespace)),
+                ("isType", |_, key, out| out.key(key).boolean(false)),
+                ("line", |of, key, out| out.key(key).whole(of.line.into())),
+                ("aliases", |of, key, out| {
+                    if !of.aliases.is_empty() {
+                        out.key(key).object(|out| of.told_aliases().for_each(|(name, own)| out.key(name).text(own)));
+                    }
+                }),
+                ("glob", |of, key, out| flag(out, key, of.is_glob)),
+                ("inScope", |of, key, out| {
+                    if of.in_scope {
+                        out.key(key).object(|out| {
+                            out.key("module").text(&of.source);
+                        });
+                    }
+                }),
+                ("executes", |of, key, out| flag(out, key, of.runs)),
+                ("rewritten", |of, key, out| flag(out, key, of.rewritten)),
+            ],
+            &self.order,
+            out,
+        );
     }
 }
 

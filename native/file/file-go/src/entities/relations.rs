@@ -85,7 +85,7 @@ pub fn of_beego<'t>(from: &'t str, members: &[Member<'t>], structs: &LookupSet<&
                 (true, false) => "EXTRACTED",
                 (false, _) => "INFERRED",
             },
-            confidence_first: true,
+            order: vec![("confidence", "optional")],
             ..Relation::default()
         });
     }

@@ -133,7 +133,9 @@ impl<'t> Recorder<'t> {
 ///
 // port: src/extractors/shared/call-graph.ts#stateNearerReceiver@6c4ee475c579
 fn say_receiver<'t>(facts: &mut CallFacts<'t>, said: Receiver<'t>, name_parts: usize) {
-    facts.is_type_written = said.of.is_some();
+    if said.of.is_some() {
+        facts.order = vec![("receiverType", "passed"), ("receiverCut", "passed")];
+    }
     facts.receiver_type = said.of;
     facts.fallback_of = said.fallback_of;
     facts.fallback_trait = said.fallback_trait;

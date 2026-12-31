@@ -82,7 +82,9 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         let alone = |_: &str| text::plain_line(forms.kept(row).get(inline.unwrap_or_default()..).unwrap_or_default());
         let body = Body::of(forms, &self.plain, alone, (function.line, function.end_line), inline);
         function.locals = locals::locals(forms, &body, &function.params);
-        function.locals_first = !function.locals.is_empty();
+        if !function.locals.is_empty() {
+            function.order.push(("localTypes", "generic"));
+        }
     }
 
     fn classes(&self, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {

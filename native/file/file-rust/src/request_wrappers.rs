@@ -230,8 +230,8 @@ fn given_a_path<'t>(code: &RustCode<'t>, at: usize, callee: &'t str, open: usize
         arguments: texts,
         argument_names: names,
         method: arguments.iter().find_map(|argument| method(argument)).map(Cow::Borrowed),
-        method_last: true,
         line: code.line_at(at),
+        order: vec![("method", "receiverFields")],
         ..PathCall::default()
     })
 }

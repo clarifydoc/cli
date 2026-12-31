@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::facts::keys::{flag, names, text, text_list};
+use file_core::facts::keys::{flag, names, text, text_list, write_keys, Order};
 use file_core::facts::Function;
 use file_core::{write_record, Record};
 use model::Writer;
@@ -13,18 +13,6 @@ pub enum ClassKind {
     Interface,
     /// A name for a type that is written beside it.
     Type,
-}
-
-/// The place of what only some classes have: the TypeScript makes the record in several ways, and each has its own order.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum Layout {
-    #[default]
-    KindLast,
-    KindBeforeTheLine,
-    /// Right behind its last line, with what else is known of it at once.
-    KindBehindTheEnd,
-    /// The type is known by what a mapper says of it alone.
-    Entity,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -43,7 +31,6 @@ pub struct Class<'t> {
     pub line: u32,
     pub end_line: u32,
     pub kind: Option<ClassKind>,
-    pub layout: Layout,
     /// It is a part of a type that another place declares.
     pub is_extension: bool,
     /// The part of the project that can name it.
@@ -57,10 +44,9 @@ pub struct Class<'t> {
     pub structural: bool,
     pub defined_over: Option<Cow<'t, str>>,
     pub markers: Vec<Cow<'t, str>>,
-    /// The markers were there before the members were.
-    pub markers_first: bool,
     pub table: Option<Cow<'t, str>>,
     pub doc: Option<String>,
+    pub order: Order,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -79,7 +65,8 @@ impl<'t> Class<'t> {
     ///
     // port: src/extractors/entities/base.ts#EntityExtractor.entity@f3bebeb5e80e
     pub fn entity(name: &'t str, mapper: &'static str) -> Self {
-        Class { name: name.into(), is_exported: true, layout: Layout::Entity, markers: vec!["entity".into(), mapper.into()], ..Class::default() }
+        let order = vec![("tableName", "name"), ("markers", "decorators")];
+        Class { name: name.into(), is_exported: true, markers: vec!["entity".into(), mapper.into()], order, ..Class::default() }
     }
 }
 
@@ -110,50 +97,38 @@ impl Record for Field<'_> {
 
 impl Record for Class<'_> {
     fn write(&self, out: &mut Writer) {
-        out.key("name").text(&self.name);
-        let is_entity = self.layout == Layout::Entity;
-        if is_entity {
-            text(out, "tableName", self.table.as_deref());
-        }
-        out.key("extends").text_or_null(self.extends.as_deref());
-        text_list(out.key("implements"), &self.implements);
-        text_list(out.key("decorators"), &self.decorators);
-        let markers_first = is_entity || self.markers_first;
-        if markers_first {
-            names(out, "markers", &self.markers);
-        }
-        out.key("methods").list(&self.methods, write_record);
-        out.key("properties").list(&self.fields, write_record);
-        out.key("isExported").boolean(self.is_exported);
-        flag(out, "memberSpanOnly", self.member_span_only);
-        let kind = self.kind.map(|kind| if kind == ClassKind::Interface { "interface" } else { "type" });
-        if self.layout == Layout::KindBeforeTheLine {
-            text(out, "kind", kind);
-        }
-        out.key("line").whole(self.line.into());
-        out.key("endLine").whole(self.end_line.into());
-        if self.layout == Layout::KindBehindTheEnd {
-            text(out, "kind", kind);
-        }
-        flag(out, "extension", self.is_extension);
-        text(out, "restrictedTo", self.restricted_to.as_deref());
-        if self.is_not_called {
-            out.key("callBuilds").boolean(false);
-        }
-        names(out, "typeParameterNames", &self.type_parameters);
-        flag(out, "openMembers", self.open_members);
-        if self.layout == Layout::KindLast {
-            text(out, "kind", kind);
-        }
-        names(out, "embeds", &self.embeds);
-        flag(out, "structural", self.structural);
-        text(out, "definedOver", self.defined_over.as_deref());
-        if !markers_first {
-            names(out, "markers", &self.markers);
-        }
-        if !is_entity {
-            text(out, "tableName", self.table.as_deref());
-        }
-        text(out, "doc", self.doc.as_deref());
+        write_keys(
+            self,
+            &[
+                ("name", |of, key, out| out.key(key).text(&of.name)),
+                ("extends", |of, key, out| out.key(key).text_or_null(of.extends.as_deref())),
+                ("implements", |of, key, out| text_list(out.key(key), &of.implements)),
+                ("decorators", |of, key, out| text_list(out.key(key), &of.decorators)),
+                ("methods", |of, key, out| out.key(key).list(&of.methods, write_record)),
+                ("properties", |of, key, out| out.key(key).list(&of.fields, write_record)),
+                ("isExported", |of, key, out| out.key(key).boolean(of.is_exported)),
+                ("memberSpanOnly", |of, key, out| flag(out, key, of.member_span_only)),
+                ("line", |of, key, out| out.key(key).whole(of.line.into())),
+                ("endLine", |of, key, out| out.key(key).whole(of.end_line.into())),
+                ("extension", |of, key, out| flag(out, key, of.is_extension)),
+                ("restrictedTo", |of, key, out| text(out, key, of.restricted_to.as_deref())),
+                ("callBuilds", |of, key, out| {
+                    if of.is_not_called {
+                        out.key(key).boolean(false);
+                    }
+                }),
+                ("typeParameterNames", |of, key, out| names(out, key, &of.type_parameters)),
+                ("openMembers", |of, key, out| flag(out, key, of.open_members)),
+                ("kind", |of, key, out| text(out, key, of.kind.map(|kind| if kind == ClassKind::Interface { "interface" } else { "type" }))),
+                ("embeds", |of, key, out| names(out, key, &of.embeds)),
+                ("structural", |of, key, out| flag(out, key, of.structural)),
+                ("definedOver", |of, key, out| text(out, key, of.defined_over.as_deref())),
+                ("markers", |of, key, out| names(out, key, &of.markers)),
+                ("tableName", |of, key, out| text(out, key, of.table.as_deref())),
+                ("doc", |of, key, out| text(out, key, of.doc.as_deref())),
+            ],
+            &self.order,
+            out,
+        );
     }
 }

@@ -47,7 +47,7 @@ pub use alias_flow::{AliasFlow, Flowed};
 pub use analysis::read;
 pub use attributes::attributes_above;
 pub use body::{inline_body_column, Body};
-pub use class::{Class, ClassKind, Field, Layout};
+pub use class::{Class, ClassKind, Field};
 pub use code::Code;
 pub use core_type::core_type;
 pub use data::{BaseRef, DataSource, WhereField, WhereObject};

@@ -102,7 +102,7 @@ impl<'t> Tests<'t> {
 }
 
 fn runs(source: String, line: u32) -> Import<'static> {
-    Import { runs: true, runs_first: true, ..Import::new(source, line) }
+    Import { runs: true, order: vec![("executes", "isType")], ..Import::new(source, line) }
 }
 
 fn title(written: &str) -> String {

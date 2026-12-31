@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::facts::keys::{flag, names, text};
+use file_core::facts::keys::{flag, maybe_texts, names, text, write_keys, Order};
 use file_core::Record;
 use js_regex::js_regex;
 use model::Writer;
@@ -89,38 +89,40 @@ pub struct PathCall<'t> {
     pub receiver_fields: Vec<Cow<'t, str>>,
     /// The server behind each argument that is a URL.
     pub bases: Vec<Option<BaseRef<'t>>>,
-    /// The TypeScript writes the line before the method.
-    pub method_last: bool,
     /// From 1.
     pub line: u32,
+    pub order: Order,
 }
 
 impl Record for PathCall<'_> {
     fn write(&self, out: &mut Writer) {
-        let list = |out: &mut Writer, all: &[Option<Cow<str>>]| out.list(all, |out, text| out.text_or_null(text.as_deref()));
-        out.key("callee").text(&self.callee);
-        text(out, "receiver", self.receiver.as_deref());
-        list(out.key("args"), &self.arguments);
-        if self.argument_names.iter().any(Option::is_some) {
-            list(out.key("argNames"), &self.argument_names);
-        }
-        if !self.method_last {
-            text(out, "method", self.method.as_deref());
-        }
-        out.key("line").whole(self.line.into());
-        text(out, "receiverType", self.receiver_type.as_deref());
-        names(out, "receiverFields", &self.receiver_fields);
-        if self.method_last {
-            text(out, "method", self.method.as_deref());
-        }
-        if self.bases.iter().any(Option::is_some) {
-            out.key("argBaseRefs").list(&self.bases, |out, base| match base {
-                Some(base) => base.write_to(out),
-                None => {
-                    out.null();
-                }
-            });
-        }
+        write_keys(
+            self,
+            &[
+                ("callee", |of, key, out| out.key(key).text(&of.callee)),
+                ("receiver", |of, key, out| text(out, key, of.receiver.as_deref())),
+                ("args", |of, key, out| maybe_texts(out.key(key), &of.arguments)),
+                ("argNames", |of, key, out| {
+                    if of.argument_names.iter().any(Option::is_some) {
+                        maybe_texts(out.key(key), &of.argument_names);
+                    }
+                }),
+                ("method", |of, key, out| text(out, key, of.method.as_deref())),
+                ("line", |of, key, out| out.key(key).whole(of.line.into())),
+                ("receiverType", |of, key, out| text(out, key, of.receiver_type.as_deref())),
+                ("receiverFields", |of, key, out| names(out, key, &of.receiver_fields)),
+                ("argBaseRefs", |of, key, out| {
+                    if of.bases.iter().any(Option::is_some) {
+                        out.key(key).list(&of.bases, |out, base| match base {
+                            Some(base) => base.write_to(out),
+                            None => out.null(),
+                        });
+                    }
+                }),
+            ],
+            &self.order,
+            out,
+        );
     }
 }
 
@@ -205,7 +207,7 @@ mod tests {
         (call.receiver, call.method) = (Some("league".into()), Some("GET".into()));
         assert_eq!(json(&call), r#"{"callee":"Fetch","receiver":"league","args":["/clubs",null],"argNames":[null,"club"],"method":"GET","line":1}"#);
         let bases = vec![None, Some(BaseRef { kind: "own-server", key: "keeper.uri()".into() })];
-        call = PathCall { receiver: None, argument_names: Vec::new(), method_last: true, bases, ..call };
+        call = PathCall { receiver: None, argument_names: Vec::new(), order: vec![("method", "receiverFields")], bases, ..call };
         (call.receiver_type, call.receiver_fields) = (Some("Club".into()), vec!["league".into()]);
         assert_eq!(
             json(&call),

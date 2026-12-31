@@ -6,7 +6,7 @@ use model::Writer;
 
 use super::call::CallList;
 use super::flow::Flow;
-use super::keys::{flag, names, text, text_list};
+use super::keys::{flag, maybe_texts, names, text, text_list, write_keys, Order};
 use crate::records::{write_record, Record};
 
 /// The name of the function that stands for what a file runs outside of its functions.
@@ -44,17 +44,6 @@ pub struct Function<'t> {
     /// The names that it binds itself.
     pub bound_names: Vec<Cow<'t, str>>,
     pub locals: Vec<Local<'t>>,
-    /// They were there before the type around it was read: the TypeScript writes them there.
-    pub locals_first: bool,
-    /// Its type parameters and names were told before the part of the project that can call it: the TypeScript writes them
-    /// there.
-    pub restricted_late: bool,
-    /// The names of its types were found behind what it stores and reads.
-    pub type_parameters_late: bool,
-    /// It was read of the lines of a type first, and its flow of a tree at last.
-    pub flow_last: bool,
-    /// The lines of the type gave it none: they stand behind its flow.
-    pub locals_last: bool,
     /// The interface that it is a member of, as the type that implements it writes it.
     pub implements: Option<Cow<'t, str>>,
     /// The part of the project that can call it.
@@ -67,15 +56,13 @@ pub struct Function<'t> {
     pub has_default_body: bool,
     pub test: Option<Test<'t>>,
     pub declared_return: Option<Cow<'t, str>>,
-    /// The declared type was there before the rest was read, as a method that an interface asks for has it: the TypeScript
-    /// writes it there.
-    pub declared_first: bool,
     pub untyped_locals: Vec<Cow<'t, str>>,
     pub returns_text: Option<Cow<'t, str>>,
     /// The sentence that the comment above it says.
     pub doc: Option<String>,
     /// The address that it builds: `/clubs/{id}` of its parameter `id`.
     pub url_template: Option<String>,
+    pub order: Order,
 }
 
 /// Its type parameters, and what its parameters are written as.
@@ -158,10 +145,6 @@ impl<'t> Function<'t> {
     }
 }
 
-fn maybe_texts(out: &mut Writer, values: &[Option<Cow<str>>]) {
-    out.list(values, |out, value| out.text_or_null(value.as_deref()));
-}
-
 impl Record for Param<'_> {
     fn write(&self, out: &mut Writer) {
         out.key("name").text(&self.name);
@@ -221,74 +204,57 @@ impl Record for RequestAccess<'_> {
 
 impl Record for Function<'_> {
     fn write(&self, out: &mut Writer) {
-        out.key("name").text(&self.name);
-        out.key("params").list(&self.params, write_record);
-        out.key("returnType").text_or_null(self.return_type.as_deref());
-        if self.declared_first {
-            text(out, "declaredReturnType", self.declared_return.as_deref());
-        }
-        out.key("isAsync").boolean(self.is_async);
-        out.key("isExported").boolean(self.is_exported);
-        text_list(out.key("decorators"), &self.decorators);
-        out.key("calls").list(&self.calls.list, write_record);
-        out.key("line").whole(self.line.into());
-        out.key("endLine").whole(self.end_line.into());
-        if !self.flow_last {
-            out.some_list("valueFlow", &self.flow, write_record);
-        }
-        out.some_list("responses", &self.responses, write_record);
-        out.some_list("requestAccess", &self.request_access, write_record);
-        if let Some(generic) = &self.generic {
-            out.key("generic").object(|out| {
-                text_list(out.key("typeParams"), &generic.type_params);
-                maybe_texts(out.key("params"), &generic.params);
-            });
-        }
-        if self.locals_first {
-            out.some_list("localTypes", &self.locals, write_record);
-        }
-        text(out, "traitImpl", self.implements.as_deref());
-        if !self.restricted_late {
-            text(out, "restrictedTo", self.restricted_to.as_deref());
-        }
-        if !self.type_parameters_late {
-            names(out, "typeParameterNames", &self.type_parameters);
-        }
-        flag(out, "pointerReceiver", self.pointer_receiver);
-        names(out, "boundNames", &self.bound_names);
-        if !self.locals_first && !self.locals_last {
-            out.some_list("localTypes", &self.locals, write_record);
-        }
-        if self.restricted_late {
-            text(out, "restrictedTo", self.restricted_to.as_deref());
-        }
-        out.some_list("fieldWrites", &self.field_writes, write_record);
-        out.some_list("fieldReads", &self.field_reads, write_record);
-        text(out, "cfg", self.built_if.as_deref());
-        if self.type_parameters_late {
-            names(out, "typeParameterNames", &self.type_parameters);
-        }
-        flag(out, "defaultBody", self.has_default_body);
-        if self.flow_last {
-            out.some_list("valueFlow", &self.flow, write_record);
-        }
-        if self.locals_last {
-            out.some_list("localTypes", &self.locals, write_record);
-        }
-        if let Some(test) = &self.test {
-            out.key("testCase").object(|out| {
-                out.key("title").text(&test.title);
-                text_list(out.key("path"), &test.path);
-                out.key("kind").text(test.kind);
-                text(out, "scope", test.scope);
-            });
-        }
-        if !self.declared_first {
-            text(out, "declaredReturnType", self.declared_return.as_deref());
-        }
-        names(out, "untypedLocals", &self.untyped_locals);
-        text(out, "returnsString", self.returns_text.as_deref());
-        text(out, "urlTemplate", self.url_template.as_deref());
-        text(out, "doc", self.doc.as_deref());
+        write_keys(
+            self,
+            &[
+                ("name", |of, key, out| out.key(key).text(&of.name)),
+                ("params", |of, key, out| out.key(key).list(&of.params, write_record)),
+                ("returnType", |of, key, out| out.key(key).text_or_null(of.return_type.as_deref())),
+                ("isAsync", |of, key, out| out.key(key).boolean(of.is_async)),
+                ("isExported", |of, key, out| out.key(key).boolean(of.is_exported)),
+                ("decorators", |of, key, out| text_list(out.key(key), &of.decorators)),
+                ("calls", |of, key, out| out.key(key).list(&of.calls.list, write_record)),
+                ("line", |of, key, out| out.key(key).whole(of.line.into())),
+                ("endLine", |of, key, out| out.key(key).whole(of.end_line.into())),
+                ("valueFlow", |of, key, out| out.some_list(key, &of.flow, write_record)),
+                ("responses", |of, key, out| out.some_list(key, &of.responses, write_record)),
+                ("requestAccess", |of, key, out| out.some_list(key, &of.request_access, write_record)),
+                ("generic", |of, key, out| {
+                    if let Some(generic) = &of.generic {
+                        out.key(key).object(|out| {
+                            text_list(out.key("typeParams"), &generic.type_params);
+                            maybe_texts(out.key("params"), &generic.params);
+                        });
+                    }
+                }),
+                ("traitImpl", |of, key, out| text(out, key, of.implements.as_deref())),
+                ("restrictedTo", |of, key, out| text(out, key, of.restricted_to.as_deref())),
+                ("typeParameterNames", |of, key, out| names(out, key, &of.type_parameters)),
+                ("pointerReceiver", |of, key, out| flag(out, key, of.pointer_receiver)),
+                ("boundNames", |of, key, out| names(out, key, &of.bound_names)),
+                ("localTypes", |of, key, out| out.some_list(key, &of.locals, write_record)),
+                ("fieldWrites", |of, key, out| out.some_list(key, &of.field_writes, write_record)),
+                ("fieldReads", |of, key, out| out.some_list(key, &of.field_reads, write_record)),
+                ("cfg", |of, key, out| text(out, key, of.built_if.as_deref())),
+                ("defaultBody", |of, key, out| flag(out, key, of.has_default_body)),
+                ("testCase", |of, key, out| {
+                    if let Some(test) = &of.test {
+                        out.key(key).object(|out| {
+                            out.key("title").text(&test.title);
+                            text_list(out.key("path"), &test.path);
+                            out.key("kind").text(test.kind);
+                            text(out, "scope", test.scope);
+                        });
+                    }
+                }),
+                ("declaredReturnType", |of, key, out| text(out, key, of.declared_return.as_deref())),
+                ("untypedLocals", |of, key, out| names(out, key, &of.untyped_locals)),
+                ("returnsString", |of, key, out| text(out, key, of.returns_text.as_deref())),
+                ("urlTemplate", |of, key, out| text(out, key, of.url_template.as_deref())),
+                ("doc", |of, key, out| text(out, key, of.doc.as_deref())),
+            ],
+            &self.order,
+            out,
+        );
     }
 }

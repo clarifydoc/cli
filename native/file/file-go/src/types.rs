@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::undecorated;
-use file_program::{Class, ClassKind, Function, Layout};
+use file_program::{Class, ClassKind, Function};
 use js_regex::js_regex;
 use model::{cut, trim};
 
@@ -105,7 +105,7 @@ fn named_type<'t>(text: &Text<'t>, row: usize, line: &'t str, all: &mut Vec<Clas
     }
     let mut class = declared(found.get(1).unwrap_or_default(), row, end);
     class.kind = Some(ClassKind::Type);
-    class.layout = Layout::KindBeforeTheLine;
+    class.order = vec![("kind", "memberSpanOnly")];
     let list = found.get(2);
     let is_length = list.is_some_and(|list| !js_regex!(r"^\s*[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s+[A-Za-z_~[]").test(list));
     if !is_length {
@@ -191,7 +191,7 @@ fn method<'t>(name_end: usize, segment: &Segment<'t>, list: &str) -> Function<'t
         params: grouped_params(&params),
         return_type: stated_result(&results).filter(|of| !of.is_empty()).map(|of| crate::signature::part_of(of, undecorated)),
         is_exported: starts_exported(&name),
-        declared_first: declared.is_some(),
+        order: Vec::from_iter(declared.is_some().then_some(("declaredReturnType", "returnType"))),
         declared_return: declared,
         ..Function::new(name, segment.line as u32, segment.end_line as u32)
     }

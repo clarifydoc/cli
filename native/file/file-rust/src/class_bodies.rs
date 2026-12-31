@@ -1,7 +1,7 @@
 //! The types that the lines of a file declare: their names, fields and the functions in their bodies.
 
 use file_core::{is_keyword, undecorated, Blanked, Line};
-use file_program::{attributes_above, calls_of_lines, inline_body_column, of_line, Class, ClassKind, Field, Forms, Function, Layout, Program as _};
+use file_program::{attributes_above, calls_of_lines, inline_body_column, of_line, Class, ClassKind, Field, Forms, Function, Program as _};
 use js_regex::js_regex;
 use model::trim;
 
@@ -54,7 +54,7 @@ pub fn declared<'t>(forms: &'t Forms<'t>, program: &Program<'t>) -> Vec<Class<'t
             line: row as u32 + 1,
             end_line: end as u32,
             kind,
-            layout: Layout::KindBehindTheEnd,
+            order: vec![("kind", "endLine")],
             ..Class::default()
         });
     }

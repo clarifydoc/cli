@@ -169,9 +169,9 @@ fn add_relations(variants: &[Variant], of: &str, all: &mut Vec<Relation>) {
             inverse_field: Said::of(inverse),
             foreign_key: Said::of(variant.key.clone()),
             optional: variant.is_optional.then_some(true),
-            key_first: true,
             orm: "sea-orm",
             confidence: "EXTRACTED",
+            order: vec![("foreignKey", "cardinality")],
             ..Relation::default()
         });
     }

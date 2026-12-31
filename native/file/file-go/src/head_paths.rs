@@ -44,7 +44,9 @@ pub fn name_paths<'t>(function: &mut Function<'t>, text: &Text<'t>, receiver: Op
         let short = std::mem::replace(&mut call.name, path.into());
         if !is_typed(path.split('.').next().unwrap_or_default()) {
             let facts = call.facts_mut();
-            facts.falls_back_late = facts.receiver_type.is_some() || facts.bound_locally || facts.receiver_untyped;
+            if facts.receiver_type.is_some() || facts.bound_locally || facts.receiver_untyped {
+                facts.order.push(("fallbackName", "receiverFrom"));
+            }
             facts.fallback_name = Some(short);
         }
         call.receiver_cut = false;
@@ -117,7 +119,7 @@ mod tests {
             let mut declared = Ordered::default();
             declared.set("c", ());
             name_paths(&mut function, text, None, &declared);
-            assert_eq!(function.calls.iter().map(|call| call.facts().falls_back_late).collect::<Vec<_>>(), [true, false]);
+            assert_eq!(function.calls.iter().map(|call| call.facts().order.len()).collect::<Vec<_>>(), [1, 0]);
         });
     }
 }

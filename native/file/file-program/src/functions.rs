@@ -259,9 +259,12 @@ pub fn by_place<'t>(functions: &[Function<'t>]) -> ByPlace<'t> {
 pub fn tell<'t>(method: &mut Function<'t>, function: &Function<'t>) {
     method.calls = function.calls.clone();
     method.end_line = function.end_line;
-    method.flow_last = method.flow.is_empty();
+    for (key, has_none) in [("valueFlow", method.flow.is_empty()), ("localTypes", method.locals.is_empty())] {
+        if has_none {
+            method.order.push((key, "defaultBody"));
+        }
+    }
     method.flow = function.flow.clone();
-    method.locals_last = method.locals.is_empty();
     method.locals = function.locals.clone();
     method.request_access = function.request_access.clone();
 }

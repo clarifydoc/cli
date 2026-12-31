@@ -4,8 +4,8 @@ use std::borrow::Cow;
 
 use model::Writer;
 
-use super::keys::{flag, names, text, whole};
-use crate::records::Record;
+use super::keys::{flag, names, text, whole, write_keys, Order};
+use crate::records::{write_record, Record};
 
 /// A call. What only few of them have lies in `more`.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -33,13 +33,9 @@ pub struct CallFacts<'t> {
     pub fallback_of: Option<Cow<'t, str>>,
     /// The trait or interface that has the member where the type has none.
     pub fallback_trait: Option<Cow<'t, str>>,
-    /// What it may be was told after the type of its receiver, and stands behind it.
-    pub falls_back_late: bool,
     /// The function calls a value of its own.
     pub bound_locally: bool,
     pub receiver_type: Option<Cow<'t, str>>,
-    /// The path before the name says the type of the receiver.
-    pub is_type_written: bool,
     pub arguments: Vec<Cow<'t, str>>,
     pub receiver_is_element: bool,
     /// A name that every library has, which can be one of the project.
@@ -52,6 +48,7 @@ pub struct CallFacts<'t> {
     pub reaches: Reaches<'t>,
     /// The function of the module that it reaches, where the name of the call has a path before it.
     pub member: Option<Cow<'t, str>>,
+    pub order: Order,
 }
 
 /// What a call reaches.
@@ -136,10 +133,8 @@ impl<'t> Call<'t> {
             fallback_name: None,
             fallback_of: None,
             fallback_trait: None,
-            falls_back_late: false,
             bound_locally: false,
             receiver_type: None,
-            is_type_written: false,
             arguments: Vec::new(),
             receiver_is_element: false,
             noise_named: false,
@@ -148,6 +143,7 @@ impl<'t> Call<'t> {
             receiver_from: None,
             reaches: Reaches::Internal,
             member: None,
+            order: Order::new(),
         };
         self.more.as_deref().unwrap_or(NONE)
     }
@@ -214,66 +210,73 @@ impl ReceiverSource<'_> {
 
 impl Record for Call<'_> {
     fn write(&self, out: &mut Writer) {
-        let more = self.facts();
-        let (kind, target, confidence) = match &more.reaches {
-            Reaches::Internal => ("internal", None, None),
-            Reaches::CrossFile { target, confidence } => ("cross-file", Some(&**target), Some(*confidence)),
-            Reaches::Request => ("api-call", None, Some("EXTRACTED")),
-        };
-        out.key("name").text(&self.name);
-        out.key("kind").text(kind);
-        out.key("target").text_or_null(target);
-        out.key("line").whole(self.line.into());
-        out.key("column").whole(self.column.into());
-        if more.constructs {
-            out.key("construction").text("literal");
-        }
-        if more.is_passed {
-            out.key("passed").text("argument");
-        }
-        let (early, late) = if more.falls_back_late { (None, more.fallback_name.as_deref()) } else { (more.fallback_name.as_deref(), None) };
-        let (written, told) = if more.is_type_written { (more.receiver_type.as_deref(), None) } else { (None, more.receiver_type.as_deref()) };
-        text(out, "receiverType", written);
-        if more.is_type_written {
-            flag(out, "receiverCut", self.receiver_cut);
-        }
-        text(out, "fallbackName", early);
-        text(out, "fallbackReceiverType", more.fallback_of.as_deref());
-        text(out, "fallbackTrait", more.fallback_trait.as_deref());
-        if !more.is_type_written {
-            flag(out, "receiverCut", self.receiver_cut);
-        }
-        flag(out, "receiverUntyped", more.receiver_untyped);
-        flag(out, "boundLocally", more.bound_locally);
-        text(out, "receiverType", told);
-        if let Some(source) = &more.receiver_from {
-            out.key("receiverFrom").object(|out| source.write(out));
-        }
-        text(out, "fallbackName", late);
-        names(out, "args", &more.arguments);
-        flag(out, "receiverIsElement", more.receiver_is_element);
-        flag(out, "noiseNamed", more.noise_named);
-        out.some_list("argSources", &more.argument_sources, |out, source| {
-            out.object(|out| {
-                out.key("index").whole(source.index.into());
-                whole(out, "line", source.line);
-                text(out, "literal", source.literal.as_deref());
-                whole(out, "param", source.param);
-                text(out, "method", source.method.as_deref());
-                text(out, "builds", source.builds.as_deref());
-            });
-        });
-        out.some_list("argOrigins", &self.argument_origins, |out, argument| {
-            out.object(|out| {
-                out.key("index").whole(argument.index.into());
-                text(out, "field", argument.field.as_deref());
-                out.key("origin").object(|out| argument.origin.write(out));
-                text(out, "transform", argument.transform.as_deref());
-            });
-        });
-        text(out, "member", more.member.as_deref());
-        flag(out, "moduleMember", more.member.is_some());
-        text(out, "confidence", confidence);
+        write_keys(
+            self,
+            &[
+                ("name", |of, key, out| out.key(key).text(&of.name)),
+                ("kind", |of, key, out| {
+                    out.key(key).text(match of.facts().reaches {
+                        Reaches::Internal => "internal",
+                        Reaches::CrossFile { .. } => "cross-file",
+                        Reaches::Request => "api-call",
+                    });
+                }),
+                ("target", |of, key, out| out.key(key).text_or_null(of.target().map(|target| &**target))),
+                ("line", |of, key, out| out.key(key).whole(of.line.into())),
+                ("column", |of, key, out| out.key(key).whole(of.column.into())),
+                ("construction", |of, key, out| text(out, key, of.facts().constructs.then_some("literal"))),
+                ("passed", |of, key, out| text(out, key, of.facts().is_passed.then_some("argument"))),
+                ("fallbackName", |of, key, out| text(out, key, of.facts().fallback_name.as_deref())),
+                ("fallbackReceiverType", |of, key, out| text(out, key, of.facts().fallback_of.as_deref())),
+                ("fallbackTrait", |of, key, out| text(out, key, of.facts().fallback_trait.as_deref())),
+                ("receiverCut", |of, key, out| flag(out, key, of.receiver_cut)),
+                ("receiverUntyped", |of, key, out| flag(out, key, of.facts().receiver_untyped)),
+                ("boundLocally", |of, key, out| flag(out, key, of.facts().bound_locally)),
+                ("receiverType", |of, key, out| text(out, key, of.receiver_type())),
+                ("receiverFrom", |of, key, out| {
+                    if let Some(source) = &of.facts().receiver_from {
+                        out.key(key).object(|out| source.write(out));
+                    }
+                }),
+                ("args", |of, key, out| names(out, key, &of.facts().arguments)),
+                ("receiverIsElement", |of, key, out| flag(out, key, of.facts().receiver_is_element)),
+                ("noiseNamed", |of, key, out| flag(out, key, of.facts().noise_named)),
+                ("argSources", |of, key, out| out.some_list(key, &of.facts().argument_sources, write_record)),
+                ("argOrigins", |of, key, out| out.some_list(key, &of.argument_origins, write_record)),
+                ("member", |of, key, out| text(out, key, of.facts().member.as_deref())),
+                ("moduleMember", |of, key, out| flag(out, key, of.facts().member.is_some())),
+                ("confidence", |of, key, out| {
+                    let confidence = match of.facts().reaches {
+                        Reaches::Internal => None,
+                        Reaches::CrossFile { confidence, .. } => Some(confidence),
+                        Reaches::Request => Some("EXTRACTED"),
+                    };
+                    text(out, key, confidence);
+                }),
+            ],
+            &self.facts().order,
+            out,
+        );
+    }
+}
+
+impl Record for ArgumentSource<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("index").whole(self.index.into());
+        whole(out, "line", self.line);
+        text(out, "literal", self.literal.as_deref());
+        whole(out, "param", self.param);
+        text(out, "method", self.method.as_deref());
+        text(out, "builds", self.builds.as_deref());
+    }
+}
+
+impl Record for ArgumentOrigin<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("index").whole(self.index.into());
+        text(out, "field", self.field.as_deref());
+        out.key("origin").object(|out| self.origin.write(out));
+        text(out, "transform", self.transform.as_deref());
     }
 }
 
@@ -398,7 +401,7 @@ mod tests {
         let facts = call.facts_mut();
         (facts.fallback_name, facts.receiver_type) = (Some("kit.wash".into()), Some("Kit".into()));
         assert!(json(&call).ends_with(r#","fallbackName":"kit.wash","receiverType":"Kit"}"#));
-        call.facts_mut().falls_back_late = true;
+        call.facts_mut().order.push(("fallbackName", "receiverFrom"));
         assert!(json(&call).ends_with(r#","receiverType":"Kit","fallbackName":"kit.wash"}"#));
     }
 

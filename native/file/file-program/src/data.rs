@@ -2,9 +2,9 @@
 
 use std::borrow::Cow;
 
-use file_core::facts::keys::{flag, names, text, whole};
+use file_core::facts::keys::{flag, names, text, whole, write_keys, Order};
 use file_core::facts::Origin;
-use file_core::Record;
+use file_core::{write_record, Record};
 use model::Writer;
 
 /// A request, a statement, a message (`DataSourceInfo`).
@@ -19,8 +19,6 @@ pub struct DataSource<'t> {
     pub entity: Option<Cow<'t, str>>,
     /// `read` or `write`.
     pub access: Option<&'static str>,
-    /// What the TypeScript says first of the two.
-    pub access_first: bool,
     /// The target is a routine of the database.
     pub routine: bool,
     /// It is read beside what the statement is about.
@@ -36,6 +34,7 @@ pub struct DataSource<'t> {
     pub where_objects: Vec<WhereObject<'t>>,
     /// The server that a request goes to, where the file says it.
     pub base: Option<BaseRef<'t>>,
+    pub order: Order,
 }
 
 /// What the address of a server is known by (`CallBaseRef`).
@@ -81,11 +80,11 @@ impl<'t> From<file_core::DataSource<'t>> for DataSource<'t> {
             target: Some(source.target),
             entity: source.entity,
             access: source.access,
-            access_first: true,
             routine: source.routine,
             joined: source.joined,
             line: source.line,
             column: source.column,
+            order: vec![("access", "routine")],
             ..DataSource::default()
         }
     }
@@ -93,42 +92,50 @@ impl<'t> From<file_core::DataSource<'t>> for DataSource<'t> {
 
 impl Record for DataSource<'_> {
     fn write(&self, out: &mut Writer) {
-        out.key("kind").text(self.kind);
-        out.key("name").text(&self.name);
-        out.key("target").text_or_null(self.target.as_deref());
-        text(out, "targetRef", self.target_ref.as_deref());
-        flag(out, "routine", self.routine);
-        if self.access_first {
-            text(out, "access", self.access);
-        }
-        text(out, "entity", self.entity.as_deref());
-        if !self.access_first {
-            text(out, "access", self.access);
-        }
-        flag(out, "joined", self.joined);
-        text(out, "handler", self.handler.as_deref());
-        text(out, "topicSyntax", self.topic_syntax);
-        out.key("calls").empty_list();
-        out.key("line").whole(self.line.into());
-        whole(out, "column", self.column);
-        text(out, "client", self.client.as_deref());
-        out.some_list("whereFields", &self.where_fields, |out, field| {
-            out.object(|out| {
-                out.key("field").text(&field.field);
-                out.key("origin").object(|out| field.origin.write(out));
-                text(out, "transform", field.transform.as_deref());
-                text(out, "fieldOf", field.field_of.as_deref());
-            });
-        });
-        out.some_list("whereObjects", &self.where_objects, |out, object| {
-            out.object(|out| {
-                out.key("origin").object(|out| object.origin.write(out));
-                names(out, "except", &object.except);
-            });
-        });
-        if let Some(base) = &self.base {
-            base.write_to(out.key("baseRef"));
-        }
+        write_keys(
+            self,
+            &[
+                ("kind", |of, key, out| out.key(key).text(of.kind)),
+                ("name", |of, key, out| out.key(key).text(&of.name)),
+                ("target", |of, key, out| out.key(key).text_or_null(of.target.as_deref())),
+                ("targetRef", |of, key, out| text(out, key, of.target_ref.as_deref())),
+                ("routine", |of, key, out| flag(out, key, of.routine)),
+                ("entity", |of, key, out| text(out, key, of.entity.as_deref())),
+                ("access", |of, key, out| text(out, key, of.access)),
+                ("joined", |of, key, out| flag(out, key, of.joined)),
+                ("handler", |of, key, out| text(out, key, of.handler.as_deref())),
+                ("topicSyntax", |of, key, out| text(out, key, of.topic_syntax)),
+                ("calls", |_, key, out| out.key(key).empty_list()),
+                ("line", |of, key, out| out.key(key).whole(of.line.into())),
+                ("column", |of, key, out| whole(out, key, of.column)),
+                ("client", |of, key, out| text(out, key, of.client.as_deref())),
+                ("whereFields", |of, key, out| out.some_list(key, &of.where_fields, write_record)),
+                ("whereObjects", |of, key, out| out.some_list(key, &of.where_objects, write_record)),
+                ("baseRef", |of, key, out| {
+                    if let Some(base) = &of.base {
+                        base.write_to(out.key(key));
+                    }
+                }),
+            ],
+            &self.order,
+            out,
+        );
+    }
+}
+
+impl Record for WhereField<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("field").text(&self.field);
+        out.key("origin").object(|out| self.origin.write(out));
+        text(out, "transform", self.transform.as_deref());
+        text(out, "fieldOf", self.field_of.as_deref());
+    }
+}
+
+impl Record for WhereObject<'_> {
+    fn write(&self, out: &mut Writer) {
+        out.key("origin").object(|out| self.origin.write(out));
+        names(out, "except", &self.except);
     }
 }
 
