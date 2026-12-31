@@ -42,6 +42,7 @@ mod rust_code;
 mod security_rules;
 mod source;
 mod state_wrappers;
+mod struct_receivers;
 mod syntax;
 mod taint;
 mod test_modules;
@@ -175,6 +176,12 @@ mod tests {
         let play = &json[json.find(r#""name":"play""#).unwrap()..json.find(r#""name":"lift","params""#).unwrap_or(json.len())];
         assert!(play.contains(r#""name":"lift","kind":"internal","target":null,"line":7"#), "{json}");
         assert!(!play.contains("polish") && !play.contains("Red"), "{json}");
+    }
+
+    #[test]
+    fn a_member_of_a_literal_among_the_tokens_of_a_macro_is_one_of_its_type() {
+        let json = json_of(&LANGUAGES, "rust", "fn go() {\n    both!(pool => (|pool| SquadQuery {\n        club: 1,\n    }\n    .list(pool)));\n}\n");
+        assert!(json.contains(r#""name":"SquadQuery.list""#), "{json}");
     }
 
     #[test]

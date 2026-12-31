@@ -8,7 +8,7 @@ use crate::once::Once;
 use crate::test_modules::TestModules;
 use crate::{
     classes, data_sources, embedded_files, entities, event_dispatch, inline_tests, locals, member_effects, module_calls, module_refs, own_servers, params,
-    path_heads, request_wrappers, rocket_mounts, routes, text, type_aliases, url_helpers, Rust,
+    path_heads, request_wrappers, rocket_mounts, routes, struct_receivers, text, type_aliases, url_helpers, Rust,
 };
 
 pub struct Program<'t> {
@@ -50,7 +50,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         Program { texts, once: Once::new(texts.forms), source: file.text, plain: text::plain(texts.forms), is_root: matches!(name, Some("main.rs" | "lib.rs")) }
     }
 
-    // port: src/extractors/plugins/rust/index.ts#rustSpec@5f8e5576f268
+    // port: src/extractors/plugins/rust/index.ts#rustSpec@e82a1abc4845
     fn declared(&self, row: usize) -> Option<Declared<'t>> {
         let line = &self.texts.forms.raw[row];
         let (name, at) = declared_name(line.text)?;
@@ -117,6 +117,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
 
     fn finish(&self, draft: &mut Draft<'t>) {
         let forms = self.texts.forms;
+        struct_receivers::name_receivers(forms, &mut draft.functions);
         let made = Made::new::<Rust>(forms, LITERALS);
         draft.members_mut().for_each(|function| made.add_calls(function));
         inline_tests::mark(forms, &mut draft.functions);

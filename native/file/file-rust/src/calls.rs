@@ -14,7 +14,7 @@ type Add<'a, 't> = dyn FnMut(Range<usize>, FoundCall<'t>) + 'a;
 
 /// Reads the calls of a line, one way to write them after the other. A path has blanks where type arguments stood.
 ///
-// port: src/extractors/plugins/rust/index.ts#rustSpec@5f8e5576f268
+// port: src/extractors/plugins/rust/index.ts#rustSpec@e82a1abc4845
 pub fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut Add<'_, 't>) {
     let CallLine { text, code } = line;
     if !code.contains("::") {
@@ -123,7 +123,7 @@ pub fn call_code(line: &mut [u8]) {
 
 /// What declares a function or a type inside of a function. A name before a list is taken out of these lines.
 ///
-// port: src/extractors/plugins/rust/index.ts#rustSpec@5f8e5576f268
+// port: src/extractors/plugins/rust/index.ts#rustSpec@e82a1abc4845
 pub fn own_block(code: &str) -> Option<usize> {
     js_regex!(r"\b(?:fn\s+[;A-Za-z_]|(?:struct|enum|trait)\s+[;A-Z])").exec(code, 0).map(|found| found.start())
 }

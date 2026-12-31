@@ -38,6 +38,31 @@ function parseRustReturnType(line: string, nameColumn?: number): string | null {
   return stripRustTypeModifiers(m[1].trim());
 }
 
+/**
+ * A method called on a struct literal written over lines (`ReportQuery { … }⏎.list(pool)`) among the tokens of a macro:
+ * the parser's reading sees a bare `list`; it is the struct type's method (`ReportQuery.list`, receiver typed).
+ */
+function structLiteralReceivers(lines: string[], fns: FunctionInfo[]): FunctionInfo[] {
+  for (const fn of fns) {
+    for (const call of fn.calls) {
+      if (call.name.includes(".") || !new RegExp(`^\\s*\\.${call.name}\\s*[(<]`).test(lines[call.line - 1] ?? "")) continue;
+      let j = call.line - 2;
+      while (j >= 0 && !lines[j]!.trim()) j--;
+      if (j < 0 || !/^\s*\}\s*$/.test(lines[j]!)) continue;
+      let depth = 0;
+      for (; j >= 0; j--) {
+        for (const ch of [...lines[j]!].reverse()) depth += ch === "}" ? 1 : ch === "{" ? -1 : 0;
+        if (depth <= 0) break;
+      }
+      const type = j >= 0 ? /\b([A-Z]\w*)\s*\{\s*$/.exec(lines[j]!)?.[1] : undefined;
+      if (!type) continue;
+      call.name = `${type}.${call.name}`;
+      call.receiverType = type;
+    }
+  }
+  return fns;
+}
+
 /** A struct expression `Club { name }` / `league::Club { name }` constructs its struct (`shared/struct-literals.ts`). */
 const RUST_LITERALS = {
   separator: "::",
@@ -73,7 +98,7 @@ export const rustSpec: RegexLangSpec = {
   // Both post-passes mark tests and add struct-literal calls, never a function of their own.
   postProcessKeepsStructure: true,
   // `#[test]` functions and the helpers of a `#[cfg(test)]` module are test code (inline-tests.ts).
-  postProcessFunctions: (lines, fns) => markRustTests(lines, withStructLiteralCalls(lines, fns, RUST_LITERALS, "//"), RUST_CODE.blockEnds),
+  postProcessFunctions: (lines, fns) => markRustTests(lines, withStructLiteralCalls(lines, structLiteralReceivers(lines, fns), RUST_LITERALS, "//"), RUST_CODE.blockEnds),
   // The methods of an `impl` block build struct literals too.
   postProcessClasses: (lines, classes) => {
     for (const cls of classes) withStructLiteralCalls(lines, cls.methods, RUST_LITERALS, "//");

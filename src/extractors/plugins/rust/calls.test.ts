@@ -43,6 +43,22 @@ describe("Rust methods on a struct literal written over lines", () => {
     const call = a.functions.find((f) => f.name === "list_reports")!.calls.find((c) => c.name.endsWith("list"));
     expect(call).toMatchObject({ name: "MatchReportQuery.list", receiverType: "MatchReportQuery" });
   });
+
+  it("names it among the tokens of a macro too", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const src = `async fn my_club(pool: &mut DbPool<'_>) -> LeagueResult<Club> {
+  let (players, squads) = try_both!(pool => (
+    |pool| PlayerView::of_club(pool, 1),
+    |pool| SquadQuery {
+      club: Some(1),
+      ..Default::default()
+    }
+    .list(pool)
+  ))?;
+}`;
+    const calls = extractWithRegex(src, "src/clubs/mine.rs", "rust").functions[0]!.calls;
+    expect(calls.find((c) => c.name.endsWith("list"))).toMatchObject({ name: "SquadQuery.list", receiverType: "SquadQuery", line: 8 });
+  });
 });
 
 describe("Rust members by the patterns", () => {
