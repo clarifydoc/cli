@@ -17,10 +17,9 @@ import { applyGrammarPatches } from "./grammar-patches.mjs";
 import { CLI_ROOT, isMain } from "./lib/files.mjs";
 
 /** The packages kept as a copy, each with the files of the parser. */
-const HEADERS = ["src/tree_sitter/parser.h", "src/tree_sitter/alloc.h", "src/tree_sitter/array.h"];
 const COPIES = {
   "tree-sitter-go": ["src/parser.c", "src/tree_sitter/parser.h"],
-  "tree-sitter-rust": ["src/parser.c", "src/scanner.c", ...HEADERS],
+  "tree-sitter-rust": ["src/parser.c", "src/scanner.c", ...["parser", "alloc", "array"].map((name) => `src/tree_sitter/${name}.h`)],
 };
 
 const cli = join(CLI_ROOT, "node_modules", "tree-sitter-cli", process.platform === "win32" ? "tree-sitter.exe" : "tree-sitter");

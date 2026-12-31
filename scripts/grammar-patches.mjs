@@ -26,6 +26,12 @@ export function patchSwiftScanner(source) {
   return patched;
 }
 
+/** Throws unless each part that `patch` replaces stands once in the grammar of `pkg`. */
+function expectOnce(source, parts, pkg, patch) {
+  if (parts.every((part) => source.split(part).length === 2)) return;
+  throw new Error(`${pkg}'s grammar changed — update ${patch.name} in scripts/grammar-patches.mjs`);
+}
+
 /**
  * Go's grammar with the `new(<value>)` of Go 1.26: npm's reads the first argument of `new` as a type and gives an error
  * for `new(7)` or `new(club.Find(3))`. An argument that reads as both (`new(club)`) stays the type it was: the weight is
@@ -34,9 +40,7 @@ export function patchSwiftScanner(source) {
 export function patchGoNew(source) {
   const call = "        field('arguments', alias($.special_argument_list, $.argument_list)),\n      ),\n";
   const list = "    argument_list: $ => seq(\n";
-  if (source.split(call).length !== 2 || source.split(list).length !== 2) {
-    throw new Error("tree-sitter-go's grammar changed — update patchGoNew in scripts/grammar-patches.mjs");
-  }
+  expectOnce(source, [call, list], "tree-sitter-go", patchGoNew);
   const newCall = "      seq(\n        field('function', alias('new', $.identifier)),\n        field('arguments', alias($.value_argument_list, $.argument_list)),\n      ),\n";
   const values = "    value_argument_list: $ => prec.dynamic(-10, seq(\n      '(',\n      $._expression,\n      repeat(seq(',', $._expression)),\n      optional(','),\n      ')',\n    )),\n\n";
   return source.replace(call, () => call + newCall).replace(list, () => values + list);
@@ -51,9 +55,7 @@ export function patchGoNew(source) {
 export function patchRustUnsafeExtern(source) {
   const block = "    foreign_mod_item: $ => seq(\n      optional($.visibility_modifier),\n      $.extern_modifier,\n      choice(\n        ';',\n        field('body', $.declaration_list),\n      ),\n    ),\n";
   const conflict = "    [$.visibility_modifier],\n";
-  if (source.split(block).length !== 2 || source.split(conflict).length !== 2) {
-    throw new Error("tree-sitter-rust's grammar changed — update patchRustUnsafeExtern in scripts/grammar-patches.mjs");
-  }
+  expectOnce(source, [block, conflict], "tree-sitter-rust", patchRustUnsafeExtern);
   const rules = `    foreign_mod_item: $ => seq(
       optional($.visibility_modifier),
       choice(
