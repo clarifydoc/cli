@@ -156,6 +156,25 @@ mod tests {
     }
 
     #[test]
+    fn a_member_call_in_the_arguments_of_a_route_is_no_method() {
+        let text = "fn app() {\n    Router::new()\n        .route(\"/clubs\", post(add).layer(span(|req| req.headers().get(\"id\"), req.get(key))).put(edit))\n        .route(\"/kits\", post(|Path(id): Path<u32>| kits.cached().get(id)))\n        .route(\"/cars\", limited(\"a) get(\", get(cars).post(park)))\n        .route(\"/bays\", guarded(MethodRouter::new().get(bays).layer(x.get(1)).patch(paint)))\n        .route(\"/cups\", MethodRouter::new().get(cups))\n        .route(\"/open\", {\n            let mode = settings.get(name);\n            routing::get(open).delete(shut)\n        })\n}";
+        let all = [
+            "POST /clubs add",
+            "PUT /clubs edit",
+            "POST /kits -",
+            "GET /cars cars",
+            "POST /cars park",
+            "GET /bays bays",
+            "PATCH /bays paint",
+            "GET /cups cups",
+            "GET /open open",
+            "DELETE /open shut",
+        ];
+        let found = told(text);
+        assert_eq!(found.iter().map(|route| route.split(" | ").next().unwrap_or("")).collect::<Vec<_>>(), all);
+    }
+
+    #[test]
     fn a_router_is_served_where_it_is_nested() {
         let text = "fn clubs() -> Router {\n    Router::new()\n        .route(\"/\", get(list).post(handlers::add))\n        .route(\n            \"/:id\",\n            get(club),\n        )\n        .route_layer(from_fn(require_auth))\n        .route(\"/open\", get(open))\n}\nfn app() -> Router {\n    let kits = Router::new().route(\"/kits\", get(kits)).layer(TraceLayer::new());\n    let api = Router::new().nest(\"/clubs\", clubs()).merge(kits);\n    Router::new().nest(\"/api/\", api)\n}";
         let all = [

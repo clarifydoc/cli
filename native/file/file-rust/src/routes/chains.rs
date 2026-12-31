@@ -354,8 +354,6 @@ impl<'t> Reading<'t> {
 
 /// The method and the handler of each route that the arguments of a call make. A block that is given as the argument chooses one
 /// by feature (`{ #[cfg(…)] { get(home) } #[cfg(…)] { get(|| async { NOT_FOUND }) } }`): the handler with a name is told.
-///
-// port: src/extractors/plugins/rust/routes.ts#methodHandlers@d9f7c2560f46
 fn handlers<'t>(arguments: &'t str) -> Vec<(&'t str, Option<&'t str>)> {
     // port: src/extractors/plugins/rust/routes.ts#ACTIX_TO_RE@e17e94099a8c
     let to = js_regex!(r"\b(?:web::)?(get|post|put|patch|delete|head)\s*\(\s*\)\s*\.\s*to\s*\(\s*(?:\w+::)*(\w+)", "g");
@@ -363,36 +361,61 @@ fn handlers<'t>(arguments: &'t str) -> Vec<(&'t str, Option<&'t str>)> {
     if !actix.is_empty() {
         return actix;
     }
-    // port: src/extractors/plugins/rust/routes.ts#AXUM_VERB_RE@503d364820a1
-    let axum = js_regex!(r"\b(get|post|put|patch|delete|head|options)\s*\(\s*(?:(?:move|async)\b|([\w:#]+))?", "g");
-    let name = |path: &'t str| js_regex!(r"^r#").strip_start(leaf(path.trim_start_matches(':')));
-    let of = |text: &'t str| axum.match_all(text).filter_map(|found| Some((found.get(1)?, found.get(2).map(name)))).collect::<Vec<_>>();
-    let told: Vec<_> = outside_blocks(arguments).into_iter().flat_map(of).collect();
+    let told = methods(arguments);
     let is_named = |method: &str| told.iter().any(|(other, handler)| *other == method && handler.is_some());
     told.iter().filter(|(method, handler)| handler.is_some() || !is_named(method)).copied().collect()
 }
 
-/// The parts of a text that stand in no braces of a call: the code of a handler that is written in a call (`client.get(url)`)
-/// names no route.
+/// The methods that the arguments name, each with its handler. The code of a handler that is written in a call
+/// (`get(|| async { client.get(url) })`) names none. Inside brackets a member call is a method only in a chain that begins with
+/// one: `wrap(get(club).post(add))`, never `.layer(cache(store.get(key)))`.
 ///
-// port: src/extractors/plugins/rust/routes.ts#withoutBlocks@629f7309236d
-fn outside_blocks(text: &str) -> Vec<&str> {
-    let (mut parts, mut from) = (Vec::new(), 0);
-    let mut at = 0;
-    while let Some(open) = text[at..].find(['(', '{']).map(|found| at + found) {
-        at = open + 1;
-        if text.as_bytes()[open] == b'(' {
-            let end = Balanced::of(text, open).end;
-            while let Some(block) = text[at..end].find('{').map(|found| at + found) {
-                parts.push(&text[from..block]);
-                at = Balanced::of(&text[..end], block).end;
-                from = at;
+// port: src/extractors/plugins/rust/routes.ts#methodHandlers@35c64e857087
+fn methods<'t>(text: &'t str) -> Vec<(&'t str, Option<&'t str>)> {
+    // port: src/extractors/plugins/rust/routes.ts#ROUTE_PART_RE@611871fc35e2
+    let parts = js_regex!(r#""(?:[^"\\]|\\[\s\S])*"?|(\.\s*)?((?:\w+\s*::\s*)*\w+)\s*(\()?|[()[\]{};,=|]"#, "g");
+    let mut told = Vec::new();
+    // For each open bracket, whether the chain around it began with a method, and how many of them are round.
+    let (mut around, mut calls) = (Vec::new(), 0);
+    let mut is_begun = false;
+    let mut from = 0;
+    while let Some(part) = parts.exec(text, from) {
+        from = part.end();
+        let mut bracket = part.as_str();
+        if let Some(path) = part.get(2) {
+            let is_member = part.get(1).is_some();
+            if !is_member {
+                // port: src/extractors/plugins/rust/routes.ts#CHAIN_HEAD_RE@dee71b0eee19
+                is_begun = js_regex!(r"\b(?:(?:get|post|put|patch|delete|head|options|trace|any|on)(?:_service)?$|MethodRouter\b)").test(path);
             }
-            at = end;
+            let Some(open) = part.get(3) else { continue };
+            bracket = open;
+            // port: src/extractors/plugins/rust/routes.ts#VERB_NAME_RE@218e1414735c
+            let method = js_regex!(r"\b(get|post|put|patch|delete|head|options)$").first_group(path);
+            if let Some(method) = method.filter(|_| !is_member || is_begun || around.is_empty()) {
+                // port: src/extractors/plugins/rust/routes.ts#HANDLER_NAME_RE@f10ca98f108c
+                let handler = js_regex!(r"^\s*(?:(?:move|async)\b|([\w:#]+))?").first_group(&text[from..]);
+                told.push((method, handler.map(|path| js_regex!(r"^r#").strip_start(leaf(path.trim_start_matches(':'))))));
+            }
+        }
+        match bracket {
+            "{" if calls > 0 => from = Balanced::of(text, part.start()).end,
+            "(" | "[" | "{" => {
+                around.push(is_begun);
+                calls += i32::from(bracket == "(");
+                is_begun = false;
+            }
+            ")" | "]" | "}" => {
+                is_begun = around.pop().unwrap_or(false);
+                if bracket == ")" && calls > 0 {
+                    calls -= 1;
+                }
+            }
+            // A string, or what ends a chain.
+            _ => is_begun = false,
         }
     }
-    parts.push(&text[from..]);
-    parts
+    told
 }
 
 /// Whether what begins at a place is what its block gives: no `;` ends it, or it is a `return`.

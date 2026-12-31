@@ -101,6 +101,43 @@ fn app() -> Router {
 `)).toEqual(["GET /kits -> kits", "HEAD /bays -> null"]);
   });
 
+  it("takes no member call in the arguments of a route for one of its methods", () => {
+    const told = (src: string) => extractRustRoutes(lines(src)).map((r) => `${r.httpMethod} ${r.path} -> ${r.handler}`);
+    expect(told(`
+fn app() -> Router {
+    Router::new()
+        .route(
+            "/clubs",
+            post(add_club)
+                .layer(TraceLayer::new_for_http().make_span_with(|req: &Request| span(
+                    req.headers().get("x-id"),
+                    req.extensions().get(key),
+                )))
+                .put(edit_club),
+        )
+        .route("/seats", post(add_seat).layer(cache(store.get(key), opts.delete(old))))
+        .route("/kits", post(|State(s): State<App>, Path(id): Path<u32>| s.kits().cached().get(id).map(Json)))
+        .route("/cars", limited("a) get(", get(cars).post(add_car)))
+        .route("/bays", guarded(MethodRouter::new().get(bays).layer(x.get(1)).patch(edit_bay)))
+        .route("/cups", MethodRouter::new().get(cups))
+        .route("/open", {
+            #[cfg(feature = "open")]
+            {
+                let mode = settings.get(name);
+                axum::routing::get(open).delete(shut)
+            }
+            #[cfg(not(feature = "open"))]
+            {
+                get(|| async { NOT_FOUND })
+            }
+        })
+}
+`)).toEqual([
+      "POST /clubs -> add_club", "PUT /clubs -> edit_club", "POST /seats -> add_seat", "POST /kits -> null", "GET /cars -> cars", "POST /cars -> add_car",
+      "GET /bays -> bays", "PATCH /bays -> edit_bay", "GET /cups -> cups", "GET /open -> open", "DELETE /open -> shut",
+    ]);
+  });
+
   it("tells the nest resolver what a use with lists in lists imports", () => {
     const facts: RouteFact[] = [];
     extractRustRoutes(lines('use crate::{league::{self, clubs::{routes as club_routes, Club}}, kits};\nfn app() -> Router { Router::new().route("/", get(home)) }'), facts);

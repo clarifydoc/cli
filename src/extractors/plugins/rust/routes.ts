@@ -63,7 +63,12 @@ const METHOD_ATTR_RE = /method\s*=\s*"(\w+)"/g;
 const ROUTE_CALL_RE = /\.\s*route\s*\(/g;
 /** `"/path", get(handler).post(handler2)` — an axum method router's arguments, path first. */
 const ROUTE_ARGS_RE = /^\s*"([^"]*)"\s*,([\s\S]*)$/;
-const AXUM_VERB_RE = /\b(get|post|put|patch|delete|head|options)\s*\(\s*(?:(?:move|async)\b|([\w:#]+))?/g;
+/** A part of such arguments: a string, a name (behind a dot or not, with its bracket), a bracket, or what ends a chain. */
+const ROUTE_PART_RE = /"(?:[^"\\]|\\[\s\S])*"?|(\.\s*)?((?:\w+\s*::\s*)*\w+)\s*(\()?|[()[\]{};,=|]/g;
+const VERB_NAME_RE = /\b(get|post|put|patch|delete|head|options)$/;
+/** A name that begins a chain of methods: `get(…)`, `routing::any(…)`, `MethodRouter::new()`. */
+const CHAIN_HEAD_RE = /\b(?:(?:get|post|put|patch|delete|head|options|trace|any|on)(?:_service)?$|MethodRouter\b)/;
+const HANDLER_NAME_RE = /^\s*(?:(?:move|async)\b|([\w:#]+))?/;
 /** The lines one `.route(…)` may take: handlers written in the call have their code there. */
 const ROUTE_LINES = 200;
 /** The lines read of a `.route(` that nothing closes. */
@@ -175,36 +180,43 @@ function balanced(line: string, open: number): { inner: string; end: number; clo
 /**
  * The methods and handlers of a `.route(…)`, out of what follows its path. The code of a handler written in the call
  * (`get(|| async { client.get(url) })`) names no route; a block given as the argument chooses one by feature (`{ #[cfg(…)]
- * { get(home) } #[cfg(…)] { get(|| async { NOT_FOUND }) } }`), and the handler with a name is told.
+ * { get(home) } #[cfg(…)] { get(|| async { NOT_FOUND }) } }`), and the handler with a name is told. Inside brackets a member
+ * call is a method only in a chain that begins with one: `wrap(get(club).post(add))`, never `.layer(cache(store.get(key)))`.
  */
 function methodHandlers(args: string): Array<{ verb: string; handler: string | null }> {
-  let text = "";
-  let from = 0;
-  for (let at = args.search(/[({]/); at >= 0; ) {
-    let next = at + 1;
-    if (args[at] === "(") {
-      next = balanced(args, at).end;
-      text += args.slice(from, at) + withoutBlocks(args.slice(at, next));
-      from = next;
+  const told: Array<{ verb: string; handler: string | null }> = [];
+  /** For each open bracket, whether the chain read around it began with a method; `inCall` counts the round ones. */
+  const around: boolean[] = [];
+  let inCall = 0;
+  let begun = false;
+  const open = (bracket: string): void => {
+    around.push(begun);
+    if (bracket === "(") inCall++;
+    begun = false;
+  };
+  ROUTE_PART_RE.lastIndex = 0;
+  for (let part = ROUTE_PART_RE.exec(args); part; part = ROUTE_PART_RE.exec(args)) {
+    const [text, dot, path, bracket] = part;
+    if (path) {
+      const verb = VERB_NAME_RE.exec(path)?.[1];
+      if (!dot) begun = CHAIN_HEAD_RE.test(path);
+      if (verb && bracket && (!dot || begun || around.length === 0)) {
+        const handler = HANDLER_NAME_RE.exec(args.slice(ROUTE_PART_RE.lastIndex))![1];
+        told.push({ verb, handler: handler ? handler.replace(/^:+/, "").split("::").pop()!.replace(/^r#/, "") : null });
+      }
+      if (bracket) open(bracket);
+    } else if (text === "{" && inCall > 0) {
+      ROUTE_PART_RE.lastIndex = balanced(args, part.index).end;
+    } else if (text === "(" || text === "[" || text === "{") {
+      open(text);
+    } else if (text === ")" || text === "]" || text === "}") {
+      begun = around.pop() ?? false;
+      if (text === ")" && inCall > 0) inCall--;
+    } else {
+      begun = false;
     }
-    const found = args.slice(next).search(/[({]/);
-    at = found < 0 ? -1 : next + found;
   }
-  const told = [...(text + args.slice(from)).matchAll(AXUM_VERB_RE)].map((m) => ({ verb: m[1]!, handler: m[2] ? m[2].replace(/^:+/, "").split("::").pop()!.replace(/^r#/, "") : null }));
   return told.filter((t) => t.handler !== null || !told.some((other) => other.verb === t.verb && other.handler !== null));
-}
-
-/** The text with what stands in braces left out. */
-function withoutBlocks(text: string): string {
-  if (!text.includes("{")) return text;
-  let out = "";
-  let from = 0;
-  for (let open = text.indexOf("{"); open >= 0; open = text.indexOf("{", from)) {
-    const { end } = balanced(text, open);
-    out += text.slice(from, open + 1);
-    from = end;
-  }
-  return out + text.slice(from);
 }
 
 /** A guard as declared, classified by what its text says. */
