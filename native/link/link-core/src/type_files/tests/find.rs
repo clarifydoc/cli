@@ -396,3 +396,18 @@ fn a_question_that_leads_back_to_itself_finds_nothing() {
     let types = fields(&[&classes(&[r#"{"name":"Types","line":1,"endLine":9}"#]), r#""typeAliases":[{"name":"Club","type":"Types.Club","line":2}]"#]);
     assert_eq!(found_as("Types.Club", "Types.Club", OWNERS, "", &[("types.x", &types)]), None);
 }
+
+#[test]
+fn an_import_that_brings_a_namesake_under_another_name_leaves_the_own_type() {
+    let own = |import: &str| fields(&[&club(""), &imports(&[import])]);
+    let house = r#"{"source":"house","specifiers":["HouseClub"],"aliases":{"HouseClub":"Club"}}"#;
+    let away = club("");
+    let others = [("house.x", away.as_str())];
+    is_at(found(BY_PATH, &own(house), &others), "user.x");
+    is_at(found_as("Club", "HouseClub", BY_PATH, &own(house), &others), "house.x");
+    // Without one of its own, the import is still the trace of the type.
+    is_at(found(BY_PATH, &imports(&[house]), &others), "house.x");
+    // An import that lists the plain name beside the other one brings it.
+    let both = r#"{"source":"house","specifiers":["Club","HouseClub"],"aliases":{"HouseClub":"Club"}}"#;
+    is_at(found_as("Club", "HouseClub", BY_PATH, &own(both), &others), "house.x");
+}

@@ -113,7 +113,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
     }
 
-    // port: src/core/symbol-linker.ts#importedLibraryClass@8d036aaa19e6
+    // port: src/core/symbol-linker.ts#importedLibraryClass@c0239449e454
     fn names_library_class(self, file: FileId, name: Text, written: Text, classes: ClassIndex) -> Res<bool> {
         let (run, model, language) = (self.run, self.run.model(), self.run.language_of(file));
         let Some(facts) = run.facts_for(language) else { return Ok(false) };
@@ -121,7 +121,7 @@ impl<'r, 'm> Cx<'r, 'm> {
         // `Match` means here.
         let renames = |import: &ImportInfo| self.own_value(import.aliases(model), written) == Some(name);
         let local = if nested_needs_owner(run, language) && run.imports_of(file).iter().any(renames) { written } else { name };
-        if run.texts.get(name).contains('.') || local == name && classes.at.has(file, name) {
+        if run.texts.get(name).contains('.') || written == name && classes.at.has(file, name) {
             return Ok(false);
         }
         let declaring = classes.files.of(name);
@@ -142,7 +142,7 @@ impl<'r, 'm> Cx<'r, 'm> {
             return Ok(self.is_imported_from_other_namespace(file, name, written, run.text(evidence.of(model).separator), declaring));
         }
         if run.states(language, |facts| facts.nested_package_lookup) {
-            return Ok(self.is_out_of_namespaces(file, name, declaring));
+            return Ok(self.is_out_of_namespaces(file, name, written, declaring));
         }
         if !run.states(language, |facts| facts.imports_declared_packages) && !run.states(language, |facts| facts.single_type_imports_shadow_package) {
             return Ok(false);
@@ -270,14 +270,14 @@ impl<'r, 'm> Cx<'r, 'm> {
             && !self.names_written_by_path(file).contains(name)
     }
 
-    /// Whether the file gives a type its own name by its whole path (`using Club = Stadium.Club;`) and no declaration of the
-    /// name lies on that path. The alias goes before a namespace that the file opens. A declaration in a namespace of the file
-    /// or around it, or in none, goes before the alias or leaves it open, as does a second alias that leads into the project
-    /// (the other branch of an `#if`).
-    // port: src/core/symbol-linker.ts#aliasOfLibraryType@a8e00069fc16
-    fn is_alias_of_library_type(self, file: FileId, name: Text, files: &[FileId]) -> bool {
+    /// Whether the file names a type by its whole path, by its own name (`using Club = Stadium.Club;`) or another (`written`:
+    /// `using Side = Stadium.Club;`), and no declaration of the name lies on that path. The alias goes before a namespace that
+    /// the file opens. A declaration in a namespace of the file or around it, or in none, goes before the alias or leaves it
+    /// open, as does a second alias that leads into the project (the other branch of an `#if`).
+    // port: src/core/symbol-linker.ts#aliasOfLibraryType@4387e6260e6a
+    fn is_alias_of_library_type(self, file: FileId, name: Text, written: Text, files: &[FileId]) -> bool {
         let (run, simple) = (self.run, self.run.texts.get(name));
-        let aliases = |import: &&ImportInfo| !import.is_namespace && import.in_scope.is_none() && run.specifiers(import).has(name);
+        let aliases = |import: &&ImportInfo| !import.is_namespace && import.in_scope.is_none() && run.specifiers(import).has(written);
         let paths: Vec<&str> = run.imports_of(file).iter().filter(aliases).map(|import| run.text(import.source)).collect();
         let whole = |path: &&str| before(path, ".", simple).is_some();
         if paths.is_empty() || !paths.iter().all(whole) || files.len() >= MANY_FILES {
@@ -287,7 +287,8 @@ impl<'r, 'm> Cx<'r, 'm> {
             let declared = [".", namespace, ".", simple].concat();
             // The path may be written from a namespace around the file, and may go through an outer class.
             let on_path = |path: &&str| behind(path, namespace).is_some() || declared.ends_with(&[".", path].concat());
-            namespace.is_empty() || own_packages(self, file).any(|own| begins_at(own, namespace, ".")) || paths.iter().any(on_path)
+            let around = || written == name && own_packages(self, file).any(|own| begins_at(own, namespace, "."));
+            namespace.is_empty() || around() || paths.iter().any(on_path)
         };
         let declaring = of_type_space(run, file, files);
         let outside = |holder: &FileId| self.classes_named(*holder, name).all(|class| !may_be_meant(package_at(run, run.analysis(*holder), Some(class.line))));
@@ -297,9 +298,9 @@ impl<'r, 'm> Cx<'r, 'm> {
     /// Where a bare name is looked up through nested namespaces, whether no declaration of it is in sight of the file: each is a
     /// class at the top of a namespace that neither holds the file's own nor is opened by the file or its sub-project
     /// (`using System.Net.Http;` beside `League.Api.HttpClient`). One in no namespace leaves it open.
-    // port: src/core/symbol-linker.ts#outOfNamespaceScope@be058c0dce75
-    fn is_out_of_namespaces(self, file: FileId, name: Text, files: &[FileId]) -> bool {
-        if self.is_alias_of_library_type(file, name, files) {
+    // port: src/core/symbol-linker.ts#outOfNamespaceScope@d974c047de72
+    fn is_out_of_namespaces(self, file: FileId, name: Text, written: Text, files: &[FileId]) -> bool {
+        if self.is_alias_of_library_type(file, name, written, files) {
             return true;
         }
         let run = self.run;

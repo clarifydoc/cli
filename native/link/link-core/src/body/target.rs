@@ -8,6 +8,7 @@ use crate::languages::namespaced_owner_path;
 use crate::lookup::pick::path_to;
 use crate::shape::{before, HAS_COLONS, NEW_WORD};
 use crate::tables::{class_key, classes_open_at, names_module, Point, TwinSide, TypeRef};
+use crate::visible::project_of;
 use crate::{Cx, Fit, Link, MemberSide, Res, Site, SymbolDef, Told};
 use link_api::{is_said, Text};
 use model::{Confidence, ExportInfoKind, FileId, FunctionInfo, Id, ImportInfo, ManifestFactsHas, SymbolLinkStrategy};
@@ -80,6 +81,11 @@ impl<'r, 'm> Cx<'r, 'm> {
                 return Ok(Break(self.resolve_call_to_definition(site.internal())?));
             }
         }
+        // `Rules.open()` beside `import club.house.Rules as HouseRules`: the call was matched by the last name of an import
+        // that gives it another. The file's own `Rules` is meant.
+        if is_qualified && self.own_class_beside(file, asked.parts(self)[0], target) {
+            return Ok(Break(self.resolve_call_to_definition(site.internal())?));
+        }
         let by_path = run.texts.get(target).contains('/');
         if of_two && !by_path && !found.is_some_and(|at| self.tables.symbols.get(at, site.name).is_some()) {
             if let Some(link) = self.member_of_a_submodule(site, asked, (head, leaf), (target, found))? {
@@ -102,8 +108,24 @@ impl<'r, 'm> Cx<'r, 'm> {
         }
         let nested_lookup = run.states(analysis.language, |facts| facts.nested_package_lookup);
         let hit = self.member_of_an_import_without_file(site, asked, target, parts, nested_lookup)?;
+        if hit.is_some() || !nested_lookup || !is_qualified {
+            return Ok(Break(hit));
+        }
+        // The head is an import's name for a class that the project does not have.
+        let renamed = self.imported_type_ref(parts[0], file, project_of(run, file))?;
+        if renamed.is_some_and(|(name, at)| at.is_none() && name != parts[0]) {
+            return Ok(Break(None));
+        }
         // A qualified name goes on as one that no import answers.
-        Ok(if hit.is_some() || !nested_lookup || !is_qualified { Break(hit) } else { Continue(file) })
+        Ok(Continue(file))
+    }
+
+    /// Whether the file declares the class itself and every import of the target brings other names only.
+    // port: src/core/symbol-linker.ts#ownClassBeside@c36960f4a2ce
+    fn own_class_beside(self, file: FileId, head: Text, target: Text) -> bool {
+        let Some(own) = self.class_info(TypeRef { name: head, file }) else { return false };
+        let mut of_target = self.run.imports_of(file).iter().filter(|import| import.source == target).peekable();
+        of_target.peek().is_some() && of_target.all(|import| self.brings_another(import, head, head, own.extension.is_none()))
     }
 
     /// The member of a module that a dotted import gives by its name (`from league.api import kits` and `kits.wash()`), which

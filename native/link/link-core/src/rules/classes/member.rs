@@ -42,7 +42,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// The member of the class that the parts name. `path_call`: the class has to be in the scope of the call. `nested_miss` is set where the path names a nested class that lacks the member. `pinned`: only these files count.
-    // port: src/core/symbol-linker.ts#classNameMember@1cba50dce786
+    // port: src/core/symbol-linker.ts#classNameMember@26786caa6e0a
     pub(crate) fn class_name_member(
         self,
         site: Site<'m>,

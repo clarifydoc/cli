@@ -29,10 +29,11 @@ struct Asked {
     written: Text,
 }
 
-/// The imports that may bring the name: not those of the members of a type alone, where they give it up.
+/// The imports that may bring the name: not those of the members of a type alone, where they give it up, nor those that bring
+/// other names only ([`Cx::brings_another`]).
 struct Imports<'m> {
     giving: Vec<&'m ImportInfo>,
-    some_yield: bool,
+    some_left_out: bool,
 }
 
 impl<'m> Cx<'_, 'm> {
@@ -120,7 +121,7 @@ impl<'m> Cx<'_, 'm> {
         Ok(true)
     }
 
-    // port: src/core/symbol-linker.ts#typeFileForInner@3fd43ef55e25
+    // port: src/core/symbol-linker.ts#typeFileForInner@60ebba0de271
     fn type_file_inner(self, asked: Asked) -> Res<Option<FileId>> {
         // `League::Club` where constants are looked up lexically: the class at that path, or none.
         match self.lexical_path(self.run.texts.get(asked.name), asked.file, asked.project, &self.tables.class_at)? {
@@ -133,10 +134,11 @@ impl<'m> Cx<'_, 'm> {
         if self.imported_library_class(asked.file, asked.name, Some(asked.written))? {
             return Ok(None);
         }
-        let mut imports = Imports { giving: Vec::new(), some_yield: false };
+        let own = self.declaration(asked.file, asked.name).is_some();
+        let mut imports = Imports { giving: Vec::new(), some_left_out: false };
         for import in self.run.imports_of(asked.file) {
-            if self.star_yields_in(asked.file, import, asked.name) {
-                imports.some_yield = true;
+            if self.star_yields_in(asked.file, import, asked.name) || self.brings_another(import, asked.name, asked.written, own) {
+                imports.some_left_out = true;
             } else {
                 imports.giving.push(import);
             }
@@ -255,14 +257,15 @@ impl<'m> Cx<'_, 'm> {
 
     /// Where a type spans files by its declaration and the bodies that are defined apart, the file's own declaration is the
     /// class that its code means: two `.cc` files that each declare a `Pit` have two. So it is where the parts beside the one
-    /// declaration are blocks of members.
+    /// declaration are blocks of members, and where an import gives a namesake of it another name.
     // port: src/core/symbol-linker.ts#ownDeclarationWins@47ee025c5f42
     fn declared_beside_parts(self, asked: Asked, _: &Imports<'m>) -> Res<Told<FileId>> {
-        let Asked { name, file, .. } = asked;
+        let Asked { name, file, written, .. } = asked;
         let (run, language) = (self.run, self.run.language_of(file));
-        let included = || imports_share_scope(run, language) && self.declaration(file, name).is_some();
+        let own = self.declaration(file, name).is_some();
+        let included = || imports_share_scope(run, language) && own;
         let wins = || run.states(language, |stated| stated.member_blocks.map(|_| true)) && self.declares_at_file_level(file, name);
-        Ok(if included() || wins() { Told::Is(file) } else { Told::Unsaid })
+        Ok(if included() || wins() || self.own_beside_namesake(file, name, written, own) { Told::Is(file) } else { Told::Unsaid })
     }
 
     /// Of classes of one name in several namespaces the one that the file can see, else none. A name that is written through a
@@ -287,8 +290,8 @@ impl<'m> Cx<'_, 'm> {
             if self.declaration(*file, asked.name).is_none() || !self.is_visible(asked, *file)? {
                 continue;
             }
-            // A file that is reached only through an import of the members of a type gives the name up with it.
-            if imports.some_yield && !self.gives(asked, imports, *file)? {
+            // A file that is reached only through imports that do not bring the name gives it up with them.
+            if imports.some_left_out && !self.gives(asked, imports, *file)? {
                 continue;
             }
             if packaged && !self.spells_class_of(asked, imports, *file) {
@@ -419,7 +422,7 @@ impl<'m> Cx<'_, 'm> {
         let mut visible = if imported.is_empty() { distinct } else { imported };
         visible.retain(|other| self.bare_name_visible(file, *other, name, Some(written)));
         // Nor is the type whose members alone an import brings, where that import yields: it is asked without those imports.
-        if !imports.some_yield || visible.len() < 2 {
+        if !imports.some_left_out || visible.len() < 2 {
             return visible;
         }
         visible.retain(|other| self.package_visible_through(file, *other, name, Some(written), &imports.giving));

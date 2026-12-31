@@ -133,13 +133,15 @@ impl<'r, 'm> Cx<'r, 'm> {
             }
         }
         // Where types live in nested namespaces, an import that ends in the name and leads to no file of a type names a
-        // namespace, and binds no name.
+        // namespace, and binds no name. One that names a type by its path under another name does.
         let renamed = self.imported_type_ref(written, file, project)?;
         named.renamed = renamed.is_some();
-        let of_namespace = |file: &Option<FileId>| file.is_none() && run.states(run.language_of(asked.site.file), |stated| stated.nested_package_lookup);
+        let of_namespace = |name: Text, file: Option<FileId>| {
+            file.is_none() && name == written && run.states(run.language_of(asked.site.file), |stated| stated.nested_package_lookup)
+        };
         if let Some(pinned) = asked.pinned {
             named.files = pinned.to_vec();
-        } else if let Some((name, declaring)) = renamed.filter(|(_, file)| !of_namespace(file)) {
+        } else if let Some((name, declaring)) = renamed.filter(|(name, file)| !of_namespace(*name, *file)) {
             let Some(declaring) = declaring else { return Ok(None) };
             (named.files, named.class, named.imported) = (vec![declaring], name, true);
         } else if !named.at_path {

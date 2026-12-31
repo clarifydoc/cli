@@ -1,8 +1,10 @@
 //! The class that an import makes of a name: one it renames, one of a module it binds, one that a barrel hands on.
 
+use crate::basics::names::type_arguments_of;
 use crate::imports::MAX_REEXPORT_DEPTH;
 use crate::languages::imports_bind_names;
 use crate::tables::TypeRef;
+use crate::visible::project_of;
 use crate::{Cx, Res};
 use link_api::Text;
 use link_shared::written::is_word;
@@ -55,7 +57,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// The import that binds the name under another one than the module's own (`import { Engine as Motor }`, `use
     /// garage::Mechanic as Fixer`), and that name. A default binding names the module's default, whatever the module calls it.
-    // port: src/core/symbol-linker.ts#importRename@8463e8b32ec9
+    // port: src/core/symbol-linker.ts#importRename@a19fe7d2ae47
     pub(crate) fn import_rename(self, local: Text, file: FileId) -> Res<Option<(&'m ImportInfo, Text)>> {
         let model = self.run.model();
         let rename = self.caches.type_files.import_renames.get_or_try((file, local), || -> Res<_> {
@@ -67,7 +69,7 @@ impl<'m> Cx<'_, 'm> {
                 let exported = if self.default_binding(import, local) {
                     self.import_path(import.source.into(), file)?.and_then(|target| self.default_export_name(target))
                 } else {
-                    self.own_value(import.aliases(model), local).and_then(Text::said)
+                    self.own_value(import.aliases(model), local).and_then(Text::said).or_else(|| self.renamed_by_path(import, local))
                 };
                 if let Some(exported) = exported.filter(|exported| *exported != local) {
                     return Ok(Some((id, exported)));
@@ -76,6 +78,37 @@ impl<'m> Cx<'_, 'm> {
             Ok(None)
         })?;
         Ok(rename.map(|(import, exported)| (import.of(model), exported)))
+    }
+
+    /// The type that the import gives the name to by its whole path (`using Side = League.Club;`), where each class of that
+    /// type's name states its package: only then a path can be told from that of a library.
+    fn renamed_by_path(self, import: &ImportInfo, local: Text) -> Option<Text> {
+        let exported = self.named_by_path(import, local)?;
+        self.packages_stated(exported).then_some(exported)
+    }
+
+    /// Whether the project declares classes of the name, all of them in files that state their package.
+    // port: src/core/symbol-linker.ts#packagesStated@daa7774a14a7
+    fn packages_stated(self, name: Text) -> bool {
+        let files = self.tables.class_files.of(name);
+        !files.is_empty() && files.iter().all(|file| !self.package_of(*file).is_empty())
+    }
+
+    /// The class of the file's own that a library's type of the same name holds, which is imported under `name` (Rust `Held<'_,
+    /// Club>` with `use bench::Club as Held;` beside a `Club`): a call on the wrapper passes through to it, where the language
+    /// has wrappers that do so. A path in the brackets may name another file's class: none.
+    // port: src/core/symbol-linker.ts#heldNamesake@6af609f94198
+    pub(crate) fn held_namesake(self, name: Text, written: &str, file: FileId) -> Res<Option<TypeRef>> {
+        let run = self.run;
+        let wrappers = run.loaded_facts_for(run.language_of(file)).and_then(|facts| facts.transparent_type_wrappers);
+        if wrappers.is_none_or(|wrappers| wrappers.is_empty()) {
+            return Ok(None);
+        }
+        let held = only(type_arguments_of(written).into_iter().filter(|held| !held.starts_with('\'')));
+        let own = held.and_then(|held| run.texts.find(held)).filter(|own| self.tables.class_at.has(file, *own));
+        let Some(own) = own else { return Ok(None) };
+        let imported = self.imported_type_ref(name, file, project_of(run, file))?;
+        Ok((imported == Some((own, None))).then_some(TypeRef { name: own, file }))
     }
 
     /// The one file of the package that the import names which declares the class at its top level.

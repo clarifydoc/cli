@@ -46,13 +46,19 @@ impl<'r, 'm> Cx<'r, 'm> {
     }
 
     /// `ScoreCalc.add()` where `ScoreCalc` is an alias of a class: that class's member.
-    // port: src/core/symbol-linker.ts#aliasedClassMember@ff7c14ba388c
+    // port: src/core/symbol-linker.ts#aliasedClassMember@cd9c64c26b0d
     pub(crate) fn aliased_class_member(self, site: Site<'m>, head: Text, leaf: Text) -> Res<Option<Link>> {
         let target = self.dealias(head, site.file, None)?;
         if target == head {
             return Ok(None);
         }
-        let Some(file) = self.type_file_for(target, site.file, project_of(self.run, site.file), target)? else { return Ok(None) };
+        let project = project_of(self.run, site.file);
+        // An import that gives the type another name says which one it is, or that the project has none.
+        let found = match self.imported_type_ref(head, site.file, project)? {
+            Some((_, file)) => file,
+            None => self.type_file_for(target, site.file, project, target)?,
+        };
+        let Some(file) = found else { return Ok(None) };
         Ok(self.linked(site, self.instance_member(TypeRef { name: target, file }, leaf, None)?, Confidence::Inferred, SymbolLinkStrategy::ClassName))
     }
 

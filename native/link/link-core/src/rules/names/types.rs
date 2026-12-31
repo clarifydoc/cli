@@ -107,7 +107,7 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// `typeRefFor` without what is kept and without what the line says. `written` is never empty.
-    // port: src/core/symbol-linker.ts#typeRefForInner@9456f2177b81
+    // port: src/core/symbol-linker.ts#typeRefForInner@bbf954ed44d0
     pub(super) fn type_ref_anew(self, name: Text, file: FileId, project: Text, scope: ScopeOf, written: Option<&str>) -> Res<Option<ResolvedType>> {
         let (run, language) = (self.run, self.run.language_of(file));
         let found = |class: Option<TypeRef>| Ok(class.map(|class| ResolvedType { class, by_owner: false }));
@@ -143,8 +143,12 @@ impl<'m> Cx<'_, 'm> {
                 }
             }
         }
+        let asked = name;
         if let Some((name, at)) = self.imported_type_ref(name, file, project)? {
-            return found(at.map(|file| TypeRef { name, file }));
+            return found(match at {
+                Some(file) => Some(TypeRef { name, file }),
+                None => self.held_namesake(asked, written.unwrap_or(""), file)?,
+            });
         }
         match self.resolved_behind_alias(name, file, project, scope)? {
             Told::Is(class) => return Ok(Some(class)),

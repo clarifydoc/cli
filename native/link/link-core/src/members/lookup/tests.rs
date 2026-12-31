@@ -130,7 +130,7 @@ fn an_import_says_which_of_the_namesakes_is_meant() {
         let files: Vec<(&str, &str)> = [("a.ts", own)].into_iter().chain(others.iter().copied()).collect();
         with_run(Given::of(&HOOKS, stated, &files), |cx| {
             let making = Making::new(cx).unwrap();
-            path(&making, making.imported(cx.name("Kit"), cx.file_of("a.ts")).unwrap())
+            path(&making, making.imported(cx.name("Kit"), cx.file_of("a.ts"), cx.name("Kit")).unwrap())
         })
     };
     let two = [("b.ts", &*kit), ("c.ts", &*kit)];
@@ -139,6 +139,11 @@ fn an_import_says_which_of_the_namesakes_is_meant() {
     assert_eq!(imported(BY_PATH, &names("c.ts"), &two[1..]), "", "a name of one file is not asked");
     assert_eq!(imported(BY_PATH, &list("imports", &[import("c.ts", r#""isDefault":true"#)]), &two), "c.ts", "a default import may rename it");
     assert_eq!(imported(BY_PATH, &importing(&["c.ts"]), &two), "", "this import does not name it");
+    // One that brings it under another name leaves the name to the class of the file, where it has one.
+    let renamed = import("c.ts", r#""specifiers":["AwayKit"],"aliases":{"AwayKit":"Kit"}"#);
+    let own = |import: &str| fields(&[&kit, &list("imports", &[import])]);
+    assert_eq!(imported(BY_PATH, &own(&renamed), &two), "a.ts");
+    assert_eq!(imported(BY_PATH, &list("imports", &[&renamed]), &two), "c.ts");
     // Where an import opens the whole file, the one that has the type, and else the one further on.
     assert_eq!(imported(OPEN, &importing(&["none.ts", "c.ts"]), &two), "c.ts");
     assert_eq!(imported(OPEN, &importing(&["b.ts", "c.ts"]), &two), "");
@@ -236,7 +241,7 @@ fn a_file_says_its_types_by_its_package_a_class_or_an_import() {
     assert!(says(r#""packageName":"league""#) && says(r#""declaredNamespace":"League""#));
     assert!(says(r#""packageBlocks":[{"name":"league","line":1,"endLine":5}]"#));
     assert!(says(&kit("")));
-    assert!(says(&list("imports", &[import("b.ts", r#""specifiers":["Kit"]"#)])));
+    assert!(says(&list("imports", &[import("b.ts", r#""isDefault":true"#)])));
     assert!(says(&list("imports", &[import("none.ts", r#""specifiers":["Shirt"]"#)])));
     assert!(says(&list("imports", &[import("none.ts", r#""specifiers":["Kit"],"aliases":{"Shirt":"Kit"}"#)])));
     assert!(!says("") && !says(r#""packageName":"","packageBlocks":[]"#));

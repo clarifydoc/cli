@@ -26,7 +26,7 @@ type Parts = NumberTable<(Text, Text), Vec<(FileId, Id<ClassInfo>)>>;
 
 /// `buildMemberTypes`. It looks classes up in an index of its own (`classToFiles`, `declAt`) and not in the tables, which are
 /// made later: see [`ClassIndex`](crate::context::ClassIndex).
-// port: src/core/symbol-linker.ts#buildMemberTypes@e9ed9b498802
+// port: src/core/symbol-linker.ts#buildMemberTypes@d6a0d0d0e43b
 pub(crate) fn member_types(cx: Cx) -> Res<Members> {
     let (run, model) = (cx.run, cx.run.model());
     let making = Making::new(cx)?;

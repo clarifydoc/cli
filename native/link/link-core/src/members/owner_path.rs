@@ -63,7 +63,7 @@ impl<'r> Cx<'r, '_> {
             return Ok(OwnerHead { written: written.to_string(), path: Some(OwnerPackage { path, source: file, inline: true, maybe: false }) });
         }
         // (Every place that asks has a path. Of a bare name the TypeScript would cut the last letter off.)
-        let Some((head, rest)) = written.split_once('.') else { outside!(23056) };
+        let Some((head, rest)) = written.split_once('.') else { outside!(23137) };
         if Classes::of(run, file).has(head) {
             return Ok(unsaid(written));
         }

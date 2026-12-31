@@ -52,7 +52,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// What a function gives that is declared with the type. `by` is the function: its lines say which of two classes of one
     /// name in its file the type means. An awaited type loses the task or promise around it first.
-    // port: src/core/symbol-linker.ts#returnedPoint@cc1bc919870f
+    // port: src/core/symbol-linker.ts#returnedPoint@bbe939c2cad8
     pub(crate) fn returned_point(
         self,
         return_type: Option<Text>,
@@ -122,9 +122,16 @@ impl<'m> Cx<'_, 'm> {
         } else if self.written_through_library_package(text, name, declared_in)? {
             return Ok(None);
         } else {
-            let whole = if path.len() > 1 { Told::Is(written) } else { Told::Unsaid };
-            let Some(found) = self.type_ref_for(name, declared_in, project, None, whole)? else { return Ok(None) };
-            (found.class, found.by_owner)
+            // Nor does a path mean the class of its last name that the file has itself (`Club.House.Rules` beside its `Rules`).
+            let spelled = path.len() > 1 || self.tables.class_at.has(declared_in, name) && !self.qualifier_fits(text, declared_in);
+            let whole = if spelled { Told::Is(written) } else { Told::Unsaid };
+            match self.type_ref_for(name, declared_in, project, None, whole)? {
+                Some(found) => (found.class, found.by_owner),
+                None => match self.held_namesake(name, text, declared_in)? {
+                    Some(held) => (held, false),
+                    None => return Ok(None),
+                },
+            }
         };
         if self.written_through_other_package(written, class) {
             return Ok(None);

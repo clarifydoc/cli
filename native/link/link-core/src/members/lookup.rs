@@ -4,10 +4,11 @@ use super::index::OwnIndex;
 use super::owner_path::{owner_qualifier, OwnerPathEnv};
 use crate::classes::declaration::{may_hold, namespace_text};
 use crate::imports::MAX_REEXPORT_DEPTH;
-use crate::languages::{imports_share_scope, namespaced_owner_path, of_type_space, types_span_files};
+use crate::languages::{imports_bind_names, imports_share_scope, namespaced_owner_path, of_type_space, types_span_files};
 use crate::lookup::evidence::package_at;
 use crate::lookup::pick::Keep;
 use crate::markers::has_marker;
+use crate::packages::from_import_root;
 use crate::tables::{bare_class_name, declares_types, type_decls, FileSet, TypeRef};
 use crate::{ClassIndex, Cx, ProjectWide, Res, Told};
 use link_api::{Cached, PerFile, Run, Text};
@@ -181,22 +182,26 @@ impl<'r, 'm> Making<'r, 'm> {
 
     /// The file that an import of `consumer` takes the type from (`importedDecl`). Of a name that one file declares nothing is
     /// said here.
-    fn imported(&self, name: Text, consumer: FileId) -> Res<Option<FileId>> {
+    fn imported(&self, name: Text, consumer: FileId, written: Text) -> Res<Option<FileId>> {
         if self.classes().files.of(name).len() < 2 {
             return Ok(None);
         }
         let (cx, run) = (self.cx, self.run());
         let imports = run.imports_of(consumer);
+        let own = self.class(consumer, name).is_some_and(|own| own.extension.is_none());
         for import in imports {
             // An import that renames the type (`import { Engine as Motor }`, `import Lathe from`) names its module too.
             let names = import.is_default || cx.import_names_type(import, name);
-            if !names || cx.star_yields(consumer, import, name, self.classes(), ProjectWide::Read) {
+            if !names || cx.brings_another(import, name, written, own) || cx.star_yields(consumer, import, name, self.classes(), ProjectWide::Read) {
                 continue;
             }
             let Some(file) = self.target(import, consumer)?.filter(|file| self.declared(*file, name).is_some()) else { continue };
             if !cx.hidden_type(file, name, consumer)? && self.in_confinement(run.text(import.source), consumer, file, name)? {
                 return Ok(Some(file));
             }
+        }
+        if cx.own_beside_namesake(consumer, name, written, own) {
+            return Ok(Some(consumer));
         }
         if !imports_share_scope(run, run.language_of(consumer)) {
             return Ok(None);
@@ -297,9 +302,32 @@ impl<'r, 'm> Making<'r, 'm> {
         self.found.get_or_try(asked, || self.find_file(asked))
     }
 
+    /// The type that an import of the file renames to `written_as` (`renamedDecl`): the one declaration at the path that the
+    /// import spells, or none where it is known to be no class of the project.
+    fn at_renamed_path(&self, name: Text, file: FileId, written_as: Option<Text>) -> Res<Told<FileId>> {
+        let (cx, run) = (self.cx, self.run());
+        let Some(local) = written_as.filter(|local| *local != name) else { return Ok(Told::Unsaid) };
+        let renames = |import: &&ImportInfo| cx.own_value(import.aliases(run.model()), local) == Some(name) || cx.named_by_path(import, local) == Some(name);
+        let Some(import) = run.imports_of(file).iter().find(renames) else { return Ok(Told::Unsaid) };
+        let source = run.text(import.source);
+        let listed = [from_import_root(source), ".", run.texts.get(name)].concat();
+        let is_there =
+            |holder: &FileId| cx.declared_path_of(*holder, name).map(|path| run.texts.get(path)).is_some_and(|path| path == source || path == listed);
+        if let Some(at) = only(self.classes().files.of(name).iter().copied().filter(is_there)) {
+            return Ok(Told::Is(at));
+        }
+        let outside = imports_bind_names(run, run.language_of(file)) && self.target(import, file)?.is_none();
+        Ok(if outside { Told::Nothing } else { Told::Unsaid })
+    }
+
     fn find_file(&self, asked: Asked) -> Res<Option<FileId>> {
         let Asked { name, consumer, outside, writer, written_as } = asked;
         let from = writer.file;
+        match self.at_renamed_path(name, from, written_as)? {
+            Told::Is(file) => return Ok(Some(file)),
+            Told::Nothing => return Ok(None),
+            Told::Unsaid => {}
+        }
         if self.is_library(from, name, written_as)? {
             return Ok(None);
         }
@@ -307,7 +335,7 @@ impl<'r, 'm> Making<'r, 'm> {
         if own.is_some_and(|own| own.file_local(self.run().model()).is_some()) {
             return Ok(Some(consumer));
         }
-        if let Some(file) = self.imported(name, from)? {
+        if let Some(file) = self.imported(name, from, written_as.unwrap_or(name))? {
             return Ok(Some(file));
         }
         if own.is_some_and(|own| self.owns_name(own, consumer)) {
@@ -345,7 +373,7 @@ impl<'r, 'm> Making<'r, 'm> {
         let around = line.and_then(|line| run.analysis(importer).classes.of(run.model()).iter().find(|class| class.line == line));
         let around = namespace_text(run, around);
         let reachable = |file: &FileId| may_hold(namespace_text(run, self.class(*file, name)), around);
-        if let Some(included) = self.imported(name, heir)?.filter(reachable) {
+        if let Some(included) = self.imported(name, heir, name)?.filter(reachable) {
             return Ok(Some(included));
         }
         if let Some(file) = declared()? {
@@ -361,7 +389,7 @@ impl<'r, 'm> Making<'r, 'm> {
         let source = run.analysis(file);
         let packaged =
             says(source.package_name(model)) || says(source.declared_namespace) || source.package_blocks(model).is_some_and(|blocks| !blocks.is_empty());
-        if packaged || self.declared(file, name).is_some() || self.imported(name, file)?.is_some() {
+        if packaged || self.declared(file, name).is_some() || self.imported(name, file, local)?.is_some() {
             return Ok(true);
         }
         Ok(run.imports_of(file).iter().any(|import| self.cx.binds(import, local)))

@@ -6,7 +6,7 @@ use crate::Cx;
 use js_regex::js_regex;
 use link_api::Text;
 use link_shared::written::{is_capitalized, is_one_word};
-use model::{ClassInfo, FileId, FunctionInfo, Str};
+use model::{ClassInfo, FileId, FunctionInfo, ImportInfo, Str};
 
 /// The member that a type names of the object itself (`self.Kit`: `Kit`), read off one of the words that the object has.
 // port: src/core/symbol-linker.ts#ownMemberType@7338cd5ec8aa
@@ -74,17 +74,19 @@ impl<'m> Cx<'_, 'm> {
         constructor.params.of(model)[place].r#type.map(|written: Str| run.text(written))
     }
 
-    /// The type that an import of an alias names (`using LocalClubs = League.Interfaces.ClubRepo;`): the last name of its source,
-    /// where the import binds the name alone and its source ends in a type.
-    // port: src/core/symbol-linker.ts#aliasedType@ebf56a29cdf9
+    /// The type that an import of an alias names (`using LocalClubs = League.Interfaces.ClubRepo;`): the last name of its source.
+    // port: src/core/symbol-linker.ts#aliasedType@fcf3dff241e7
     pub(super) fn aliased_type(self, file: FileId, name: Text) -> Text {
-        let run = self.run;
-        let is_alias = |import: &&model::ImportInfo| {
-            let specifiers = run.specifiers(import);
-            !import.is_namespace && specifiers.len() == 1 && specifiers.first() == Some(name) && js_regex!(r"^[\w.]+\.[A-Z]\w*$").test(run.text(import.source))
-        };
-        let import = run.imports_of(file).iter().find(is_alias);
-        import.map_or(name, |import| run.texts.keep(after_last(run.text(import.source), ".")))
+        self.run.imports_of(file).iter().find_map(|import| self.named_by_path(import, name)).unwrap_or(name)
+    }
+
+    /// The type that the import gives the name to by its path, where it binds the name alone and its source ends in a type.
+    // port: src/core/symbol-linker.ts#namedByPath@d5b5a2c570a0
+    pub(crate) fn named_by_path(self, import: &ImportInfo, local: Text) -> Option<Text> {
+        let (run, specifiers) = (self.run, self.run.specifiers(import));
+        let source = run.text(import.source);
+        let alone = !import.is_namespace && specifiers.len() == 1 && specifiers.first() == Some(local);
+        (alone && js_regex!(r"^[\w.]+\.[A-Z]\w*$").test(source)).then(|| run.texts.keep(after_last(source, ".")))
     }
 }
 

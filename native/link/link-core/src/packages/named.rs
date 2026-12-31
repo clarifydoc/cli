@@ -137,6 +137,22 @@ impl<'m> Cx<'_, 'm> {
         self.names(import, name) || last == Some(self.run.texts.get(name))
     }
 
+    /// Whether the import brings other names only where `written`, the name that the file writes for the type, is bound without
+    /// it: by an import that renames the type (`written` is its alias), or by a declaration of the file itself (`own`), which a
+    /// part that only adds to a type is not. Anywhere else such an import is still the best trace of the type.
+    // port: src/core/symbol-linker.ts#bringsAnother@a18f4909fa47
+    pub(crate) fn brings_another(self, import: &ImportInfo, name: Text, written: Text, own: bool) -> bool {
+        (written != name || own) && self.run.binds_other_names(import, written)
+    }
+
+    /// Whether an import of the file gives a namesake of the class it declares itself (`own`) another name (`import { Club as
+    /// Side }` beside `class Club`): the two are different types, and the bare name is the file's own.
+    // port: src/core/symbol-linker.ts#ownBesideNamesake@b87b1b938843
+    pub(crate) fn own_beside_namesake(self, file: FileId, name: Text, written: Text, own: bool) -> bool {
+        let renamed = |import: &ImportInfo| self.import_names_type(import, name) && self.run.binds_other_names(import, name);
+        written == name && own && self.run.imports_of(file).iter().any(renamed)
+    }
+
     /// The files at the first level of the packages around the file that holds any: its own package, each one around that, the
     /// innermost first, the one without a name, then those that its namespace imports name and those of its sub-project. Only
     /// that last level may hold several packages. `package_of` is the package of one of `files`, and `own` that of the place
