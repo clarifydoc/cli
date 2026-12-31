@@ -2,9 +2,8 @@
 //! the one of the crate `file-taint`.
 
 use file_program::Taint;
-use file_taint::{followed, Assignment, Call, Danger, Part, Pattern, TaintSpec};
+use file_taint::{followed, names_where, Assignment, Call, Danger, Part, TaintSpec};
 use js_regex::{dynamic, escape, js_regex, JsRegex};
-use model::SecurityCategory;
 use reader_core::abi::parse;
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -45,7 +44,7 @@ fn ends_without_name(root: Part) -> bool {
 
 /// The type of what stands in the field `type`, without white space.
 fn type_of<'a>(part: Part<'a>) -> Cow<'a, str> {
-    without_space(part.field("type").map_or("", Part::text))
+    without_space(part.text_in("type"))
 }
 
 /// Whether a parameter is a request or what a router hands to a handler for one. `context.Context` is none.
@@ -59,18 +58,8 @@ fn is_request(parameter: Part) -> bool {
 /// The names that the requests of a file have.
 ///
 // port: src/extractors/plugins/go/taint.ts#contextNames@5562eee104fa
-fn request_names<'a>(root: Part<'a>) -> Vec<&'a str> {
-    let mut names = Vec::new();
-    root.each_named(&mut |part: Part<'a>| {
-        if is_request(part) {
-            for name in part.fields("name").into_iter().map(Part::text) {
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-        }
-    });
-    names
+fn request_names(root: Part<'_>) -> Vec<&str> {
+    names_where(root, |part| if is_request(part) { part.fields("name").into_iter().map(Part::text).collect() } else { Vec::new() })
 }
 
 /// The names on the left side of a statement.
@@ -230,39 +219,33 @@ fn dangers(request: &str) -> Vec<Danger> {
     let queries_with_context =
         dynamic(&format!(r"{database}.*\.(?:QueryContext|QueryRowContext|ExecContext|PrepareContext|QueryxContext|NamedQueryContext)$"), "")
             .expect("the pattern is one");
-    let sql = |callee: Rc<JsRegex>, argument| danger(callee, argument, SecurityCategory::SqlInjection, "CWE-89", "the SQL text");
-    let program = |callee: &'static JsRegex, argument| danger(callee, argument, SecurityCategory::CommandInjection, "CWE-78", "the command");
-    let script =
-        |callee: &'static JsRegex, argument, when: fn(&[Part]) -> bool| Danger { what: "the shell command", when: Some(when), ..program(callee, argument) };
-    let file = |callee: &'static JsRegex, argument| danger(callee, argument, SecurityCategory::PathTraversal, "CWE-22", "the file path");
-    let request_to = |callee: &'static JsRegex, argument| danger(callee, argument, SecurityCategory::Ssrf, "CWE-918", "the URL");
-    let redirect = |callee: &'static JsRegex, argument| danger(callee, argument, SecurityCategory::OpenRedirect, "CWE-601", "the redirect target");
+    let script = |callee: &'static JsRegex, argument, when: fn(&[Part]) -> bool| Danger {
+        what: "the shell command",
+        when: Some(when),
+        ..Danger::program(callee, argument)
+    };
     vec![
-        sql(queries, 0),
-        sql(queries_with_context, 1),
-        program(js_regex!(r"^exec\.Command$"), 0),
+        Danger::sql(queries, 0),
+        Danger::sql(queries_with_context, 1),
+        Danger::program(js_regex!(r"^exec\.Command$"), 0),
         script(js_regex!(r"^exec\.Command$"), 2, |arguments| is_shell(arguments, 1)),
-        program(js_regex!(r"^exec\.CommandContext$"), 1),
+        Danger::program(js_regex!(r"^exec\.CommandContext$"), 1),
         script(js_regex!(r"^exec\.CommandContext$"), 3, |arguments| is_shell(arguments, 2)),
-        file(
+        Danger::file(
             js_regex!(
                 r"^(?:os\.(?:Open|OpenFile|ReadFile|Remove|RemoveAll|Create|WriteFile|Stat|ReadDir|Mkdir|MkdirAll)|ioutil\.(?:ReadFile|WriteFile|ReadDir)|filepath\.(?:Walk|WalkDir)|afero\.\w+)$"
             ),
             0,
         ),
-        file(js_regex!(r"^http\.ServeFile$"), 2),
-        file(js_regex!(r"^\w+\.(?:File|FileAttachment|SendFile|Attachment|Download)$"), 0),
-        request_to(js_regex!(r"^(?:http\.(?:Get|Head|Post|PostForm)|(?:client|httpClient|http\.DefaultClient)\.(?:Get|Head|Post|PostForm))$"), 0),
-        request_to(js_regex!(r"^http\.NewRequest$"), 1),
-        request_to(js_regex!(r"^http\.NewRequestWithContext$"), 2),
-        redirect(js_regex!(r"^http\.Redirect$"), 2),
-        redirect(js_regex!(r"^(?!http\.)\w+\.Redirect$"), 0),
-        redirect(js_regex!(r"^(?!http\.)\w+\.Redirect$"), 1),
+        Danger::file(js_regex!(r"^http\.ServeFile$"), 2),
+        Danger::file(js_regex!(r"^\w+\.(?:File|FileAttachment|SendFile|Attachment|Download)$"), 0),
+        Danger::request(js_regex!(r"^(?:http\.(?:Get|Head|Post|PostForm)|(?:client|httpClient|http\.DefaultClient)\.(?:Get|Head|Post|PostForm))$"), 0),
+        Danger::request(js_regex!(r"^http\.NewRequest$"), 1),
+        Danger::request(js_regex!(r"^http\.NewRequestWithContext$"), 2),
+        Danger::redirect(js_regex!(r"^http\.Redirect$"), 2),
+        Danger::redirect(js_regex!(r"^(?!http\.)\w+\.Redirect$"), 0),
+        Danger::redirect(js_regex!(r"^(?!http\.)\w+\.Redirect$"), 1),
     ]
-}
-
-fn danger(callee: impl Into<Pattern>, argument: usize, category: SecurityCategory, cwe: &'static str, what: &'static str) -> Danger {
-    Danger { callee: callee.into(), argument, category, cwe, what, when: None }
 }
 
 impl TaintSpec for GoTaint<'_> {
@@ -347,14 +330,8 @@ impl TaintSpec for GoTaint<'_> {
     }
 
     fn leading<'a>(&self, value: Part<'a>) -> Option<Part<'a>> {
-        let mut first = if value.is("expression_list") { value.first_named()? } else { value };
-        if !first.is("binary_expression") || first.field("operator")?.text() != "+" {
-            return None;
-        }
-        while first.is("binary_expression") {
-            first = first.field("left")?;
-        }
-        Some(first)
+        let first = if value.is("expression_list") { value.first_named()? } else { value };
+        first.first_operand()
     }
 
     // port: src/extractors/plugins/go/taint.ts#paramNamesOf@526e74f5a862

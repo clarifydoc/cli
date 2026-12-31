@@ -63,6 +63,34 @@ pub struct Danger {
     pub when: Option<fn(&[Part]) -> bool>,
 }
 
+impl Danger {
+    fn new(callee: impl Into<Pattern>, argument: usize, category: SecurityCategory, cwe: &'static str, what: &'static str) -> Self {
+        Danger { callee: callee.into(), argument, category, cwe, what, when: None }
+    }
+
+    pub fn sql(callee: impl Into<Pattern>, argument: usize) -> Self {
+        Self::new(callee, argument, SecurityCategory::SqlInjection, "CWE-89", "the SQL text")
+    }
+
+    /// A program is started.
+    pub fn program(callee: impl Into<Pattern>, argument: usize) -> Self {
+        Self::new(callee, argument, SecurityCategory::CommandInjection, "CWE-78", "the command")
+    }
+
+    pub fn file(callee: impl Into<Pattern>, argument: usize) -> Self {
+        Self::new(callee, argument, SecurityCategory::PathTraversal, "CWE-22", "the file path")
+    }
+
+    /// A request is sent.
+    pub fn request(callee: impl Into<Pattern>, argument: usize) -> Self {
+        Self::new(callee, argument, SecurityCategory::Ssrf, "CWE-918", "the URL")
+    }
+
+    pub fn redirect(callee: impl Into<Pattern>, argument: usize) -> Self {
+        Self::new(callee, argument, SecurityCategory::OpenRedirect, "CWE-601", "the redirect target")
+    }
+}
+
 /// What an expression is worth whose value is less than its text (`ValuePart`).
 pub enum Worth {
     /// It only says whether something is so. A pattern says with which operators.

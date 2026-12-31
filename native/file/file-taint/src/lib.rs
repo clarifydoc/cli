@@ -19,7 +19,7 @@ use js_regex::js_regex;
 use lookup::LookupMap;
 use tree_sitter::Tree;
 
-pub use names::bound_names;
+pub use names::{bound_names, names_where};
 pub use part::Part;
 pub use spec::{Assignment, Call, Danger, Pattern, TaintSpec, Worth};
 use walk::{Facts, File, Way, Ways};

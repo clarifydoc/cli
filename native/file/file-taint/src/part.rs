@@ -64,6 +64,28 @@ impl<'a> Part<'a> {
         self.node.named_children(&mut self.node.walk()).map(|node| self.with(node)).collect()
     }
 
+    /// The named children of what stands in a field.
+    pub fn named_in(self, field: &str) -> Vec<Self> {
+        self.field(field).map(Self::named).unwrap_or_default()
+    }
+
+    /// The text of what stands in a field. Empty where nothing does.
+    pub fn text_in(self, field: &str) -> &'a str {
+        self.field(field).map_or("", Self::text)
+    }
+
+    /// What `a + b + c` begins with. None for any other expression.
+    pub fn first_operand(self) -> Option<Self> {
+        if !self.is("binary_expression") || self.text_in("operator") != "+" {
+            return None;
+        }
+        let mut first = self;
+        while first.is("binary_expression") {
+            first = first.field("left")?;
+        }
+        Some(first)
+    }
+
     pub fn first_named(self) -> Option<Self> {
         self.node.named_child(0).map(|node| self.with(node))
     }

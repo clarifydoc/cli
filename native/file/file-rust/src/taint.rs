@@ -2,9 +2,9 @@
 //! `src/extractors/plugins/rust/taint.ts`. The walk is the one of the crate `file-taint`.
 
 use file_program::Taint;
-use file_taint::{followed, Assignment, Call, Danger, Part, Pattern, TaintSpec, Worth};
+use file_taint::{followed, names_where, Assignment, Call, Danger, Part, Pattern, TaintSpec, Worth};
 use js_regex::{dynamic, escape, js_regex, JsRegex};
-use model::{without_space, SecurityCategory};
+use model::without_space;
 use tree_sitter::{Parser, Tree};
 
 /// Where the values of requests go in a text with `\n` at the end of each line. None: it names no framework, or a part of it
@@ -28,15 +28,6 @@ fn as_written(text: &str) -> Option<Tree> {
     parser.parse(text, None)
 }
 
-/// The named children of what stands in a field.
-fn named_in<'a>(part: Part<'a>, field: &str) -> Vec<Part<'a>> {
-    part.field(field).map(Part::named).unwrap_or_default()
-}
-
-fn text_in<'a>(part: Part<'a>, field: &str) -> &'a str {
-    part.field(field).map_or("", Part::text)
-}
-
 /// What stands between the quotes of a string, without its escapes.
 ///
 // port: src/extractors/plugins/rust/taint.ts#contentOf@4d6a0bd91fda
@@ -52,7 +43,7 @@ fn callee(function: Option<Part>) -> String {
     let Some(function) = function else { return String::new() };
     match function.kind() {
         "generic_function" => callee(function.field("function")),
-        "field_expression" => [&*callee(function.field("value")), ".", text_in(function, "field")].concat(),
+        "field_expression" => [&*callee(function.field("value")), ".", function.text_in("field")].concat(),
         "call_expression" => {
             let first = function.field("arguments").and_then(Part::first_named).filter(|first| first.is("string_literal"));
             [&*callee(function.field("function")), "(", &first.map(content).unwrap_or_default(), ")"].concat()
@@ -74,10 +65,10 @@ fn head_of(of: Option<Part>) -> Option<Head> {
     match of.kind() {
         "generic_type" => {
             let path = of.field("type")?;
-            let name = if path.is("scoped_type_identifier") { text_in(path, "name") } else { path.text() };
-            (!name.is_empty()).then(|| Head { name, arguments: named_in(of, "type_arguments") })
+            let name = if path.is("scoped_type_identifier") { path.text_in("name") } else { path.text() };
+            (!name.is_empty()).then(|| Head { name, arguments: of.named_in("type_arguments") })
         }
-        "scoped_type_identifier" => Some(Head { name: text_in(of, "name"), arguments: Vec::new() }),
+        "scoped_type_identifier" => Some(Head { name: of.text_in("name"), arguments: Vec::new() }),
         "type_identifier" | "primitive_type" => Some(Head { name: of.text(), arguments: Vec::new() }),
         _ => None,
     }
@@ -138,7 +129,7 @@ fn shape_of<'a>(of: Option<Part<'a>>, root: Part<'a>, depth: usize) -> Option<Sh
     let fields = struct_of(root, head.name)?.field("body").filter(|body| body.is("field_declaration_list"))?;
     let holds_more = |field: &Part<'a>| shape(field.field("type")).is_some_and(|of| !matches!(of, Shape::Inert));
     let fields = fields.named().into_iter().filter(|field| field.is("field_declaration")).filter(holds_more);
-    Some(Shape::Fields(fields.map(|field| text_in(field, "name")).filter(|name| !name.is_empty()).collect()))
+    Some(Shape::Fields(fields.map(|field| field.text_in("name")).filter(|name| !name.is_empty()).collect()))
 }
 
 /// The names that a pattern gives a value: `q`, `Query(q)`, `(a, b)`, `mut x`. The name of what is taken apart is none.
@@ -156,7 +147,7 @@ fn pattern_names(pattern: Option<Part<'_>>) -> Vec<&str> {
 
 /// The parameters of a function, without `self` and what stands between them.
 fn parameters(function: Part) -> Vec<Part> {
-    named_in(function, "parameters").into_iter().filter(|part| part.is("parameter")).collect()
+    function.named_in("parameters").into_iter().filter(|part| part.is("parameter")).collect()
 }
 
 /// The attribute above a function that makes it a handler of rocket: `#[get("/clubs/<id>")]`. Empty where there is none.
@@ -184,7 +175,7 @@ fn gets_body(function: Part, parameter: Part) -> bool {
     let Some((_, others)) = all.split_last().filter(|(last, _)| **last == parameter) else { return false };
     if others.is_empty() {
         // port: src/extractors/plugins/rust/taint.ts#AXUM_RESPONSE@a058a1fb54f6
-        return js_regex!(r"\bIntoResponse\b").test(text_in(function, "return_type"));
+        return js_regex!(r"\bIntoResponse\b").test(function.text_in("return_type"));
     }
     // port: src/extractors/plugins/rust/taint.ts#AXUM_EXTRACTOR@5654e279b7e5
     let extractor =
@@ -234,24 +225,15 @@ fn request_parameters(function: Part, root: Part, uses_axum: bool) -> Vec<String
 /// The names that the requests of a file have, of which a handler reads by itself: `req: HttpRequest`.
 ///
 // port: src/extractors/plugins/rust/taint.ts#requestObjects@e995fcc322fc
-fn request_names<'a>(root: Part<'a>) -> Vec<&'a str> {
-    let mut names = Vec::new();
-    root.each_named(&mut |part: Part<'a>| {
-        if part.is("parameter") && head_of(part.field("type")).is_some_and(|head| head.name == "HttpRequest") {
-            for name in pattern_names(part.field("pattern")) {
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-        }
-    });
-    names
+fn request_names(root: Part<'_>) -> Vec<&str> {
+    let is_request = |part: Part| part.is("parameter") && head_of(part.field("type")).is_some_and(|head| head.name == "HttpRequest");
+    names_where(root, |part| if is_request(part) { pattern_names(part.field("pattern")) } else { Vec::new() })
 }
 
 /// The macro that puts a text together of which a part is one.
 fn is_format(part: Part) -> bool {
     // port: src/extractors/plugins/rust/taint.ts#FORMAT_MACROS@d50c5e1ce22e
-    part.is("macro_invocation") && matches!(text_in(part, "macro"), "format" | "format_args" | "write" | "writeln")
+    part.is("macro_invocation") && matches!(part.text_in("macro"), "format" | "format_args" | "write" | "writeln")
 }
 
 /// What Rust says of its trees, for one file.
@@ -288,10 +270,6 @@ impl<'t> RustTaint<'t> {
 
 /// The calls that must not have a value of a request.
 fn dangers(uses_reqwest: bool) -> Vec<Danger> {
-    let danger = |callee: &'static JsRegex, category, cwe, what| Danger { callee: callee.into(), argument: 0, category, cwe, what, when: None };
-    let sql = |callee| danger(callee, SecurityCategory::SqlInjection, "CWE-89", "the SQL text");
-    let program = |callee, what| danger(callee, SecurityCategory::CommandInjection, "CWE-78", what);
-    let redirect = |callee| danger(callee, SecurityCategory::OpenRedirect, "CWE-601", "the redirect target");
     // A `client` is one of HTTP only in a file that names `reqwest`.
     let request = if uses_reqwest {
         js_regex!(
@@ -301,35 +279,37 @@ fn dangers(uses_reqwest: bool) -> Vec<Danger> {
         js_regex!(r"^(?:reqwest|ureq|surf|isahc|attohttpc)::(?:blocking::)?(?:get|post|put|delete|head|patch)$")
     };
     vec![
-        sql(js_regex!(r"^(?:sqlx::)?(?:query|query_as|query_scalar|raw_sql)$|^(?:diesel::)?sql_query$")),
-        Danger { argument: 1, ..sql(js_regex!(r"^Statement::from_string$")) },
+        Danger::sql(js_regex!(r"^(?:sqlx::)?(?:query|query_as|query_scalar|raw_sql)$|^(?:diesel::)?sql_query$"), 0),
+        Danger::sql(js_regex!(r"^Statement::from_string$"), 1),
         // port: src/extractors/plugins/rust/taint.ts#DB_HANDLE@f4e04665d328
-        sql(js_regex!(
-            r"(?:^|\.)(?:db|conn|connection|client|pool|tx|txn|transaction|pg|sqlite|mysql|stmt|\w*_(?:db|conn|pool|client|tx))\w*\.(?:execute|execute_unprepared|query|query_one|query_opt|query_row|query_map|prepare|batch_execute|simple_query|fetch_all|fetch_one|fetch_optional)$"
-        )),
-        sql(js_regex!(r"(?:^|\.)(?:qb|query_builder|\w+_qb|\w*query_builder)\.push$")),
-        program(js_regex!(r"^(?:(?:std|tokio)::process::)?Command::new$"), "the command"),
-        program(
-            js_regex!(r"^(?:(?:std|tokio)::process::)?Command::new\((?:\/bin\/)?(?:ba|z|da|a)?sh\)(?:\.\w+\([^()]*\))*\.arg\(-c\)\.arg$"),
-            "the shell command",
+        Danger::sql(
+            js_regex!(
+                r"(?:^|\.)(?:db|conn|connection|client|pool|tx|txn|transaction|pg|sqlite|mysql|stmt|\w*_(?:db|conn|pool|client|tx))\w*\.(?:execute|execute_unprepared|query|query_one|query_opt|query_row|query_map|prepare|batch_execute|simple_query|fetch_all|fetch_one|fetch_optional)$"
+            ),
+            0,
         ),
-        danger(
+        Danger::sql(js_regex!(r"(?:^|\.)(?:qb|query_builder|\w+_qb|\w*query_builder)\.push$"), 0),
+        Danger::program(js_regex!(r"^(?:(?:std|tokio)::process::)?Command::new$"), 0),
+        Danger {
+            what: "the shell command",
+            ..Danger::program(js_regex!(r"^(?:(?:std|tokio)::process::)?Command::new\((?:\/bin\/)?(?:ba|z|da|a)?sh\)(?:\.\w+\([^()]*\))*\.arg\(-c\)\.arg$"), 0)
+        },
+        Danger::file(
             js_regex!(
                 r"^(?:(?:std|tokio|async_std)::)?(?:fs::File|File)::(?:open|create|create_new)$|^(?:(?:std|tokio|async_std)::)?fs::(?:read|read_to_string|read_dir|write|remove_file|remove_dir|remove_dir_all|create_dir|create_dir_all|copy|rename|metadata|canonicalize|hard_link)$"
             ),
-            SecurityCategory::PathTraversal,
-            "CWE-22",
-            "the file path",
+            0,
         ),
-        danger(request, SecurityCategory::Ssrf, "CWE-918", "the URL"),
-        redirect(js_regex!(r"^(?:Redirect|axum::response::Redirect|rocket::response::Redirect)::(?:to|temporary|permanent|found|see_other|moved)$")),
+        Danger::request(request, 0),
+        Danger::redirect(js_regex!(r"^(?:Redirect|axum::response::Redirect|rocket::response::Redirect)::(?:to|temporary|permanent|found|see_other|moved)$"), 0),
         Danger {
             when: Some(|arguments| {
                 js_regex!(r#"^\(\s*(?:"location"|(?:header::)?LOCATION)\b"#, "i").test(arguments.first().map_or("", |header| header.text()))
             }),
-            ..redirect(js_regex!(
-                r"^HttpResponse::(?:Found|SeeOther|TemporaryRedirect|PermanentRedirect|MovedPermanently)\(\)\.(?:insert_header|append_header)$"
-            ))
+            ..Danger::redirect(
+                js_regex!(r"^HttpResponse::(?:Found|SeeOther|TemporaryRedirect|PermanentRedirect|MovedPermanently)\(\)\.(?:insert_header|append_header)$"),
+                0,
+            )
         },
     ]
 }
@@ -361,7 +341,7 @@ impl TaintSpec for RustTaint<'_> {
                 let function = node.field("function").filter(|function| function.is("field_expression"))?;
                 let built = function.field("value").filter(|built| built.is("identifier"))?;
                 let value = node.field("arguments")?.first_named()?;
-                let grows = matches!(text_in(function, "field"), "push_str" | "insert_str" | "extend" | "push");
+                let grows = matches!(function.text_in("field"), "push_str" | "insert_str" | "extend" | "push");
                 (grows && !js_regex!(r"(?:qb|builder)", "i").test(built.text())).then(|| Assignment { names: vec![built.text()], value, keeps: true })
             }
             _ => None,
@@ -370,13 +350,13 @@ impl TaintSpec for RustTaint<'_> {
 
     fn call<'a>(&self, node: Part<'a>) -> Option<Call<'a>> {
         if is_format(node) {
-            return Some(Call { callee: [text_in(node, "macro"), "!"].concat(), arguments: Vec::new() });
+            return Some(Call { callee: [node.text_in("macro"), "!"].concat(), arguments: Vec::new() });
         }
         if !node.is("call_expression") {
             return None;
         }
         let callee = Some(callee(node.field("function"))).filter(|callee| !callee.is_empty())?;
-        let arguments = named_in(node, "arguments").into_iter().filter(|part| !matches!(part.kind(), "line_comment" | "block_comment"));
+        let arguments = node.named_in("arguments").into_iter().filter(|part| !matches!(part.kind(), "line_comment" | "block_comment"));
         Some(Call { callee, arguments: arguments.collect() })
     }
 
@@ -427,7 +407,7 @@ impl TaintSpec for RustTaint<'_> {
     /// `format!("https://league.example/{}", x)` begins with the text that says the host, and `format!("{}{x}", base)` with
     /// what fills the first `{}`.
     fn leading<'a>(&self, value: Part<'a>) -> Option<Part<'a>> {
-        let mut first = if value.is("reference_expression") { value.first_named()? } else { value };
+        let first = if value.is("reference_expression") { value.first_named()? } else { value };
         if is_format(first) {
             let tokens = first.named().into_iter().find(|part| part.is("token_tree"))?;
             let string = tokens.named().into_iter().find(|part| part.is("string_literal"))?;
@@ -437,13 +417,7 @@ impl TaintSpec for RustTaint<'_> {
             }
             return string.next_named().filter(|_| js_regex!(r"^\{(?:0)?(?::[^}]*)?\}").test(&*text));
         }
-        if !first.is("binary_expression") || text_in(first, "operator") != "+" {
-            return None;
-        }
-        while first.is("binary_expression") {
-            first = first.field("left")?;
-        }
-        Some(first)
+        first.first_operand()
     }
 
     fn worths(&self) -> &[(&str, Worth)] {

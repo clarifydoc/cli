@@ -41,6 +41,19 @@ pub fn bound_names<'a>(target: Option<Part<'a>>) -> Vec<&'a str> {
     }
 }
 
+/// The names that `of` finds in a part and in all named ones in it, each once.
+pub fn names_where<'a>(root: Part<'a>, of: impl Fn(Part<'a>) -> Vec<&'a str>) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    root.each_named(&mut |part| {
+        for name in of(part) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    });
+    names
+}
+
 /// The names of the parameters of a function, whatever the grammar calls the parts of their list.
 ///
 // port: src/extractors/plugins/shared/handler-taint.ts#defaultParamNames@e2182fc964fd
