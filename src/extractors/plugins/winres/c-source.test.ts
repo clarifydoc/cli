@@ -109,6 +109,85 @@ describe("the dialogs a C function opens", () => {
     expect(dialogs('DialogBox(hInst, "Cup", hWnd, MakeProcInstance(isCup ? CupProc : NULL, hInst));').map((o) => o.procedure)).toEqual(["CupProc"]);
   });
 
+  it("names no procedure for one dialog either where a branch chooses it", () => {
+    const local = "FARPROC lpProc;\n";
+    const show = 'DialogBox(hInst, "Cup", hWnd, lpProc);';
+    const chosen = `${local}switch (kind) {\ncase 1: lpProc = CupProc; break;\ndefault: lpProc = LeagueProc; break;\n}\n${show}`;
+    expect(dialogs(chosen).map((o) => o.procedure)).toEqual([null]);
+    expect(dialogs(chosen.replace("LeagueProc", "CupProc")).map((o) => o.procedure)).toEqual(["CupProc"]);
+    expect(dialogs(`${local}lpProc = LeagueProc;\nlpProc = CupProc;\n${show}`).map((o) => o.procedure)).toEqual(["CupProc"]);
+  });
+
+  it("reads what the functions give a variable of the file, and whose it is", () => {
+    const read = source(
+      `static FARPROC lpfnOwn, lpfnSet;\nFARPROC lpfnBoth, lpfnOdd, lpfnTable = (FARPROC)CupProc;\nextern FARPROC lpfnFar;\n
+void Start(FARPROC lpfnGiven)\n{\n  if (!(lpfnSet = MakeProcInstance(CupProc, hInst)) || (lpfnFar = MakeProcInstance(CupProc, hInst)) == NULL)\n    return;\n  lpfnBoth = CupProc;\n  lpfnBoth = isCup ? CupProc : LeagueProc;\n  lpfnOdd = GetProcAddress(hLib, "Cup");\n  lpfnGiven = CupProc;\n  match.lpfnFar = LeagueProc;\n}
+void Stop(void)\n{\n  static FARPROC lpfnHere;\n  FARPROC lpfnOther, lpfnLocal;\n  extern FARPROC lpfnFar;\n  lpfnHere = lpfnLocal = CupProc;\n  lpfnSet = lpfnFar = NULL;\n}\n`,
+    );
+    const given = (name: string) => [read.given(name).procedures, read.given(name).isPrivate];
+    expect(given("lpfnSet")).toEqual([["CupProc"], true]);
+    expect(given("lpfnOwn")).toEqual([[], true]);
+    expect(given("lpfnFar")).toEqual([["CupProc"], false]);
+    expect(given("lpfnBoth")).toEqual([["CupProc", null], false]);
+    expect(given("lpfnOdd")).toEqual([[null], false]);
+    expect(given("lpfnTable")).toEqual([[null], false]);
+    for (const own of ["lpfnGiven", "lpfnHere", "lpfnLocal"]) expect(given(own)).toEqual([[], false]);
+    const [start, stop] = read.functions;
+    expect(["lpfnGiven", "lpfnSet", "lpfnFar"].filter((name) => read.owns(name, start!))).toEqual(["lpfnGiven"]);
+    expect(["lpfnHere", "lpfnLocal", "lpfnSet", "lpfnFar"].filter((name) => read.owns(name, stop!))).toEqual(["lpfnHere", "lpfnLocal"]);
+  });
+
+  it("sees whose a variable is past a directive, a value, a prototype and a pointer to a function", () => {
+    const read = source(
+      `#include <windows.h>\nstatic FARPROC lpfnFirst;\n#define CUPS \\\n  4\nstatic FARPROC lpfnSecond;\n
+void Swap(HANDLE h)\n{\n  FARPROC lpOld = lpfnCup, lpAway = Pick(h, 1), lpHome;\n  int rc = Check((FARPROC)lpfnLeague);\n  BOOL (CALLBACK *lpfnHook)(HWND, UINT);\n  BOOL FAR PASCAL LeagueProc();\n  if (h) lpfnGoal = lpOld;\n  lpfnCup = CupProc;\n  lpfnLeague = LeagueProc;\n}
+void Remember(FARPROC CupProc)\n{\n  lpfnGiven = CupProc;\n  MakeThunk(&lpfnThunk, h);\n  if (h && lpfnLeague) Kick();\n}\n`,
+    );
+    expect(["lpfnFirst", "lpfnSecond", "lpfnCup"].map((name) => read.given(name).isPrivate)).toEqual([true, true, false]);
+    const names = ["lpOld", "lpAway", "lpHome", "lpfnHook", "lpfnCup", "lpfnLeague", "LeagueProc", "lpfnGoal"];
+    expect(names.filter((name) => read.owns(name, read.functions[0]!))).toEqual(["lpOld", "lpAway", "lpHome", "lpfnHook"]);
+    const given = (name: string) => read.given(name).procedures;
+    expect(["lpfnCup", "lpfnLeague", "lpfnGiven", "lpfnGoal", "lpfnThunk"].map(given)).toEqual([["CupProc"], ["LeagueProc"], [null], [null], [null]]);
+  });
+
+  it("names the procedure that a condition makes for the dialog in its arm", () => {
+    const arm = (id: number, name: string) => `case ${id}:\n  if ((lpProc = MakeProcInstance(${name}Proc, hInst)) != NULL) {\n    DialogBox(hInst, "${name}", hWnd, lpProc);\n  }\n  break;`;
+    expect(dialogs(`switch (id) {\n${arm(1, "Cup")}\n${arm(2, "League")}\n}`).map((o) => [o.resource, o.procedure])).toEqual([["Cup", "CupProc"], ["League", "LeagueProc"]]);
+  });
+
+  it("tells a comparison of the click from one of a state", () => {
+    const read = (test: string) => source(`BOOL FAR PASCAL MatchProc(HWND hDlg, unsigned msg, WORD wParam, LONG lParam)\n{\n  int id = LOWORD(wParam), idChecked = IDC_NONE;\n  if (${test}) Kick();\n}\n`).testing("IDC_KICK").map((t) => t.isClick);
+    for (const test of ["wParam == IDC_KICK", "LOWORD(wParam) == IDC_KICK", "IDC_KICK == LOWORD(wParam)", "IDC_KICK == wParam", "id == IDC_KICK"]) expect(read(test)).toEqual([true]);
+    expect(read("idChecked == IDC_KICK")).toEqual([false]);
+    expect(read("idChecked == IDC_KICK || wParam == IDC_KICK")).toEqual([true]);
+  });
+
+  it("sends clicks on only where one that is not known is sent", () => {
+    const sendsOn = (body: string): boolean => {
+      const read = source(`BOOL FAR PASCAL MatchProc(HWND hDlg, unsigned msg, WORD wParam, LONG lParam)\n{\n${body}\n}\n`);
+      return read.sendsOn(read.functions[0]!);
+    };
+    const send = "SendMessage(hwndPitch, WM_COMMAND, wParam, 0L);";
+    expect(sendsOn(send)).toBe(true);
+    expect(sendsOn(`switch (msg) {\ncase WM_COMMAND:\n  if (wParam == IDOK) { EndDialog(hDlg, 1); break; }\n  ${send}\n}`)).toBe(true);
+    expect(sendsOn(`switch (LOWORD(wParam)) {\ncase IDOK: { Kick(); }\ndefault: ${send}\n}`)).toBe(true);
+    expect(sendsOn(`if (wParam != IDOK) ${send}`)).toBe(true);
+    expect(sendsOn(`switch (wParam) {\ncase IDC_HELP: ${send} break;\ndefault: break;\n}`)).toBe(false);
+    expect(sendsOn(`switch (wParam) {\ncase IDC_HELP:\n  if (isCup) { ${send} }\n  break;\n}`)).toBe(false);
+    expect(sendsOn(`if (msg == WM_COMMAND && wParam == IDC_HELP) { Kick(); ${send} }`)).toBe(false);
+    expect(sendsOn(`if (IDC_HELP == LOWORD(wParam)) ${send}`)).toBe(false);
+    expect(sendsOn("SendMessage(hwndPitch, WM_COMMAND, IDC_HELP, 0L);")).toBe(false);
+  });
+
+  it("takes a comparison with the answer of a dialog for no test of a button", () => {
+    const testing = (body: string) => source(`void ShowMatch(HWND hWnd, unsigned msg, WORD wParam)\n{\n${body}\n}\n`).testing("IDC_KICK").length;
+    expect(testing("if (DialogBox(hInst, box, hWnd, (FARPROC)CupProc) == IDC_KICK) Kick();")).toBe(0);
+    expect(testing("if (IDC_KICK == ShowBox(hWnd)) Kick();")).toBe(0);
+    for (const test of ["wParam == IDC_KICK", "(wParam) == IDC_KICK", "IDC_KICK == wParam", "LOWORD(wParam) == IDC_KICK", "IDC_KICK == LOWORD(wParam)", "GetDlgCtrlID((HWND)lParam) == IDC_KICK", "GetWindowLongPtr((HWND)lParam, GWLP_ID) == IDC_KICK", "CMDID((WORD)wParam) == IDC_KICK", "IDC_KICK == CMDID(wParam)"]) {
+      expect(testing(`if (${test}) Kick();`)).toBe(1);
+    }
+  });
+
   it("finds the procedure a window procedure made for an earlier message", () => {
     const body = `static FARPROC lpProc;\nswitch (msg) {\ncase WM_CREATE:\n  lpProc = MakeProcInstance(CupProc, hInst);\n  break;\ncase WM_COMMAND:\n  DialogBox(hInst, "Cup", hWnd, lpProc);\n  break;\n}`;
     expect(dialogs(body)).toMatchObject([{ procedure: "CupProc", oneOfSeveral: false }]);

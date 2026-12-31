@@ -16,9 +16,12 @@ import { readCSource, type CFunction, type CSource, type Opening } from "./c-sou
  *     most three such wrappers. Both arms of a condition open. A local opens what it was given; where a branch chose
  *     between several, each of them as `AMBIGUOUS`. A common dialog opens the template of its `lpTemplateName`.
  *  2. The dialog → the procedure Windows hands its messages to: the call's fourth argument, a name or a variable
- *     `MakeProcInstance` filled; for a menu the `lpfnWndProc` of the class, for a common dialog its `lpfnHook`.
+ *     `MakeProcInstance` filled. A variable the function neither owns nor sets has what the other functions of the file
+ *     give it, else those of the folder's files: one procedure answers, two or a value that cannot be read answer
+ *     nothing. For a menu the `lpfnWndProc` of the class, for a common dialog its `lpfnHook`.
  *  3. A button, field or menu item → the function that tests its id (`case IDM_SCORE:`, `wParam == IDOK`): the
- *     procedure, else the one function of its folder it reaches that does, two calls deep. Where no procedure is known, or a menu's own tests no such id (it sends it to a window inside),
+ *     procedure, else the one function of its folder it reaches that does, two calls deep. Where no procedure is known,
+ *     or none tests such an id and it goes to another window (a menu's, or a procedure that sends its clicks on),
  *     the one function with a `case` of the id that the folder's message handlers (what tests `WM_COMMAND`) reach so;
  *     not for the ids every dialog has (`IDOK`), and never the procedure of another dialog or what it alone reaches.
  *
@@ -35,10 +38,9 @@ interface Place {
   fn: CFunction;
 }
 
-/** The procedure that answers a dialog, by name, and the source that names it. */
-interface Answer {
+/** The procedure that answers a dialog, by name, and the function that names it. */
+interface Answer extends Place {
   procedure: string | null;
-  source: CSource;
 }
 
 /** A function that opens the dialog a parameter names. */
@@ -191,6 +193,36 @@ export const winresOpenersPass: ProjectPass = {
       return source && fn ? { source, fn } : null;
     };
 
+    /** The function that answers: the one named, else what a variable of the file or the program is given. */
+    const answering = async ({ procedure, source, fn }: Answer): Promise<Place | null> => {
+      if (!procedure) return null;
+      // A parameter or a local is no function, whatever it is called.
+      if (source.owns(procedure, fn)) return null;
+      const named = await functionNamed(procedure, source);
+      if (named) return named;
+      const own = source.given(procedure);
+      const setters = own.isPrivate || own.procedures.length > 0 ? [{ source, procedures: own.procedures }] : [];
+      if (setters.length === 0) {
+        const { filePath, language, projectId } = source.file;
+        const isTest = isTestFile(filePath, language);
+        for (const a of cByFolder.get(folderOf(filePath)) ?? []) {
+          if (a.projectId !== projectId || (!isTest && isTestFile(a.filePath, a.language))) continue;
+          const other = await sourceOf(a);
+          const its = other?.given(procedure);
+          if (other && its && !its.isPrivate) setters.push({ source: other, procedures: its.procedures });
+        }
+      }
+      let answer: Place | null = null;
+      for (const setter of setters) {
+        for (const name of setter.procedures) {
+          const place = name === null ? null : await functionNamed(name, setter.source);
+          if (!place || (answer && answer.fn !== place.fn)) return null;
+          answer = place;
+        }
+      }
+      return answer;
+    };
+
     const shared = new Map<string, number>();
     /** The most folders any script shares with a file. */
     const mostShared = (file: FileAnalysis): number => {
@@ -226,8 +258,7 @@ export const winresOpenersPass: ProjectPass = {
         confidence: sure ? "INFERRED" : "AMBIGUOUS", entry: true,
       });
       found.hit.openedFrom.add(from);
-      const by = fixed ?? { procedure: o.procedure, source };
-      const answer = by.procedure ? await functionNamed(by.procedure, by.source) : null;
+      const answer = await answering(fixed ?? { procedure: o.procedure, source, fn: o.in });
       if (!answer) return;
       if (!found.hit.procedures.some((p) => p.fn === answer.fn)) found.hit.procedures.push(answer);
       link({
@@ -243,7 +274,7 @@ export const winresOpenersPass: ProjectPass = {
     /** A function that hands its parameter on is a wrapper: its callers open. One seen before, as in a circle, ends there. */
     const handOn = (o: Opening, source: CSource, into: Map<string, Wrapper[]>, fixed?: Answer): void => {
       const at = o.passedOn!;
-      const answer = fixed ?? (at.procedure < 0 ? { procedure: o.procedure, source } : undefined);
+      const answer = fixed ?? (at.procedure < 0 ? { procedure: o.procedure, source, fn: o.in } : undefined);
       const key = `${source.file.filePath}\0${o.in.symbol}\0${at.resource}\0${at.procedure}\0${answer?.source.file.filePath}\0${answer?.procedure}`;
       if (known.has(key)) return;
       known.add(key);
@@ -350,17 +381,17 @@ export const winresOpenersPass: ProjectPass = {
         if (!/^[A-Za-z_]\w*$/.test(id)) continue;
         const answers = new Map<CFunction, { source: CSource; sure: boolean }>();
         for (const p of r.procedures) {
-          const hit = tested(await reachedFrom(p), id);
+          const hit = tested(await reachedFrom(p), id, p.source.sendsOn(p.fn));
           if (hit) answers.set(hit.fn, { source: hit.source, sure: true });
         }
-        // A window passes on the menu commands it does not know, to a window inside it.
-        const isPassedOn = r.screen.formType === "Menu" && answers.size === 0;
+        // A window passes on the menu commands it does not know, to a window inside it; a dialog where its procedure says so.
+        const isPassedOn = answers.size === 0 && (r.screen.formType === "Menu" || r.procedures.some((p) => p.source.sendsOn(p.fn)));
         if ((r.procedures.length === 0 || isPassedOn) && !STANDARD_ID.test(id)) {
           const cases = new Map<CFunction, CSource>();
           for (const folder of r.openedFrom.size > 0 ? r.openedFrom : r.folders) {
             for (const handler of await handlersIn(folder)) {
               if (answersAnother(handler.fn, r)) continue;
-              for (const level of await reachedFrom(handler)) for (const p of level) if (tests(p, id, true) && !answersAnother(p.fn, r)) cases.set(p.fn, p.source);
+              for (const level of await reachedFrom(handler)) for (const p of level) if (tests(p, id, "isCase") && !answersAnother(p.fn, r)) cases.set(p.fn, p.source);
             }
           }
           if (cases.size === 1) for (const [fn, source] of cases) answers.set(fn, { source, sure: false });
@@ -378,12 +409,15 @@ export const winresOpenersPass: ProjectPass = {
   },
 };
 
-const tests = (p: Place, id: string, onlyCase: boolean): boolean => p.source.testing(id).some((t) => t.fn === p.fn && (t.isCase || !onlyCase));
+const tests = (p: Place, id: string, only?: "isCase" | "isClick"): boolean => p.source.testing(id).some((t) => t.fn === p.fn && (!only || t[only]));
 
-/** The function that tests `id`, the nearest level of calls first; two on one level decide nothing. */
-function tested(levels: readonly Place[][], id: string): Place | null {
+/**
+ * The function that tests `id`, the nearest level of calls first; two on one level decide nothing. A procedure that sends
+ * its clicks on (`sendsOn`) must test the click: what it compares a state with, the other window may act on.
+ */
+function tested(levels: readonly Place[][], id: string, sendsOn: boolean): Place | null {
   for (const level of levels) {
-    const hits = level.filter((p) => tests(p, id, false));
+    const hits = level.filter((p) => tests(p, id, sendsOn ? "isClick" : undefined));
     if (hits.length > 0) return hits.length === 1 ? hits[0]! : null;
   }
   return null;

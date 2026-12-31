@@ -3,20 +3,26 @@
 /** Runs whenever the later place is reached, may have run before it, or cannot have. */
 export type Reach = "always" | "sometimes" | "never";
 
-const DIRECTIVE_LINE = /^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)\b.*$/gm;
+const DIRECTIVE_LINE = /^[ \t]*#(?:.*\\\n)*.*$/gm;
 /** The labels a statement starts with: `case 1:`, `default:`, `show:`. */
 const LABELS = /^\s*(?:(?:case\b(?:[^:;]|::)*|[A-Za-z_]\w*[ \t]*):(?!:)\s*)+/;
 const TOKEN = /^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)\b.*$|[{}();]|\bcase\b(?:[^:;]|::)*:(?!:)|\b(?:return|break|continue|goto)\b|\b[A-Za-z_]\w*[ \t]*:(?!:)/gm;
+const CONDITION_FIRST = /^\s*(?:if|while|switch)\b[\s(!]*$/;
 const ELSE_NEXT = /^\s*else\b/;
 
 /** Where the statement around `at` starts. */
-export const statementAt = (code: string, at: number): number => Math.max(code.lastIndexOf(";", at), code.lastIndexOf("{", at), code.lastIndexOf("}", at)) + 1;
+export function statementAt(code: string, at: number): number {
+  // Char by char: looking for each of the three alone may read back to the start of the file.
+  let i = at;
+  while (i >= 0 && code[i] !== ";" && code[i] !== "{" && code[i] !== "}") i--;
+  return i + 1;
+}
 
 /** What stands before `at` in its statement, without the lines of the preprocessor. */
 export const leadOf = (code: string, at: number): string => code.slice(statementAt(code, at), at).replace(DIRECTIVE_LINE, "");
 
 /** What the innermost block still open at `at` belongs to: `switch`, `for`, `if`, `do`, or nothing known. */
-function blockAround(code: string, at: number): { open: number; word: string } {
+export function blockAround(code: string, at: number): { open: number; word: string } {
   let open = at - 1;
   for (let deep = 0; open >= 0; open--) {
     if (code[open] === "}") deep++;
@@ -40,7 +46,9 @@ function blockAround(code: string, at: number): { open: number; word: string } {
  */
 export function reachOf(code: string, at: number, offset: number): Reach {
   // A declaration's own words may stand before the name (`LPSTR lpBox = …`), a branch's may not.
-  let always = !/[():?#]|\b(?:else|do)\b/.test(leadOf(code, at).replace(LABELS, ""));
+  // The first thing a condition does runs whichever way it then goes: `if ((lpBox = …) != NULL)`.
+  const lead = leadOf(code, at).replace(LABELS, "");
+  let always = CONDITION_FIRST.test(lead) || !/[():?#]|\b(?:else|do)\b/.test(lead);
   const text = code.slice(at, offset);
   let depth = 0;
   let parens = 0;
