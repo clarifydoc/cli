@@ -87,19 +87,6 @@ impl Record for Class<'_> {
     }
 }
 
-/// Whether an entity can keep its data in a field of this name: it is none of those that tell a mapper what to do.
-pub fn is_column(name: &str) -> bool {
-    // port: src/extractors/entities/index.ts#ORM_NON_COLUMN_FIELDS@828b7b600403
-    #[rustfmt::skip]
-    const SETTINGS: [&str; 22] = [
-        "fillable", "guarded", "casts", "hidden", "visible", "appends", "dates",
-        "table", "primaryKey", "keyType", "incrementing", "timestamps", "connection",
-        "with", "withCount", "touches", "dispatchesEvents", "observables", "perPage",
-        "attributes", "dateFormat", "rememberTokenName",
-    ];
-    !SETTINGS.contains(&name)
-}
-
 /// A field of a class that stands for others: a record of the list `entityRelations`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Relation<'t> {
@@ -335,9 +322,10 @@ impl<'a> Facts<'a> {
     }
 
     /// Gives the classes and what their fields stand for. Each class is an export of the file, and names the types of its
-    /// fields. The fields of an entity are its columns: one that is none is left out here, for every language: a setting of
-    /// a mapper, and what stands for another entity (`SaidBy::Mapper`). A relation from such a field stays.
-    // port: src/extractors/entities/index.ts#pruneRelationColumns@082c98d9ca85
+    /// fields. The fields of an entity are its columns: what stands for another entity (`SaidBy::Mapper`) is none and is left
+    /// out here, for every language. A relation from such a field stays. No language read here has a mapper whose settings
+    /// are fields of the entity (`settingsOf` in TypeScript).
+    // port: src/extractors/entities/index.ts#pruneNonColumns@1dda6f6d13c8
     pub fn classes(&mut self, mut classes: Vec<Class>, relations: &[Relation]) {
         let of_class = by_class(relations);
         if self.is_after {
@@ -350,7 +338,7 @@ impl<'a> Facts<'a> {
                     SaidBy::Mapper { foreign_key } => Some((relation.from_field, foreign_key)),
                     SaidBy::Schema => None,
                 });
-                entity.fields.retain(|field| is_column(field.name) && !stands_for_another(field.name, mapped.clone()));
+                entity.fields.retain(|field| !stands_for_another(field.name, mapped.clone()));
             }
             // port: src/extractors/plugins/shared/regex-base.ts#deriveExportsFromFnClasses@b2e56af745a9
             classes.iter().for_each(|class| write_export(&mut self.exports, class.name, "class", class.line));

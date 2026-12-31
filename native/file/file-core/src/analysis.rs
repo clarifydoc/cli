@@ -415,19 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn a_name_that_a_mapper_takes_for_a_setting_is_no_column_of_an_entity() {
-        const FIELDS: &str = "of hidden Player; table Text; tables Cup";
-        let json = club("a.club", &format!("entity First {FIELDS}\nsquad Second {FIELDS}"));
-        let (entity, squad) = json.split_once(r#""classes":["#).unwrap().1.split_once(r#"{"name":"Second""#).unwrap();
-        let fields = |class: &str| ["hidden", "table", "tables"].map(|name| class.contains(&format!(r#"{{"name":"{name}","type""#)));
-        assert_eq!((fields(entity), fields(squad)), ([false, false, true], [true; 3]));
-        // What an entity says of other entities stays, also from such a field.
-        assert!(json.contains(r#""fromField":"hidden""#), "{json}");
-        let symbols: Vec<_> = json.split(r#""sourceSymbol":""#).skip(1).map(|rest| rest.split_once('"').unwrap().0).collect();
-        assert_eq!(symbols, ["First.hidden", "First.tables", "Second.hidden", "Second.tables"]);
-    }
-
-    #[test]
     fn the_rules_of_a_language_stand_among_those_of_every_text() {
         let text = format!("goal = {}", ["ASIA", "Q7ZK9WM3", "XV5T2BR8"].concat());
         let found = |path| {

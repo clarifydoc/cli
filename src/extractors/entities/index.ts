@@ -134,17 +134,17 @@ export function mergeEntities(analysis: FileAnalysis, result: EntityExtractResul
       analysis.classes.push(e);
     }
   }
-  pruneRelationColumns(analysis, result.relations);
+  pruneNonColumns(analysis, result);
 }
 
 /**
- * Drop columns that are actually relation *navigation* fields (e.g. a TypeORM
+ * Drop the settings of a mapper (`EntityExtractor.settingsOf`) and columns that are actually relation *navigation* fields (e.g. a TypeORM
  * `reviews: Review[]` or JPA `author: Author`) — the general class extractor
  * captures them as properties, but they're associations, not scalar columns,
  * and are already represented by `entityRelations` + `implements`. Real foreign
  * KEY columns are kept (a field that backs a relation's `foreignKey`).
  */
-function pruneRelationColumns(analysis: FileAnalysis, relations: EntityRelation[]): void {
+function pruneNonColumns(analysis: FileAnalysis, { entities, relations }: EntityExtractResult): void {
   const navByEntity = new Map<string, Set<string>>();
   const fkByEntity = new Map<string, Set<string>>();
   // A relation that states its declaring class's line belongs to that class alone.
@@ -158,6 +158,7 @@ function pruneRelationColumns(analysis: FileAnalysis, relations: EntityRelation[
       fkByEntity.get(key)!.add(r.foreignKey);
     }
   }
+  const extractor = pluginFor(analysis.language)?.entities;
   for (const cls of analysis.classes) {
     // Only touch ORM entities (carry the "entity" marker) so non-entity
     // classes that happen to share a name are never altered.
@@ -165,9 +166,12 @@ function pruneRelationColumns(analysis: FileAnalysis, relations: EntityRelation[
     const own = keyOf(cls.name, cls.line);
     const nav = navByEntity.get(own) ?? navByEntity.get(cls.name);
     const fks = fkByEntity.get(own) ?? fkByEntity.get(cls.name) ?? new Set<string>();
+    const settings = extractor?.settingsOf(cls);
+    // A column that the extractor itself read keeps its place, also under the name of a setting (`$fillable = ["visible"]`).
+    const columns = settings && new Set(entities.filter((e) => e.name === cls.name).flatMap((e) => e.properties.map((p) => p.name)));
     cls.properties = cls.properties.filter((p) => {
-      // ORM config/magic properties are never real columns.
-      if (ORM_NON_COLUMN_FIELDS.has(p.name)) return false;
+      // What tells the mapper what to do is no column. Which names do is the mapper's knowledge, so its plugin says it.
+      if (settings?.has(p.name) && !columns!.has(p.name)) return false;
       // Relation navigation fields are associations, not scalar columns
       // (but keep a field that backs a relation's foreign key).
       if (nav && nav.has(p.name) && !fks.has(p.name)) return false;
@@ -175,18 +179,6 @@ function pruneRelationColumns(analysis: FileAnalysis, relations: EntityRelation[
     });
   }
 }
-
-/**
- * Property names that ORMs use for configuration/state, never persisted
- * columns (mostly Eloquent's model config). Stripped from entity column lists.
- */
-const ORM_NON_COLUMN_FIELDS = new Set<string>([
-  // Eloquent model configuration
-  "fillable", "guarded", "casts", "hidden", "visible", "appends", "dates",
-  "table", "primaryKey", "keyType", "incrementing", "timestamps", "connection",
-  "with", "withCount", "touches", "dispatchesEvents", "observables", "perPage",
-  "attributes", "dateFormat", "rememberTokenName",
-]);
 
 export { EntityExtractor } from "./base.js";
 export type { EntityExtractContext, EntityExtractResult } from "./base.js";

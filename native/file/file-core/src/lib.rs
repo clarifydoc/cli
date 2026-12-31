@@ -50,7 +50,7 @@ pub use of_text::{is_test, OfText};
 pub use params::{list_from, param_list, split_list};
 pub use path_params::{inferred_param, joined_path, path_param_names};
 pub use records::{
-    call_head, is_column, stands_for_another, write_export, write_record, Class, DataSource, Facts, Field, Record, Relation, SaidBy, TypeReference,
+    call_head, stands_for_another, write_export, write_record, Class, DataSource, Facts, Field, Record, Relation, SaidBy, TypeReference,
 };
 pub use routes::{Auth, Guard, RouteHead, RouteMeta, RouteParam};
 pub use security::{is_secret_constant, Finding, Reads, Rule, Search, Tainted, CREDENTIAL_CONTEXT};

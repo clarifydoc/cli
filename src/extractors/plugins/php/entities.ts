@@ -47,6 +47,18 @@ export class PhpEntityExtractor extends EntityExtractor {
   /** Eloquent base classes that mark a class (and its descendants) as a model. */
   private static readonly ELOQUENT_BASES = new Set(["Model", "Authenticatable", "Pivot"]);
 
+  /** The properties of an Eloquent model that configure it. */
+  private static readonly ELOQUENT_SETTINGS = new Set([
+    "fillable", "guarded", "casts", "hidden", "visible", "appends", "dates",
+    "table", "primaryKey", "keyType", "incrementing", "timestamps", "connection",
+    "with", "withCount", "touches", "dispatchesEvents", "observables", "perPage",
+    "attributes", "dateFormat", "rememberTokenName",
+  ]);
+
+  override settingsOf(entity: ClassInfo): ReadonlySet<string> | undefined {
+    return entity.markers?.includes("eloquent") ? PhpEntityExtractor.ELOQUENT_SETTINGS : undefined;
+  }
+
   extract(ctx: EntityExtractContext): EntityExtractResult {
     // A Laravel migration: the tables and changes its `up()` makes (laravel-migrations.ts).
     if (isLaravelMigration(ctx.analysis.filePath, ctx.sourceText)) {

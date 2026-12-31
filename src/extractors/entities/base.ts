@@ -75,6 +75,14 @@ export abstract class EntityExtractor {
    */
   reconcileProject(_analyses: FileAnalysis[]): void {}
 
+  /**
+   * The members of an entity that tell its mapper what to do (Eloquent's `$table`, `$hidden`) and hold no data: they are
+   * left out of its columns. Default: none.
+   */
+  settingsOf(_entity: ClassInfo): ReadonlySet<string> | undefined {
+    return undefined;
+  }
+
   /** Build an entity ClassInfo with the standard marker convention (`entity`, the ORM, then `extraMarkers`). */
   protected entity(opts: {
     name: string;

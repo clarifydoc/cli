@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::{is_column, stands_for_another, Record};
+use file_core::{stands_for_another, Record};
 use lookup::{LookupMap, LookupSet};
 use model::Writer;
 
@@ -85,7 +85,7 @@ impl Record for Relation<'_> {
 
 /// Says of the types of the file which ones are entities. One that no type stands for becomes a type of its own.
 ///
-// port: src/extractors/entities/index.ts#mergeEntities@ad40202045a5
+// port: src/extractors/entities/index.ts#mergeEntities@f9c404a69184
 pub fn merge<'t>(classes: &mut Vec<Class<'t>>, found: Entities<'t>) -> Vec<Relation<'t>> {
     for entity in found.entities {
         let same_line = classes.iter().position(|class| class.name == entity.name && class.line == entity.line);
@@ -110,7 +110,7 @@ fn add<'t>(class: &mut Class<'t>, entity: Class<'t>) {
 
 /// A field that stands for another entity is no column, unless a relation of its own has it for a key.
 ///
-// port: src/extractors/entities/index.ts#pruneRelationColumns@082c98d9ca85
+// port: src/extractors/entities/index.ts#pruneNonColumns@1dda6f6d13c8
 fn drop_relation_fields(classes: &mut [Class], relations: &[Relation]) {
     let mut of_entity: LookupMap<&str, Vec<&Relation>> = LookupMap::new();
     for relation in relations {
@@ -122,7 +122,7 @@ fn drop_relation_fields(classes: &mut [Class], relations: &[Relation]) {
             let key = if let Said::Name(key) = &relation.foreign_key { Some(&**key) } else { None };
             (&*relation.from_field, key)
         });
-        class.fields.retain(|field| is_column(&field.name) && !stands_for_another(&field.name, relations.clone()));
+        class.fields.retain(|field| !stands_for_another(&field.name, relations.clone()));
     }
 }
 
@@ -170,11 +170,10 @@ mod tests {
             foreign_key: Said::of(key),
             ..Relation::default()
         };
-        let mut classes = vec![class("Club", 1, &["Players", "CoachID", "table", "Name"]), class("Player", 9, &["table"])];
+        let mut classes = vec![class("Club", 1, &["Players", "CoachID", "Name"]), class("Player", 9, &["Players"])];
         let relations = vec![relation("Players", None), relation("CoachID", Some("CoachID"))];
         merge(&mut classes, Entities { entities: vec![entity("Club", 1, &[])], relations });
-        // A field with the name of a setting is none of a type that is no entity.
-        assert_eq!((fields(&classes[0]), fields(&classes[1])), (vec!["CoachID", "Name"], vec!["table"]));
+        assert_eq!((fields(&classes[0]), fields(&classes[1])), (vec!["CoachID", "Name"], vec!["Players"]));
     }
 
     #[test]

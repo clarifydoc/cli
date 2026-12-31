@@ -24,12 +24,12 @@ fn a_type_is_an_entity() {
 }
 
 #[test]
-fn a_name_that_a_mapper_takes_for_a_setting_is_no_column() {
-    let json = json("type Club {\n  hidden: Player\n  table: Int\n  tables: Int\n}\ntype Player { id: ID }\ntype Query {\n  visible: Club\n}");
-    assert_eq!(values(&json, "sourceSymbol"), ["Club.hidden", "Club.tables"]);
+fn a_field_that_other_mappers_take_for_a_setting_is_a_column() {
+    let json = json("type Club {\n  hidden: Player\n  table: Int\n}\ntype Player { id: ID }\ntype Query {\n  visible: Club\n}");
+    assert_eq!(values(&json, "sourceSymbol"), ["Club.hidden", "Club.hidden", "Club.table"]);
     assert_eq!(values(&json, "fromField"), ["hidden"]);
     assert_eq!(values(&json, "handler"), ["visible"]);
-    assert!(!json.contains(r#"{"name":"hidden""#) && !json.contains(r#"{"name":"table""#) && json.contains(r#"{"name":"tables""#), "{json}");
+    assert!(json.contains(r#"{"name":"hidden""#) && json.contains(r#"{"name":"table""#), "{json}");
 }
 
 #[test]
