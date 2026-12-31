@@ -96,7 +96,7 @@ fn givers(text: &str) -> Vec<Giver<'_>> {
 impl<'t> Giver<'t> {
     fn of(name: &'t str, body: &'t str) -> Self {
         let lists = js_regex!(r"\broutes!\s*\[([^\]]*)\]", "g").match_all(body).filter_map(|list| list.get(1));
-        let last = |handler| trim(handler).rsplit("::").next();
+        let last = |handler| trim(handler).split("::").last();
         let handlers = lists.flat_map(|list| list.split(',')).filter_map(last).filter(|handler| !handler.is_empty()).collect();
         let calls = js_regex!(r"\b((?:\w+::)*\w+)\s*\(\s*\)", "g").match_all(body).filter_map(|call| call.get(1));
         let includes = calls.filter(|call| js_regex!(r"(?:^|::)\w*routes$").test(*call) && *call != name).collect();

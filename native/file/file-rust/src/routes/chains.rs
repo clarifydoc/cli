@@ -209,7 +209,7 @@ impl<'t> Reading<'t> {
                 self.chain().nested.push(router);
                 continue;
             }
-            let (head, name) = (path.split("::").next().unwrap_or(path), path.rsplit("::").next().unwrap_or(path));
+            let (head, name) = (path.split("::").next().unwrap_or(path), path.split("::").last().unwrap_or(path));
             let is_elsewhere = path.contains("::") && !matches!(head, "self" | "Self") && !self.has_module(head);
             if !is_elsewhere {
                 self.routers.nest(name, &prefix, owner);
@@ -357,7 +357,7 @@ fn handlers(arguments: &str) -> Vec<(&str, Option<&str>)> {
     }
     // port: src/extractors/plugins/rust/routes.ts#AXUM_VERB_RE@6fd9cbff0886
     let axum = js_regex!(r"\b(get|post|put|patch|delete|head|options)\s*\(\s*([\w:]+)?", "g").match_all(arguments);
-    axum.filter_map(|found| Some((found.get(1)?, found.get(2).map(|path| path.trim_start_matches(':').rsplit("::").next().unwrap_or_default())))).collect()
+    axum.filter_map(|found| Some((found.get(1)?, found.get(2).map(|path| path.trim_start_matches(':').split("::").last().unwrap_or_default())))).collect()
 }
 
 /// Whether what begins at a place is what its block gives: no `;` ends it, or it is a `return`.

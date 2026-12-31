@@ -91,7 +91,7 @@ fn used(text: &str) -> Vec<(&str, Cow<'_, str>)> {
         for item in items {
             let mut parts = js_regex!(r"\s+as\s+").split(item, Some(2)).into_iter().flatten();
             let path = parts.next().unwrap_or_default();
-            let name = parts.next().or_else(|| path.rsplit("::").next()).unwrap_or_default();
+            let name = parts.next().or_else(|| path.split("::").last()).unwrap_or_default();
             // An object of the TypeScript takes no text as its `__proto__`.
             if !name.is_empty() && name.chars().all(is_word) && name != "__proto__" {
                 names.set(name, if head.is_empty() { path.into() } else { [head, path].concat().into() });

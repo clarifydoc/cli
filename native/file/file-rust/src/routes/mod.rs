@@ -184,5 +184,8 @@ mod tests {
             ]
         );
         assert_eq!(facts("fn main() { kick(); }"), [""; 0]);
+        // A path is cut from its start, also where three colons stand in a macro.
+        let odd = facts("pass! {\nuse kits:::home;\n}\nfn app() { Router::new().nest(\"/a\", clubs::all()); }");
+        assert_eq!(odd, [r#"{"local":[],"calls":[{"prefix":"/a","callee":"clubs::all","owner":"app"}],"owners":{},"uses":{}}"#]);
     }
 }

@@ -178,6 +178,7 @@ const RUST_WEB: Record<string, string> = {
     '    let to = match page { 1 => "/", _ => &q };', "    Redirect::to(to)", "}", "", "fn wash(turns: u8, car: &str) {", "    let name = car.to_owned();", "    Command::new(name);", "}", "",
   ].join("\n"),
   // The grammar takes `&raw.len()` for an error, so nothing of it is followed; its functions are read all the same.
+  "garage/src/odd.rs": 'pass! {\nuse kits:::home;\n}\nfn app() -> Router {\n    Router::new().nest("/a", clubs::all())\n}\n',
   "garage/src/raw.rs": "async fn club(axum::Json(q): axum::Json<String>) {\n    pass(&raw.len());\n    Command::new(q);\n}\n",
 };
 /** The files of a project, those that are read by a grammar and those that they name. */

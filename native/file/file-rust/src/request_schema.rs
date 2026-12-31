@@ -99,7 +99,7 @@ impl<'t> Generic<'t> {
 ///
 // port: src/extractors/plugins/rust/request-schema.ts#leaf@46d5a82b6380
 fn leaf(name: &str) -> &str {
-    trim(name.rsplit("::").next().unwrap_or(name))
+    trim(name.split("::").last().unwrap_or(name))
 }
 
 /// `Club` of `&'a mut Club` and of `impl Club`.
