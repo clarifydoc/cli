@@ -3,7 +3,6 @@
 use file_core::pieces::{json_of, list, values};
 
 use crate::schema::{types, Field, SchemaType};
-use crate::text::without_comments;
 
 fn json(text: &str) -> String {
     json_of(&super::LANGUAGES, "graphql", text)
@@ -152,9 +151,15 @@ fn another_definition_is_no_type_and_no_interface() {
 
 #[test]
 fn a_hash_in_a_string_is_no_comment() {
-    assert_eq!(without_comments("a \"Kit #9\" # b\n\"\"\"\n# c \" \n\"\"\" d # e \"f\""), "a \"Kit #9\"    \n\"\"\"\n# c \" \n\"\"\" d        ");
     assert_eq!(outline("type Club {\n  \"Kit #9 {\" kit: Kit\n  \"\"\" # \" { \"\"\"\n  id: ID!\n}"), ["Club:1, kit Kit, id ID!"]);
     assert_eq!(outline("type Query {\n  club: Club @deprecated(reason: \"see #9 (old)\")\n  clubs: [Club]\n}"), ["club:2", "clubs:3"]);
+}
+
+#[test]
+fn a_comment_is_left_out_of_what_a_directive_is_given() {
+    let json = json("type Query {\n  club: Club @auth(role: \"Kit #9\", # a ) or a \"quote\n    scope: COACH) @deprecated(# old\n reason: \"x\") # e \"f\"\n}");
+    let given = r##""middleware":["@auth(role: \"Kit #9\", scope: COACH)","@deprecated( reason: \"x\")"]"##;
+    assert!(json.contains(given), "{json}");
 }
 
 #[test]

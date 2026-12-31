@@ -30,22 +30,22 @@ fn read(reading: &Reading, facts: &mut Facts) {
 
 /// Each field of a root type is a route.
 // port: src/extractors/plugins/shared/graphql-sdl.ts#extractGraphqlRoutes@b8fdea9d7b76
-fn routes(types: &[SchemaType]) -> Vec<Route<'_>> {
+fn routes<'t>(types: &'t [SchemaType<'t>]) -> Vec<Route<'t>> {
     types.iter().filter(|of| of.is_root()).flat_map(|of| of.fields.iter().map(|field| Route { of, field })).collect()
 }
 
 /// The fields that hold other entities of the file.
-// port: src/extractors/plugins/shared/graphql-sdl.ts#extractGraphqlRelations@fb161c92594f
-fn relations<'t>(entities: &[&'t SchemaType]) -> Vec<Relation<'t>> {
-    let known: LookupSet<&str> = entities.iter().map(|of| &*of.name).collect();
+// port: src/extractors/plugins/shared/graphql-sdl.ts#extractGraphqlRelations@4d392e0b30d5
+fn relations<'t>(entities: &[&'t SchemaType<'t>]) -> Vec<Relation<'t>> {
+    let known: LookupSet<&str> = entities.iter().map(|of| of.name).collect();
     let mut relations = Vec::new();
     for of in entities {
         for field in &of.fields {
             let to = field.named();
             if !BUILTIN.contains(&to) && known.contains(to) && to != of.name {
                 relations.push(Relation {
-                    from_entity: &of.name,
-                    from_field: &field.name,
+                    from_entity: of.name,
+                    from_field: field.name,
                     to_entity: to,
                     many: field.kind.contains('['),
                     orm: "graphql",

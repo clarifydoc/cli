@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blankSdlComments, extractGraphqlEntities, extractGraphqlRelations, extractGraphqlRoutes } from "./index.js";
+import { extractGraphqlEntities, extractGraphqlRelations, extractGraphqlRoutes } from "./index.js";
 import { extractInlineSdlRoutes } from "../javascript/routes/graphql-sdl-inline.js";
 
 /** Each type with its line and its fields: `Club:3 captain Player`. */
@@ -48,9 +48,13 @@ describe("a schema is read by its grammar", () => {
   });
 
   it("takes a # in a string or a description for no comment", () => {
-    expect(blankSdlComments('a "Kit #9" # b\n"""\n# c " \n""" d # e "f"')).toBe('a "Kit #9"    \n"""\n# c " \n""" d        ');
     expect(entities('type Club {\n  "Kit #9 {" kit: Kit\n  """ # " { """\n  id: ID!\n}')).toEqual(["Club:1, kit Kit, id ID!"]);
     expect(routes('type Query {\n  club: Club @deprecated(reason: "see #9 (old)")\n  clubs: [Club]\n}')).toEqual(["club:2", "clubs:3"]);
+  });
+
+  it("leaves a comment out of what a directive is given", () => {
+    const [route] = extractGraphqlRoutes('type Query {\n  club: Club @auth(role: "Kit #9", # a ) or a "quote\n    scope: COACH) @deprecated(# old\n reason: "x") # e "f"\n}'.split("\n"));
+    expect(route!.middleware).toEqual(['@auth(role: "Kit #9", scope: COACH)', '@deprecated( reason: "x")']);
   });
 
   it("ends a description where the grammar ends it", () => {

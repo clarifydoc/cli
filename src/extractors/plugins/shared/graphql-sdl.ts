@@ -1,6 +1,7 @@
 import type { ClassInfo, EntityRelation, PropertyInfo, RouteInfo, RouteParamInfo } from "../../../types/analysis.js";
 import { applyRouteMeta, type GuardAttr } from "../../shared/route-metadata.js";
 import { splitBracketedArgs } from "./regex-base.js";
+import { lineIndex } from "./text-scan.js";
 
 /**
  * GraphQL SDL — the schema grammar, shared by the GraphQL plugin (schema
@@ -55,9 +56,6 @@ interface GqlField {
   typeName: string;
   /** As written, wrappers included (`[Order!]!`). */
   rawType: string;
-  isList: boolean;
-  /** Outer `!` — the field is non-null. */
-  isRequired: boolean;
   args: GqlArg[];
   /** Directive texts as written, minus the `@` (`auth(requires: ADMIN)`, `deprecated(reason: "x")`). */
   directives: string[];
@@ -73,70 +71,24 @@ interface GqlType {
   line: number;
 }
 
-/**
- * The text with its `#` comments blanked, a space for each character, so that every line and column stays. A `#` in a
- * string (`"Kit #9"`) or a description (`"""…"""`) opens none. A `"` that no other closes ends with its line.
- */
-export function blankSdlComments(text: string): string {
-  if (!text.includes("#")) return text;
-  let out = "";
-  let from = 0;
-  for (let i = 0; i < text.length; ) {
-    if (text[i] === '"') {
-      i = stringEnd(text, i);
-    } else if (text[i] === "#") {
-      const end = lineEnd(text, i);
-      out += text.slice(from, i) + " ".repeat(end - i);
-      from = i = end;
-    } else i++;
-  }
-  return out + text.slice(from);
-}
-
-/** Where the line of `at` ends. */
-function lineEnd(text: string, at: number): number {
-  const end = text.indexOf("\n", at);
-  return end < 0 ? text.length : end;
-}
-
-/** Behind the string or the description that opens at `at`. */
-function stringEnd(text: string, at: number): number {
-  if (text.startsWith('"""', at)) {
-    for (let close = text.indexOf('"""', at + 3); close >= 0; close = text.indexOf('"""', close + 1)) {
-      if (text[close - 1] !== "\\") return close + 3;
-    }
-    // One that nothing closes says nothing of what is behind it, up to the end.
-    return text.length;
-  }
-  for (let i = at + 1; i < text.length && text[i] !== "\n"; i++) {
-    if (text[i] === '"') return i + 1;
-    if (text[i] === "\\" && text[i + 1] !== "\n") i++;
-  }
-  return lineEnd(text, at);
-}
-
 /** A word of the schema language: a name, a value, a string or one sign. */
 interface Token {
   text: string;
   at: number;
-  line: number;
 }
 
-const TOKEN = /[A-Za-z_]\w*|-?\d[\w.+-]*|"|[^\s,]/gu;
+/**
+ * The words of the schema language and its comments: a name, a number, a description (up to a `"""` with no `\` before it,
+ * or the end of the text), a string (up to its quote or the end of its line), a comment, one sign. A comma means nothing.
+ */
+const TOKEN = /[A-Za-z_]\w*|-?\d[\w.+-]*|"""(?:[\s\S]*?(?<!\\)"""|[\s\S]*)|"(?:[^"\\\n]|\\[^\n]?)*"?|#[^\n]*|[^\s,]/gu;
 const IS_NAME = /^[A-Za-z_]/;
 
-/** The words of a text without comments. A comma means nothing between them. */
+const isComment = (word: string): boolean => word.startsWith("#");
+
 function tokensOf(text: string): Token[] {
   const tokens: Token[] = [];
-  let line = 1;
-  let feed = text.indexOf("\n");
-  TOKEN.lastIndex = 0;
-  for (let m = TOKEN.exec(text); m; m = TOKEN.exec(text)) {
-    const at = m.index;
-    for (; feed >= 0 && feed < at; feed = text.indexOf("\n", feed + 1)) line++;
-    if (m[0] === '"') TOKEN.lastIndex = stringEnd(text, at);
-    tokens.push({ text: m[0] === '"' ? text.slice(at, TOKEN.lastIndex) : m[0], at, line });
-  }
+  for (const m of text.matchAll(TOKEN)) if (!isComment(m[0])) tokens.push({ text: m[0], at: m.index });
   return tokens;
 }
 
@@ -163,15 +115,17 @@ const OTHER_DEFINITIONS = new Set(["extend", "fragment", "query", "mutation", "s
  * and arguments on lines of their own are all the same to it.
  */
 function parseSchema(lines: string[]): GqlType[] {
-  return new SchemaReader(blankSdlComments(lines.join("\n"))).types();
+  return new SchemaReader(lines.join("\n")).types();
 }
 
 class SchemaReader {
   private readonly tokens: Token[];
+  private readonly lineOf: (offset: number) => number;
   private i = 0;
 
   constructor(private readonly text: string) {
     this.tokens = tokensOf(text);
+    this.lineOf = lineIndex(text);
   }
 
   types(): GqlType[] {
@@ -207,8 +161,8 @@ class SchemaReader {
   }
 
   private type(): GqlType {
-    const { text: kind, line } = this.tokens[this.i]!;
-    const type: GqlType = { kind, name: this.tokens[this.i + 1]!.text, fields: [], directives: [], line };
+    const { text: kind, at } = this.tokens[this.i]!;
+    const type: GqlType = { kind, name: this.tokens[this.i + 1]!.text, fields: [], directives: [], line: this.lineOf(at) };
     this.i += 2;
     // `implements Named & Dated`.
     if (this.is("implements")) while ((this.isName() || this.is("&")) && !this.startsDefinition()) this.i++;
@@ -234,14 +188,14 @@ class SchemaReader {
 
   /** `player(id: ID!): Player @auth`; null, and one word on, where none stands. */
   private field(): GqlField | null {
-    const { text: name, line } = this.tokens[this.i++]!;
+    const { text: name, at } = this.tokens[this.i++]!;
     if (!IS_NAME.test(name)) return null;
     const args = this.is("(") ? this.args() : [];
     const rawType = this.typeText();
     if (!rawType) return null;
     this.skipDefault();
     const typeName = NAMED_TYPE_RE.exec(rawType)![1]!;
-    return { name, typeName, rawType, isList: rawType.includes("["), isRequired: rawType.endsWith("!"), args, directives: this.directives(), line };
+    return { name, typeName, rawType, args, directives: this.directives(), line: this.lineOf(at) };
   }
 
   /** `(id: ID!, filter: UserFilter = {})` → [{ id, ID! }, { filter, UserFilter }]. */
@@ -284,7 +238,7 @@ class SchemaReader {
     else if (!this.is(")") && !this.is("}")) this.i++;
   }
 
-  /** The directives that stand here, as they are written but for the `@` and the white space. */
+  /** The directives that stand here, as they are written but for the `@`, comments and white space. */
   private directives(): string[] {
     const directives: string[] = [];
     while (this.is("@") && this.isName(1)) {
@@ -295,7 +249,7 @@ class SchemaReader {
         this.skipBrackets();
         const last = this.tokens[this.i - 1]!;
         // Arguments that nothing closes are none.
-        if (last.text === ")") text += this.text.slice(from, last.at + 1).replace(/\s+/g, " ");
+        if (last.text === ")") text += this.text.slice(from, last.at + 1).replace(TOKEN, (word) => (isComment(word) ? " " : word)).replace(/\s+/g, " ");
       }
       directives.push(text);
     }
@@ -409,7 +363,7 @@ export function extractGraphqlEntities(lines: string[]): ClassInfo[] {
         isStatic: false,
         isReadonly: false,
       };
-      if (f.isRequired) p.isRequired = true;
+      if (f.rawType.endsWith("!")) p.isRequired = true;
       return p;
     });
     out.push({
@@ -440,7 +394,7 @@ export function extractGraphqlRelations(lines: string[], classes: ClassInfo[]): 
         fromEntity: t.name,
         fromField: field.name,
         toEntity: field.typeName,
-        cardinality: field.isList ? "one-to-many" : "many-to-one",
+        cardinality: field.rawType.includes("[") ? "one-to-many" : "many-to-one",
         orm: "graphql",
         confidence: "EXTRACTED",
       });

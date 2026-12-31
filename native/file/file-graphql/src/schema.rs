@@ -1,12 +1,10 @@
 //! The types that a schema declares.
 
-use file_core::Source;
 use js_regex::js_regex;
 use model::begins_name;
 
 use crate::directives::Directives;
-use crate::text::without_comments;
-use crate::tokens::{tokens_of, Token};
+use crate::tokens::{tokens_of, without_comments, Token};
 
 /// The types that every schema has.
 // port: src/extractors/plugins/shared/graphql-sdl.ts#BUILTIN_SCALARS@bf0a1f9da1df
@@ -16,38 +14,38 @@ pub const BUILTIN: [&str; 5] = ["ID", "String", "Int", "Float", "Boolean"];
 // port: src/extractors/plugins/shared/graphql-sdl.ts#ROOT_TYPES@bc192f867184
 const ROOTS: [&str; 3] = ["Query", "Mutation", "Subscription"];
 
-pub struct SchemaType {
+pub struct SchemaType<'t> {
     /// The word that declares it: `type`, `interface`, `input`, `enum`, `scalar`, `union`.
-    pub kind: String,
-    pub name: String,
-    pub fields: Vec<Field>,
+    pub kind: &'t str,
+    pub name: &'t str,
+    pub fields: Vec<Field<'t>>,
     pub directives: Directives,
     /// From 1.
     pub line: u32,
 }
 
-impl SchemaType {
+impl SchemaType<'_> {
     pub fn is_root(&self) -> bool {
-        ROOTS.contains(&&*self.name)
+        ROOTS.contains(&self.name)
     }
 
     // port: src/extractors/plugins/shared/graphql-sdl.ts#isEntityType@4003a15c627a
     pub fn is_entity(&self) -> bool {
-        matches!(&*self.kind, "type" | "interface" | "input") && !self.is_root()
+        matches!(self.kind, "type" | "interface" | "input") && !self.is_root()
     }
 }
 
-pub struct Field {
-    pub name: String,
+pub struct Field<'t> {
+    pub name: &'t str,
     /// Its type as it is written: `[Player!]!`.
     pub kind: String,
     /// The name and the type of each argument.
-    pub arguments: Vec<(String, String)>,
+    pub arguments: Vec<(&'t str, String)>,
     pub directives: Directives,
     pub line: u32,
 }
 
-impl Field {
+impl Field<'_> {
     /// The type that its own is made of: `Player`.
     // port: src/extractors/plugins/shared/graphql-sdl.ts#NAMED_TYPE_RE@0fb89ec1f6ea
     pub fn named(&self) -> &str {
@@ -61,11 +59,9 @@ const KINDS: [&str; 6] = ["type", "interface", "input", "enum", "scalar", "union
 
 /// The types that a schema declares, read by its grammar and not by its lines: a type on one line, a brace on the line
 /// below and arguments on lines of their own are all the same to it.
-// port: src/extractors/plugins/shared/graphql-sdl.ts#parseSchema@9faa3ac64703
-pub fn types(text: &str) -> Vec<SchemaType> {
-    let text = Source::new(text).lines().join("\n");
-    let text = without_comments(&text);
-    Reader { text: &text, tokens: tokens_of(&text), next: 0 }.types()
+// port: src/extractors/plugins/shared/graphql-sdl.ts#parseSchema@78ee90a00d27
+pub fn types(text: &str) -> Vec<SchemaType<'_>> {
+    Reader { text, tokens: tokens_of(text), next: 0 }.types()
 }
 
 struct Reader<'t> {
@@ -76,7 +72,7 @@ struct Reader<'t> {
 
 impl<'t> Reader<'t> {
     // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.types@eca3ceee359a
-    fn types(mut self) -> Vec<SchemaType> {
+    fn types(mut self) -> Vec<SchemaType<'t>> {
         let mut types = Vec::new();
         while self.next < self.tokens.len() {
             if self.starts_type() {
@@ -126,8 +122,8 @@ impl<'t> Reader<'t> {
         }
     }
 
-    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.type@c2e10dcf69c5
-    fn type_declared(&mut self) -> SchemaType {
+    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.type@79bbf5970832
+    fn type_declared(&mut self) -> SchemaType<'t> {
         let (kind, name) = (self.take(), self.take());
         // `implements Named & Dated`.
         if self.is("implements") {
@@ -136,7 +132,7 @@ impl<'t> Reader<'t> {
             }
         }
         let directives = self.directives();
-        let mut of = SchemaType { kind: kind.text.into(), name: name.text.into(), fields: Vec::new(), directives, line: kind.line };
+        let mut of = SchemaType { kind: kind.text, name: name.text, fields: Vec::new(), directives, line: kind.line };
         if matches!(kind.text, "scalar" | "union") || !self.is("{") {
             return of;
         }
@@ -161,8 +157,8 @@ impl<'t> Reader<'t> {
     }
 
     /// `player(id: ID!): Player @auth`; nothing, and one word on, where none stands.
-    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.field@98933793f51c
-    fn field(&mut self) -> Option<Field> {
+    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.field@d05bda1ec4c9
+    fn field(&mut self) -> Option<Field<'t>> {
         let name = self.take();
         if !name.text.starts_with(begins_name) {
             return None;
@@ -170,12 +166,12 @@ impl<'t> Reader<'t> {
         let arguments = if self.is("(") { self.arguments() } else { Vec::new() };
         let kind = self.type_text()?;
         self.skip_default();
-        Some(Field { name: name.text.into(), kind, arguments, directives: self.directives(), line: name.line })
+        Some(Field { name: name.text, kind, arguments, directives: self.directives(), line: name.line })
     }
 
     /// `(id: ID!, of: Filter = {})`: the name and the type of each.
     // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.args@d47e3d074c26
-    fn arguments(&mut self) -> Vec<(String, String)> {
+    fn arguments(&mut self) -> Vec<(&'t str, String)> {
         let mut arguments = Vec::new();
         self.next += 1;
         while self.next < self.tokens.len() && !self.is(")") && !self.is("}") {
@@ -184,7 +180,7 @@ impl<'t> Reader<'t> {
                 continue;
             }
             let Some(kind) = self.type_text() else { continue };
-            arguments.push((name.into(), kind));
+            arguments.push((name, kind));
             self.skip_default();
             self.directives();
         }
@@ -235,8 +231,8 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// The directives that stand here, with one space for each run of white space.
-    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.directives@5f82d7cd05dd
+    /// The directives that stand here, without comments and with one space for each run of white space.
+    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.directives@b2107c787c4f
     fn directives(&mut self) -> Directives {
         let mut directives = Directives::default();
         while self.is("@") && self.word(1).starts_with(begins_name) {
@@ -249,7 +245,7 @@ impl<'t> Reader<'t> {
                 let last = self.tokens[self.next - 1];
                 // Arguments that nothing closes are none.
                 if last.text == ")" {
-                    text.push_str(&js_regex!(r"\s+", "g").replace(&self.text[from..=last.at], " "));
+                    text.push_str(&js_regex!(r"\s+", "g").replace(&*without_comments(&self.text[from..=last.at]), " "));
                 }
             }
             directives.add(name, text);
