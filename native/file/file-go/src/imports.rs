@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use file_core::spawned_scripts;
 use file_program::Import;
 use js_regex::{js_regex, JsRegex, Match};
-use model::trim_end;
+use model::{is_word, trim_end};
 
 use crate::syntax::cut_at_slashes;
 use crate::text::Text;
@@ -16,18 +16,35 @@ fn entry() -> &'static JsRegex {
     js_regex!(r#"^\s*(?:([A-Za-z_]\w*|\.|_)\s+)?"([^"]+)""#)
 }
 
-/// The names that a path gives its package where the file has none for it: its last part, and the one before a version.
+/// The name that a package is taken to have by a part of its path: without a leading `go-`, up to the first character that no
+/// name has.
 ///
-// port: src/extractors/plugins/go/imports.ts#packageNamesOfPath@e326cd27ab37
+// port: src/extractors/plugins/go/imports.ts#assumedName@17fd0d3adfd3
+fn assumed_name(part: &str) -> &str {
+    let named = part.strip_prefix("go-").unwrap_or(part);
+    let end = named.find(|c| !is_word(c)).unwrap_or(named.len());
+    if end == 0 {
+        part
+    } else {
+        &named[..end]
+    }
+}
+
+/// The names that a path gives its package where the file has none for it: its last part and what that is taken to mean, and
+/// those of the part before a version.
+///
+// port: src/extractors/plugins/go/imports.ts#packageNamesOfPath@79b7f0a8163a
 fn package_names(path: &str) -> Vec<Cow<'_, str>> {
     let (before, last) = path.rsplit_once('/').map_or((None, path), |(before, last)| (Some(before), last));
-    if let Some(before) = before.filter(|_| js_regex!(r"^v(?:[2-9]|[1-9]\d+)$").test(last)) {
-        return vec![before.rsplit('/').next().unwrap_or_default().into(), last.into()];
+    let versioned = before.filter(|_| js_regex!(r"^v(?:[2-9]|[1-9]\d+)$").test(last));
+    let named = versioned.map_or(last, |before| before.rsplit('/').next().unwrap_or_default());
+    let mut names: Vec<Cow<str>> = Vec::with_capacity(3);
+    for name in [assumed_name(named), named, last] {
+        if !names.iter().any(|known| known == name) {
+            names.push(name.into());
+        }
     }
-    match js_regex!(r"\.v\d+$").exec(last, 0) {
-        Some(version) => vec![last[..version.start()].into(), last.into()],
-        None => vec![last.into()],
-    }
+    names
 }
 
 fn import<'t>(found: &Match<'t>, row: usize) -> Import<'t> {
@@ -126,6 +143,13 @@ mod tests {
         ];
         assert_eq!(read(text), all);
         assert_eq!(read("import (\"a\")\n\"b\"\nimport ( \"v2\"\n\"c/v1\" )"), [row("a", "a", 1), row("v2", "v2", 3), row("c/v1", "v1", 4)]);
+    }
+
+    #[test]
+    fn a_directory_may_be_named_around_its_package() {
+        let names = |path: &str| read(&format!("import \"{path}\"")).remove(0).1;
+        let found = ["a/go-pitch", "a/lineup.go", "a/go-turf/v2", "a/whistle-go", "a/go"].map(names);
+        assert_eq!(found, ["pitch go-pitch", "lineup lineup.go", "turf go-turf v2", "whistle whistle-go", "go"]);
     }
 
     #[test]

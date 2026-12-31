@@ -57,4 +57,11 @@ import (
       "example.com/club/pitch/v10 [renamed]",
     ]);
   });
+
+  it("leaves out of the name what stands before and after it in a directory's (`go-pitch`, `lineup.go`)", () => {
+    const names = (path: string) => extractGoImports([`import "${path}"`])[0]!.specifiers;
+    expect(["example.com/club/go-pitch", "example.com/club/lineup.go", "example.com/club/go-turf/v2", "example.com/club/whistle-go", "example.com/club/go"].map(names)).toEqual([
+      ["pitch", "go-pitch"], ["lineup", "lineup.go"], ["turf", "go-turf", "v2"], ["whistle", "whistle-go"], ["go"],
+    ]);
+  });
 });

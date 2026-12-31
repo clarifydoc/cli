@@ -6,17 +6,25 @@ const SINGLE = /^\s*import\s+(?:([A-Za-z_]\w*|\.|_)\s+)?"([^"]+)"/;
 const BLOCK_OPEN = /^\s*import\s*\(/;
 
 /**
- * The names a Go import path gives its package when the file names none: the last segment, and with a major-version
- * suffix (`github.com/urfave/cli/v2`, `gopkg.in/yaml.v3`) also the name before it — the package is `cli`, `yaml`, or `v2`
- * when the directory holds `package v2`.
+ * The name a Go package is taken to have by a segment of its path, as `goimports` guesses it: without a leading `go-`, up to
+ * the first character no identifier has (`go-pitch`, `pitch-go`, `pitch.v3`: `pitch`).
+ */
+function assumedName(segment: string): string {
+  return /^\w+/.exec(segment.startsWith("go-") ? segment.slice(3) : segment)?.[0] ?? segment;
+}
+
+/**
+ * The names a Go import path gives its package when the file names none: the last segment and the name it is taken to
+ * mean (`assumedName`), and with a major-version suffix (`github.com/urfave/cli/v2`) also those of the segment before it — the
+ * package is `cli`, or `v2` when the directory holds `package v2`.
  */
 function packageNamesOfPath(source: string): string[] {
   const segments = source.split("/");
   const last = segments[segments.length - 1]!;
   // A directory `v2` may hold `package v2` (an in-module API version): both spellings are bound.
-  if (/^v(?:[2-9]|[1-9]\d+)$/.test(last) && segments.length > 1) return [segments[segments.length - 2]!, last];
-  const bare = last.replace(/\.v\d+$/, "");
-  return bare === last ? [last] : [bare, last];
+  const versioned = /^v(?:[2-9]|[1-9]\d+)$/.test(last) && segments.length > 1;
+  const named = versioned ? segments[segments.length - 2]! : last;
+  return [...new Set([assumedName(named), named, last])];
 }
 
 /**
