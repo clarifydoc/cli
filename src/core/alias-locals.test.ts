@@ -58,7 +58,8 @@ impl Garage { pub fn train(&self) {} }
 pub fn pos_alias(p: Player) { let q = p; q.train(); }
 pub fn pos_ref(p: &Player) { let q = &p; q.train(); }
 pub fn neg_untyped(p: impl Sized) { let q = p; q.train(); }
-pub fn neg_two(p: Player, g: Garage, c: bool) { let mut q = p; if c { q = g; } q.train(); }
+pub fn neg_two(p: Player, g: Garage) { let q = p; let q = g; q.train(); }
+pub fn pos_written_again(p: Player, other: Player, c: bool) { let mut q = p; if c { q = other; } q.train(); }
 `,
   "py/league.py": `class Player:
     def train(self): ...
@@ -111,7 +112,7 @@ describe("alias of a typed local", () => {
     ["go", ["PosAlias", "PosAddr"], "Player.Train"],
     ["php", ["posAlias"], "Player.train"],
     ["cpp", ["posAlias", "posPtr"], "Player.train"],
-    ["rs", ["pos_alias", "pos_ref"], "Player.train"],
+    ["rs", ["pos_alias", "pos_ref", "pos_written_again"], "Player.train"],
     ["py", ["pos_alias", "pos_from", "pos_walrus", "pos_walrus_new"], "Player.train"],
   ])("%s: an alias is the class of the name it came from", (lang, callers, target) => {
     for (const caller of callers) expect(links).toContain(`${caller} -> ${lang}::${target}`);
