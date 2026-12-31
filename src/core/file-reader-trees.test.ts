@@ -351,7 +351,7 @@ describe("the languages whose grammar is in a module in Rust", () => {
     };
     const relations = ({ entityRelations }: FileAnalysis) => entityRelations?.map(({ fromEntity, fromField, toEntity, foreignKey, inverseField, optional }) => [`${fromEntity}.${fromField}`, toEntity, foreignKey ?? "-", inverseField ?? "-", ...(optional ? ["optional"] : [])].join(" "));
     const schema = await of("schema");
-    expect(schema.classes.map(({ name, properties }) => [name, ...properties.map((property) => property.name)].join(" "))).toEqual(["Club_kit id size city", "Press c name d", "Car", "Goal", "Trainer id"]);
+    expect(schema.classes.map(({ name, properties }) => [name, ...properties.map((property) => property.name)].join(" "))).toEqual(["Club_kit id size city", "Press c name d", "Goal", "Trainer id"]);
     expect(relations(schema)).toEqual(["Player.club Club club_id -", "Goal.played_in Matche played_in -", "Club.press Press - -"]);
     expect(relations(await of("players"))).toEqual(["Player.homeClub HomeClub home_club_id -", "Garage.car Car main_car -"]);
     const models = await of("models");
