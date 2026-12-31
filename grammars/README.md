@@ -37,7 +37,8 @@ statically linked (Go's and Rust's). The crates, how the modules are built and w
   both parsers on real repositories before you commit one: only files that hold the new form may change.
   - [tree-sitter-go](tree-sitter-go/) 0.25.0 with Go 1.26's `new(<value>)` (`new(20)`, `new(player.Name)`). The npm
     grammar takes a type there only, so the whole file got an error. `new(Club)` stays a type, as names alone cannot
-    say which it is.
+    say which it is. The second rule is a method with type parameters of its own (`func (c *Club) Pick[T any](from []T) T`),
+    whose list is the `type_parameters` field that a function has.
   - [tree-sitter-rust](tree-sitter-rust/) 0.24.0 with the foreign block of Rust 2024 (`unsafe extern "C" { safe fn kick();
     unsafe static mut GOALS: u8; }`), whose tree is the one of a plain `extern "C" { … }`. `safe` is a word of its own in
     such a block only.

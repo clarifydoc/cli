@@ -72,10 +72,6 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     const signature = goSignature(lines, fn.line - 1, fn.name);
     const recv = RECEIVER_RE.exec(decl);
     const receiver = recv && recv[5] === fn.name ? { name: recv[1], type: recv[3]! } : null;
-    // `func (s *Squad[Car]) Add(c Car)`: the receiver's list names the type parameters this method sees.
-    const receiverParams = receiver && recv![4] ? goTypeParameterNames(recv![4]) : [];
-    if (receiverParams.length > 0) fn.typeParameterNames = receiverParams;
-    if (receiver && recv![2]) fn.pointerReceiver = true;
 
     const inline = goInlineBodyColumn(decl, decl.indexOf(fn.name) + fn.name.length);
     const body = lines.slice(fn.line, fn.endLine);
@@ -94,6 +90,10 @@ export function extractGoClasses(lines: string[], fns: FunctionInfo[], parsePara
     const generic = goGenericSignature(signature, fn, reading.paramTypes ?? new Map());
     if (generic) fn.generic = generic;
     else delete fn.generic;
+    // `func (s *Squad[Car]) Add(c Car)`: the receiver's list names the type parameters this method sees, beside its own.
+    const receiverParams = receiver && recv![4] ? goTypeParameterNames(recv![4]) : [];
+    if (receiverParams.length > 0) fn.typeParameterNames = [...receiverParams, ...goTypeParameterNames(signature?.typeParams ?? "")];
+    if (receiver && recv![2]) fn.pointerReceiver = true;
     if (receiver?.name && receiver.name !== "_") {
       // A local of the receiver's name shadows it somewhere in the body: the
       // receiver is no local of the whole method, and each call on the name

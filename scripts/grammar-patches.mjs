@@ -47,6 +47,20 @@ export function patchGoNew(source) {
 }
 
 /**
+ * Go's grammar with a method that has type parameters of its own, `func (c *Club) Pick[T any](from []T) T`: npm's gives an
+ * error for the list behind the name. The field is the one of a function. A function literal whose result is a generic
+ * type (`func(c Club) List[A, B] { … }`) starts with the same words, so both readings stay open until the list decides.
+ */
+export function patchGoGenericMethod(source) {
+  const head = "      field('receiver', $.parameter_list),\n      field('name', $._field_identifier),\n";
+  const conflict = "    [$.type_parameter_declaration, $._expression],\n";
+  expectOnce(source, [head, conflict], "tree-sitter-go", patchGoGenericMethod);
+  return source
+    .replace(head, () => `${head}      field('type_parameters', optional($.type_parameter_list)),\n`)
+    .replace(conflict, () => `${conflict}    [$.type_parameter_declaration, $._simple_type],\n`);
+}
+
+/**
  * Rust's grammar with the foreign block of Rust 2024, `unsafe extern "C" { pub safe fn whistle(); unsafe static mut GOALS: u8; }`:
  * npm's gives an error for `unsafe` before the block. The tree is the one of a plain `extern "C" { … }`, with an `unsafe`
  * in front, and a `safe` stands where an `unsafe` of a function does. `safe` is a word of its own inside such a block
@@ -105,7 +119,7 @@ export function patchRustUnsafeExtern(source) {
 /** Per package: the file to rewrite, relative to the package root, and how. */
 export const GRAMMAR_PATCHES = {
   "tree-sitter-swift": { "src/scanner.c": patchSwiftScanner },
-  "tree-sitter-go": { "grammar.js": patchGoNew },
+  "tree-sitter-go": { "grammar.js": (source) => patchGoGenericMethod(patchGoNew(source)) },
   "tree-sitter-rust": { "grammar.js": patchRustUnsafeExtern },
 };
 

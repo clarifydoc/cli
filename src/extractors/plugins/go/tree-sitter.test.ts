@@ -76,6 +76,17 @@ func Draw(h *Handler, seats int, clubs []Club) {
 	keep(new(Club), new(store.Club), new([]Club), new(map[string]Club), new(*Club), new(Box[Club]), new(func(int) string), new(struct{ A int }))
 }
 `,
+  // A method takes type parameters of its own. A function literal whose result is a generic type starts with the same words.
+  genericMethod: `package league
+
+func (c *Club) Pick[T any, S ~[]T](from S) T { return c.first(from) }
+
+func (b *Box[E]) Turn[R any](to func(E) R) (R, error) {
+	pair := func(c Club) Pair[int, string] { return c.Pair() }
+	b.Turn[Shirt](nil)
+	return to(b.held), pair
+}
+`,
   // Function values that flow through locals, fields and returns.
   valueFlow: `package league
 
@@ -105,11 +116,14 @@ describe("Go through tree-sitter (WebAssembly)", () => {
   });
 
   it("reports a syntax error for a form the grammar does not parse: the patterns read the file, or ANTLR where it is switched on", async () => {
-    // A method with type parameters of its own: tree-sitter-go 0.25 parses none.
+    // A `switch` with an empty statement before the `;`: tree-sitter-go 0.25 parses none.
     const source = `package league
 
-func (c *Club) Sign[T any](h *Handler, player T) {
-	h.Play(player)
+func (c *Club) Sign(h *Handler, player Player) {
+	switch ; {
+	case player.Ready:
+		h.Play(player)
+	}
 }
 `;
     expect(readGoTreeSitter(source).syntaxErrors).toBeGreaterThan(0);

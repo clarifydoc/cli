@@ -186,7 +186,7 @@ fn add_members<'t>(all: &mut Vec<Segment<'t>>, members: Cow<'t, str>, line: usiz
 fn method<'t>(name_end: usize, segment: &Segment<'t>, list: &str) -> Function<'t> {
     let name = cut(&segment.text, 0..name_end);
     let (params, results) = method_lists(&segment.text);
-    let declared = declared_return(&results, list);
+    let declared = declared_return(&results, &[list]);
     Function {
         params: grouped_params(&params),
         return_type: stated_result(&results).filter(|of| !of.is_empty()).map(|of| crate::signature::part_of(of, undecorated)),

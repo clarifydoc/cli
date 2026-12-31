@@ -97,7 +97,7 @@ function withGoDeclaredReturns(lines: string[], fns: FunctionInfo[]): FunctionIn
   for (const fn of fns) {
     if (fn.name === "<setup>" || fn.line < 1) continue;
     const signature = goSignature(lines, fn.line - 1, fn.name);
-    const declared = signature && goDeclaredReturn(signature.results, signature.typeParams || signature.receiverParams);
+    const declared = signature && goDeclaredReturn(signature.results, signature.typeParams, signature.receiverParams);
     if (declared) fn.declaredReturnType = declared;
   }
   return fns;

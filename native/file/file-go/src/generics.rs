@@ -35,9 +35,9 @@ pub fn names_in<'t>(list: &Cow<'t, str>) -> Vec<Cow<'t, str>> {
 /// The type parameters of a function and what each parameter is written as. A type parameter that stands for a type made of
 /// others is that type, unless the function gives it.
 ///
-// port: src/extractors/plugins/go/generic-signature.ts#goGenericSignature@89f005dd9d61
+// port: src/extractors/plugins/go/generic-signature.ts#goGenericSignature@6e4f67f394b7
 pub fn generic<'t>(signature: Option<&Signature<'t>>, params: &[Param<'t>], written: &LookupMap<Cow<'t, str>, Cow<'t, str>>) -> Option<Generic<'t>> {
-    let signature = signature.filter(|signature| !signature.is_method && !signature.type_params.is_empty())?;
+    let signature = signature.filter(|signature| !signature.type_params.is_empty())?;
     let type_params = names_in(&signature.type_params);
     if type_params.is_empty() {
         return None;
@@ -94,10 +94,11 @@ fn is_composed(of: &str) -> bool {
 
 /// What a function says that it gives where that is a collection or a type parameter: neither is the type that it is read as.
 ///
-// port: src/extractors/plugins/go/generic-signature.ts#goDeclaredReturn@5e50640163eb
-pub fn declared_return<'t>(results: &[Cow<'t, str>], placeholders: &str) -> Option<Cow<'t, str>> {
-    fn read<'x>(result: &'x str, placeholders: &str) -> Option<Cow<'x, str>> {
-        container(result).or_else(|| if result.is_empty() { None } else { type_parameter(result, placeholders).map(Cow::Borrowed) })
+// port: src/extractors/plugins/go/generic-signature.ts#goDeclaredReturn@58d339dd9a18
+pub fn declared_return<'t>(results: &[Cow<'t, str>], placeholders: &[&str]) -> Option<Cow<'t, str>> {
+    fn read<'x>(result: &'x str, placeholders: &[&str]) -> Option<Cow<'x, str>> {
+        let parameter = || placeholders.iter().find_map(|list| type_parameter(result, list)).map(Cow::Borrowed);
+        container(result).or_else(|| if result.is_empty() { None } else { parameter() })
     }
     match stated_result(results)? {
         Cow::Borrowed(result) => read(result, placeholders),
@@ -167,7 +168,7 @@ mod tests {
     #[test]
     fn a_result_that_the_type_does_not_say() {
         for (result, list, of) in [("[] Club", "", Some("[]Club")), ("*T", "T any", Some("T")), ("Squad[T]", "T any", None), ("Club", "T any", None)] {
-            assert_eq!(declared_return(&[result.into(), "error".into()], list).as_deref(), of, "{result}");
+            assert_eq!(declared_return(&[result.into(), "error".into()], &["", list]).as_deref(), of, "{result}");
         }
     }
 

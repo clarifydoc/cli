@@ -152,7 +152,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         sources.iter().map(|source| source.line).collect()
     }
 
-    // port: src/extractors/plugins/go/index.ts#withGoDeclaredReturns@90b700b28e5d
+    // port: src/extractors/plugins/go/index.ts#withGoDeclaredReturns@7b31f279dc6d
     fn finish(&self, draft: &mut Draft<'t>) {
         let text = &self.text;
         let made = Made::new::<Go>(text.forms, LITERALS);
@@ -160,8 +160,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         let complete = |function: &mut Function<'t>| {
             made.add_calls(function);
             if let Some(signature) = (function.line as usize).checked_sub(1).and_then(|row| signature(text, row, Some(&function.name))) {
-                let placeholders = if signature.type_params.is_empty() { &signature.receiver_params } else { &signature.type_params };
-                if let Some(of) = declared_return(&signature.results, placeholders) {
+                if let Some(of) = declared_return(&signature.results, &[&signature.type_params, &signature.receiver_params]) {
                     function.declared_return = Some(of);
                 }
             }

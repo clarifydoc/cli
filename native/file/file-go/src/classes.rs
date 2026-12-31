@@ -35,7 +35,7 @@ struct Around<'e, 't> {
 /// The types of a file in the order of their lines, each with its methods, which leave the functions. A type that another
 /// file declares has a class for the methods of this one.
 ///
-// port: src/extractors/plugins/go/classes.ts#extractGoClasses@6914354cf4d0
+// port: src/extractors/plugins/go/classes.ts#extractGoClasses@f36e87bc9bf2
 pub fn classes<'t>(text: &Text<'t>, functions: &mut Vec<Function<'t>>) -> Vec<Class<'t>> {
     let mut classes = types::types(text);
     let own = classes.len();
@@ -166,14 +166,17 @@ impl<'e, 't> Around<'e, 't> {
         if !js_regex!(r"^\s*func\b").test(line) {
             function.params = grouped_params(&func_var_params(text.forms, row, &function.name));
         }
+        let signature = signature(text, row, Some(&function.name));
         let head = head_of(line, &function.name);
         if let Some(head) = &head {
             function.type_parameters = names_in(&head.type_parameters.into());
+            if let Some(signature) = signature.as_ref().filter(|_| !function.type_parameters.is_empty()) {
+                function.type_parameters.extend(names_in(&signature.type_params));
+            }
             function.pointer_receiver = head.is_pointer;
         }
         let receiver = head.map(|head| head.receiver);
         let receiver_name = receiver.and_then(|receiver| receiver.name);
-        let signature = signature(text, row, Some(&function.name));
         let name_end = line.find(&*function.name).map_or(function.name.len() - 1, |at| at + function.name.len());
         let inline = body_column(line, line.floor_char_boundary(name_end));
         let body = text.body(function.line, function.end_line, inline);
@@ -281,6 +284,15 @@ mod tests {
         has(1, &["\"name\":\"Club\"", "\"name\":\"Go\""]);
         has(2, &["\"name\":\"Bay\""]);
         assert_eq!(classes.len(), 3);
+    }
+
+    #[test]
+    fn a_method_has_type_parameters_of_its_own() {
+        let source = "func (b *Box[E]) Turn[R any](to []R) R { return to[0] }\nfunc (c *Club) Pick[T any](from []T) T { return from[0] }";
+        let (classes, _) = read(source, &[("Turn", 1, 1), ("Pick", 2, 2)], &[]);
+        let own = |name: &str| format!("\"generic\":{{\"typeParams\":[\"{name}\"],\"params\":[\"[]{name}\"]}}");
+        assert!(classes[0].contains(&format!("{},\"typeParameterNames\":[\"E\",\"R\"],\"pointerReceiver\":true", own("R"))), "{}", classes[0]);
+        assert!(classes[1].contains(&format!("{},\"pointerReceiver\":true", own("T"))), "{}", classes[1]);
     }
 
     #[test]
