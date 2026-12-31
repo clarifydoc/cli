@@ -198,7 +198,7 @@ impl Body<'_> {
         let role = if self.code[..at].ends_with("r#") { None } else { (self.role)(word) };
         let follows = self.chain.take();
         let goes_on = self.other.take();
-        if follows.is_some() && (self.role)(word) == Some(Role::Else) {
+        if follows.is_some() && role == Some(Role::Else) {
             self.arm_ended = false;
         }
         self.end_arm();
