@@ -32,7 +32,11 @@ pub fn params<'t>(lines: &[Line<'t>], name: &str, parse: ParamParser) -> Vec<Par
 // port: src/extractors/plugins/shared/regex-base.ts#extractParamsFromDeclaration@ebabfec11f67
 // port: src/extractors/plugins/shared/regex-base.ts#readParamList@da8ed8d1a629
 pub fn param_list<'t>(first: &Line<'t>, below: impl Iterator<Item = &'t str>, name: &str) -> Option<Cow<'t, str>> {
-    let start = list_start(first, name)?;
+    list_from(&first.text[list_start(first, name)?..], below)
+}
+
+/// The same of a list whose text begins with `first`, behind its `(`.
+pub fn list_from<'t>(first: &'t str, below: impl Iterator<Item = &'t str>) -> Option<Cow<'t, str>> {
     let mut depth = 1;
     let mut end_in = |text: &str| {
         text.bytes().position(|byte| {
@@ -40,7 +44,6 @@ pub fn param_list<'t>(first: &Line<'t>, below: impl Iterator<Item = &'t str>, na
             depth == 0
         })
     };
-    let first = &first.text[start..];
     if let Some(end) = end_in(first) {
         return Some(first[..end].into());
     }

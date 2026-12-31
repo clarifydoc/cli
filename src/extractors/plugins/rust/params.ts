@@ -16,7 +16,38 @@ export const PARAM_LINES = 50;
  * into the body, where a `;` stands outside of `[Kit; 4]`: it is none.
  */
 export function rustParamsAt(code: readonly string[], i: number, name: string): ParamInfo[] {
-  return extractParamsFromDeclaration(code as string[], i, name, parseRustParam, false, false, PARAM_LINES, splitRustParams);
+  const read = (lines: readonly string[], row: number, after: string | null) =>
+    extractParamsFromDeclaration(lines as string[], row, after, parseRustParam, false, false, PARAM_LINES, splitRustParams);
+  const open = typeParamsOpen(code[i] ?? "", name);
+  if (open < 0) return read(code, i, name);
+  // `pub(crate) fn play<F: Fn(Kit)>(done: F)`: the first bracket behind the type parameters, wherever others stand before it.
+  const text = [code[i]!.slice(open), ...code.slice(i + 1, i + PARAM_LINES)].join("\n");
+  const list = behindTypeParams(text, 0)?.trimStart();
+  return list?.startsWith("(") ? read(list.split("\n"), 0, null) : [];
+}
+
+/** Where the `<` stands that opens the type parameters of the function `name` declared on the line; -1 for none. */
+function typeParamsOpen(line: string, name: string): number {
+  for (const m of line.matchAll(/\bfn\s+(\w+)\s*</g)) if (m[1] === name) return m.index + m[0].length - 1;
+  return -1;
+}
+
+/**
+ * The text behind the `>` that closes the type parameters opened at `open`; null when none does. The `>` of an arrow
+ * (`F: Fn(Kit) -> Kit`) and what a default value in braces compares (`const N: usize = { 1 << 2 }`) close nothing.
+ */
+export function behindTypeParams(text: string, open: number): string | null {
+  let angles = 0;
+  let braces = 0;
+  for (let i = open; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "{") braces++;
+    else if (c === "}") braces--;
+    else if (braces > 0) continue;
+    else if (c === "<") angles++;
+    else if (c === ">" && text[i - 1] !== "-" && --angles === 0) return text.slice(i + 1);
+  }
+  return null;
 }
 
 /** `splitRustList` of a parameter list, nothing where it holds a statement. */

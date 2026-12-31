@@ -3,7 +3,7 @@ import { withStructLiteralCalls } from "../shared/struct-literals.js";
 import { markRustTests } from "./inline-tests.js";
 import type { FunctionInfo, PropertyInfo } from "../../../types/analysis.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
-import { PARAM_LINES, parseRustParam, rustParamsAt, splitRustParams, stripRustTypeModifiers } from "./params.js";
+import { behindTypeParams, PARAM_LINES, parseRustParam, rustParamsAt, splitRustParams, stripRustTypeModifiers } from "./params.js";
 import { collectRocketFacts } from "./rocket-mounts.js";
 import { rustTestModules, RUST_TEST_MODS_FACT } from "./test-modules.js";
 import { extractRustRoutes } from "./routes.js";
@@ -24,7 +24,10 @@ const RUST_CHAIN_HEAD = String.raw`(?<![\w.:])((?:[A-Z]\w*\s*::\s*)?[A-Za-z_]\w*
 
 function parseRustReturnType(line: string, nameColumn?: number): string | null {
   // From the function's own name on: a one-line impl declares several (`fn new() -> Club {…} fn save(&self) {…}`).
-  const head = nameColumn !== undefined && nameColumn >= 0 ? line.slice(nameColumn) : line;
+  const declared = nameColumn !== undefined && nameColumn >= 0 ? line.slice(nameColumn) : line;
+  // The arrow and the brackets of a bound (`F: Fn(Kit) -> Kit`) are none of the function's.
+  const open = /^[^(<]*</.exec(declared);
+  const head = open ? behindTypeParams(declared, open[0].length - 1) ?? "" : declared;
   // The arrow right after the parameter list, else the first on the line from there.
   const m = /^[^(]*\((?:[^()]|\([^()]*\))*\)\s*->\s*([^{]+?)(?:\s+where\s|\s*\{|\s*;|\s*$)/.exec(head)
     ?? (/^[^(]*\((?:[^()]|\([^()]*\))*\)/.test(head) ? null : head.match(/->\s*([^{]+?)(?:\s+where\s|\s*\{|\s*;|\s*$)/));

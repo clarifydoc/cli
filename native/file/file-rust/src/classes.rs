@@ -15,7 +15,7 @@ use crate::class_bodies::{declared, fields_in, methods_in};
 use crate::generics::{begins_impl, function_head, head_of, names_of, substituted, Bounds, Impl};
 use crate::member_effects::Effects;
 use crate::module_privacy::{Item, Privacy};
-use crate::params::split_list;
+use crate::params::{split_list, PARAM_LINES};
 use crate::program::Program;
 use crate::state_wrappers::Used;
 use crate::type_steps::Stated;
@@ -24,9 +24,6 @@ use crate::{element_types, state_wrappers, text};
 /// How many lines the attributes above an `impl` can have, and the longest one of them.
 const ATTRIBUTES: usize = 12;
 const LONGEST_ATTRIBUTE: usize = 8;
-
-/// How many lines can lie between a function and its body.
-const LONGEST_HEAD: usize = 10;
 
 /// The declarations of one name.
 #[derive(Default)]
@@ -382,10 +379,10 @@ fn derived(decorators: &[Cow<str>]) -> Vec<String> {
 
 /// Whether a function of a trait has a body there.
 ///
-// port: src/extractors/plugins/rust/classes.ts#declaresBody@e102eb566203
+// port: src/extractors/plugins/rust/classes.ts#declaresBody@47646128a644
 fn has_body(forms: &Forms, row: usize) -> bool {
     let mut depth = 0u32;
-    for line in forms.raw.iter().skip(row).take(LONGEST_HEAD) {
+    for line in forms.raw.iter().skip(row).take(PARAM_LINES) {
         for byte in text::before_slashes(line.text).bytes() {
             match byte {
                 b'(' | b'[' => depth += 1,

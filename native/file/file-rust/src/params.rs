@@ -3,14 +3,14 @@
 use std::borrow::Cow;
 use std::iter;
 
-use file_core::{param_list, undecorated, Line};
+use file_core::{list_from, param_list, undecorated, Line};
 use file_program::{character_literal, Forms, Param};
 use js_regex::js_regex;
-use model::{split_clamped, trim, Split};
+use model::{split_clamped, trim, trim_start, turn_of_angle, Split};
 
-/// The most lines a list is read over.
+/// The most lines a list is read over, and the head of a declaration.
 // port: src/extractors/plugins/rust/params.ts#PARAM_LINES@40e33e80b1a5
-const PARAM_LINES: usize = 50;
+pub const PARAM_LINES: usize = 50;
 
 /// The parameters of the function `name` that a line declares.
 ///
@@ -21,14 +21,57 @@ pub fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<Param<'t>
 
 /// The list of its parameters, without the comments between them.
 fn list_at<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Option<&'t str> {
-    let list = param_list(&Line::new(forms.kept(row)), forms.kept_from(row + 1).take(PARAM_LINES - 1), name)?;
+    let line = forms.kept(row);
+    let list = match type_params_open(line, name) {
+        None => param_list(&Line::new(line), forms.kept_from(row + 1).take(PARAM_LINES - 1), name),
+        // The first bracket behind them, wherever others stand before it.
+        Some(open) => {
+            let behind = behind_type_params(forms.rows(forms.kept_text, row, row + PARAM_LINES), open)?;
+            let mut lines = trim_start(behind).strip_prefix('(')?.split('\n');
+            list_from(lines.next()?, lines)
+        }
+    }?;
     (!has_statement(&list)).then(|| forms.keep(list))
+}
+
+/// Where the `<` stands that opens the type parameters of the function `name` that a line declares.
+///
+// port: src/extractors/plugins/rust/params.ts#typeParamsOpen@0c20830e776d
+fn type_params_open(line: &str, name: &str) -> Option<usize> {
+    if !line.contains('<') {
+        return None;
+    }
+    js_regex!(r"\bfn\s+(\w+)\s*<", "g").match_all(line).find(|found| found.get(1) == Some(name)).map(|found| found.end() - 1)
+}
+
+/// What stands behind the `>` that closes the type parameters opened at a place. The `>` of an arrow and what a default value in
+/// braces compares close nothing.
+///
+// port: src/extractors/plugins/rust/params.ts#behindTypeParams@845f93ec7b38
+fn behind_type_params(text: &str, open: usize) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let (mut angles, mut braces) = (0, 0);
+    for (at, byte) in bytes.iter().enumerate().skip(open) {
+        match byte {
+            b'{' => braces += 1,
+            b'}' => braces -= 1,
+            _ if braces > 0 => {}
+            _ => {
+                let turn = turn_of_angle(bytes, at);
+                angles += turn;
+                if turn < 0 && angles == 0 {
+                    return Some(&text[at + 1..]);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// A list whose `)` is missing runs on into the body, where a `;` stands outside of `[Kit; 4]`.
 ///
 // port: src/extractors/plugins/rust/params.ts#splitRustParams@85a25f05da97
-// port: src/extractors/plugins/rust/params.ts#rustParamsAt@8286afcb4736
+// port: src/extractors/plugins/rust/params.ts#rustParamsAt@191fd9cfe8ee
 fn has_statement(list: &str) -> bool {
     let mut open = 0i32;
     list.bytes().any(|byte| {
@@ -101,12 +144,17 @@ pub fn single_colon(text: &str) -> Option<usize> {
 
 /// What the function gives whose name stands at `at` in a line: a line can have several.
 ///
-// port: src/extractors/plugins/rust/index.ts#parseRustReturnType@356e81a61b57
+// port: src/extractors/plugins/rust/index.ts#parseRustReturnType@8a261fc5c7e6
 pub fn return_type(line: &str, at: usize) -> Option<&str> {
     let head = &line[at..];
     if !head.contains("->") {
         return None;
     }
+    // The arrow and the brackets of a bound are none of the function's.
+    let head = match head.find(['(', '<']) {
+        Some(open) if head.as_bytes()[open] == b'<' => behind_type_params(head, open)?,
+        _ => head,
+    };
     let of = js_regex!(r"^[^(]*\((?:[^()]|\([^()]*\))*\)\s*->\s*([^{]+?)(?:\s+where\s|\s*\{|\s*;|\s*$)").first_group(head).or_else(|| {
         let has_list = js_regex!(r"^[^(]*\((?:[^()]|\([^()]*\))*\)").test(head);
         (!has_list).then(|| js_regex!(r"->\s*([^{]+?)(?:\s+where\s|\s*\{|\s*;|\s*$)").first_group(head)).flatten()
@@ -144,6 +192,23 @@ mod tests {
     }
 
     #[test]
+    fn a_list_stands_behind_the_type_parameters() {
+        assert_eq!(read("pub(crate) fn play<T>(kit: T, club: Club) {}"), ["kit T", "club Club"]);
+        assert_eq!(read("fn play<F: Fn(u8), G: FnOnce(Kit) -> Vec<u8>>(done: F) {}"), ["done F"]);
+        assert_eq!(read("pub(super) fn play<const N: usize = { 1 << 2 }>(kits: [Kit; N]) {}"), ["kits [Kit; N]"]);
+        assert_eq!(read("fn stop<T>(ball: T) {} pub(crate) fn play<T>(kit: T) {}"), ["kit T"]);
+        assert_eq!(read("fn play<\n    T: Fn(Kit) -> Kit, // was (ball: Ball)\n    U,\n>(\n    done: T,\n    club: Club,\n) {}"), ["done T", "club Club"]);
+        assert_eq!(read("pub(crate) fn play<T>\n(kit: T) {}"), ["kit T"]);
+        for text in
+            ["pub(crate) fn play<T>() { kick(ball: Ball) }", "fn play<T: Fn(u8)>(kit: Kit\n{\n    let club: Club = 1;\n}", "fn play<T: Fn(kit: Kit)\n{\n}"]
+        {
+            assert_eq!(read(text), [""; 0], "{text}");
+        }
+        let long = |count: usize| format!("fn play<\n{}>(kit: Kit) {{}}", "    T,\n".repeat(count));
+        assert_eq!([48, 49].map(|count| read(&long(count)).len()), [1, 0]);
+    }
+
+    #[test]
     fn a_body_holds_no_parameters() {
         for list in ["", "\n", "club: &Club"] {
             let end = if list.starts_with('c') { "" } else { ")" };
@@ -171,6 +236,9 @@ mod tests {
         assert_eq!(read("fn play(a: impl Fn() -> u8) { b(|| -> i8 {}) }"), None);
         assert_eq!(read("fn play(a: impl Fn((u8, (u8,))) -> u8"), Some("u8"));
         assert_eq!(read("fn play() -> Club"), Some("Club"));
+        assert_eq!(read("fn play<F: Fn(u8) -> u8>(done: F) -> Club {"), Some("Club"));
+        assert_eq!(read("fn play<F: Fn(u8) -> u8>(done: F) {}"), None);
+        assert_eq!(read("fn play<F: Fn(u8) -> Kit,"), None);
         assert_eq!(read("fn play() {}"), None);
     }
 }

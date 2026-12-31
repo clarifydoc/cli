@@ -461,3 +461,15 @@ describe("the quote of a lifetime", () => {
     ]);
   });
 });
+
+describe("a function whose list goes over many lines", () => {
+  const list = Array.from({ length: 12 }, (_, i) => `    kit_${i}: Kit,`).join("\n");
+
+  it("has the bounds and the body that stand behind it", () => {
+    const { functions, classes } = analyze(`pub async fn play<R>(\n    club: R,\n${list}\n)\nwhere\n    R: ClubRepo,\n{\n}\n
+pub trait Side {\n    fn warm_up(\n        &self,\n${list}\n    ) {\n    }\n    fn play(\n        &self,\n${list}\n    );\n}\n`);
+    expect(functions[0]!.params[0]).toMatchObject({ name: "club", type: "ClubRepo" });
+    expect(functions[0]!.params).toHaveLength(13);
+    expect(classes[0]!.methods.map((m) => [m.name, m.defaultBody])).toEqual([["warm_up", true], ["play", undefined]]);
+  });
+});

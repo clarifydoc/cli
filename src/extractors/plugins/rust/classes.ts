@@ -6,6 +6,7 @@ import { blankStringAwareComments } from "../shared/text-scan.js";
 import { itemsInMacros, restrictedScope } from "./module-privacy.js";
 import { RUST_CODE, splitRustList } from "./lexicon.js";
 import { rustMemberEffects, rustStaticMuts } from "./member-effects.js";
+import { PARAM_LINES } from "./params.js";
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 import { classHolders } from "../../../core/class-nesting.js";
 import { blockEndLine, extractClassesWithSpec, headerLineMethods, type RegexLangSpec } from "../shared/regex-base.js";
@@ -291,7 +292,7 @@ function declarationHead(lines: string[], i: number): string {
 /** `declarationHead`, and the character that ended it: `{`, `;`, or "" where neither was found. A bracket in a comment or a string ends nothing. */
 function readHead(lines: string[], i: number): { text: string; end: string } {
   let text = "";
-  for (let j = i; j < Math.min(lines.length, i + 10); j++) {
+  for (let j = i; j < Math.min(lines.length, i + PARAM_LINES); j++) {
     const line = blankStringAwareComments(lines[j]!, { quotes: '"', strings: "blank", stringsEndAtLine: true });
     let angle = 0;
     for (let k = 0; k < line.length; k++) {
@@ -321,7 +322,7 @@ function builtByLiteralAlone(lines: string[], i: number): boolean {
  */
 function declaresBody(lines: string[], i: number): boolean {
   let depth = 0;
-  for (let j = i; j < Math.min(lines.length, i + 10); j++) {
+  for (let j = i; j < Math.min(lines.length, i + PARAM_LINES); j++) {
     const line = lines[j]!.replace(/\/\/.*$/, "");
     for (let k = 0; k < line.length; k++) {
       const c = line[k]!;

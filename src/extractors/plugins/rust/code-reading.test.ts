@@ -59,3 +59,36 @@ describe("Rust source is read as code before braces are counted and calls read",
     expect(analyze(src).functions.map((f) => f.name)).toEqual(["active"]);
   });
 });
+
+describe("a Rust function with type parameters", () => {
+  const params = (src: string, name = "play") => fn(src, name).params.map((p) => `${p.name}: ${p.type}`);
+
+  // One with a single bound stands for that: `done: F` is a `Fn(u8)`.
+  it("has the parameters behind them, whatever brackets stand before the list", () => {
+    expect(params("pub(crate) fn play<T>(kit: T, club: Club) {}")).toEqual(["kit: T", "club: Club"]);
+    expect(params("fn play<F: Fn(u8), G: FnOnce(Kit) -> Vec<u8>>(done: F, club: &Club) {}")).toEqual(["done: Fn(u8)", "club: Club"]);
+    expect(params("pub(in crate::league) fn play<const N: usize = { 1 << 2 }>(kits: [Kit; N]) {}")).toEqual(["kits: [Kit; N]"]);
+    expect(params("fn play<T>(kit: T) {} pub(crate) fn stop<T>(ball: T) {}")).toEqual(["kit: T"]);
+    expect(params("impl Club {\n    pub(super) fn play<T: Into<String>>(&self, name: T) {}\n}")).toEqual(["name: Into<String>"]);
+  });
+
+  it("has them where the type parameters go over several lines", () => {
+    const src = ["pub fn play<", "    T: Fn(Kit) -> Kit, // was (ball: Ball)", "    U,", ">(", "    done: T,", "    club: Club,", ") {", "    club.open();", "}"];
+    expect(params(src.join("\n"))).toEqual(["done: Fn(Kit) -> Kit", "club: Club"]);
+    expect(params("pub(crate) fn play<T>\n(kit: T) {}")).toEqual(["kit: T"]);
+  });
+
+  it("has none where the list is empty or never ends", () => {
+    expect(params("pub(crate) fn play<T>() { let x = kick(ball: Ball); }")).toEqual([]);
+    expect(params("fn play<T: Fn(u8)>(kit: Kit\n{\n    let club: Club = 1;\n}")).toEqual([]);
+    expect(params("fn play<T: Fn(kit: Kit)\n{\n}")).toEqual([]);
+  });
+
+  it("gives what stands behind its own arrow", () => {
+    const gives = (line: string) => fn(line, "play").returnType;
+    expect(gives("fn play<F: Fn(u8) -> u8>(done: F) -> Club {}")).toBe("Club");
+    expect(gives("fn play<F: Fn(u8) -> u8>(done: F) {}")).toBeNull();
+    expect(gives("fn play<F>(done: F) -> Club where F: Fn(u8) -> u8 {}")).toBe("Club");
+    expect(gives("fn play<T>(kit: T) -> Vec<T> {}")).toBe("Vec<T>");
+  });
+});

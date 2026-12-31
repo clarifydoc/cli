@@ -8,11 +8,8 @@ use js_regex::{built, js_regex, JsRegex};
 use model::type_text::strip_angle_groups;
 use model::{is_word, trim, turn_of_angle};
 
-use crate::params::split_list;
+use crate::params::{split_list, PARAM_LINES};
 use crate::syntax::without_reference_mark;
-
-/// How many lines a head has.
-const LONGEST: usize = 10;
 
 /// What a declaration writes before its body.
 pub struct Written {
@@ -23,11 +20,11 @@ pub struct Written {
 
 /// The head of the declaration that begins on a line.
 ///
-// port: src/extractors/plugins/rust/classes.ts#readHead@769efaab9c96
+// port: src/extractors/plugins/rust/classes.ts#readHead@10540ba7a6d4
 // port: src/extractors/plugins/rust/classes.ts#declarationHead@739803b082bb
 pub fn head_of(forms: &Forms, row: usize) -> Written {
     let mut text = String::new();
-    for line in forms.raw.iter().skip(row).take(LONGEST) {
+    for line in forms.raw.iter().skip(row).take(PARAM_LINES) {
         let has_any = line.text.contains(['"', '/']);
         let line: Cow<str> = if has_any {
             // Its text gets into names of types.
