@@ -63,7 +63,7 @@ fn collect<'t>(raw: &'t str, builtin: &[&str], place: Place, found: &mut Vec<Typ
 }
 
 /// The type without what makes it a list, a reference or one that may be missing.
-// port: src/extractors/shared/type-parser.ts#stripDecoration@12215041df52
+// port: src/extractors/shared/type-parser.ts#stripDecoration@b466496fca4a
 pub fn undecorated(text: &str) -> &str {
     let mut text = trim(text);
     while let Some(less) = without_one(text) {
@@ -90,8 +90,11 @@ fn without_one(text: &str) -> Option<&str> {
     if let Some(rest) = text.strip_prefix('*').filter(|rest| rest.starts_with(begins_name)) {
         return Some(rest);
     }
-    // Alone, `!` is the type of what does not return.
-    if let Some(rest) = text.strip_suffix(['?', '!']).filter(|_| text != "!").or_else(|| text.strip_suffix("[]")) {
+    if let Some(rest) = text.strip_suffix('?').or_else(|| text.strip_suffix("[]")) {
+        return Some(rest);
+    }
+    // Alone or after an arrow (`fn() -> !`), `!` is the type of what does not return.
+    if let Some(rest) = text.strip_suffix('!').map(trim).filter(|rest| !rest.is_empty() && !rest.ends_with("->")) {
         return Some(rest);
     }
     if text.ends_with(['*', '&']) {
@@ -140,7 +143,8 @@ mod tests {
 
     #[test]
     fn the_type_of_what_does_not_return_stays() {
-        assert_eq!([undecorated("!"), undecorated("Club!"), undecorated("[Club!]!")], ["!", "Club", "[Club!]"]);
+        assert_eq!(["!", "fn() -> !", "fn()->!"].map(undecorated), ["!", "fn() -> !", "fn()->!"]);
+        assert_eq!(["Club!", "[Club!]!"].map(undecorated), ["Club", "[Club!]"]);
     }
 
     #[test]

@@ -504,8 +504,12 @@ function stripDecoration(input: string, _language: Language): string {
     // Trailing `?` (nullable)
     if (s.endsWith("?")) { s = s.slice(0, -1).trim(); continue; }
 
-    // Trailing `!`: never null in GraphQL (`[Player!]!`), unwrapped by itself in Swift (`[Player]!`). Alone it is Rust's type.
-    if (s.endsWith("!") && s !== "!") { s = s.slice(0, -1).trim(); continue; }
+    // Trailing `!`: never null in GraphQL (`[Player!]!`), unwrapped by itself in Swift (`[Player]!`).
+    // Alone or after an arrow (`fn() -> !`) it is Rust's type of what does not return.
+    if (s.endsWith("!")) {
+      const rest = s.slice(0, -1).trim();
+      if (rest && !rest.endsWith("->")) { s = rest; continue; }
+    }
 
     // Trailing array brackets `[]`
     if (s.endsWith("[]")) { s = s.slice(0, -2).trim(); continue; }

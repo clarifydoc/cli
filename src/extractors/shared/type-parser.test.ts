@@ -22,7 +22,7 @@ describe("the types a declaration names", () => {
     expect(names("[Club]!", "swift")).toEqual(["Club"]);
     expect(names("!", "graphql")).toEqual([]);
     // The type of what does not return.
-    expect(stripTypeModifiers("!", "rust")).toBe("!");
+    for (const type of ["!", "fn() -> !", "fn()->!"]) expect(stripTypeModifiers(type, "rust")).toBe(type);
   });
 
   describe("in a tuple", () => {
