@@ -212,7 +212,8 @@ fn comment_end(text: &str, at: usize, lexicon: &Lexicon) -> usize {
     let mut from = at + open.len();
     let mut depth = 1;
     while let Some(end) = text[from..].find(close).map(|end| from + end) {
-        match text[from..end].find(open).filter(|_| lexicon.nests) {
+        // The `/*` of `/*/` begins before the `*/` that it shares a sign with.
+        match text[from..end + open.len() - 1].find(open).filter(|_| lexicon.nests) {
             Some(inner) => {
                 depth += 1;
                 from += inner + open.len();
@@ -353,6 +354,8 @@ pub(crate) mod tests {
         assert_eq!(code(&nests, "/* a /* b */ c */ goal"), "                  goal");
         assert_eq!(code(&LEXICON, "/* a /* b */ c */ goal"), "             c */ goal");
         assert_eq!(code(&nests, "/*/* a */ b */ c /* d /*"), "               c        ");
+        // One `*` closes nothing where it opens a comment as well.
+        assert_eq!(code(&nests, "/* a /*/ b */ c */ goal"), "                   goal");
         // What closes stands before what opens.
         assert_eq!(code(&nests, "/* a */ /* b */ c"), "                c");
     }
