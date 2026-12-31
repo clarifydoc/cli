@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { extractRustRoutes } from "./routes.js";
+import type { RouteFact } from "../../../types/analysis.js";
+import { extractRustRoutes, type RustNestFacts } from "./routes.js";
 import { extractRustDataSources, normalizeRawStrings } from "./data-sources.js";
 
 /** Rust produced ZERO routes and ZERO data sources before this. */
@@ -25,6 +26,21 @@ async fn create_player(body: web::Json<Player>) -> impl Responder {
     ]);
   });
 
+  it("takes the fn behind the attribute on its own line, not the next one", () => {
+    const routes = extractRustRoutes(lines(`
+#[get("/kits/<id>")] pub fn kits(id: u8) -> String { load(id) }
+#[route("/bays", method = "PUT")] #[log] fn bays() {}
+fn drop_club() {}
+`));
+    expect(routes.map((r) => `${r.httpMethod} ${r.path} -> ${r.handler}`)).toEqual(["GET /kits/{id} -> kits", "PUT /bays -> bays"]);
+    expect(routes[0]!.params).toEqual([{ name: "id", type: "u8", binding: "route", inferred: true }]);
+  });
+
+  it("binds Rocket's rest of the path to its parameter", () => {
+    const [route] = extractRustRoutes(lines('#[get("/kits/<rest..>?<page>")]\nfn kits(rest: PathBuf, page: u8) {}'));
+    expect(route!.params!.map((p) => `${p.name}: ${p.binding}`)).toEqual(["rest: route", "page: query"]);
+  });
+
   it("rewrites Rocket <param> segments to {param} and handles #[route(...)]", () => {
     const routes = extractRustRoutes(lines(`
 #[get("/hello/<name>/<age>")]
@@ -41,6 +57,35 @@ async fn multi() -> impl Responder { HttpResponse::Ok() }
 });
 
 describe("Rust routes: axum method routers", () => {
+  it("ends a .route( call at its own bracket, and takes no verb out of a handler written in it", () => {
+    const body = Array.from({ length: 9 }, () => "            let kit = load();");
+    const told = (src: string[]) => extractRustRoutes(src).map((r) => `${r.httpMethod} ${r.path} -> ${r.handler}`);
+    expect(told([
+      "fn app() -> Router {",
+      "    Router::new()",
+      "        .route(",
+      '            "/kits",',
+      "            get(move || async {",
+      ...body,
+      "                client.delete(url).await",
+      "            })",
+      "            .post(kits::r#match),",
+      "        )",
+      '        .route("/open", get(open))',
+      "}",
+    ])).toEqual(["GET /kits -> null", "POST /kits -> match", "GET /open -> open"]);
+    // Nothing closes the call: only the lines near it are read.
+    expect(told(["fn app() {", '    Router::new().route("/kits", get(kits)', ...body, "    .post(add)"])).toEqual(["GET /kits -> kits"]);
+  });
+
+  it("tells the nest resolver what a use with lists in lists imports", () => {
+    const facts: RouteFact[] = [];
+    extractRustRoutes(lines('use crate::{league::{self, clubs::{routes as club_routes, Club}}, kits};\nfn app() -> Router { Router::new().route("/", get(home)) }'), facts);
+    expect((facts[0]!.data as RustNestFacts).uses).toEqual({
+      league: "crate::league", club_routes: "crate::league::clubs::routes", Club: "crate::league::clubs::Club", kits: "crate::kits",
+    });
+  });
+
   it("emits one route per verb in the chain, resolving handler names", () => {
     const routes = extractRustRoutes(lines(`
 let app = Router::new()

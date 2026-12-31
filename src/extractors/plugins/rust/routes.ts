@@ -6,6 +6,7 @@ import { parseRustParam } from "./params.js";
 import { classifyRustParamType } from "./request-schema.js";
 import { isAuthGuard } from "../../shared/route-metadata.js";
 import { joinTrimmedPath } from "../../shared/route-paths.js";
+import { useLeaves } from "./imports.js";
 import { enclosingPrefix, nestSpans, type NestSpan } from "./nest-spans.js";
 
 /**
@@ -62,7 +63,11 @@ const METHOD_ATTR_RE = /method\s*=\s*"(\w+)"/g;
 const ROUTE_CALL_RE = /\.\s*route\s*\(/g;
 /** `"/path", get(handler).post(handler2)` — an axum method router's arguments, path first. */
 const ROUTE_ARGS_RE = /^\s*"([^"]*)"\s*,([\s\S]*)$/;
-const AXUM_VERB_RE = /\b(get|post|put|patch|delete|head|options)\s*\(\s*([\w:]+)?/g;
+const AXUM_VERB_RE = /\b(get|post|put|patch|delete|head|options)\s*\(\s*(?:(?:move|async)\b|([\w:#]+))?/g;
+/** The lines one `.route(…)` may take: handlers written in the call have their code there. */
+const ROUTE_LINES = 200;
+/** The lines read of a `.route(` that nothing closes. */
+const OPEN_ROUTE_LINES = 6;
 /** `web::get().to(handler)` — actix's closure-free route form. */
 /** `web::get().to(h)` — or `get().to(h)` with the verb fns imported (`use actix_web::web::{get, post}`). An empty route path (`.route("", …)`) is the scope's own path. */
 const ACTIX_TO_RE = /\b(?:web::)?(get|post|put|patch|delete|head)\s*\(\s*\)\s*\.\s*to\s*\(\s*(?:\w+::)*(\w+)/g;
@@ -132,8 +137,10 @@ function normalizeParams(path: string): string {
   return path.replace(/<([^>]+?)(?:\.\.)?>/g, "{$1}");
 }
 
-/** The handler fn declared within a few lines below an attribute macro. */
-function fnBelow(lines: string[], attrLine: number): { name: string; line: number } | null {
+/** The handler fn declared behind an attribute macro (`behind`: the rest of its line) or within a few lines below it. */
+function fnBelow(lines: string[], attrLine: number, behind: string): { name: string; line: number } | null {
+  const here = behind.match(FN_RE);
+  if (here) return { name: here[1]!, line: attrLine };
   for (let j = attrLine + 1; j < Math.min(attrLine + 7, lines.length); j++) {
     const l = lines[j]!;
     if (/^\s*#\[/.test(l) || /^\s*\/\//.test(l)) continue; // stacked attrs / comments
@@ -163,6 +170,19 @@ function balanced(line: string, open: number): { inner: string; end: number; clo
     }
   }
   return { inner: line.slice(open + 1), end: line.length, closed: false };
+}
+
+/** The text with what stands in braces left out: the code of a handler written in the call (`client.get(url)`) names no route. */
+function withoutBlocks(text: string): string {
+  if (!text.includes("{")) return text;
+  let out = "";
+  let from = 0;
+  for (let open = text.indexOf("{"); open >= 0; open = text.indexOf("{", from)) {
+    const { end } = balanced(text, open);
+    out += text.slice(from, open + 1);
+    from = end;
+  }
+  return out + text.slice(from);
 }
 
 /** A guard as declared, classified by what its text says. */
@@ -217,7 +237,9 @@ function attributeParams(
   const queryNames = new Set<string>();
   const q = path.indexOf("?");
   if (q >= 0) for (const m of path.slice(q + 1).matchAll(/<(\w+)(?:\.\.)?>/g)) queryNames.add(m[1]!);
-  const tokens = pathParamNames(q >= 0 ? path.slice(0, q) : path);
+  // `<rest..>` is the parameter `rest`.
+  const served = normalizeParams(path);
+  const tokens = pathParamNames(q >= 0 ? normalizeParams(path.slice(0, q)) : served);
 
   const params: RouteParamInfo[] = [];
   const guards: GuardAttr[] = [];
@@ -230,7 +252,7 @@ function attributeParams(
     if (c.binding && c.binding !== "services") { params.push({ name: p.name, type: c.inner, binding: c.binding }); continue; }
     if (dataName === p.name) { params.push({ name: p.name, type: p.type, binding: "body" }); continue; }
     if (queryNames.has(p.name)) { params.push({ name: p.name, type: p.type, binding: "query" }); continue; }
-    if (tokens.has(p.name.toLowerCase())) { params.push(inferredParam(p.name, p.type, path, null)); continue; }
+    if (tokens.has(p.name.toLowerCase())) { params.push(inferredParam(p.name, p.type, served, null)); continue; }
     if (c.guard) {
       guards.push({ text: c.guard, policies: [c.guard] });
       params.push({ name: p.name, type: p.type, binding: "services", inferred: true });
@@ -321,7 +343,7 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
 
     const verbAttr = line.match(ATTR_VERB_RE);
     if (verbAttr) {
-      const fn = fnBelow(lines, i);
+      const fn = fnBelow(lines, i, line.slice(verbAttr[0].length));
       const rawPath = verbAttr[2]!;
       const q = rawPath.indexOf("?");
       const route: RouteInfo = {
@@ -350,7 +372,7 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     const routeAttr = line.match(ATTR_ROUTE_RE);
     if (routeAttr) {
       const methods = [...routeAttr[2]!.matchAll(METHOD_ATTR_RE)].map((m) => m[1]!.toUpperCase());
-      const fn = fnBelow(lines, i);
+      const fn = fnBelow(lines, i, line.slice(routeAttr[0].length));
       const bound = fn ? attributeParams(lines, fn, routeAttr[1]!, routeAttr[2]!) : null;
       for (const m of methods.length > 0 ? methods : [null]) {
         const route: RouteInfo = {
@@ -454,10 +476,9 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
     const routeOpens = routeAt < 0 ? [] : [...line.matchAll(ROUTE_CALL_RE)].map((m) => m.index + m[0].length - 1);
     const unclosed = (): boolean => routeOpens.some((open) => !balanced(routeText, open).closed);
     if (routeOpens.length > 0 && unclosed()) {
-      for (let k = i + 1; k < Math.min(lines.length, i + 6); k++) {
-        routeText += " " + lines[k]!.trim();
-        if (!unclosed()) break;
-      }
+      const through = (count: number): string => wholeText.slice(lineStart[i]!, lineStart[i + count] ?? wholeText.length);
+      routeText = through(ROUTE_LINES);
+      if (unclosed()) routeText = through(OPEN_ROUTE_LINES);
     }
     const routeCalls: Array<{ path: string; args: string; at: number }> = [];
     for (const open of routeOpens) {
@@ -499,8 +520,9 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
         if (!actixHit) {
           AXUM_VERB_RE.lastIndex = 0;
           let m: RegExpExecArray | null;
-          while ((m = AXUM_VERB_RE.exec(call.args)) !== null) {
-            emit(m[1]!, m[2] ? m[2].replace(/^:+/, "").split("::").pop()! : null);
+          const args = withoutBlocks(call.args);
+          while ((m = AXUM_VERB_RE.exec(args)) !== null) {
+            emit(m[1]!, m[2] ? m[2].replace(/^:+/, "").split("::").pop()!.replace(/^r#/, "") : null);
           }
         }
       }
@@ -575,15 +597,12 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
   return routes;
 }
 
-/** `use a::b::c;` / `use a::{b::c, d as e};` as local name → path. */
+/** `use a::b::c;` / `use a::{b::{c, f}, d as e};` as local name → path. */
 function useMap(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const m of text.matchAll(/^[^\S\r\n\u2028\u2029]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);/gm)) {
-    const body = m[1]!.trim();
-    const brace = body.match(/^((?:\w+::)*)\{([^}]*)\}$/);
-    const items = brace ? brace[2]!.split(",").map((i) => brace[1]! + i.trim()) : [body];
-    for (const it of items) {
-      const [path, alias] = it.split(/\s+as\s+/);
+    for (const leaf of useLeaves(m[1]!)) {
+      const [path, alias] = leaf.split("@as@");
       const name = alias ?? path!.split("::").pop()!;
       if (/^\w+$/.test(name)) out[name] = path!;
     }

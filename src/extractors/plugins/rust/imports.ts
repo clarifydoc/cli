@@ -34,12 +34,10 @@ export function extractRustImports(lines: string[]): ImportInfo[] {
   const re = /^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);/gm;
   for (const m of text.matchAll(re)) {
     const line = text.slice(0, m.index).split("\n").length;
-    // ` as ` survives the whitespace collapse as a marker.
-    const body = m[1]!.replace(/\/\/[^\n]*/g, "").replace(/\s+as\s+/g, "@as@").replace(/\s+/g, "");
     const bySource = new Map<string, string[]>();
     const aliasesBySource = new Map<string, Record<string, string>>();
     const globSources = new Set<string>();
-    for (const leaf of expand(body)) {
+    for (const leaf of useLeaves(m[1]!)) {
       const alias = /^(.*)@as@(\w+)$/.exec(leaf);
       const path = (alias ? alias[1]! : leaf).replace(/::$/, "");
       const name = alias ? alias[2]! : path.slice(path.lastIndexOf("::") + 2);
@@ -67,6 +65,11 @@ export function extractRustImports(lines: string[]): ImportInfo[] {
     }
   }
   return out;
+}
+
+/** The paths of one `use`, its lists opened: `a::{b::C, d as e}` → `a::b::C`, `a::d@as@e`. ` as ` survives the whitespace collapse as a marker. */
+export function useLeaves(written: string): string[] {
+  return expand(written.replace(/\/\/[^\n]*/g, "").replace(/\s+as\s+/g, "@as@").replace(/\s+/g, ""));
 }
 
 /** `a::{b::{c,d},e}` → `a::b::c`, `a::b::d`, `a::e`. */

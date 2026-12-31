@@ -85,7 +85,7 @@ impl<'t> Reading<'t> {
         }
     }
 
-    // port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@23991eab6d13
+    // port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@3d01dfee3406
     pub fn read_line(&mut self, row: usize) {
         let line = self.forms.kept(row);
         let from = self.passed;
@@ -291,21 +291,16 @@ impl<'t> Reading<'t> {
         (read, added)
     }
 
-    /// A line with those below it that the calls at these places need, five at most.
+    /// A line with those below it that the calls at these places need: handlers written in a call have their code there.
     fn whole(&self, row: usize, line: &'t str, calls: &[usize]) -> &'t str {
         let is_whole = |text: &str| calls.iter().all(|&open| Balanced::of(text, open).is_closed);
-        if is_whole(line) {
-            return line;
-        }
-        let mut text = line.to_string();
-        for below in self.forms.kept_from(row + 1).take(5) {
-            text.push(' ');
-            text.push_str(trim(below));
-            if is_whole(&text) {
-                break;
-            }
-        }
-        self.forms.hold(text)
+        let through = |count: usize| {
+            let text = &self.forms.kept_text[self.forms.start_of(row)..];
+            if row + count < self.forms.count() { &text[..self.forms.start_of(row + count) - self.forms.start_of(row)] } else { text }
+        };
+        // port: src/extractors/plugins/rust/routes.ts#ROUTE_LINES@a66089425907
+        // port: src/extractors/plugins/rust/routes.ts#OPEN_ROUTE_LINES@3c16c8338ec7
+        [line, through(200)].into_iter().find(|text| is_whole(text)).unwrap_or_else(|| through(6))
     }
 
     /// The path and the rest of a call of `route`. One without a path is at the path of its scope.
@@ -354,16 +349,32 @@ impl<'t> Reading<'t> {
 }
 
 /// The method and the handler of each route that the arguments of a call make.
-fn handlers(arguments: &str) -> Vec<(&str, Option<&str>)> {
+fn handlers<'t>(arguments: &'t str) -> Vec<(&'t str, Option<&'t str>)> {
     // port: src/extractors/plugins/rust/routes.ts#ACTIX_TO_RE@e17e94099a8c
     let to = js_regex!(r"\b(?:web::)?(get|post|put|patch|delete|head)\s*\(\s*\)\s*\.\s*to\s*\(\s*(?:\w+::)*(\w+)", "g");
     let actix: Vec<_> = to.match_all(arguments).filter_map(|found| Some((found.get(1)?, found.get(2)))).collect();
     if !actix.is_empty() {
         return actix;
     }
-    // port: src/extractors/plugins/rust/routes.ts#AXUM_VERB_RE@6fd9cbff0886
-    let axum = js_regex!(r"\b(get|post|put|patch|delete|head|options)\s*\(\s*([\w:]+)?", "g").match_all(arguments);
-    axum.filter_map(|found| Some((found.get(1)?, found.get(2).map(|path| leaf(path.trim_start_matches(':')))))).collect()
+    // port: src/extractors/plugins/rust/routes.ts#AXUM_VERB_RE@503d364820a1
+    let axum = js_regex!(r"\b(get|post|put|patch|delete|head|options)\s*\(\s*(?:(?:move|async)\b|([\w:#]+))?", "g");
+    let name = |path: &'t str| js_regex!(r"^r#").strip_start(leaf(path.trim_start_matches(':')));
+    let of = |text: &'t str| axum.match_all(text).filter_map(|found| Some((found.get(1)?, found.get(2).map(name)))).collect::<Vec<_>>();
+    outside_blocks(arguments).into_iter().flat_map(of).collect()
+}
+
+/// The parts of a text that stand in no braces: the code of a handler that is written in a call (`client.get(url)`) names no
+/// route.
+///
+// port: src/extractors/plugins/rust/routes.ts#withoutBlocks@629f7309236d
+fn outside_blocks(text: &str) -> Vec<&str> {
+    let (mut parts, mut from) = (Vec::new(), 0);
+    while let Some(open) = text[from..].find('{').map(|at| from + at) {
+        parts.push(&text[from..open]);
+        from = Balanced::of(text, open).end;
+    }
+    parts.push(&text[from..]);
+    parts
 }
 
 /// Whether what begins at a place is what its block gives: no `;` ends it, or it is a `return`.

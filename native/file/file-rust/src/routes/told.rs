@@ -4,7 +4,9 @@ use std::borrow::Cow;
 
 use file_program::RouteFact;
 use js_regex::js_regex;
-use model::{is_word, trim, Ordered};
+use model::{is_word, Ordered};
+
+use crate::imports::leaves;
 
 /// The prefix that the routes of a router are served below, and the router that says so.
 pub struct Nest<'t> {
@@ -72,30 +74,31 @@ impl<'t> Routers<'t> {
                 });
             });
             out.key("owners").object(|out| self.owners.iter().for_each(|(line, owner)| out.key(&line.to_string()).text(owner)));
-            out.key("uses").object(|out| used(text).iter().for_each(|(name, path)| out.key(name).text(path)));
+            let leaves = imported(text);
+            out.key("uses").object(|out| named(&leaves).iter().for_each(|(name, path)| out.key(name).text(path)));
         })
     }
 }
 
-/// The names that a file imports, each with its path. Lists in lists are not read.
+/// All that a file imports.
 ///
-// port: src/extractors/plugins/rust/routes.ts#useMap@10faa72f2637
-fn used(text: &str) -> Vec<(&str, Cow<'_, str>)> {
-    let mut names: Ordered<&str, Cow<str>> = Ordered::default();
-    for found in js_regex!(r"^[^\S\r\n\u2028\u2029]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);", "gm").match_all(text) {
-        let of = trim(found.get(1).unwrap_or_default());
-        let (head, items) = match js_regex!(r"^((?:\w+::)*)\{([^}]*)\}$").exec(of, 0) {
-            Some(list) => (list.get(1).unwrap_or_default(), list.get(2).unwrap_or_default().split(',').map(trim).collect()),
-            None => ("", vec![of]),
+// port: src/extractors/plugins/rust/routes.ts#useMap@14437aaf849c
+fn imported(text: &str) -> Vec<Cow<'_, str>> {
+    let uses = js_regex!(r"^[^\S\r\n\u2028\u2029]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);", "gm").match_all(text);
+    uses.flat_map(|found| leaves(found.get(1).unwrap_or_default())).collect()
+}
+
+/// The names of what is imported, each with its path.
+fn named<'a>(leaves: &'a [Cow<str>]) -> Vec<(&'a str, &'a str)> {
+    let mut names: Ordered<&str, &str> = Ordered::default();
+    for leaf in leaves {
+        let (path, name) = match leaf.split_once("@as@") {
+            Some((path, alias)) => (path, alias.split("@as@").next()),
+            None => (&**leaf, leaf.split("::").last()),
         };
-        for item in items {
-            let mut parts = js_regex!(r"\s+as\s+").split(item, Some(2)).into_iter().flatten();
-            let path = parts.next().unwrap_or_default();
-            let name = parts.next().or_else(|| path.split("::").last()).unwrap_or_default();
-            // An object of the TypeScript takes no text as its `__proto__`.
-            if !name.is_empty() && name.chars().all(is_word) && name != "__proto__" {
-                names.set(name, if head.is_empty() { path.into() } else { [head, path].concat().into() });
-            }
+        // An object of the TypeScript takes no text as its `__proto__`.
+        if let Some(name) = name.filter(|name| !name.is_empty() && name.chars().all(is_word) && *name != "__proto__") {
+            names.set(name, path);
         }
     }
     names.into_object_rows(|name| name)
@@ -108,13 +111,14 @@ mod tests {
     #[test]
     fn a_name_is_imported_with_its_path() {
         let text = "use league::clubs;\npub(crate) use crate::{\n    kits::routes as kit_routes,\n    bays, a::{b, c},\n};\nuse a::b as __proto__; use kit;\n    use a::*;\nuse m::9;\nuse n::clubs;";
-        let names: Vec<_> = used(text).into_iter().map(|(name, path)| format!("{name}={path}")).collect();
-        assert_eq!(names, ["9=m::9", "clubs=n::clubs"]);
-        let names: Vec<_> = used("use crate::{\n    kits::routes as kit_routes,\n    bays,\n};\nuse a::b\n  as c;")
-            .into_iter()
-            .map(|(name, path)| format!("{name}={path}"))
-            .collect();
-        assert_eq!(names, ["kit_routes=crate::kits::routes", "bays=crate::bays", "c=a::b"]);
+        let names = |text: &str| named(&imported(text)).into_iter().map(|(name, path)| format!("{name}={path}")).collect::<Vec<_>>();
+        assert_eq!(names(text), ["9=m::9", "clubs=n::clubs", "kit_routes=crate::kits::routes", "bays=crate::bays", "b=crate::a::b", "c=crate::a::c"]);
+        assert_eq!(names("use crate::{\n    kits::{self, routes as kit_routes},\n    bays,\n};\nuse a::b\n  as c;"), [
+            "kits=crate::kits",
+            "kit_routes=crate::kits::routes",
+            "bays=crate::bays",
+            "c=a::b"
+        ]);
     }
 
     #[test]

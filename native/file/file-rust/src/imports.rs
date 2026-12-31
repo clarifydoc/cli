@@ -8,7 +8,7 @@ use model::{closing, cut, split_top_level, without_space, Hidden, Split, Tail};
 
 /// The imports of a file, of its whole text: a declaration can have several forms.
 ///
-// port: src/extractors/plugins/rust/imports.ts#extractRustImports@3c2a14ca2a18
+// port: src/extractors/plugins/rust/imports.ts#extractRustImports@e32f5a0bbd4c
 pub fn imports<'t>(forms: &'t Forms<'t>) -> Vec<Import<'t>> {
     let text = forms.text;
     let mut all = Vec::new();
@@ -49,9 +49,7 @@ fn modules<'t>(forms: &'t Forms<'t>, text: &'t str, all: &mut Vec<Import<'t>>) {
 /// What one `use` brings: an import for each module that it names something of, in the order in which it does.
 fn uses<'t>(written: &'t str, line: u32, all: &mut Vec<Import<'t>>) {
     let first = all.len();
-    let mut leaves = Vec::new();
-    expand(collapsed(written), &mut leaves);
-    for leaf in leaves {
+    for leaf in leaves(written) {
         let (path, alias) = match leaf.rfind("@as@").filter(|at| js_regex!(r"^\w+$").test(&leaf[at + 4..])) {
             Some(at) => (cut(&leaf, 0..at), Some(cut(&leaf, at + 4..leaf.len()))),
             None => (leaf, None),
@@ -89,6 +87,15 @@ fn import_of<'a, 't>(all: &'a mut Vec<Import<'t>>, first: usize, source: Cow<'t,
         all.push(Import { source, line, ..Import::default() });
     }
     &mut all[at]
+}
+
+/// The paths of one `use`, its lists opened: `a::b::C` and `a::d@as@e` of `a::{b::C, d as e}`.
+///
+// port: src/extractors/plugins/rust/imports.ts#useLeaves@b80a1035e2a8
+pub fn leaves(written: &str) -> Vec<Cow<'_, str>> {
+    let mut leaves = Vec::new();
+    expand(collapsed(written), &mut leaves);
+    leaves
 }
 
 /// A `use` without comments and blanks. `@as@` stands for ` as `.

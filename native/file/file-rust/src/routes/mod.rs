@@ -18,7 +18,7 @@ use chains::Reading;
 
 /// The routes that a file registers, read of its lines without comments. What only the project can follow goes to `facts`.
 ///
-// port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@23991eab6d13
+// port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@3d01dfee3406
 pub fn routes<'t>(forms: &'t Forms<'t>, facts: &mut Vec<RouteFact<'t>>) -> Vec<Route<'t>> {
     let mut reading = Reading::new(forms);
     (0..forms.count()).for_each(|row| reading.read_line(row));
@@ -122,13 +122,31 @@ mod tests {
         let text = "#[get(\"/clubs/{id}\")]\n#[instrument]\n// a kit\npub async fn club(\n    id: web::Path<u32>,\n    kit: web::Query<Kit>,\n) {}\n#[rocket::post(\"/clubs/<id>/<rest..>?<page>&<all..>\", data = \"<form>\")]\nfn add(id: u32, rest: PathBuf, page: u8, form: Form<Kit>, who: CoachToken) {}\n#[route(\"/any\", method = \"GET\", method = \"put\")]\nfn any() {}\n#[route(\"/none\")]\nlet a;\nfn far() {}";
         let all = [
             "GET /clubs/{id} club ( id:route, kit:query",
-            "POST /clubs/{id}/{rest} add | CoachToken ( id:route~, rest:?, page:query, form:form, who:services~ !",
+            "POST /clubs/{id}/{rest} add | CoachToken ( id:route~, rest:route~, page:query, form:form, who:services~ !",
             "GET /any any",
             "PUT /any any",
             "any /none -",
         ];
         assert_eq!(told(text), all);
         assert_eq!(told("// #[get(\"/a\")]\nfn a() {}\n#[get(\"\")]\nfn b() {}\n#[getter(\"/c\")]\nfn c() {}"), [""; 0]);
+    }
+
+    #[test]
+    fn a_function_can_stand_behind_its_attribute() {
+        let text = "#[get(\"/kits/<id>\")] pub fn kits(id: u8) -> Json<u8> { 1 }\n#[route(\"/bays\", method = \"PUT\")] #[log] fn bays() {}\nfn drop_club() {}";
+        assert_eq!(told(text), ["GET /kits/{id} kits ( id:route~", "PUT /bays bays"]);
+    }
+
+    #[test]
+    fn a_call_of_route_ends_at_its_bracket() {
+        let body = "            let kit = load();\n".repeat(9);
+        let text = format!(
+            "fn app() {{\n    Router::new()\n        .route(\n            \"/kits\",\n            get(move || async {{\n{body}                client.delete(url)\n            }})\n            .post(kits::r#match),\n        )\n        .route(\"/open\", get(open))\n}}"
+        );
+        assert_eq!(told(&text), ["GET /kits -", "POST /kits match", "GET /open open"]);
+        // Of a call that nothing closes the lines near to it are read.
+        let text = format!("fn app() {{\n    Router::new().route(\"/kits\", get(kits)\n{body}    .post(add)");
+        assert_eq!(told(&text), ["GET /kits kits"]);
     }
 
     #[test]
