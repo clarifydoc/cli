@@ -229,7 +229,8 @@ class KeyLines {
 
 const PARSE_CACHE = new WeakMap<string[], SpecNode>();
 
-function parsedOf(lines: string[]): SpecNode {
+/** The parsed skeleton of a YAML or JSON document, cached per `lines` array. */
+export function parseSpecDocument(lines: string[]): SpecNode {
   let root = PARSE_CACHE.get(lines);
   if (!root) {
     const text = lines.join("\n");
@@ -245,9 +246,4 @@ function parsedOf(lines: string[]): SpecNode {
     PARSE_CACHE.set(lines, root);
   }
   return root;
-}
-
-/** The parsed skeleton of a YAML or JSON document, cached per `lines` array. */
-export function parseSpecDocument(lines: string[]): SpecNode {
-  return parsedOf(lines);
 }

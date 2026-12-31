@@ -16,6 +16,11 @@ import type { ParsedFunctionSpan, ParsedStructure } from "../types/language-plug
 import { extractEntities, mergeEntities } from "../extractors/entities/index.js";
 import { isTestFile } from "./test-file-detector.js";
 
+/** The lines of a source as the readers of its language get them. */
+export function linesFor(language: Language, sourceText: string): string[] {
+  return (regexSpecFor(language)?.splitLines ?? splitLines)(sourceText);
+}
+
 /**
  * Regex-based file analysis for languages without tree-sitter support,
  * or as a fallback when tree-sitter parsing fails. The per-language
@@ -36,7 +41,7 @@ export function extractWithRegex(
   const spec = regexSpecFor(language);
   if (!spec) return analysis;
 
-  const lines = presplit ?? (spec.splitLines ?? splitLines)(sourceText);
+  const lines = presplit ?? linesFor(language, sourceText);
 
   const structure = readStructure(lines, spec, parsed);
   analysis.functions = structure.functions;

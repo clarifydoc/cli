@@ -99,11 +99,11 @@ pub fn read(file: &File, spec: &Spec, hints: &FrameworkHints) -> Answer {
     }
 }
 
-// port: src/core/regex-extractor.ts#extractWithRegex@d1b94f354274
+// port: src/core/regex-extractor.ts#extractWithRegex@7a83b8d36ec7
 fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, Answer> {
     let source = Source::new(file.text);
     let of_text = OfText::new(&source, None, file, spec);
-    let texts = if spec.is_document { Texts::of_document(&source) } else { Texts::of(&source) };
+    let texts = Texts::of(&source, spec.is_document);
     let lines = texts.lines();
     let mut blanked = Blanked::default();
     let mut functions = functions(&lines, spec, &mut blanked);

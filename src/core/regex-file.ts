@@ -8,7 +8,7 @@
  * {@link readWithPatterns} is how TypeScript reads a file of a language without a grammar in use: what the patterns of its
  * `RegexLangSpec` read, and what core adds to every file. A file with a grammar it reads in file-analyzer.ts.
  */
-import { splitLines, countLines } from "../extractors/shared/source-lines.js";
+import { countLines } from "../extractors/shared/source-lines.js";
 import { ensureLanguagesLoaded, manifestFor, inferFileFrameworks, pluginFor, regexSpecFor } from "../extractors/registry.js";
 import type { CallInfo, ComplexityInfo, FileAnalysis, Language, SecurityIssue, TaintFacts } from "../types/analysis.js";
 import type { ParsedStructure, PreprocessOutcome } from "../types/language-plugin.js";
@@ -21,7 +21,7 @@ import { stampFlags, type FileFlags } from "./file-flags.js";
 import { fragmentClaim, isFragmentCandidate } from "./fragment-files.js";
 import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
 import { encodeFileAnalysis } from "./output-writer.js";
-import { extractWithRegex } from "./regex-extractor.js";
+import { extractWithRegex, linesFor } from "./regex-extractor.js";
 import { dropSecretConstants, scanSecurity } from "./security-scanner.js";
 import { mergeTaint } from "./taint-findings.js";
 import { withProjectTestDirectories } from "./test-file-detector.js";
@@ -167,7 +167,7 @@ function analyzeRegexFile(file: RegexFile, prepared: PreprocessOutcome | null, f
   const { source: rawSource, relativePath } = file;
   const { sourceText, language } = prepared ?? { sourceText: rawSource, language: file.language };
   const { read, taint } = parts;
-  const lines = (regexSpecFor(language)?.splitLines ?? splitLines)(sourceText);
+  const lines = linesFor(language, sourceText);
   const analysis = extractWithRegex(sourceText, relativePath, language, lines, read?.parsed);
   if (read) analysis.frontEnd = read.frontEnd;
   // A table of macro calls (`CLUB(Rovers, 1902)`) holds no function: nothing that parses out of it is one.

@@ -112,13 +112,8 @@ impl<'t> Line<'t> {
 pub struct Texts<'t>(Vec<Cow<'t, str>>);
 
 impl<'t> Texts<'t> {
-    pub fn of(source: &Source<'t>) -> Self {
-        Texts(source.lines())
-    }
-
-    /// As a document is read: see `Source::document_lines`.
-    pub fn of_document(source: &Source<'t>) -> Self {
-        Texts(source.document_lines())
+    pub fn of(source: &Source<'t>, is_document: bool) -> Self {
+        Texts(if is_document { source.document_lines() } else { source.lines() })
     }
 
     pub fn lines(&self) -> Vec<Line<'_>> {

@@ -110,7 +110,7 @@ fn add<'t>(class: &mut Class<'t>, entity: Class<'t>) {
 
 /// A field that stands for another entity is no column, unless a relation of its own has it for a key.
 ///
-// port: src/extractors/entities/index.ts#pruneNonColumns@1dda6f6d13c8
+// port: src/extractors/entities/index.ts#pruneNonColumns@7413b9830301
 fn drop_relation_fields(classes: &mut [Class], relations: &[Relation]) {
     let mut of_entity: LookupMap<&str, Vec<&Relation>> = LookupMap::new();
     for relation in relations {

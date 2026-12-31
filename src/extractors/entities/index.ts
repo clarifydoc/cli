@@ -168,10 +168,10 @@ function pruneNonColumns(analysis: FileAnalysis, { entities, relations }: Entity
     const fks = fkByEntity.get(own) ?? fkByEntity.get(cls.name) ?? new Set<string>();
     const settings = extractor?.settingsOf(cls);
     // A column that the extractor itself read keeps its place, also under the name of a setting (`$fillable = ["visible"]`).
-    const columns = settings && new Set(entities.filter((e) => e.name === cls.name).flatMap((e) => e.properties.map((p) => p.name)));
+    const isColumn = (name: string): boolean => entities.some((e) => e.name === cls.name && e.properties.some((p) => p.name === name));
     cls.properties = cls.properties.filter((p) => {
       // What tells the mapper what to do is no column. Which names do is the mapper's knowledge, so its plugin says it.
-      if (settings?.has(p.name) && !columns!.has(p.name)) return false;
+      if (settings?.has(p.name) && !isColumn(p.name)) return false;
       // Relation navigation fields are associations, not scalar columns
       // (but keep a field that backs a relation's foreign key).
       if (nav && nav.has(p.name) && !fks.has(p.name)) return false;

@@ -157,7 +157,7 @@ impl<'d> Node<'d> {
 
 impl<'t> Document<'t> {
     /// Reads the lines of a file. A text that begins with `{` is JSON, and a broken one says nothing.
-    // port: src/extractors/shared/spec-document.ts#parsedOf@a6992ae013c5
+    // port: src/extractors/shared/spec-document.ts#parseSpecDocument@f328dd66a11d
     pub fn read(reading: &'t Reading) -> Result<Document<'t>, TooDeep> {
         let lines = reading.lines;
         if lines.iter().find(|line| !line.is_blank()).map_or(0, Line::first) != b'{' {

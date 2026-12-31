@@ -214,7 +214,7 @@ pub const LISTS: [&str; 8] = ["routes", "dataSources", "dataMutations", "subComp
 
 /// What stands behind them where there is something in it. The texts of constants (`stringConstants`) are none of them, and
 /// who gives `moduleValues` has taken every credential out of them first: nothing here does.
-// port: src/core/regex-extractor.ts#extractWithRegex@d1b94f354274
+// port: src/core/regex-extractor.ts#extractWithRegex@7a83b8d36ec7
 pub const FURTHER_LISTS: [&str; 36] = [
     "routeFacts",
     "uiComponents",
@@ -325,7 +325,7 @@ impl<'a> Facts<'a> {
     /// fields. The fields of an entity are its columns: what stands for another entity (`SaidBy::Mapper`) is none and is left
     /// out here, for every language. A relation from such a field stays. No language read here has a mapper whose settings
     /// are fields of the entity (`settingsOf` in TypeScript).
-    // port: src/extractors/entities/index.ts#pruneNonColumns@1dda6f6d13c8
+    // port: src/extractors/entities/index.ts#pruneNonColumns@7413b9830301
     pub fn classes(&mut self, mut classes: Vec<Class>, relations: &[Relation]) {
         let of_class = by_class(relations);
         if self.is_after {
