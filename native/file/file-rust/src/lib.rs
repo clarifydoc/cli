@@ -25,6 +25,7 @@ mod module_calls;
 mod module_privacy;
 mod module_refs;
 mod nest_spans;
+mod once;
 mod own_handlers;
 mod own_servers;
 mod params;

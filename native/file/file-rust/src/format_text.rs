@@ -3,12 +3,15 @@
 use js_regex::js_regex;
 use model::{is_space, trim, trim_start};
 
+use crate::syntax::arguments;
+
 /// The text of a template with its arguments in their places: a text that is written there as it is, all else as `${…}`.
 /// `{name}` stands for the variable of that name. None: nothing of it is written out, or there is no telling what stands in a
 /// place (`{club}` of an argument `club = …`, `{3}` of two arguments).
 ///
 // port: src/extractors/plugins/rust/data-sources.ts#renderFormat@4214f9298b27
-pub fn render_format(template: &str, arguments: &[&str]) -> Option<String> {
+pub fn render_format(template: &str, list: &str) -> Option<String> {
+    let arguments = arguments(list);
     let mut arguments_left = arguments.iter();
     let (mut has_text, mut is_whole) = (false, true);
     let out = js_regex!(r"\{\{|\}\}|\{([^{}]*)\}|[^{}]+", "g").replace_with(template, |found| {
@@ -59,16 +62,16 @@ mod tests {
 
     #[test]
     fn an_argument_stands_in_its_place() {
-        let told = |template, arguments: &[&str]| render_format(template, arguments).unwrap_or_default();
-        assert_eq!(told("/clubs/{}/{:?}", &[" club.id( 1 )", "\"home\""]), "/clubs/${club.id(1)}/home");
-        assert_eq!(told("{{{1}}}/{base}/{}", &["\"a\"", "b == c"]), "{${b==c}}/${base}/a");
-        assert_eq!(told("/{}", &[]), "/${}");
+        let told = |template, list| render_format(template, list).unwrap_or_default();
+        assert_eq!(told("/clubs/{}/{:?}", " club.id( 1 ), \"home\""), "/clubs/${club.id(1)}/home");
+        assert_eq!(told("{{{1}}}/{base}/{}", "\"a\", b == c"), "{${b==c}}/${base}/a");
+        assert_eq!(told("/{}", ""), "/${}");
     }
 
     #[test]
     fn a_template_that_does_not_say_enough_is_none() {
-        assert_eq!(render_format("{}{base}", &["club"]), None);
-        assert_eq!(render_format("/{club}", &["club = 1"]), None);
-        assert_eq!(render_format("/{2}", &["club"]), None);
+        assert_eq!(render_format("{}{base}", "club"), None);
+        assert_eq!(render_format("/{club}", "club = 1"), None);
+        assert_eq!(render_format("/{2}", "club"), None);
     }
 }

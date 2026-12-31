@@ -2,14 +2,13 @@
 //! (`src/extractors/plugins/rust/member-effects.ts`).
 
 use std::borrow::Cow;
-use std::cell::OnceCell;
 
 use file_core::{Blanked, Line};
 use file_program::{Code, Forms, Function, Import, Uses, Variable};
 use js_regex::{built, js_regex, JsRegex};
 use lookup::LookupSet;
 
-use crate::imports::imports;
+use crate::once::Once;
 
 /// Where a statement begins that stores something: on a line, behind another one, or in an arm of a `match`.
 // port: src/extractors/plugins/rust/member-effects.ts#START@cddf7fc9083b
@@ -43,25 +42,23 @@ pub fn static_variables<'t>(forms: &Forms<'t>) -> Vec<Variable<'t>> {
 }
 
 /// What the functions of a file are read with.
-pub struct Effects<'t> {
-    forms: &'t Forms<'t>,
+pub struct Effects<'t, 'o> {
+    once: &'o Once<'t>,
     /// The lines without their strings and comments.
     code: Code<'t>,
     /// The names of its `static mut` items.
     statics: LookupSet<&'t str>,
-    /// They are asked for by a name that is written like the one of such an item.
-    imports: OnceCell<Vec<Import<'t>>>,
 }
 
-impl<'t> Effects<'t> {
+impl<'t, 'o> Effects<'t, 'o> {
     #[inline(never)]
-    pub fn of(forms: &'t Forms<'t>) -> Self {
+    pub fn of(once: &'o Once<'t>) -> Self {
+        let forms = once.forms;
         let mut blanked = Blanked::default();
         Effects {
-            forms,
+            once,
             code: forms.joined(|row, text| text.push_str(blanked.line(&forms.raw[row]))),
             statics: static_variables(forms).into_iter().map(|variable| variable.name).collect(),
-            imports: OnceCell::new(),
         }
     }
 
@@ -133,21 +130,17 @@ impl<'t> Effects<'t> {
         }
     }
 
-    // port: src/extractors/plugins/rust/member-effects.ts#importsOfLines@de6767eb990b
-    fn imports(&self) -> &[Import<'t>] {
-        self.imports.get_or_init(|| imports(self.forms))
-    }
-
     /// The path of a module from where the `use` of its first name begins. A name that no `use` brings is a module of the
     /// file's own.
     ///
+    // port: src/extractors/plugins/rust/member-effects.ts#importsOfLines@de6767eb990b
     // port: src/extractors/plugins/rust/member-effects.ts#expandModulePath@c045e5989033
     fn whole_path(&self, path: &'t str) -> Cow<'t, str> {
         let (head, rest) = path.find("::").map_or((path, ""), |at| path.split_at(at));
         if matches!(head, "crate" | "self" | "super") {
             return path.into();
         }
-        match self.imports().iter().find(|import| import.specifiers.iter().any(|name| name == head)) {
+        match self.once.imports().iter().find(|import| import.specifiers.iter().any(|name| name == head)) {
             Some(import) => [&*import.source, "::", import.own_name(head), rest].concat().into(),
             None => path.into(),
         }
@@ -159,7 +152,7 @@ impl<'t> Effects<'t> {
     fn module_of(&self, name: &str) -> Option<Cow<'t, str>> {
         let brings = |import: &&Import| import.source != "self" && import.specifiers.iter().any(|known| known == name) && import.own_name(name) == name;
         // An empty path is no module.
-        self.imports().iter().find(brings).map(|import| import.source.clone()).filter(|source| !source.is_empty())
+        self.once.imports().iter().find(brings).map(|import| import.source.clone()).filter(|source| !source.is_empty())
     }
 }
 
@@ -181,7 +174,7 @@ mod tests {
             function.params = vec![param("self", Some("Self")), param("club", Some("Club")), param("any", None)];
             let local = |name: &'static str, soft| Local { name: name.into(), of: "Kit".into(), soft, ..Local::default() };
             function.locals = vec![local("kit", false), local("soft", true)];
-            Effects::of(forms).add(&mut function);
+            Effects::of(&Once::new(forms)).add(&mut function);
             [told(&function.field_writes), told(&function.field_reads)]
         })
     }

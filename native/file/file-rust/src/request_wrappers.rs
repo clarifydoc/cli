@@ -15,10 +15,11 @@
 use std::borrow::Cow;
 
 use file_core::is_http_verb;
-use file_program::{code_of, DataSource, Forms, Language, PathCall};
+use file_program::{code_of, DataSource, Language, PathCall};
 use js_regex::{column, js_regex};
 use model::{is_space, trim, trim_end};
 
+use crate::once::Once;
 use crate::rust_code::{argument_spans, type_name, RustCode, Written};
 use crate::syntax::closing_in_code;
 use crate::text::last_units;
@@ -179,11 +180,12 @@ pub fn client_requests<'t>(code: &RustCode<'t>) -> Vec<DataSource<'t>> {
 // port: src/extractors/plugins/rust/request-wrappers.ts#rustPathArgCalls@8f0ae36b2f87
 // port: src/extractors/plugins/rust/request-wrappers.ts#CHAIN_CALL_RE@f5b2b18bd15d
 // port: src/extractors/plugins/rust/request-wrappers.ts#BARE_CALL_RE@5dc787828894
-pub fn path_calls<'t>(forms: &'t Forms<'t>) -> Vec<PathCall<'t>> {
+pub fn path_calls<'t>(once: &Once<'t>) -> Vec<PathCall<'t>> {
+    let forms = once.forms;
     if !js_regex!(r#"["(]\s*\/|path|url|uri"#, "i").test(forms.text) {
         return Vec::new();
     }
-    let code = RustCode::of(forms);
+    let code = once.code();
     let mut all = Vec::new();
     // The strings of a line stand here, so that `get("/clubs")` is no `get()` in the middle of a chain.
     let chain = js_regex!(r"(?<![\w.:)\]>])(self|[a-z_]\w*)((?:\s*\.\s*[a-z_]\w*(?:\s*\(\s*\))?)*)\s*\.\s*([a-z_]\w*)\s*\(", "g");
@@ -198,7 +200,7 @@ pub fn path_calls<'t>(forms: &'t Forms<'t>) -> Vec<PathCall<'t>> {
             head => code.function_at(at).and_then(|function| function.param(head)).and_then(type_name),
         };
         let Some((of, called)) = of.zip(found.span(3)) else { continue };
-        let Some(call) = given_a_path(&code, called.start, &forms.kept_text[called], found.end() - 1) else { continue };
+        let Some(call) = given_a_path(code, called.start, &forms.kept_text[called], found.end() - 1) else { continue };
         let fields = found.get(2).unwrap_or_default().split('.').map(without_spaces).filter(|field| !field.is_empty());
         all.push(PathCall { receiver_type: Some(Cow::Borrowed(of)), receiver_fields: fields.collect(), ..call });
     }
@@ -207,7 +209,7 @@ pub fn path_calls<'t>(forms: &'t Forms<'t>) -> Vec<PathCall<'t>> {
         if KEYWORDS.contains(&name) || js_regex!(r"\bfn\s+$").test(last_units(&forms.code_text[..found.start()], 8)) {
             continue;
         }
-        all.extend(given_a_path(&code, found.start(), name, found.end() - 1));
+        all.extend(given_a_path(code, found.start(), name, found.end() - 1));
     }
     all.sort_by_key(|call| call.line);
     all
@@ -311,7 +313,7 @@ const A: X = client.request(Method::HEAD, address(path));
     }
 
     fn given(text: &str) -> Vec<String> {
-        with_forms(text, |forms| path_calls(forms).iter().map(record).collect())
+        with_forms(text, |forms| path_calls(&Once::new(forms)).iter().map(record).collect())
     }
 
     #[test]

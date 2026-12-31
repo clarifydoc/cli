@@ -82,7 +82,7 @@ struct Reader<'t, 'r> {
     privacy: Privacy<'t>,
     stated: Stated<'t>,
     /// What the file's `use` lines name, where it uses a framework that wraps shared state.
-    used: Option<Used<'t>>,
+    used: Option<&'r Used<'t>>,
 }
 
 /// What stands around a function: the bounds and names of its block, and the type of `self`.
@@ -125,7 +125,7 @@ impl<'t> Reader<'t, '_> {
         if function.end_line > function.line {
             element_types::add(function, &self.forms.raw, self.plain, &self.stated, around.own);
         }
-        if let Some(used) = &self.used {
+        if let Some(used) = self.used {
             state_wrappers::add(function, used);
         }
     }
@@ -323,7 +323,7 @@ fn condition(decorators: &[Cow<str>]) -> Option<String> {
 
 // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@9385af5d019e
 pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
-    let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default(), used: Used::of(forms) };
+    let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default(), used: program.once.used() };
     let mut classes = declared(forms, program);
     classes.iter_mut().for_each(|class| reader.read_declaration(class));
     for class in &classes {
@@ -415,7 +415,7 @@ pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>
             function.restricted_late = true;
         }
     }
-    let effects = Effects::of(forms);
+    let effects = Effects::of(&program.once);
     let own = classes.iter_mut().filter(|class| class.kind != Some(ClassKind::Interface)).flat_map(|class| &mut class.methods);
     for function in functions.iter_mut().chain(own) {
         effects.add(function);

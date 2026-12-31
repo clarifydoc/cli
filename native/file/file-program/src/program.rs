@@ -114,6 +114,13 @@ pub struct Texts<'t> {
     pub text: &'t str,
 }
 
+impl Texts<'_> {
+    /// Whether the language changed the text that the file has.
+    pub fn is_changed(&self) -> bool {
+        !std::ptr::eq(self.forms, self.written)
+    }
+}
+
 /// The reading of one file. What a language reads once and asks for several times lies in its own type.
 ///
 /// The functions stand here in the order in which `extractWithRegex` (`src/core/regex-extractor.ts`) asks for them.

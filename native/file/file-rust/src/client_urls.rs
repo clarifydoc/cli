@@ -84,7 +84,7 @@ fn without_end(value: &str) -> &str {
 // port: src/extractors/plugins/rust/data-sources.ts#renderInlineFormat@fafb2d1a677a
 fn formatted(value: &str) -> Option<String> {
     let call = js_regex!(r#"^format!\s*\(\s*"([^"]*)"\s*,?([\s\S]*)\)$"#).exec(value, 0)?;
-    render_format(call.get(1)?, &arguments(call.get(2)?))
+    render_format(call.get(1)?, call.get(2)?)
 }
 
 /// The address `${base}/clubs` with what the variable `base` holds, where that is an address too.
@@ -114,7 +114,7 @@ pub fn of_format(forms: &Forms, row: usize, verb_at: usize) -> Address {
         return Address::Unknown;
     }
     let call = js_regex!(r#"^\s*"([^"]*)"\s*,?([\s\S]*)$"#).exec(&text[head.end()..close], 0);
-    let address = call.and_then(|call| render_format(call.get(1)?, &arguments(call.get(2)?)));
+    let address = call.and_then(|call| render_format(call.get(1)?, call.get(2)?));
     // `club:{}` is a key.
     let is_address = |text: &String| js_regex!(r"^(?:[a-z][a-z0-9+.-]*:\/\/|\/|\$\{[^}]*\}\/)", "i").test(&**text);
     address.filter(is_address).map(|address| with_its_base(forms, row, address)).into()
@@ -193,7 +193,7 @@ fn made_by(text: &str, from: usize, given: &[&str], is_all: bool) -> Option<Stri
         r#"^\s*(?:return\s+)?(?:&\s*)?((?:self\.)?[A-Za-z_]\w*)\.join\(\s*&?\s*([A-Za-z_]\w*)\s*\)(?:\s*\?|\.unwrap\(\)|\.expect\("[^"]*"\)|\.to_string\(\)|\.as_str\(\))*\s*;?\s*$"#
     );
     let (template, joined) = match format.exec(&*body, 0) {
-        Some(found) => (render_format(found.get(1)?, &arguments(found.get(2)?))?, None),
+        Some(found) => (render_format(found.get(1)?, found.get(2)?)?, None),
         None => {
             let found = join.exec(&*body, 0).filter(|_| is_all)?;
             let (base, path) = (found.get(1)?, found.get(2)?);

@@ -13,8 +13,9 @@
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
 
-use file_program::{BaseRef, DataSource, Forms, PathCall};
+use file_program::{BaseRef, DataSource, PathCall};
 use js_regex::{built, dynamic, js_regex, JsRegex};
 use lookup::LookupMap;
 use model::{trim, trim_end, trim_start};
@@ -22,6 +23,7 @@ use model::{trim, trim_end, trim_start};
 use crate::bindings::{Binding, Names};
 use crate::format_text::render_format;
 use crate::inline_tests::is_test_attribute;
+use crate::once::Once;
 use crate::rust_code::RustCode;
 use crate::syntax::{arguments, closing, closing_in_code};
 use crate::test_modules::is_for_tests;
@@ -40,46 +42,32 @@ const SAME_VALUE: &str = r#"(?:\?|\.await|\.(?:unwrap|port|ip|to_string|to_owned
 /// Marks the requests that go to such a server.
 ///
 // port: src/extractors/plugins/rust/own-servers.ts#markOwnServerRequests@383cfd6c7d24
-pub fn mark_requests<'t>(forms: &'t Forms<'t>, sources: &mut [DataSource<'t>]) {
-    let servers = Lazy::new(forms);
+pub fn mark_requests<'t>(once: &Once<'t>, sources: &mut [DataSource<'t>]) {
     for source in sources.iter_mut().filter(|source| source.kind == "api-call" && source.base.is_none()) {
-        source.base = source.target.as_deref().and_then(|address| servers.server_of(address, source.line));
+        source.base = source.target.as_deref().and_then(|address| server_of(once, address, source.line));
     }
 }
 
 /// Marks the arguments that are an address of such a server.
 ///
 // port: src/extractors/plugins/rust/own-servers.ts#markOwnServerArguments@9a513ce1340c
-pub fn mark_arguments<'t>(forms: &'t Forms<'t>, calls: &mut [PathCall<'t>]) {
-    let servers = Lazy::new(forms);
+pub fn mark_arguments<'t>(once: &Once<'t>, calls: &mut [PathCall<'t>]) {
     for call in calls {
-        let bases: Vec<_> = call.arguments.iter().map(|argument| servers.server_of(argument.as_deref()?, call.line)).collect();
+        let bases: Vec<_> = call.arguments.iter().map(|argument| server_of(once, argument.as_deref()?, call.line)).collect();
         if bases.iter().any(Option::is_some) {
             call.bases = bases;
         }
     }
 }
 
-/// The servers of a file, which is read for the first address whose host is no text.
-struct Lazy<'t> {
-    forms: &'t Forms<'t>,
-    servers: OnceCell<Option<OwnServers<'t>>>,
-}
-
-impl<'t> Lazy<'t> {
-    fn new(forms: &'t Forms<'t>) -> Self {
-        Lazy { forms, servers: OnceCell::new() }
-    }
-
-    /// The server that an address on a line stands for, by the first name in it.
-    ///
-    // port: src/extractors/plugins/rust/own-servers.ts#ownServerRefs@ee720e2dd4a7
-    // port: src/extractors/plugins/rust/own-servers.ts#OWN_SERVER@5989a9ca0551
-    fn server_of(&self, address: &str, line: u32) -> Option<BaseRef<'t>> {
-        let holes = host_holes(address)?;
-        let servers = self.servers.get_or_init(|| OwnServers::of(self.forms)).as_ref()?;
-        servers.has_all(&holes, line).then(|| BaseRef { kind: "own-server", key: Cow::Owned(holes[0].to_string()) })
-    }
+/// The server that an address on a line stands for, by the first name in it. The file is asked for its servers by the first
+/// address whose host is no text.
+///
+// port: src/extractors/plugins/rust/own-servers.ts#ownServerRefs@ee720e2dd4a7
+// port: src/extractors/plugins/rust/own-servers.ts#OWN_SERVER@5989a9ca0551
+fn server_of<'t>(once: &Once<'t>, address: &str, line: u32) -> Option<BaseRef<'t>> {
+    let holes = host_holes(address)?;
+    once.servers()?.has_all(&holes, line).then(|| BaseRef { kind: "own-server", key: Cow::Owned(holes[0].to_string()) })
 }
 
 /// What the host of an address is made of: `ip` and `port` of `http://${ip}:${port}/x`, `base` of `${base}/x`. None: a text, or
@@ -109,7 +97,7 @@ fn host_holes(address: &str) -> Option<Vec<&str>> {
 
 /// A file with a test that can start a server.
 pub struct OwnServers<'t> {
-    pub code: RustCode<'t>,
+    pub code: Rc<RustCode<'t>>,
     /// The names of each function, once they are asked for.
     names: Vec<OnceCell<Names<'t>>>,
     /// What was found of a listener, by the place of its function, and of a function.
@@ -134,13 +122,14 @@ struct Module {
 impl<'t> OwnServers<'t> {
     // port: src/extractors/plugins/rust/own-servers.ts#OwnServers.of@f27ffe7d4336
     // port: src/extractors/plugins/rust/own-servers.ts#OwnServers.constructor@a63aa2e75a48
-    fn of(forms: &'t Forms<'t>) -> Option<Self> {
+    pub fn of(once: &Once<'t>) -> Option<Self> {
+        let forms = once.forms;
         if !js_regex!(r"\bserve\s*\(|\bMockServer\b|\bmockito\b").test(forms.text)
             || !js_regex!(r"\baxum\b|\bwiremock\b|\bhttpmock\b|\bmockito\b").test(forms.text)
         {
             return None;
         }
-        let code = RustCode::of(forms);
+        let code = Rc::clone(once.code());
         let text = forms.code_text;
         let modules = js_regex!(r"\bmod\s+\w+\s*\{", "g").match_all(text).filter_map(|found| {
             let from = found.end() - 1;
@@ -160,7 +149,7 @@ impl<'t> OwnServers<'t> {
             }
             open.push(index);
             // The name alone means no method.
-            if !code.types.iter().any(|block| block.from < function.at && function.at < block.to) {
+            if code.type_at(function.at).is_none() {
                 by_name.entry(function.name).or_default().push(index);
             }
         }
@@ -208,7 +197,7 @@ impl<'t> OwnServers<'t> {
             return false;
         }
         if let Some(call) = js_regex!(r#"^&?\s*format!\s*\(\s*"([^"\\]*)"\s*,?([\s\S]*)\)$"#).exec(trim(value), 0) {
-            let address = render_format(call.get(1).unwrap_or_default(), &arguments(call.get(2).unwrap_or_default()));
+            let address = render_format(call.get(1).unwrap_or_default(), call.get(2).unwrap_or_default());
             let holes = address.as_deref().and_then(host_holes);
             return holes.is_some_and(|holes| holes.iter().all(|hole| self.is_address(function, hole, at, steps + 1)));
         }
@@ -494,8 +483,9 @@ pub mod tests {
     /// The own server of each request for matches in a file, `-` for none.
     fn servers(text: &str) -> Vec<String> {
         with_forms(text, |forms| {
-            let mut all = sources(forms);
-            mark_requests(forms, &mut all);
+            let once = Once::new(forms);
+            let mut all = sources(&once);
+            mark_requests(&once, &mut all);
             let requests = all.iter().filter(|source| source.target.as_deref().is_some_and(|target| target.contains("matches")));
             requests.map(|source| source.base.as_ref().map_or("-", |base| &base.key).to_string()).collect()
         })
@@ -606,8 +596,9 @@ pub mod tests {
     fn an_argument_is_an_address() {
         let body = [&serve(OWN), "fetch_matches(&client, &format!(\"http://{address}\"), \"token\").await;\nfetch_matches(&client, \"/a\");"].concat();
         with_forms(&test_file(&body, ""), |forms| {
-            let mut calls = path_calls(forms);
-            mark_arguments(forms, &mut calls);
+            let once = Once::new(forms);
+            let mut calls = path_calls(&once);
+            mark_arguments(&once, &mut calls);
             let told = |call: &PathCall| call.bases.iter().map(|base| base.as_ref().map_or("-", |base| &base.key).to_string()).collect::<Vec<_>>();
             let all: Vec<_> = calls.iter().filter(|call| call.callee == "fetch_matches").map(told).collect();
             assert_eq!(all, [vec!["-", "address", "-"], vec![]]);

@@ -6,12 +6,12 @@
 use std::borrow::Cow;
 
 use file_core::undecorated;
-use file_program::{Forms, Function, Local};
+use file_program::{Function, Local};
 use js_regex::js_regex;
 use lookup::LookupMap;
 use model::trim;
 
-use crate::imports::imports;
+use crate::once::Once;
 use crate::params::split_list;
 use crate::type_steps::next;
 
@@ -35,12 +35,12 @@ impl<'t> Used<'t> {
     ///
     // port: src/extractors/plugins/rust/state-wrappers.ts#usedPaths@11236480fa03
     // port: src/extractors/plugins/rust/state-wrappers.ts#FRAMEWORK@e60a09bd4753
-    pub fn of(forms: &'t Forms<'t>) -> Option<Self> {
-        if !js_regex!(r"\b(?:activitypub_federation|actix_web|axum|poem|rocket|tauri)\b").test(forms.text) {
+    pub fn of(once: &Once<'t>) -> Option<Self> {
+        if !js_regex!(r"\b(?:activitypub_federation|actix_web|axum|poem|rocket|tauri)\b").test(once.forms.text) {
             return None;
         }
         let mut out = LookupMap::new();
-        for import in imports(forms) {
+        for import in once.imports() {
             for name in &import.specifiers {
                 out.entry(name.clone()).or_insert_with(|| [&*import.source, "::", import.own_name(name)].concat());
             }

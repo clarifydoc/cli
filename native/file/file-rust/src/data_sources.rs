@@ -1,7 +1,6 @@
 //! Statements, requests, messages and variables of the environment (`src/extractors/plugins/rust/data-sources.ts`).
 
 use std::borrow::Cow;
-use std::cell::LazyCell;
 
 use file_program::{sql_strings, DataSource, Forms};
 use js_regex::{column, js_regex, Match};
@@ -9,20 +8,21 @@ use model::{trim_end, trim_start};
 
 use crate::client_urls::{of_format, of_helper, of_variable, Address};
 use crate::diesel_tables::{line_above, written_by, Tables};
+use crate::once::Once;
 use crate::raw_strings::on_their_lines;
 use crate::request_wrappers;
-use crate::rust_code::RustCode;
 
 /// The places where a file reads and writes data: its statements, the requests whose method is an argument, and then line by
 /// line what a line has first of a table, a request, a variable of the environment and a message.
 ///
 // port: src/extractors/plugins/rust/data-sources.ts#extractRustDataSources@be1139823141
-pub fn sources<'t>(forms: &'t Forms<'t>) -> Vec<DataSource<'t>> {
+pub fn sources<'t>(once: &Once<'t>) -> Vec<DataSource<'t>> {
+    let forms = once.forms;
     let mut all: Vec<DataSource<'t>> = sql_strings::sources(on_their_lines(forms.text).split('\n'));
     let tables = Tables::of(forms.text);
     // The functions of a file that makes a request.
-    let code = LazyCell::new(|| js_regex!(r"client|reqwest|ureq|surf", "i").test(forms.text).then(|| RustCode::of(forms)));
-    if let Some(code) = &*code {
+    let code = js_regex!(r"client|reqwest|ureq|surf", "i").test(forms.text).then(|| once.code());
+    if let Some(code) = code {
         all.extend(request_wrappers::client_requests(code));
     }
     // The tables that the statement around a line was told to read or write.
@@ -63,7 +63,7 @@ pub fn sources<'t>(forms: &'t Forms<'t>) -> Vec<DataSource<'t>> {
         if let Some((call, is_chained)) = client_call(forms, row) {
             let is_param = |name: &str| {
                 let at = forms.start_of(row) + (text.len() - trim_start(text).len());
-                code.as_ref().and_then(|code| code.function_at(at)).is_some_and(|function| function.param(name).is_some())
+                code.and_then(|code| code.function_at(at)).is_some_and(|function| function.param(name).is_some())
             };
             let begins = if is_chained { text.len() - trim_start(text).len() } else { call.start() };
             all.push(DataSource {
@@ -149,7 +149,7 @@ mod tests {
     fn told(text: &str) -> Vec<String> {
         with_forms(text, |forms| {
             let one = |of: &DataSource| format!("{} {} {} {} {:?}", of.line, of.name, of.target.as_deref().unwrap_or("-"), of.access.unwrap_or("-"), of.column);
-            sources(forms).iter().map(one).collect()
+            sources(&Once::new(forms)).iter().map(one).collect()
         })
     }
 

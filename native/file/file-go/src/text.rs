@@ -1,17 +1,20 @@
 //! The lines of a file in the forms that Go is read in: each is made once, and all that is read of a line is borrowed from it.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 use file_core::{Blanked, Line};
-use file_program::{Body, Code, Forms};
+use file_program::{Body, Code, Forms, Import};
 use lookup::LookupMap;
 
+use crate::imports;
 use crate::signature::{first_of, Signature};
 use crate::syntax::{cut_at_slashes, without_code_in_strings, without_comment, without_literals};
 
 /// The lines of a file, by their places from 0. One behind the last is empty.
 pub struct Text<'t> {
     pub forms: &'t Forms<'t>,
+    imports: OnceCell<Vec<Import<'t>>>,
     /// Without its comment.
     plain: Vec<&'t str>,
     /// Without its comment, and with `""` for each string: places in it are no places of the line.
@@ -65,14 +68,14 @@ pub fn with_spaces<'c>(blanked: &'c str, forms: &Forms) -> Cow<'c, str> {
 }
 
 /// What is told of the strings of a file to others: a blanked one has a space for each of its signs there.
-pub struct Told<'f> {
-    text: &'f Text<'f>,
+pub struct Told<'f, 't> {
+    text: &'f Text<'t>,
     /// Whether white space that was read is that of a blanked string, and not of the file itself.
     is_blanked: LookupMap<String, bool>,
 }
 
-impl<'f> Told<'f> {
-    pub fn new(text: &'f Text<'f>) -> Self {
+impl<'f, 't> Told<'f, 't> {
+    pub fn new(text: &'f Text<'t>) -> Self {
         Told { text, is_blanked: LookupMap::new() }
     }
 
@@ -121,7 +124,11 @@ impl<'t> Text<'t> {
         for (row, first) in (0..forms.count()).filter_map(|row| Some((row, first_of(forms, row)?))) {
             signatures.insert(row, first);
         }
-        Text { forms, plain, code, blanked, cut, served, signatures }
+        Text { imports: OnceCell::new(), forms, plain, code, blanked, cut, served, signatures }
+    }
+
+    pub fn imports(&self) -> &[Import<'t>] {
+        self.imports.get_or_init(|| imports::imports(self))
     }
 
     pub fn count(&self) -> usize {

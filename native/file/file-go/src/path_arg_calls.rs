@@ -10,7 +10,6 @@ use js_regex::{column, dynamic, js_regex, Match};
 use lookup::{LookupMap, LookupSet};
 
 use crate::functions::{function_at, GoFunction};
-use crate::imports::imports;
 use crate::module_values::terms;
 use crate::mq_destinations::{arguments, arguments_at};
 use crate::scope::{is_name, string_literal};
@@ -145,7 +144,7 @@ pub fn is_too_long(address: &str) -> bool {
 ///
 // port: src/extractors/plugins/go/path-arg-calls.ts#extractGoPathArgCalls@b68f617dac29
 pub fn calls<'t>(text: &Text<'t>, functions: &[GoFunction<'t>]) -> Vec<PathCall<'t>> {
-    let packages = LazyCell::new(|| imports(text).into_iter().flat_map(|import| import.specifiers).collect::<LookupSet<_>>());
+    let packages = LazyCell::new(|| text.imports().iter().flat_map(|import| &import.specifiers).map(|name| &**name).collect::<LookupSet<_>>());
     let is_library = |name: &str| LIBRARY.contains(&name) || !packages.contains(name);
     let mut all = Vec::new();
     for function in functions {

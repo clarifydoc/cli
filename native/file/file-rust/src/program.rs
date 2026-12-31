@@ -4,14 +4,16 @@ use file_core::{is_keyword, Facts, File};
 use file_program::{inline_body_column, place_of_name, Body, Class, Code, Declared, Draft, Entities, Function, Head, Import, LiteralRules, Made, Texts};
 use js_regex::js_regex;
 
+use crate::once::Once;
 use crate::test_modules::TestModules;
 use crate::{
-    classes, data_sources, embedded_files, entities, event_dispatch, imports, inline_tests, locals, member_effects, module_calls, module_refs, own_servers,
-    params, path_heads, request_wrappers, rocket_mounts, routes, struct_receivers, text, type_aliases, url_helpers, Rust,
+    classes, data_sources, embedded_files, entities, event_dispatch, inline_tests, locals, member_effects, module_calls, module_refs, own_servers, params,
+    path_heads, request_wrappers, rocket_mounts, routes, struct_receivers, text, type_aliases, url_helpers, Rust,
 };
 
 pub struct Program<'t> {
     texts: Texts<'t>,
+    pub once: Once<'t>,
     /// The text of the file as it is written.
     source: &'t str,
     /// The lines as bodies are read.
@@ -45,7 +47,7 @@ pub fn is_open(line: &str) -> bool {
 impl<'t> file_program::Program<'t> for Program<'t> {
     fn new(texts: Texts<'t>, file: &File<'t>) -> Self {
         let name = file.path.rsplit('/').next();
-        Program { texts, source: file.text, plain: text::plain(texts.forms), is_root: matches!(name, Some("main.rs" | "lib.rs")) }
+        Program { texts, once: Once::new(texts.forms), source: file.text, plain: text::plain(texts.forms), is_root: matches!(name, Some("main.rs" | "lib.rs")) }
     }
 
     // port: src/extractors/plugins/rust/index.ts#rustSpec@474f5083c9ff
@@ -87,7 +89,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     }
 
     fn imports(&self) -> Vec<Import<'t>> {
-        imports::imports(self.texts.forms)
+        self.once.imports().to_vec()
     }
 
     /// They are read of the lines without comments. What a test serves is there for it alone.
@@ -102,10 +104,12 @@ impl<'t> file_program::Program<'t> for Program<'t> {
 
     /// The TypeScript reads a file again of which it blanked strings, and does not look for the servers of its tests then.
     fn data_sources(&self, _draft: &Draft<'t>, facts: &mut Facts) -> Vec<u32> {
-        let Texts { forms, written, .. } = self.texts;
-        let mut sources = data_sources::sources(written);
-        if std::ptr::eq(forms, written) {
-            own_servers::mark_requests(forms, &mut sources);
+        let mut sources;
+        if self.texts.is_changed() {
+            sources = data_sources::sources(&Once::new(self.texts.written));
+        } else {
+            sources = data_sources::sources(&self.once);
+            own_servers::mark_requests(&self.once, &mut sources);
         }
         facts.list("dataSources", &sources);
         Vec::new()
@@ -122,10 +126,10 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     fn lists(&self, _draft: &Draft<'t>, facts: &mut Facts) {
         tell(facts, "pathReferences", &module_refs::files(self.texts.forms));
         let forms = self.texts.forms;
-        facts.list("typeAliases", &type_aliases::aliases(forms));
+        facts.list("typeAliases", &type_aliases::aliases(&self.once));
         facts.list("messageHandlers", &event_dispatch::registrations(forms));
-        let mut calls = request_wrappers::path_calls(forms);
-        own_servers::mark_arguments(forms, &mut calls);
+        let mut calls = request_wrappers::path_calls(&self.once);
+        own_servers::mark_arguments(&self.once, &mut calls);
         facts.list("pathArgCalls", &calls);
         facts.list("packageVariables", &member_effects::static_variables(forms));
     }

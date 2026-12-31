@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use file_core::is_secret_constant;
 use js_regex::{dynamic, js_regex, units};
 use lookup::{LookupMap, LookupSet};
-use model::{is_space, split_top_level, Split, Tail};
+use model::{is_space, split_top_level, Ordered, Split, Tail};
 
 use crate::functions::opened;
 use crate::scope::{is_name, string_literal};
@@ -33,7 +33,7 @@ pub fn terms(value: &str) -> Vec<&str> {
 }
 
 /// The lines of the body that a line opens.
-fn body<'a>(text: &'a Text, row: usize) -> impl Iterator<Item = usize> + 'a {
+fn body<'a, 't>(text: &'a Text<'t>, row: usize) -> impl Iterator<Item = usize> + use<'a, 't> {
     let mut depth = opened(text.raw(row));
     (row + 1..text.count()).take_while(move |row| {
         let is_open = depth > 0;
@@ -179,8 +179,8 @@ fn of_package<'t>(text: &Text<'t>) -> Values<'t> {
         return Vec::new();
     }
     let defaults = defaults(text);
-    let mut all: Vec<(&'t str, Cow<'t, str>, bool)> = Vec::new();
-    let mut places: LookupMap<&'t str, usize> = LookupMap::new();
+    // Each with whether all of its declarations say the same.
+    let mut all: Ordered<&'t str, (Cow<'t, str>, bool)> = Ordered::default();
     let (mut depth, mut in_group) = (0, false);
     for row in 0..text.count() {
         let line = text.raw(row);
@@ -200,22 +200,14 @@ fn of_package<'t>(text: &Text<'t>) -> Values<'t> {
             };
             let named = found.and_then(|found| Some((found.get(1)?, text_of(found.get(2)?, &defaults)?)));
             if let Some((name, value)) = named {
-                match places.get(name) {
-                    Some(place) => {
-                        let (_, before, is_clear) = &mut all[*place];
-                        *is_clear &= *before == value;
-                        *before = value;
-                    }
-                    None => {
-                        places.insert(name, all.len());
-                        all.push((name, value, true));
-                    }
-                }
+                let (before, is_clear) = all.get_or_set(name, || (value.clone(), true));
+                *is_clear &= *before == value;
+                *before = value;
             }
         }
         depth = (depth + opened(line)).max(0);
     }
-    all.into_iter().filter(|(.., is_clear)| *is_clear).map(|(name, value, _)| (name.into(), value)).collect()
+    all.into_rows().into_iter().filter(|(_, (_, is_clear))| *is_clear).map(|(name, (value, _))| (name.into(), value)).collect()
 }
 
 #[cfg(test)]

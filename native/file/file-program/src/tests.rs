@@ -168,7 +168,7 @@ impl<'t> Program<'t> for Reading<'t> {
 
     fn flags(&self, out: &mut Writer) {
         out.key("flagged").boolean(true);
-        if !std::ptr::eq(self.texts.forms, self.texts.written) {
+        if self.texts.is_changed() {
             out.key("read").text(self.texts.text);
             out.key("written").text(self.texts.written.text);
         }

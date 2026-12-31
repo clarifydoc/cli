@@ -110,7 +110,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     }
 
     fn imports(&self) -> Vec<Import<'t>> {
-        let mut all = imports::imports(&self.text);
+        let mut all = self.text.imports().to_vec();
         all.extend(imports::spawned(&self.text));
         all
     }

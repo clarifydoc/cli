@@ -124,7 +124,7 @@ pub fn library_results(text: &Text) -> LookupMap<String, usize> {
     if !text.forms.text.contains("github.com/samber/") {
         return found;
     }
-    for name in crate::imports::imports(text).iter().filter(|import| import.source == SOURCE).flat_map(|import| &import.specifiers) {
+    for name in text.imports().iter().filter(|import| import.source == SOURCE).flat_map(|import| &import.specifiers) {
         FUNCTIONS.iter().for_each(|function| {
             found.insert([name, ".", function].concat(), 0);
         });
