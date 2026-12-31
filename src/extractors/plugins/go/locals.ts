@@ -3,6 +3,7 @@ import { splitTopLevel } from "../../shared/split-top-level.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { GO_CODE, wholeStatement } from "./code-lines.js";
 import { bracketDelta, GO_TYPE_KEYWORDS, matchingClose, stripGoComment } from "./syntax.js";
+import { callbackTakes, type LibraryGenericResult } from "./library-generics.js";
 import { collectionBuilt, elementHolderType, goCollection, goElementInit, goExprType, namedGoType, namesGoType, structLiteralType, type GoTypeEnv } from "./element-types.js";
 
 type LocalTypes = NonNullable<FunctionInfo["localTypes"]>;
@@ -23,8 +24,8 @@ export interface GoBodyReading {
   receiver?: { name: string; type: string } | null;
   /** Parameter types as written (`[]Club`, `map[string]*Club`), which the parsed parameters bare. */
   paramTypes?: ReadonlyMap<string, string>;
-  /** The library generic calls the file can write (`lo.ErrorsAs`) → the index of the written type argument that is the call's first result (`libraryGenericResults`). */
-  libraryGenerics?: ReadonlyMap<string, number>;
+  /** The library generic calls the file can write (`lo.ErrorsAs`) → what gives the type of the call's first result (`libraryGenericResults`). */
+  libraryGenerics?: ReadonlyMap<string, LibraryGenericResult>;
   /** Set by the reading: the type of a bare name as the body states it. */
   typeOfName?: (name: string) => string | null;
 }
@@ -96,16 +97,20 @@ export function extractGoLocalTypes(
   // A name this function or file binds as a value: a qualifier that is one is no package.
   const isValueName = (name: string): boolean =>
     unknown.has(name) || seen.has(name) || shapes.has(name) || params.some((p) => p.name === name) || name === receiver?.name || !!env?.packageVars.has(name);
-  // `lo.ErrorsAs[*Foul](err)`: a library generic call whose first result is a type argument it writes. A package name the body
-  // binds as a value (`lo := …`) is no package.
+  // `lo.ErrorsAs[*Foul](err)`, `lo.Find(clubs, func(c Club) bool {`: a library generic call whose first result is a type argument
+  // it writes, or what its callback takes. A package name the body binds as a value (`lo := …`) is no package.
   const libraryGenericType = (rhs: string): string | null => {
     const generics = reading?.libraryGenerics;
     if (!generics || generics.size === 0) return null;
-    const head = /^\s*([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*\[/.exec(rhs);
+    const head = /^\s*([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*([[(])/.exec(rhs);
     const at = head ? generics.get(`${head[1]}.${head[2]}`) : undefined;
-    if (!head || at === undefined || isValueName(head[1]!)) return null;
-    const written = genericCall(rhs, typed, typeOfName, isValueName)?.typeArgs?.[at];
-    return written && namesGoType(written) ? written : null;
+    if (!head || at === undefined || (head[3] === "[") !== (typeof at === "number") || isBound(head[1]!)) return null;
+    if (typeof at === "number") {
+      const written = genericCall(rhs, typed, typeOfName, isValueName)?.typeArgs?.[at];
+      return written && namesGoType(written) ? written : null;
+    }
+    const taken = callbackTakes(rhs);
+    return taken && namesGoType(taken) ? at + taken : null;
   };
   const isBound = (name: string): boolean => isValueName(name) || fromCalls.has(name) || aliasFroms.has(name) || holderTypes.has(name) || elementFroms.has(name);
   const typed = env ?? { fields: new Map(), packageVars: new Map(), results: new Map() };
@@ -195,7 +200,7 @@ export function extractGoLocalTypes(
       const range = RANGE_RE.exec(statement);
       if (range) {
         // `range model.Clubs{…}`: a literal of a named type is that type.
-        const ranged = goExprType(range[3]!, typed, typeOfName) ?? (/^[A-Za-z_][\w.]*\{/.test(range[3]!) ? structLiteralType(range[3]!) : null);
+        const ranged = goExprType(range[3]!, typed, typeOfName) ?? (/^[A-Za-z_][\w.]*\{/.test(range[3]!) ? structLiteralType(range[3]!) : null) ?? libraryGenericType(range[3]!);
         const coll = goCollection(ranged);
         const holder = coll ? null : namedGoType(ranged);
         const [first, second] = [range[1]!, range[2]];

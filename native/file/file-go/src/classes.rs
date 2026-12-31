@@ -11,7 +11,7 @@ use model::{cut, is_name, Ordered};
 use crate::element_types::{add_expression_calls, Env};
 use crate::fields::starts_exported;
 use crate::func_vars::{body_column, func_var_params};
-use crate::generics::{generic, library_results, names_in, type_parameter};
+use crate::generics::{generic, library_results, names_in, type_parameter, LibraryResult};
 use crate::head_paths::name_paths;
 use crate::initializer::Constructors;
 use crate::literals::Literals;
@@ -28,7 +28,7 @@ use crate::{package, types};
 struct Around<'e, 't> {
     text: &'e Text<'t>,
     env: Env<'t>,
-    library: LookupMap<String, usize>,
+    library: LookupMap<String, LibraryResult>,
     tables: Tables<'t>,
 }
 

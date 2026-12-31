@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { extractGoLocalTypes, goPackageVars } from "./locals.js";
+import { libraryGenericResults } from "./library-generics.js";
 import { extractFunctionsWithSpec } from "../shared/regex-base.js";
 import { goSpec } from "./index.js";
 
@@ -48,6 +49,31 @@ describe("a Go value that goes on over several lines", () => {
 
   it("reads no variable from a comment or a raw string", () => {
     expect(packageVars("/*\nvar ghost Club\n*/\nvar page = `\nvar phantom Club\n`\nvar kit Kit")).toEqual(["7 kit Kit"]);
+  });
+});
+
+describe("a function of a library that is handed a function literal", () => {
+  const lines = ['package league', 'import "github.com/samber/lo"'];
+  const typed = (body: string): string[] =>
+    extractGoLocalTypes(body.split("\n"), [], results, undefined, { env: { fields: new Map(), packageVars: new Map(), results: new Map() }, libraryGenerics: libraryGenericResults(lines) }).map((l) => `${l.name} ${l.type || `<-${l.from}`}`);
+
+  it("gives what the literal takes first", () => {
+    expect(typed("\tcar, ok := lo.Find(all, func(c *garage.Car) bool {\n\t\treturn c.Has(\"a\")\n\t})\n\tfast := lo.Filter(all, func(c Car, _ int) bool {\n\t\treturn true\n\t})\n\tfor _, one := range fast {\n\t}")).toEqual(["car *garage.Car", "fast []Car", "one Car"]);
+    expect(typed("\tfor _, one := range lo.Filter(all, func(c Car, _ int) bool {\n\t\treturn true\n\t}) {\n\t}")).toEqual(["one Car"]);
+  });
+
+  it("leaves a call that states no type, and a value of the library's name", () => {
+    expect(typed("\ta, ok := lo.Find(all, isFast)\n\tb, ok := lo.Find(all, func(c, d Car) bool { return true })\n\td := lo.Map(all, func(c Car, _ int) Kit { return c.Kit })")).toEqual(["a <-lo.Find()", "b <-lo.Find()", "d <-lo.Map()"]);
+    expect(typed("\tlo := other()\n\tcar := lo.Find(all, func(c Car) bool { return true })")).toEqual(["lo <-other()", "car <-lo.Find()"]);
+  });
+});
+
+describe("a call on the receiver's field that a local is named like", () => {
+  it("is named by its whole path", () => {
+    const src = "package league\ntype Fixture struct { club Clubs }\nfunc (f *Fixture) Play() {\n\tclub, err := f.club.Find(\n\t\t1,\n\t)\n\tclub.Train()\n}\nfunc (f *Fixture) Rest() {\n\tf.club.Find(1)\n}".split("\n");
+    const fns = extractFunctionsWithSpec(src, goSpec);
+    goSpec.extractClasses!(src, fns);
+    expect(fns.map((fn) => fn.calls.map((c) => c.name))).toEqual([["f.club.Find", "club.Train"], ["club.Find"]]);
   });
 });
 

@@ -11,8 +11,9 @@ const PATH_RE = /(?<![\w.)\]])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\s*\(/g;
  * value the function binds — its receiver, a parameter, a local — it is named by every name back to that head, as the
  * grammar reader does, so the linker types the receiver field by field from the head's type (`localTypes`): `c.Status.String(`
  * for `for _, c := range clubs { c.Status.String() }`. The receiver's own field (`s.repo.Find(`, three names from the
- * receiver) keeps the two names, as does a path from a package value or one split over lines. A path another
- * expression of the same line names differently (two heads end in the same two names) is left cut.
+ * receiver) keeps the two names, unless the function binds the field's name too (`club, err := s.club.Find(id)`): the two
+ * names would then be that binding's. A path from a package value or one split over lines keeps them as well. A path
+ * another expression of the same line names differently (two heads end in the same two names) is left cut.
  */
 export function withHeadPathNames(lines: readonly string[], fn: FunctionInfo, receiver: string | undefined, declared: ReadonlySet<string>): void {
   const heads = new Set(declared);
@@ -34,7 +35,7 @@ export function withHeadPathNames(lines: readonly string[], fn: FunctionInfo, re
     while ((m = PATH_RE.exec(code)) !== null) {
       const ids = m[1]!.split(".");
       if (ids.length < 3 || `${ids.at(-2)}.${ids.at(-1)}` !== call.name) continue;
-      const own = ids.length === 3 && ids[0] === receiver;
+      const own = ids.length === 3 && ids[0] === receiver && !heads.has(ids[1]!);
       paths.add(heads.has(ids[0]!) && !own ? m[1]! : call.name);
     }
     if (paths.size !== 1) continue;

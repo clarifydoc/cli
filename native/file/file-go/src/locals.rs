@@ -8,6 +8,7 @@ use lookup::{LookupMap, LookupSet};
 use model::{split_top_level, trim, trim_start, Ordered, Split};
 
 use crate::element_types::{collection_built, element_of, element_type, expression_type, holder_type, literal_type, named_type, names_type, Env, Kind};
+use crate::generics::{callback_takes, LibraryResult};
 use crate::initializer::{
     assigns_to, field_alias, initializer_type, is_written_type, listed, names_of, single_call, spaceless, statements, without_end, without_type_arguments,
     Constructors,
@@ -55,8 +56,8 @@ pub struct Given<'e, 't> {
     pub receiver: Option<Receiver<'t>>,
     /// The parameters' types as they are written.
     pub written: LookupMap<Cow<'t, str>, Cow<'t, str>>,
-    /// The generic functions of a library by the name that they are called by, and which type argument is their result.
-    pub library: &'e LookupMap<String, usize>,
+    /// The generic functions of a library by the name that they are called by, and what says the type of their result.
+    pub library: &'e LookupMap<String, LibraryResult>,
 }
 
 /// The names of a body, with what it says of each. The order in which they come is the order in which they are told.
@@ -94,7 +95,7 @@ fn bare(of: &str) -> &str {
 impl<'e, 't> Scope<'e, 't> {
     /// Reads a body.
     ///
-    // port: src/extractors/plugins/go/locals.ts#extractGoLocalTypes@e9e9457eb0d9
+    // port: src/extractors/plugins/go/locals.ts#extractGoLocalTypes@cf370335ff98
     pub fn read(text: &Text<'t>, body: &Body<'t>, params: Vec<Param<'t>>, given: Given<'e, 't>) -> Self {
         let mut scope = Scope {
             given,
@@ -183,17 +184,22 @@ impl<'e, 't> Scope<'e, 't> {
         element_type(text, self.given.env, &|name| self.type_of(name))
     }
 
-    /// `lo.ErrorsAs[*Foul](err)`: the first result of a function of a library is a type argument that is written.
+    /// `lo.ErrorsAs[*Foul](err)`, `lo.Find(clubs, func(c Club) bool {`: the first result of a function of a library is a type
+    /// argument that is written, or what the function that it is handed takes.
     fn library_type(&self, value: &'t str) -> Option<Cow<'t, str>> {
         if self.given.library.is_empty() {
             return None;
         }
-        let head = js_regex!(r"^\s*([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*\[").exec(value, 0)?;
+        let head = js_regex!(r"^\s*([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*([[(])").exec(value, 0)?;
         let at = *self.given.library.get(&[head.get(1)?, ".", head.get(2)?].concat())?;
-        if self.is_value(head.get(1)?) {
+        if self.is_bound(head.get(1)?) {
             return None;
         }
-        self.generic_call(value)?.type_arguments.into_iter().nth(at).filter(|of| names_type(of))
+        match (at, head.get(3)?) {
+            (LibraryResult::Argument(at), "[") => self.generic_call(value)?.type_arguments.into_iter().nth(at).filter(|of| names_type(of)),
+            (LibraryResult::Taken(before), "(") => callback_takes(value).filter(|of| names_type(of)).map(|of| [before, of].concat().into()),
+            _ => None,
+        }
     }
 
     /// `Pick[*Club](raw)` and `Pick(raw)`: the type arguments that a call writes, and the types of its arguments.
@@ -332,6 +338,7 @@ impl<'e, 't> Scope<'e, 't> {
     /// `for _, club := range clubs {`: the second name is the element of the collection.
     fn range(&mut self, first: &'t str, second: Option<&'t str>, over: &'t str) {
         let ranged = self.expression(over).or_else(|| if js_regex!(r"^[A-Za-z_][\w.]*\{").test(over) { literal_type(over).map(Cow::Borrowed) } else { None });
+        let ranged = ranged.or_else(|| self.library_type(over));
         let element = ranged.as_ref().and_then(element_of);
         let holder = if element.is_some() { None } else { ranged.as_ref().and_then(named_type) };
         let is_channel = element.as_ref().is_some_and(|(kind, _)| *kind == Kind::Channel);
@@ -506,7 +513,11 @@ mod tests {
             env.fields.entry("League".into()).or_default().insert("squad".into(), "Squad".into());
             env.results.insert("NewClub".into(), vec![Some("*Club".into()), Some("error".into())]);
             let mut library = LookupMap::new();
-            library.insert("lo.ErrorsAs".to_string(), 0);
+            for (name, result) in
+                [("lo.ErrorsAs", LibraryResult::Argument(0)), ("lo.Find", LibraryResult::Taken("")), ("lo.Filter", LibraryResult::Taken("[]"))]
+            {
+                library.insert(name.to_string(), result);
+            }
             let params = params.iter().map(|(name, of)| Param { name: (*name).into(), of: Some((*of).into()), ..Param::default() }).collect();
             let body = text.body(0, lines, None);
             let given = Given { env: &env, receiver: Some(Receiver { name: Some("l"), of: "League" }), written: LookupMap::new(), library: &library };
@@ -573,6 +584,12 @@ mod tests {
         );
         // What a function inside declares is read on its own lines.
         assert_eq!(told("a := l.With(func() {\n\ta := 5\n\tb := &Car{}\n})\nc := NewClub(\n", &[]), ["b *Car"]);
+    }
+
+    #[test]
+    fn a_function_of_a_library_gives_what_its_callback_takes() {
+        let source = "a, ok := lo.Find(l.all, func(club *Club) bool {\n\treturn club.Has(\"a\")\n})\nb := lo.Filter(l.all, func(car Car, _ int) bool { return true })\nfor _, c := range b {\nfor _, d := range lo.Filter(l.all, func(car Car, _ int) bool {\n\treturn true\n}) {\ne := lo.Find(l.all, isHome)\nf := lo.Find(l.all, func(a, b Car) bool { return true })\ng := lo.Find(l.all, func(n int) bool { return true })";
+        assert_eq!(told(source, &[]), ["a *Club", "b []Car", "c Car", "d Car", "e <-lo.Find()", "f <-lo.Find()", "g <-lo.Find()"]);
     }
 
     #[test]

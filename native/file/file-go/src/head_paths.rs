@@ -8,13 +8,14 @@ use model::Ordered;
 use crate::text::Text;
 
 /// The path that a line calls by, where the reading of the lines names it by its last two names (`name`). None where the
-/// line has none, or several that end so, or the path is the one of a field of the receiver.
+/// line has none, or several that end so, or the path is the one of a field of the receiver whose name is no head.
 fn path_of<'t>(code: &'t str, name: &str, receiver: Option<&str>, is_head: impl Fn(&str) -> bool) -> Option<&'t str> {
     let mut only: Option<Option<&'t str>> = None;
     for path in js_regex!(r"(?<![\w.)\]])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\s*\(", "g").match_all(code).filter_map(|found| found.get(1)) {
         let Some(before) = path.strip_suffix(name).and_then(|before| before.strip_suffix('.')) else { continue };
         let head = before.split('.').next().unwrap_or_default();
-        let told = (is_head(head) && Some(before) != receiver).then_some(path);
+        let field = name.split('.').next().unwrap_or_default();
+        let told = (is_head(head) && (Some(before) != receiver || is_head(field))).then_some(path);
         if only.is_some_and(|only| only != told) {
             return None;
         }
@@ -25,7 +26,7 @@ fn path_of<'t>(code: &'t str, name: &str, receiver: Option<&str>, is_head: impl 
 
 /// Names the calls of a function by their whole paths. Two that have one name then are one call.
 ///
-// port: src/extractors/plugins/go/head-paths.ts#withHeadPathNames@0b37afbbabde
+// port: src/extractors/plugins/go/head-paths.ts#withHeadPathNames@eb1470d1d5d8
 #[inline(never)]
 pub fn name_paths<'t>(function: &mut Function<'t>, text: &Text<'t>, receiver: Option<&'t str>, declared: &Ordered<&'t str, ()>) {
     let receiver_head = receiver.filter(|name| *name != "_");
@@ -80,13 +81,21 @@ mod tests {
 
     #[test]
     fn a_call_is_named_from_its_head_on() {
-        let source = "func (s *Svc) f(club *Club) {\n for _, c := range x { c.Status.String(\"a.b.c(\") }\n club.Kit.Size(); s.repo.Find(); s.repo.db.Find(); pkg.Store.Load()\n club.A.Go(); c.A.Go(); club.Status.String()\n club.Kit.Size()\n}";
+        let source = "func (s *Svc) f(club *Club) {\n for _, c := range x { c.Status.String(\"a.b.c(\") }\n club.Kit.Size(); s.repo.Find(); s.repo.db.Find(); pkg.Store.Load()\n club.A.Go(); c.A.Go(); club.Status.String()\n club.Kit.Size()\n c := s.c.Load()\n}";
         with_text(source, |text| {
-            let mut function = Function::new("f", 1, 6);
+            let mut function = Function::new("f", 1, 7);
             function.params.push(Param { name: "club".into(), of: Some("*Club".into()), ..Param::default() });
-            for (name, line) in
-                [("Status.String", 2), ("Kit.Size", 3), ("repo.Find", 3), ("db.Find", 3), ("Store.Load", 3), ("A.Go", 4), ("Status.String", 4), ("Kit.Size", 5)]
-            {
+            for (name, line) in [
+                ("Status.String", 2),
+                ("Kit.Size", 3),
+                ("repo.Find", 3),
+                ("db.Find", 3),
+                ("Store.Load", 3),
+                ("A.Go", 4),
+                ("Status.String", 4),
+                ("Kit.Size", 5),
+                ("c.Load", 6),
+            ] {
                 function.calls.push(cut(name, line));
             }
             function.calls.hold(cut("Kit.Size", 3));
@@ -102,6 +111,7 @@ mod tests {
                 "Store.Load true None",
                 "A.Go true None",
                 "club.Status.String false None",
+                "s.c.Load false None",
             ];
             assert_eq!(told, all);
             assert_eq!(function.calls.held().next().map(|call| &*call.name), Some("club.Kit.Size"));

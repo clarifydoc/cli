@@ -8,9 +8,9 @@ use js_regex::js_regex;
 use lookup::LookupMap;
 use model::type_text::closing_bracket;
 
-use crate::initializer::listed;
+use crate::initializer::{listed, without_end};
 use crate::signature::{stated_result, Signature};
-use crate::syntax::{container, without_space};
+use crate::syntax::{closing, container, without_space};
 use crate::text::Text;
 
 /// The names of a list of type parameters: `K comparable, V any`.
@@ -113,24 +113,45 @@ pub fn type_parameter<'x>(of: &'x str, list: &str) -> Option<&'x str> {
     Some(undecorated(of)).filter(|bare| !list.is_empty() && type_parameter_names(list).contains(bare))
 }
 
-/// The functions of libraries that a file can call and whose first result is a type argument, by the name that they are called
-/// by (`lo.Must`). The number is the place of the argument.
+/// Where a function of a library with type parameters takes the type of its first result from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryResult {
+    /// The type argument at this place, where the call writes it: `lo.Must[*Foul](v, err)`.
+    Argument(usize),
+    /// What the function that it is handed takes first, behind this: `lo.Filter(clubs, func(c Club, _ int) bool { … })`.
+    Taken(&'static str),
+}
+
+/// The functions of libraries that a file can call and that say the type of their first result, by the name that they are
+/// called by (`lo.Must`).
 ///
-// port: src/extractors/plugins/go/library-generics.ts#libraryGenericResults@4fc85db34604
-pub fn library_results(text: &Text) -> LookupMap<String, usize> {
-    // port: src/extractors/plugins/go/library-generics.ts#LIBRARY_GENERIC_RESULTS@1b6007955e56
+// port: src/extractors/plugins/go/library-generics.ts#libraryGenericResults@d96b8e50c2a7
+pub fn library_results(text: &Text) -> LookupMap<String, LibraryResult> {
+    // port: src/extractors/plugins/go/library-generics.ts#LIBRARY_GENERIC_RESULTS@bfa6b07f369e
     const SOURCE: &str = "github.com/samber/lo";
-    const FUNCTIONS: [&str; 7] = ["ErrorsAs", "Empty", "Must", "Must1", "ToPtr", "FromPtr", "FromPtrOr"];
+    const WRITTEN: [&str; 7] = ["ErrorsAs", "Empty", "Must", "Must1", "ToPtr", "FromPtr", "FromPtrOr"];
+    let functions =
+        WRITTEN.map(|name| (name, LibraryResult::Argument(0))).into_iter().chain([("Find", LibraryResult::Taken("")), ("Filter", LibraryResult::Taken("[]"))]);
     let mut found = LookupMap::new();
     if !text.forms.text.contains("github.com/samber/") {
         return found;
     }
     for name in text.imports().iter().filter(|import| import.source == SOURCE).flat_map(|import| &import.specifiers) {
-        FUNCTIONS.iter().for_each(|function| {
-            found.insert([name, ".", function].concat(), 0);
-        });
+        for (function, result) in functions.clone() {
+            found.insert([name, ".", function].concat(), result);
+        }
     }
     found
+}
+
+/// What the function that a call ends with takes first: `Club` of `lo.Find(clubs, func(c Club) bool { … })`.
+///
+// port: src/extractors/plugins/go/library-generics.ts#callbackTakes@260675bd8c58
+pub fn callback_takes(call: &str) -> Option<&str> {
+    let text = without_end(call);
+    let open = text.find('(')?;
+    let list = text[open + 1..].strip_suffix(')').filter(|_| closing(text, open) == Some(text.len() - 1))?;
+    js_regex!(r"^func\s*\(\s*[A-Za-z_]\w*\s+([^\s,()]+)\s*[,)]").first_group(*listed(list).last()?)
 }
 
 #[cfg(test)]
@@ -177,7 +198,7 @@ mod tests {
         let source = "package a\nimport kit \"github.com/samber/lo\"\nimport \"github.com/samber/lo/parallel\"";
         with_text(source, |text| {
             let found = library_results(text);
-            assert_eq!((found.len(), found.get("kit.Must"), found.get("lo.Must")), (7, Some(&0), None));
+            assert_eq!((found.len(), found.get("kit.Must"), found.get("lo.Must")), (9, Some(&LibraryResult::Argument(0)), None));
         });
     }
 }
