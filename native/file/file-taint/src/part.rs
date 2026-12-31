@@ -86,6 +86,22 @@ impl<'a> Part<'a> {
         Some(first)
     }
 
+    /// The text of this part behind one that stands in it.
+    pub fn text_behind(self, inner: Self) -> &'a str {
+        &self.source[inner.node.end_byte()..self.node.end_byte()]
+    }
+
+    /// The first named part in this one that begins at a byte of the source or behind it.
+    ///
+    // port: src/extractors/plugins/shared/handler-taint.ts#firstNamedFrom@18fdb28f8314
+    pub fn first_from(self, at: usize) -> Option<Self> {
+        self.named().into_iter().find_map(|part| match part.node.byte_range() {
+            range if range.start >= at => Some(part),
+            range if range.end > at => part.first_from(at),
+            _ => None,
+        })
+    }
+
     pub fn first_named(self) -> Option<Self> {
         self.node.named_child(0).map(|node| self.with(node))
     }

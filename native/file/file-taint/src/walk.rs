@@ -122,7 +122,7 @@ impl<'a> File<'a> {
         self.follow(function, ways, depth, false).reached
     }
 
-    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@02ddc819b550
+    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@81d2ad1d3739
     fn follow(&mut self, function: Part<'a>, ways: Ways, depth: u32, is_result_asked: bool) -> Summary {
         let (spec, summary) = (self.spec, Summary::default());
         let mut follower = Follower { file: self, spec, function, depth, is_result_asked, summary, ways, row: 0, checked: Vec::new(), cleared: Vec::new() };
@@ -269,7 +269,8 @@ impl<'a> Follower<'_, 'a> {
         self.spec.call(part).is_some() && self.leaves_file_name(part.text()) || part.named().into_iter().any(|child| self.holds_file_name(child))
     }
 
-    /// Whether the text that an expression puts together begins with something that is not of the request.
+    /// Whether the text that an expression puts together begins with something that is not of the request, and that says the
+    /// host where it is a URL.
     fn has_host(&mut self, value: Part<'a>) -> bool {
         let Some(first) = self.spec.leading(value) else { return false };
         let code = self.code(first, false);
@@ -277,8 +278,18 @@ impl<'a> Follower<'_, 'a> {
             return false;
         }
         // One that ends before the host leaves it to the request.
-        let text = js_regex!(r#"^["'`]|["'`]$"#, "g").replace(first.text(), "");
-        !js_regex!(r"^(?:[a-z][a-z0-9+.-]*:)?[/\\]{0,2}$", "i").test(trim(&text))
+        // port: src/extractors/plugins/shared/handler-taint.ts#LITERAL_ENDS_RE@b6abe99301ab
+        let text = js_regex!(r#"^[@$\w]{0,3}#{0,3}["'`]+|["'`]+#{0,3}$"#, "g").replace(first.text(), "");
+        if js_regex!(r"^(?:[a-z][a-z0-9+.-]*:)?[/\\]{0,2}$", "i").test(trim(&text)) {
+            return false;
+        }
+        // `scheme + "://" + host`: it begins with the scheme, and the host is the value behind that.
+        // port: src/extractors/plugins/shared/handler-taint.ts#SCHEME_END_RE@44288daa9574
+        let Some(scheme) = js_regex!(r#"^[\s)}"'`+@$]*:\/\/(?![\w[])"#).exec(value.text_behind(first), 0) else { return true };
+        let Some(host) = value.first_from(first.node.end_byte() + scheme.end()) else { return false };
+        let code = self.code(host, false);
+        // port: src/extractors/plugins/shared/handler-taint.ts#HOST_END_RE@06fd8fd158fc
+        self.way_of(&code, None).is_none() && js_regex!(r#"^[\s)}"'`+@$]*[/?#:]"#).test(value.text_behind(host))
     }
 
     /// The text of an expression without what its strings say and without the arguments of calls whose result does not hold

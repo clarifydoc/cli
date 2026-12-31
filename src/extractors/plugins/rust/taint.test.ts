@@ -64,6 +64,23 @@ async fn go(Query(q): Query<Search>) -> Redirect {
     ]);
   });
 
+  it("follows a URL that begins with no more than a scheme", async () => {
+    expect(await findings(`use axum::extract::Path;
+async fn show(Path(host): Path<String>) -> Response {
+    reqwest::get(format!("{}://{}/kits", scheme, host));
+    reqwest::get(scheme + "://" + &host);
+    reqwest::get("https://".to_string() + &host);
+    reqwest::get(String::from("https://") + &host);
+    reqwest::get(format!("{}://{}{}", scheme, base, host));
+    reqwest::get(format!("{}://{}/kits/{}", self.scheme(a, b), base, host));
+    reqwest::get(format!("{0}://{1}/kits/{2}", scheme, host, id));
+    reqwest::get(format!("{}://league.example/{}", scheme, host));
+    reqwest::get("https://league.example/".to_string() + &host);
+    reqwest::get(scheme + "://" + base + "/" + &host);
+}
+`)).toEqual(["3 ssrf", "4 ssrf", "5 ssrf", "6 ssrf", "7 ssrf", "9 ssrf"]);
+  });
+
   it("reads rocket route parameters and actix extractors", async () => {
     expect(await findings(`use rocket::get;
 

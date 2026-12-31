@@ -159,6 +159,22 @@ func Named(c *gin.Context, repo Repo) {
 `)).toEqual([]);
   });
 
+  it("follows a URL that begins with no more than a scheme", async () => {
+    expect(await findings(`package club
+
+func Show(c *gin.Context) {
+	host := c.Query("host")
+	http.Get(scheme + "://" + host)
+	http.Get(\`https://\` + host)
+	http.Get(scheme + "://" + host + "/kits")
+	http.Get(scheme + "://" + base + "/kits/" + host)
+	http.Get(scheme + "://league.example/kits/" + host)
+	http.Get(base + "/kits?from=ftp://" + host)
+	c.Redirect(302, c.Request.URL.Scheme+"://"+host)
+}
+`)).toEqual(["5 ssrf", "6 ssrf", "7 ssrf", "11 open-redirect"]);
+  });
+
   it("does not parse a file that names no handler type, nor one with syntax errors", async () => {
     expect(await findings(`package club
 func ListPlayers(name string) { db.Query("SELECT " + name) }

@@ -86,6 +86,26 @@ describe("handler taint — C# (ASP.NET)", () => {
   }
 }`, csharpTaint)).toEqual(["7 ssrf", "8 ssrf", "11 open-redirect"]);
   });
+
+  it("follows a request whose URL begins with no more than a scheme", async () => {
+    expect(await found("csharp", "C.cs", `public class ClubsController : ControllerBase {
+  [HttpGet("a")]
+  public async Task<IActionResult> A(string id, string host) {
+    await _http.GetStringAsync(@"https://" + host);
+    await _http.GetStringAsync("""https://""" + host);
+    await _http.GetStringAsync($"{Request.Scheme}://{host}/kits");
+    await _http.GetStringAsync(_scheme + "://" + host);
+    await _http.GetStringAsync("https" + @"://" + host + "/kits");
+    await _http.GetStringAsync($"{_scheme}://{_sub}.{host}/kits");
+    await _http.GetStringAsync($"{_scheme}://{_host}{host}");
+    await _http.GetStringAsync(@"https://league.example/" + id);
+    await _http.GetStringAsync($"{_scheme}://{_host}/kits/{id}");
+    await _http.GetStringAsync(_scheme + "://" + _host + ":80/kits/" + id);
+    await _http.GetStringAsync(_scheme + "://league.example/kits/" + id);
+    return Redirect($"{Request.Scheme}://{host}");
+  }
+}`, csharpTaint)).toEqual(["4 ssrf", "5 ssrf", "6 ssrf", "7 ssrf", "8 ssrf", "9 ssrf", "10 ssrf", "15 open-redirect"]);
+  });
 });
 
 describe("handler taint — PHP (Laravel, plain scripts)", () => {

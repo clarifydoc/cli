@@ -237,6 +237,27 @@ fn request_names(root: Part<'_>) -> Vec<&str> {
     names_where(root, |part| if is_request(part) { pattern_names(part.field("pattern")) } else { Vec::new() })
 }
 
+/// The string that `"https://".to_string()` or `String::from("https://")` makes a text of its own of.
+///
+// port: src/extractors/plugins/rust/taint.ts#ownedLiteral@7d9e71613699
+fn owned_literal(call: Part) -> Option<Part> {
+    let callee = call.field("function").filter(|_| call.is("call_expression"))?;
+    let value = match callee.kind() {
+        "field_expression" => callee.field("value"),
+        _ if callee.text() == "String::from" => call.field("arguments")?.first_named(),
+        _ => None,
+    };
+    value.filter(|value| value.is("string_literal"))
+}
+
+/// The first token of the second argument behind the text of a format macro.
+///
+// port: src/extractors/plugins/rust/taint.ts#secondArgument@5c8e98a99f75
+fn second_argument(string: Part) -> Option<Part> {
+    let tokens = string.parent()?.children().into_iter().skip_while(|part| *part != string);
+    tokens.skip_while(|part| !part.is(",")).skip(1).skip_while(|part| !part.is(",")).nth(1)
+}
+
 /// The macro that puts a text together of which a part is one.
 fn is_format(part: Part) -> bool {
     // port: src/extractors/plugins/rust/taint.ts#FORMAT_MACROS@d50c5e1ce22e
@@ -254,7 +275,7 @@ struct RustTaint<'t> {
 }
 
 impl<'t> RustTaint<'t> {
-    // port: src/extractors/plugins/rust/taint.ts#rustTaintSpec@f3b1f10ade60
+    // port: src/extractors/plugins/rust/taint.ts#rustTaintSpec@1ac164f7a0f4
     fn new(root: Part<'t>, text: &str) -> Self {
         let requests = request_names(root);
         let any = requests.iter().map(|name| escape(name)).collect::<Vec<_>>().join("|");
@@ -412,7 +433,7 @@ impl TaintSpec for RustTaint<'_> {
     }
 
     /// `format!("https://league.example/{}", x)` begins with the text that says the host, and `format!("{}{x}", base)` with
-    /// what fills the first `{}`.
+    /// what fills the first `{}`. That is the scheme in `format!("{}://{}/kits", scheme, host)`, which the second one goes on with.
     fn leading<'a>(&self, value: Part<'a>) -> Option<Part<'a>> {
         let first = if value.is("reference_expression") { value.first_named()? } else { value };
         if is_format(first) {
@@ -422,9 +443,13 @@ impl TaintSpec for RustTaint<'_> {
             if js_regex!(r"^[a-z][a-z0-9+.-]*:\/\/[^/{\s]+", "i").test(&*text) {
                 return Some(string);
             }
+            let scheme = js_regex!(r"^\{(?:0)?(?::[^}]*)?\}:\/\/(?:(\{(?:1)?(?::[^}]*)?\}[/?#:])|(?![\w[]))");
+            if let Some(scheme) = scheme.exec(&*text, 0) {
+                return scheme.get(1).and_then(|_| second_argument(string));
+            }
             return string.next_named().filter(|_| js_regex!(r"^\{(?:0)?(?::[^}]*)?\}").test(&*text));
         }
-        first.first_operand()
+        first.first_operand().map(|first| owned_literal(first).unwrap_or(first))
     }
 
     fn worths(&self) -> &[(&str, Worth)] {
@@ -551,6 +576,7 @@ mod tests {
     fn some_values_are_safe_in_some_calls() {
         let all = |statements: &str| reached("Path(q): Path<String>", statements);
         assert_eq!(all("reqwest::get(format!(\"https://league.example/{}\", q));\nreqwest::get(format!(\"{}/{q}\", base));\nreqwest::get(format!(\"{}/a\", q));\nreqwest::get(base + &q);\nreqwest::get(&(q + \"a\"));"), [3, 5]);
+        assert_eq!(all("reqwest::get(format!(\"{}://{}/kits\", s, q));\nreqwest::get(s + \"://\" + &q);\nreqwest::get(\"https://\".to_string() + &q);\nreqwest::get(String::from(\"https://\") + &q);\nreqwest::get(format!(\"{}://{}/{}\", s.of(a, b), base, q));\nreqwest::get(format!(\"{0}://league.example/{1}\", s, q));\nreqwest::get(s + \"://\" + base + \"/\" + &q);\nreqwest::get(format!(\"{}://{}{}\", s, base, q));"), [1, 2, 3, 4, 8]);
         assert_eq!(all("Command::new(\"sh\").arg(\"-c\").arg(&q);\nCommand::new(\"git\").arg(\"-c\").arg(&q);\nCommand::new(&q);"), [1, 3]);
         assert_eq!(all("HttpResponse::Found().insert_header((header::LOCATION, q));\nHttpResponse::Found().insert_header((\"kit\", q));"), [1]);
         assert_eq!(

@@ -411,6 +411,7 @@ mod tests {
     fn some_values_are_safe_in_some_calls() {
         assert_eq!(lines("q := c.Query(\"q\")\nos.Open(filepath.Join(\"/kits\", filepath.Base(q)))\nos.Open(filepath.Join(q, filepath.Base(q)))"), [5]);
         assert_eq!(lines("q := c.Query(\"q\")\nhttp.Get(\"https://league.example/\" + q)\nhttp.Get(\"https://\" + q)\nhttp.Get(q + \"a\")"), [5, 6]);
+        assert_eq!(lines("q := c.Query(\"q\")\nhttp.Get(scheme + \"://\" + q)\nhttp.Get(`https://` + q)\nhttp.Get(scheme + \"://\" + base + \"/\" + q)\nhttp.Get(scheme + \"://\" + base + q)\nhttp.Get(scheme + \"://league.example/\" + q)"), [4, 5, 7]);
         assert_eq!(lines("q := c.Query(\"q\")\nexec.Command(\"sh\", \"-c\", q)\nexec.Command(\"git\", \"-c\", q)\nrepo.Query(q)\nc.Query(q)"), [4]);
     }
 

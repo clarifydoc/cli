@@ -92,6 +92,7 @@ export interface TaintSpec {
    * The first operand of a concatenation (`dest + r.URL.Path` → `dest`), null for any other expression. A value that
    * starts with something the request does not control (a configured base URL, a literal host) keeps its host: it is
    * no open redirect and no server-side request forgery, whatever follows (`hostFixed`; a bare `"/"` leads nowhere).
+   * Where it is the scheme alone (`scheme + "://" + host`), the value behind it is what counts.
    */
   leadingOperand?(value: Node): Node | null;
   /**
@@ -418,6 +419,23 @@ const GUARD_RE = /\b(?:\w*safe\w*|\w*[Vv]alid\w*|\w*[Aa]llowed\w*|\w*whitelist\w
 /** The same, global: `matchAll` clones it, so no state is shared. */
 const GUARD_RE_ALL = new RegExp(GUARD_RE.source, "g");
 
+/** The quotes of a string literal, with the letters or signs before them (`@"`, `r#"`, `"""`). */
+const LITERAL_ENDS_RE = /^[@$\w]{0,3}#{0,3}["'`]+|["'`]+#{0,3}$/g;
+/** Behind the scheme of a URL, out of or into a literal: its end, where the code itself states no host. */
+const SCHEME_END_RE = /^[\s)}"'`+@$]*:\/\/(?![\w[])/;
+/** Behind the host of a URL: the port, the path or what follows it. */
+const HOST_END_RE = /^[\s)}"'`+@$]*[/?#:]/;
+
+/** The first named node of `root` that begins at `at` or behind it. */
+function firstNamedFrom(root: Node, at: number): Node | null {
+  for (const child of root.namedChildren) {
+    if (child.startIndex >= at) return child;
+    const inner = child.endIndex > at ? firstNamedFrom(child, at) : null;
+    if (inner) return inner;
+  }
+  return null;
+}
+
 /** Sinks that send the request to a host (redirect, outbound URL): a value whose host the code fixed (`TaintSpec.leadingOperand`) does not reach them. */
 const HOST_CATEGORIES: ReadonlySet<SecurityCategory> = new Set<SecurityCategory>(["open-redirect", "ssrf"]);
 
@@ -656,8 +674,14 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     const lead = spec.leadingOperand?.(value);
     if (!lead) return false;
     if (isTainted(codeText(lead)) !== null) return false;
-    // A literal that ends before the host (`""`, `"/"`, `"//"`, `"https://"`) leaves the host to the request.
-    return !/^(?:[a-z][a-z0-9+.-]*:)?[/\\]{0,2}$/i.test(lead.text.replace(/^["'`]|["'`]$/g, "").trim());
+    // A literal that ends before the host (`""`, `"/"`, `"//"`, `@"https://"`) leaves the host to the request.
+    if (/^(?:[a-z][a-z0-9+.-]*:)?[/\\]{0,2}$/i.test(lead.text.replace(LITERAL_ENDS_RE, "").trim())) return false;
+    // `scheme + "://" + host`, `"#{scheme}://#{host}/clubs"`: the lead is the scheme, and the host is the value behind it.
+    const behind = (at: number): string => value.text.slice(at - value.startIndex);
+    const scheme = SCHEME_END_RE.exec(behind(lead.endIndex));
+    if (!scheme) return true;
+    const host = firstNamedFrom(value, lead.endIndex + scheme[0].length);
+    return host !== null && isTainted(codeText(host)) === null && HOST_END_RE.test(behind(host.endIndex));
   };
 
   /** The one function of this file a call names, and how its arguments map onto its parameters. */

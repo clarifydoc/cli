@@ -46,6 +46,21 @@ end
 `)).toEqual(["4 sql-injection", "5 sql-injection", "9 command-injection", "10 command-injection", "11 eval-exec", "12 path-traversal", "13 open-redirect", "14 ssrf", "15 open-redirect", "17 sql-injection"]);
   });
 
+  it("follows a URL that begins with no more than a scheme", async () => {
+    expect(await findings(`class ClubsController < ApplicationController
+  def show
+    redirect_to "#{request.scheme}://#{params[:host]}/kits"
+    redirect_to scheme + "://" + params[:host]
+    redirect_to 'https://' + params[:host]
+    redirect_to "#{scheme}://#{sub}.#{params[:host]}"
+    redirect_to "#{scheme}://#{HOST}/kits/#{params[:id]}"
+    redirect_to "#{scheme}://league.example/#{params[:id]}"
+    redirect_to scheme + "://" + HOST + "/kits/" + params[:id]
+  end
+end
+`)).toEqual(["3 open-redirect", "4 open-redirect", "5 open-redirect", "6 open-redirect"]);
+  });
+
   it("follows input into a Sinatra route and a controller's private helper", async () => {
     expect(await findings(`get "/clubs" do
   Club.where("name = '#{params[:name]}'")

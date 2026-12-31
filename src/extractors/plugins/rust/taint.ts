@@ -158,6 +158,24 @@ function isAxumHandler(fn: Node, param: Node, usesAxum: boolean): boolean {
   return others.length === 0 && AXUM_RESPONSE.test(fn.childForFieldName("return_type")?.text ?? "");
 }
 
+/** The literal that `"https://".to_string()` or `String::from("https://")` makes a text of its own of. */
+function ownedLiteral(call: Node): Node | null {
+  if (call.type !== "call_expression") return null;
+  const callee = call.childForFieldName("function");
+  const value = callee?.type === "field_expression" ? callee.childForFieldName("value") : callee?.text === "String::from" ? call.childForFieldName("arguments")?.namedChildren[0] : null;
+  return value?.type === "string_literal" ? value : null;
+}
+
+/** The first token of the second argument behind the text of a format macro. */
+function secondArgument(literal: Node): Node | null {
+  let commas = 0;
+  for (let n = literal.nextSibling; n; n = n.nextSibling) {
+    if (commas === 2) return n;
+    if (n.type === ",") commas++;
+  }
+  return null;
+}
+
 /** The parameters of a handler that carry request input: names, or `name.field` for each text field of a struct. */
 function requestParams(fn: Node, usesAxum: boolean): string[] {
   const root = fn.tree.rootNode;
@@ -269,12 +287,15 @@ export function rustTaintSpec(requests: readonly string[], usesReqwest: boolean,
         const text = contentOf(lit);
         if (/^[a-z][a-z0-9+.-]*:\/\/[^/{\s]+/i.test(text)) return lit;
         // `format!("{}{redirect}", admin_path())`: an opening positional hole is the first argument after the literal.
+        // `format!("{}://{}/clubs", scheme, host)`: that one is the scheme, and the second one the host.
+        const scheme = /^\{(?:0)?(?::[^}]*)?\}:\/\/(?:(\{(?:1)?(?::[^}]*)?\}[/?#:])|(?![\w[]))/.exec(text);
+        if (scheme) return scheme[1] ? secondArgument(lit) : null;
         return /^\{(?:0)?(?::[^}]*)?\}/.test(text) ? lit.nextNamedSibling : null;
       }
       let n: Node | null = macro ?? null;
       if (n?.type !== "binary_expression" || n.childForFieldName("operator")?.text !== "+") return null;
       while (n?.type === "binary_expression") n = n.childForFieldName("left");
-      return n;
+      return n && (ownedLiteral(n) ?? n);
     },
     // A boolean has no payload; an `if` or `match` is its arms' values, never what it tests.
     valueParts: [
