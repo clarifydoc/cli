@@ -48,6 +48,101 @@ app.post("/convert", (req, res) => {
 `,
 };
 
+/** Helpers of one module and a handler that calls each with request input. */
+const helperFiles: Record<string, string> = {
+  "package.json": JSON.stringify({ name: "garage", dependencies: { express: "^4.19.0" } }),
+  "wash.js": `import { exec } from "child_process";
+export const wash = (kit) => exec("wash " + kit);
+export const rinse = kit => { exec("rinse " + kit); };
+export const dry = function (kit) { exec("dry " + kit); };
+export const pack = ({ color }, bag) => exec("pack " + bag);
+export const fold = (kit) => kit.length;
+[1].forEach((kit) => exec("each " + kit));
+`,
+  "wash-typed.ts": `import { exec } from "child_process";
+export const soak = (kit: string, times = 1) => exec("soak " + kit);
+export function stow(this: Car, { color }: Kit, bag: string) { exec("stow " + bag); }
+`,
+  "routes.js": `import express from "express";
+import { exec } from "child_process";
+import { wash, rinse, dry, pack, fold } from "./wash.js";
+import { soak, stow } from "./wash-typed";
+const app = express();
+const here = (kit) => exec("here " + kit);
+app.post("/wash", (req, res) => { wash(req.body.kit); });
+app.post("/rinse", (req, res) => { rinse(req.body.kit); });
+app.post("/dry", (req, res) => { dry(req.body.kit); });
+app.post("/pack", (req, res) => { pack(req.body, "bag"); });
+app.post("/pack/bag", (req, res) => { pack({ color: 1 }, req.body.bag); });
+app.post("/fold", (req, res) => { fold(req.body.kit); });
+app.post("/soak", (req, res) => { soak(req.body.kit, 2); });
+app.post("/stow", (req, res) => { stow(req.body, "bag"); });
+app.post("/stow/bag", (req, res) => { stow({ color: 1 }, req.body.bag); });
+app.post("/here", (req, res) => { here(req.body.kit); });
+app.post("/press", (req, res) => { res.locals.press(req.body.kit); });
+function first() { const press = (kit) => exec("press " + kit); return press("a"); }
+`,
+  // A call of a member is none of the variable, and neither is a name that the handler declares itself.
+  "members.js": `import express from "express";
+const app = express();
+const wash = (kit) => garage.wash(kit);
+class Garage { wash(kit) { return db.query("select " + kit); } }
+const garage = new Garage();
+app.post("/member", (req, res) => { garage.wash(req.body.kit); });
+const dust = (kit) => db.query("dust " + kit);
+class Rack { dust(kit) { return kit.length; } }
+app.post("/bare", (req, res) => { dust(req.body.kit); });
+`,
+  "decoys.js": `import express from "express";
+import { exec } from "child_process";
+import { Safe } from "./safe.js";
+const app = express();
+const safe = new Safe();
+const wash = (kit) => exec("wash " + kit);
+const get = (kit) => exec("get " + kit);
+app.post("/other", (req, res) => { service.wash(req.body.kit); });
+app.post("/cache", (req, res) => { cache.get(req.body.kit); });
+app.post("/own", (req, res) => { const wash = (kit) => kit.length; wash(req.body.kit); });
+app.post("/taken", (req, res) => { const { wash } = req.app.locals; wash(req.body.kit); });
+app.post("/named", (req, res) => { const { clean: wash } = req.app.locals; wash(req.body.kit); });
+app.post("/function", (req, res) => { function wash(kit) { return kit.length; } wash(req.body.kit); });
+function mount(app, wash) { app.post("/given", (req, res) => { wash(req.body.kit); }); }
+app.post("/each", (req, res) => { for (const get of req.app.locals.all) get(req.body.kit); });
+app.post("/near", (req, res) => { safe.dry(req.body.kit); });
+`,
+  "safe.js": `import { exec } from "child_process";
+export const dry = (kit) => exec("dry " + kit);
+export class Safe { dry(kit) { return kit.length; } }
+`,
+};
+
+describe("request input followed into a JavaScript helper", () => {
+  let dir: string;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "clarifydoc-xtaint-arrow-"));
+    await mkdir(join(dir, "src"));
+    for (const [rel, text] of Object.entries(helperFiles)) await writeFile(join(dir, "src", rel), text);
+    await analyze({ projectRoot: join(dir, "src"), outputDir: join(dir, "out"), lsp: false, gitHistory: false, stableOutput: true });
+  });
+  afterAll(() => rm(dir, { recursive: true, force: true }));
+
+  it("reads an arrow or a function held by a variable of the module where its bare name is called, and counts a pattern as one argument", async () => {
+    const s = await loadReportSummary(join(dir, "out"));
+    const found = (s.securityIssues ?? []).filter((i) => i.flow?.some((f) => f.note.startsWith("passed to")));
+    expect(found.map((i) => `${i.filePath}:${i.line} from ${i.flow![0]!.line}`).sort()).toEqual([
+      "members.js:4 from 6",
+      "members.js:7 from 9",
+      "routes.js:6 from 16",
+      "wash-typed.ts:2 from 13",
+      "wash-typed.ts:3 from 15",
+      "wash.js:2 from 7",
+      "wash.js:3 from 8",
+      "wash.js:4 from 9",
+      "wash.js:5 from 11",
+    ]);
+  });
+});
+
 describe("request input followed into another file", () => {
   let dir: string;
   let out: string;

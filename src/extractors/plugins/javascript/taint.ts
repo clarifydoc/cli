@@ -7,8 +7,61 @@ import { jsBoundTemplateAt } from "./template-tags.js";
 /** The first parameter of an Express/Fastify/Koa handler, as it is usually named. */
 const REQUEST_PARAM = /^(?:req|request|ctx)$/;
 
+/** The module's variable that holds a function without a name of its own (`export const wash = (kit) => …`). One of another function is no name the file's other functions can call. */
+function moduleVariable(fn: Node): Node | null {
+  const variable = fn.parent?.type === "variable_declarator" && !fn.childForFieldName("name") ? fn.parent : null;
+  const holder = variable?.parent?.parent;
+  const isOfModule = holder?.type === "program" || (holder?.type === "export_statement" && holder.parent?.type === "program");
+  return isOfModule && variable!.childForFieldName("name")?.type === "identifier" ? variable : null;
+}
+
+const FUNCTION_TYPES: ReadonlySet<string> = new Set(["function_declaration", "function_expression", "arrow_function", "method_definition", "function"]);
+
+/** The part of a node that names what it declares: a variable, a parameter, a function or a class, what a loop or a `catch` binds. */
+const BINDING_FIELDS: ReadonlyMap<string, string> = new Map([
+  ["variable_declarator", "name"],
+  ["function_declaration", "name"],
+  ["generator_function_declaration", "name"],
+  ["function_expression", "name"],
+  ["class_declaration", "name"],
+  ["catch_clause", "parameter"],
+  ["for_in_statement", "left"],
+  ["arrow_function", "parameter"],
+]);
+
+/** Whether `node` or a part of it declares `name`. The default of a parameter counts as declared too: a helper is rather not followed than the wrong one. */
+function declares(node: Node, name: string): boolean {
+  const field = BINDING_FIELDS.get(node.type);
+  const bound = node.type === "formal_parameters" ? node : field ? node.childForFieldName(field) : null;
+  if (bound?.type === "type_identifier" ? bound.text === name : boundIdentifiers(bound).includes(name)) return true;
+  return node.namedChildren.some((part) => declares(part, name));
+}
+
+/** Whether the outermost function or block around `fn` declares `name` anywhere in it. */
+function redeclares(fn: Node, name: string): boolean {
+  let outermost = fn;
+  for (let node = fn.parent; node; node = node.parent) {
+    if (node.type === "statement_block" || node.childForFieldName("parameters") || node.childForFieldName("parameter")) outermost = node;
+  }
+  return declares(outermost, name);
+}
+
+/** One entry per argument, a pattern (`{ kit }`) as written, so that the ones behind it keep their place. TypeScript's `this` takes no argument. */
+function helperParams(fn: Node): string[] {
+  const single = fn.childForFieldName("parameter");
+  if (single) return [single.text];
+  return (fn.childForFieldName("parameters")?.namedChildren ?? [])
+    .filter((p) => p.type !== "comment")
+    .map((p) => {
+      const typed = p.childForFieldName("pattern") ?? p;
+      const plain = typed.type === "assignment_pattern" ? typed.childForFieldName("left") ?? typed : typed;
+      return (plain.type === "rest_pattern" ? plain.firstNamedChild ?? plain : plain).text;
+    })
+    .filter((name) => name !== "this");
+}
+
 const spec: TaintSpec = {
-  functionTypes: new Set(["function_declaration", "function_expression", "arrow_function", "method_definition", "function"]),
+  functionTypes: FUNCTION_TYPES,
   handler(fn) {
     const params = fn.childForFieldName("parameters")?.namedChildren ?? (fn.childForFieldName("parameter") ? [fn.childForFieldName("parameter")!] : []);
     const first = params[0];
@@ -18,6 +71,10 @@ const spec: TaintSpec = {
     if (name === "ctx" && params.length > 2) return null;
     return { taintedParams: [] };
   },
+  functionName: (fn) => (fn.childForFieldName("name") ?? moduleVariable(fn)?.childForFieldName("name"))?.text ?? null,
+  heldBy: moduleVariable,
+  redeclares,
+  paramNames: helperParams,
   source: /\b(?:req|request)\.(?:query|body|params|headers|cookies)\b|\bctx\.(?:query|params|request\.(?:body|query))\b/,
   assignment(node) {
     if (node.type === "variable_declarator") {

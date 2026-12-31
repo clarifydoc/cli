@@ -37,7 +37,7 @@ export function crossFileTaint(analyses: readonly FileAnalysis[], symbolLinks: r
       if (link.targetFile === a.filePath) continue; // the file's own pass followed it
       // The nearest one: overloads stand a few lines apart too.
       const away = (s: { line: number }): number => Math.abs(s.line - link.targetLine);
-      const fn = summaries.get(link.targetFile)!.filter((s) => s.name === leaf(link.targetSymbol) && away(s) <= 3).sort((x, y) => away(x) - away(y))[0];
+      const fn = summaries.get(link.targetFile)!.filter((s) => s.name === leaf(link.targetSymbol) && away(s) <= (s.exact ? 0 : 3)).sort((x, y) => away(x) - away(y))[0];
       if (!fn) continue;
       for (const arg of call.args) {
         for (const sink of fn.sinks) {

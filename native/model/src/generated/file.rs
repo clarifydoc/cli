@@ -1457,6 +1457,9 @@ crate::records! { [S: HasModel] S;
             line: u32 = "line",
             sinks: List<TaintFactsSummariesSinks> = "sinks",
         }
+        optional {
+            exact: True = "exact",
+        }
     }
     TaintFactsSummariesSinks {
         required {

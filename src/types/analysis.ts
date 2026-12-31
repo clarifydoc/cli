@@ -7670,7 +7670,7 @@ export interface TaintStep {
 /** See `FileAnalysis.taintFacts`. */
 export interface TaintFacts {
   /** Functions that are not handlers, with the parameters (as argument positions) that reach a sink. */
-  summaries: Array<{ name: string; line: number; sinks: Array<{ param: number; line: number; category: SecurityCategory; cwe: string; what: string; callee: string; path: TaintStep[] }> }>;
+  summaries: Array<{ name: string; line: number; /** A variable holds it, declared on `line`: a link to a line nearby means another declaration of the name. */ exact?: true; sinks: Array<{ param: number; line: number; category: SecurityCategory; cwe: string; what: string; callee: string; path: TaintStep[] }> }>;
   /** Handler calls into functions the file does not declare, with the arguments carrying request input. */
   calls: Array<{ line: number; /** Where the call starts on the line (`CallInfo.column`). */ column?: number; callee: string; args: Array<{ index: number; from: number; path: TaintStep[] }> }>;
   /** Sinks (line and category) a handler's check cleared: the pattern rule of that category on that line defers. Read by the merge, never stored. */

@@ -82,6 +82,10 @@ export interface TaintSpec {
   interpolationTypes?: ReadonlySet<string>;
   /** A function's name (default: its `name` field). */
   functionName?(fn: Node): string | null;
+  /** The variable that holds a function without a name of its own (`const wash = (kit) => …`). Such a function is reached by a call of that name alone, never as a member (`service.wash(kit)`). */
+  heldBy?(fn: Node): Node | null;
+  /** Whether `fn`, or a function around it, declares `name` itself, so that a call in it means that one. */
+  redeclares?(fn: Node, name: string): boolean;
   /** A function's parameter names in order (default: read off its parameter list). */
   paramNames?(fn: Node): string[];
   /** Return statement types (default: `return_statement`). */
@@ -512,7 +516,8 @@ function summarize(functions: readonly Node[], ctx: FileContext, facts: TaintFac
           const sinkNote = (steps[steps.length - 1] ?? start!).note;
           sinks.push({ param: index, line: issue.line, category: issue.category, cwe: issue.cwe ?? "", what: /reaches (.+?) of /.exec(sinkNote)?.[1] ?? "a sink", callee: /of (\S+)\(\)/.exec(sinkNote)?.[1] ?? "", path: onItsLine ? [{ line: start!.line, note: onItsLine }, ...steps] : steps });
         }
-        if (sinks.length) facts.summaries.push({ name, line: node.startPosition.row + 1, sinks });
+        const variable = spec.heldBy?.(node);
+        if (sinks.length) facts.summaries.push({ name, line: (variable ?? node).startPosition.row + 1, ...(variable ? { exact: true as const } : {}), sinks });
       }
     }
   }
@@ -689,7 +694,11 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
   const calleeOf = (call: { callee: string; args: Node[] }): { fn: Node; params: string[]; offset: number } | null => {
     if (depth >= MAX_DEPTH) return null;
     const leaf = call.callee.split(/[.:>\\]+/).pop() ?? "";
-    const cands = (ctx.byName.get(leaf) ?? []).filter((f) => f.id !== fn.id && !spec.handler(f));
+    const reached = (f: Node): boolean => !spec.heldBy?.(f) || (call.callee === leaf && !spec.redeclares?.(fn, leaf));
+    const named = (ctx.byName.get(leaf) ?? []).filter((f) => f.id !== fn.id && !spec.handler(f) && reached(f));
+    // A bare name that the module's variable holds is that function, whatever method has the name too.
+    const held = named.filter((f) => spec.heldBy?.(f));
+    const cands = held.length ? held : named;
     if (cands.length !== 1) return null;
     const target = cands[0]!;
     const params = (spec.paramNames ?? defaultParamNames)(target);
