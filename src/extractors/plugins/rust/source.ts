@@ -20,6 +20,9 @@
  */
 import { ownValue } from "../../shared/own-value.js";
 
+/** A character literal (`'"'`, `'\''`, `'\u{1F600}'`) at the start of the text; a lifetime (`'a`) has no closing tick. */
+const CHAR_LITERAL_RE = /^'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'/u;
+
 export function blankRustCodeStrings(source: string): string {
   if (!source.includes('"') && !source.includes("quote")) return source;
   const blank = (s: string): string => s.replace(/[^\r\n]/g, " ");
@@ -55,8 +58,7 @@ export function blankRustCodeStrings(source: string): string {
       }
     }
     if (c === "'") {
-      // A char literal (`'"'`, `'\''`, `'\u{1F600}'`); a lifetime (`'a`) has no closing tick.
-      const ch = /^'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'/u.exec(source.slice(i, i + 12));
+      const ch = CHAR_LITERAL_RE.exec(source.slice(i, i + 12));
       if (ch) {
         out += ch[0];
         i += ch[0].length;
@@ -122,7 +124,7 @@ function delimitedEnd(source: string, open: number): number {
       while (i < source.length && source[i] !== '"') i += source[i] === "\\" ? 2 : 1;
       i++;
     } else if (ch === "'") {
-      const lit = /^'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'/u.exec(source.slice(i, i + 12));
+      const lit = CHAR_LITERAL_RE.exec(source.slice(i, i + 12));
       i += lit ? lit[0].length : 1;
     } else {
       if (ownValue(pairs, ch)) stack.push(ownValue(pairs, ch)!);

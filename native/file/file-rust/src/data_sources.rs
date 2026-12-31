@@ -34,7 +34,7 @@ pub fn sources<'t>(once: &Once<'t>) -> Vec<DataSource<'t>> {
         if row > 0 && trim_end(forms.code[row - 1].text).ends_with([';', '{', '}']) {
             told.clear();
         }
-        if trim_start(text).is_empty() {
+        if line.is_blank() {
             continue;
         }
         let declares = in_use || js_regex!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:use|fn|struct|mod)\b").test(text);

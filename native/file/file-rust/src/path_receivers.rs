@@ -127,13 +127,7 @@ pub fn head_of(path: &str) -> &str {
 
 /// Adds the places where a body has calls of these names, and what each is read of, where that is known. The body begins at
 /// `first` of the file. The names that have a place, in the order of the first.
-fn read_sites(
-    names: &LookupMap<String, usize>,
-    all: &mut [Named],
-    forms: &Forms,
-    (first, text): (usize, &str),
-    is_known: impl Fn(&str) -> bool,
-) -> Vec<usize> {
+fn read_sites(names: &LookupMap<String, usize>, all: &mut [Named], forms: &Forms, (first, text): (usize, &str), is_known: impl Fn(&str) -> bool) -> Vec<usize> {
     let mut order = Vec::new();
     for found in js_regex!(r"\b([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*(?:\(|::\s*<)", "g").match_all(text) {
         let name = [found.get(1).unwrap_or_default(), found.get(2).unwrap_or_default()].join(".");

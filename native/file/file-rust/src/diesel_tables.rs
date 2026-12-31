@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_program::Forms;
 use js_regex::{dynamic, js_regex};
-use model::{is_word, trim, trim_end};
+use model::{is_word, trim};
 
 /// What the lines of a file call the tables of Diesel.
 pub struct Tables<'t> {
@@ -22,16 +22,16 @@ type Names<'t> = Vec<(Cow<'t, str>, Cow<'t, str>)>;
 type Pattern = Option<std::rc::Rc<js_regex::JsRegex>>;
 
 impl<'t> Tables<'t> {
+    /// `code`: the text of the file without comments and strings.
+    ///
     // port: src/extractors/plugins/rust/data-sources.ts#dieselDslTables@f461a3d625ea
     // port: src/extractors/plugins/rust/data-sources.ts#DIESEL_DSL_RE@1ccce2cb3876
     // port: src/extractors/plugins/rust/data-sources.ts#dieselSchemaModules@dc94592fa6ef
-    /// `code`: the text of the file without comments and strings.
     pub fn of(code: &'t str) -> Self {
-        let text = code;
         let (mut names, mut modules, mut schema) = (Names::new(), Vec::new(), Names::new());
-        let (has_dsl, has_schema) = (text.contains("::dsl"), js_regex!(r"\bschema::").test(text));
+        let (has_dsl, has_schema) = (code.contains("::dsl"), js_regex!(r"\bschema::").test(code));
         if has_dsl || has_schema {
-            for written in js_regex!(r"^[^\S\r\n\u2028\u2029]*(?:pub(?:\([^)]*\))?\s+)?use\b[^;]*;", "gm").match_all(text) {
+            for written in js_regex!(r"^[^\S\r\n\u2028\u2029]*(?:pub(?:\([^)]*\))?\s+)?use\b[^;]*;", "gm").match_all(code) {
                 let written = written.as_str();
                 if has_dsl {
                     modules.extend(js_regex!(r"\b([a-z][a-z0-9_]*)::dsl\s*(?=[;,}])", "g").match_all(written).filter_map(|found| found.get(1)));
@@ -176,7 +176,7 @@ pub fn written_by<'t>(forms: &Forms<'t>, row: usize, at: usize) -> Option<&'t st
 
 /// The last line before this one that has code.
 pub fn line_above(forms: &Forms, row: usize) -> Option<usize> {
-    (0..row).rev().find(|row| !trim_end(forms.code[*row].text).is_empty())
+    (0..row).rev().find(|row| !forms.code[*row].is_blank())
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ use crate::source::{raw_open, string_end};
 /// The text with each raw string (`r#"…"#`) and each string of several lines as one string `"…"` for each of its lines. A quote
 /// in a comment or in a character opens nothing.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#normalizeRawStrings@dc5fb232f284
+// port: src/extractors/plugins/rust/data-sources.ts#normalizeRawStrings@c4a027595556
 pub fn on_their_lines(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
     let mut out = String::new();

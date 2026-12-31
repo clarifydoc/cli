@@ -3,6 +3,8 @@
 use js_regex::js_regex;
 use model::{closing, trim, trim_end, Hidden};
 
+use crate::url_helpers::without_reference;
+
 /// The call that a name takes its value from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceCall {
@@ -61,8 +63,7 @@ fn closes_at_end(text: &str, open: usize, brackets: &str) -> bool {
 ///
 // port: src/extractors/plugins/rust/locals.ts#initializerCall@9bedba3b50f2
 pub fn initializer_call(value: &str) -> Option<SourceCall> {
-    let text = statement_text(value);
-    let text = &text[js_regex!(r"^&\s*(?:mut\s+)?").exec(text, 0).map_or(0, |borrow| borrow.end())..];
+    let text = without_reference(statement_text(value));
     let taken = taken_out(text);
     let text = taken.unwrap_or(text);
     let text = trim(text.strip_suffix(".await").unwrap_or(text));

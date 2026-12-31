@@ -8,7 +8,7 @@ use model::{cut_text, is_word_byte};
 /// Blanks each string that has several lines or declares something on one line, and all code that `quote!` holds. Lines and
 /// columns stay. A quote in a comment or a character opens no string.
 ///
-// port: src/extractors/plugins/rust/source.ts#blankRustCodeStrings@194e92fc045e
+// port: src/extractors/plugins/rust/source.ts#blankRustCodeStrings@4a2c8e1fbb42
 // port: src/extractors/plugins/rust/source.ts#literal@2701fa4570b3
 pub fn without_strings_of_code(text: &str) -> Cow<'_, str> {
     if !text.contains('"') && !text.contains("quote") {
@@ -149,7 +149,7 @@ fn character(text: &str) -> Option<usize> {
 
 /// The place behind the bracket that closes the one at `open`.
 ///
-// port: src/extractors/plugins/rust/source.ts#delimitedEnd@c3dc9ada651f
+// port: src/extractors/plugins/rust/source.ts#delimitedEnd@4386e1b81cc7
 fn group_end(text: &str, open: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut open_ones = Vec::new();
