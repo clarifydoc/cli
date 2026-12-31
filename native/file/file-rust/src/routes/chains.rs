@@ -296,7 +296,11 @@ impl<'t> Reading<'t> {
         let is_whole = |text: &str| calls.iter().all(|&open| Balanced::of(text, open).is_closed);
         let through = |count: usize| {
             let text = &self.forms.kept_text[self.forms.start_of(row)..];
-            if row + count < self.forms.count() { &text[..self.forms.start_of(row + count) - self.forms.start_of(row)] } else { text }
+            if row + count < self.forms.count() {
+                &text[..self.forms.start_of(row + count) - self.forms.start_of(row)]
+            } else {
+                text
+            }
         };
         // port: src/extractors/plugins/rust/routes.ts#ROUTE_LINES@a66089425907
         // port: src/extractors/plugins/rust/routes.ts#OPEN_ROUTE_LINES@3c16c8338ec7

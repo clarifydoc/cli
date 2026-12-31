@@ -113,12 +113,10 @@ mod tests {
         let text = "use league::clubs;\npub(crate) use crate::{\n    kits::routes as kit_routes,\n    bays, a::{b, c},\n};\nuse a::b as __proto__; use kit;\n    use a::*;\nuse m::9;\nuse n::clubs;";
         let names = |text: &str| named(&imported(text)).into_iter().map(|(name, path)| format!("{name}={path}")).collect::<Vec<_>>();
         assert_eq!(names(text), ["9=m::9", "clubs=n::clubs", "kit_routes=crate::kits::routes", "bays=crate::bays", "b=crate::a::b", "c=crate::a::c"]);
-        assert_eq!(names("use crate::{\n    kits::{self, routes as kit_routes},\n    bays,\n};\nuse a::b\n  as c;"), [
-            "kits=crate::kits",
-            "kit_routes=crate::kits::routes",
-            "bays=crate::bays",
-            "c=a::b"
-        ]);
+        assert_eq!(
+            names("use crate::{\n    kits::{self, routes as kit_routes},\n    bays,\n};\nuse a::b\n  as c;"),
+            ["kits=crate::kits", "kit_routes=crate::kits::routes", "bays=crate::bays", "c=a::b"]
+        );
     }
 
     #[test]

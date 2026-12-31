@@ -166,7 +166,8 @@ fn made_by(text: &str, from: usize, given: &[&str], is_all: bool) -> Option<Stri
         let name = trim(trim(param).split(':').next().unwrap_or_default());
         js_regex!(r"^mut\s+").strip_start(name)
     });
-    let params: Vec<&str> = params.filter(|name| !name.is_empty() && *name != "self" && !js_regex!(r"^&?\s*(?:'\w+\s+)?(?:mut\s+)?self$").test(*name)).collect();
+    let params: Vec<&str> =
+        params.filter(|name| !name.is_empty() && *name != "self" && !js_regex!(r"^&?\s*(?:'\w+\s+)?(?:mut\s+)?self$").test(*name)).collect();
     if params.len() != given.len() {
         return None;
     }

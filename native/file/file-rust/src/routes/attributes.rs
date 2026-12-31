@@ -53,7 +53,8 @@ struct Attribute<'t> {
 fn of_handler<'t>(forms: &'t Forms<'t>, row: usize, attribute: Attribute<'t>, methods: Vec<String>) -> Declared<'t> {
     let handler = function_below(forms, row, attribute.behind);
     let (params, guards) = handler.map(|(row, name)| params(forms, row, name, attribute)).unwrap_or_default();
-    let route = Route { path: in_braces(attribute.served).into(), handler: handler.map(|(_, name)| name.into()), line: row as u32 + 1, params, ..Route::default() };
+    let route =
+        Route { path: in_braces(attribute.served).into(), handler: handler.map(|(_, name)| name.into()), line: row as u32 + 1, params, ..Route::default() };
     let routes = match methods.is_empty() {
         true => vec![route],
         false => methods.into_iter().map(|method| Route { method: Some(method.into()), ..route.clone() }).collect(),

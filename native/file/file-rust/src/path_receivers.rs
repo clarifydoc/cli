@@ -45,7 +45,8 @@ struct Site {
 // port: src/extractors/plugins/rust/path-receivers.ts#addPathReceivers@cab7504166e0
 pub fn add(function: &mut Function, raw: &[Line], text: &str) {
     let params = function.params.iter().map(|param| (&*param.name, param.of.as_deref().unwrap_or("")));
-    let known: Vec<(String, bool)> = params.chain(function.locals.iter().map(|local| (&*local.name, &*local.of))).map(|(name, of)| (name.to_owned(), !of.is_empty())).collect();
+    let known: Vec<(String, bool)> =
+        params.chain(function.locals.iter().map(|local| (&*local.name, &*local.of))).map(|(name, of)| (name.to_owned(), !of.is_empty())).collect();
     let is_known = |name: &str| known.iter().any(|(own, _)| own == name);
     // Of a name without a type is known at most what call gives it, and the linker may not find that one.
     let is_typed = |owner: &str| head_of(owner) == "self" || known.iter().any(|(own, is_typed)| own == head_of(owner) && *is_typed);

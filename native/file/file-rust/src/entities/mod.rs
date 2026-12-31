@@ -7,8 +7,8 @@ mod sea_orm;
 #[cfg(test)]
 mod tests;
 
-use file_program::{statements, Class, Draft, Entities, Field, Texts};
 use file_core::Line;
+use file_program::{statements, Class, Draft, Entities, Field, Texts};
 use js_regex::js_regex;
 
 /// What begins a comment in the lines that are read here.
