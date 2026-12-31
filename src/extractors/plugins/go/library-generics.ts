@@ -1,7 +1,7 @@
 import { extractGoImports } from "./imports.js";
 import { ownValue } from "../../shared/own-value.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
-import { matchingClose } from "./syntax.js";
+import { matchingClose, withoutEnd } from "./syntax.js";
 
 /**
  * Where a library's generic function takes the type of its first result from: the index of a type argument that the call
@@ -37,7 +37,7 @@ export function libraryGenericResults(lines: readonly string[]): ReadonlyMap<str
 
 /** What the function literal that a call ends with takes first: `Club` of `lo.Find(clubs, func(c Club) bool { … })`. */
 export function callbackTakes(call: string): string | null {
-  const text = call.trim().replace(/;\s*$/, "");
+  const text = withoutEnd(call);
   const open = text.indexOf("(");
   if (matchingClose(text, open) !== text.length - 1) return null;
   const callback = splitTopLevel(text.slice(open + 1, -1), { trim: true, dropBlank: true }).at(-1) ?? "";

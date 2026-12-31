@@ -32,6 +32,8 @@ pub fn listed(text: &str) -> Vec<&str> {
 }
 
 /// Without blanks around it, and without a semicolon at its end.
+///
+// port: src/extractors/plugins/go/syntax.ts#withoutEnd@d6cf266db1f0
 pub fn without_end(text: &str) -> &str {
     let text = trim(text);
     text.strip_suffix(';').unwrap_or(text)
@@ -119,7 +121,7 @@ pub fn without_type_arguments(text: &str) -> Cow<'_, str> {
 /// `repo.Find(id)` as `repo.Find()`, and `club.Address().City()` as it is: the whole of an expression is one call, or a
 /// chain of them.
 ///
-// port: src/extractors/plugins/go/locals.ts#singleCall@0b2cd6fc5bd8
+// port: src/extractors/plugins/go/locals.ts#singleCall@18ec822d42ec
 pub fn single_call(value: &str) -> Option<String> {
     let text = without_end(value);
     // `(*c).Response()` calls the method of `c`.
@@ -149,7 +151,7 @@ pub fn single_call(value: &str) -> Option<String> {
 
 /// The type that an expression gives one of the names it stands for: `&Club{…}`, `new(Club)`, a call of a function of the file.
 ///
-// port: src/extractors/plugins/go/locals.ts#initializerType@22ad95e1a721
+// port: src/extractors/plugins/go/locals.ts#initializerType@3af5a8b094e1
 pub fn initializer_type<'t>(value: &'t str, index: usize, count: usize, constructors: Option<&Constructors<'t>>) -> Option<Cow<'t, str>> {
     let text = without_type_arguments(without_end(value));
     if count == 1 {

@@ -607,7 +607,7 @@ function typeSwitchCalls(lines: readonly string[], fn: FunctionInfo): void {
     };
     let end = fn.endLine;
     for (let i = ln + 1; i <= fn.endLine; i++) {
-      const code = stripGoComment(lines[i - 1] ?? "").replace(/"(?:[^"\\]|\\.)*"|`[^`]*`|'(?:[^'\\]|\\.)*'/g, '""');
+      const code = codeOfLine(lines, i);
       const arm = depth === 1 ? /^\s*(?:case\s+(.+?)\s*:|default\s*:)/.exec(code) : null;
       if (arm) {
         close(i - 1);

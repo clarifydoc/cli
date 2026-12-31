@@ -2,7 +2,7 @@ import type { FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import { splitTopLevel } from "../../shared/split-top-level.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { GO_CODE, wholeStatement } from "./code-lines.js";
-import { bracketDelta, GO_TYPE_KEYWORDS, matchingClose, stripGoComment } from "./syntax.js";
+import { bracketDelta, GO_TYPE_KEYWORDS, matchingClose, stripGoComment, withoutEnd } from "./syntax.js";
 import { callbackTakes, type LibraryGenericResult } from "./library-generics.js";
 import { collectionBuilt, elementHolderType, goCollection, goElementInit, goExprType, namedGoType, namesGoType, structLiteralType, type GoTypeEnv } from "./element-types.js";
 
@@ -112,34 +112,33 @@ export function extractGoLocalTypes(
     const taken = callbackTakes(rhs);
     return taken && namesGoType(taken) ? at + taken : null;
   };
-  const isBound = (name: string): boolean => isValueName(name) || fromCalls.has(name) || aliasFroms.has(name) || holderTypes.has(name) || elementFroms.has(name);
+  const isBound = (name: string): boolean => isValueName(name) || fromCalls.has(name) || aliases.has(name) || holders.has(name) || elements.has(name);
   const typed = env ?? { fields: new Map(), packageVars: new Map(), results: new Map() };
   const fromCalls = new Map<string, Set<string>>();
+  const unknownCount = new Map<string, number>();
   // A `range` over a field, package variable or call result the body does not type (another file of the package
   // declares it): the name is the element of what that expression DECLARES, which the linker reads.
-  const unknownCount = new Map<string, number>();
-  const elementFroms = new Map<string, Set<string>>();
-  const elementBinds = new Map<string, number>();
+  const elements = new Map<string, Bindings>();
   // `q := p` (or `&p`): the name another name was assigned from, kept for the linker to type.
-  const aliasFroms = new Map<string, Set<string>>();
-  const aliasBinds = new Map<string, number>();
+  const aliases = new Map<string, Bindings>();
   // A range, an index or a receive over a value of a named type (`type Clubs []*Club`): the name is the element of what
   // that type is declared as, in this file or another of its package, which the linker reads.
-  const holderTypes = new Map<string, Set<string>>();
-  const holderBinds = new Map<string, number>();
-  // The bindings that are a one-variable `range`: an index or a key over a slice, a map or an array, the payload over a
-  // channel, which only the declaration tells apart.
-  const receivedBinds = new Map<string, number>();
+  const holders = new Map<string, Bindings>();
   const bindElementOf = (name: string, holder: string, received = false): void => {
-    (holderTypes.get(name) ?? holderTypes.set(name, new Set()).get(name)!).add(holder);
-    holderBinds.set(name, (holderBinds.get(name) ?? 0) + 1);
-    if (received) receivedBinds.set(name, (receivedBinds.get(name) ?? 0) + 1);
+    const bindings = bind(holders, name, holder);
+    if (received) bindings.received++;
     record(name, null);
   };
   // `first := Pick[*Club](xs)`: what a generic call's result is bound from, per name and call.
   const genericCalls = new Map<string, GenericCall | null>();
   // `for _, p := range Pick[[]*Club](x)`: the same, for the element of a generic call's result.
   const elementGenerics = new Map<string, GenericCall | null>();
+  // Every binding writes its entry, an unreadable call too: two that agree on what they bind say it, and any other pair
+  // says nothing (null), so that a second, typed binding cannot type the first.
+  const noteGeneric = (known: Map<string, GenericCall | null>, at: string, rhs: string): void => {
+    const generic = genericCall(rhs, typed, typeOfName, isValueName);
+    known.set(at, known.has(at) && JSON.stringify(known.get(at)) !== JSON.stringify(generic) ? null : generic);
+  };
   const record = (name: string, type: string | null): void => {
     if (name === "_") return;
     declared?.add(name);
@@ -169,31 +168,25 @@ export function extractGoLocalTypes(
     }
     const alias = type === null && index === 0 && count === 1 && name !== "_" ? /^\s*&?\s*([A-Za-z_]\w*)\s*;?\s*$/.exec(rhs)?.[1] : undefined;
     if (alias && alias !== name && !GO_TYPE_KEYWORDS.has(alias) && alias !== "nil" && alias !== "true" && alias !== "false" && alias !== "iota") {
-      (aliasFroms.get(name) ?? aliasFroms.set(name, new Set()).get(name)!).add(alias);
-      aliasBinds.set(name, (aliasBinds.get(name) ?? 0) + 1);
+      bind(aliases, name, alias);
       record(name, null);
       return;
     }
     const call = type === null && index === 0 ? singleCall(rhs) ?? fieldAlias(rhs) : null;
     if (call === null || name === "_") { record(name, type); return; }
     declared?.add(name);
-    const generic = genericCall(rhs, typed, typeOfName, isValueName);
-    // Every call-initialised name writes its entry, an unreadable call too: a null poisons the name, so a
-    // second, typed binding of it cannot type the first.
-    const at = `${name}\0${call}`;
-    const prev = genericCalls.get(at);
-    // Two calls of the name agreeing on what they bind say it; any other pair says nothing.
-    genericCalls.set(at, genericCalls.has(at) && JSON.stringify(prev) !== JSON.stringify(generic) ? null : generic);
+    noteGeneric(genericCalls, `${name}\0${call}`, rhs);
     let set = fromCalls.get(name);
     if (!set) fromCalls.set(name, (set = new Set()));
     set.add(call);
   };
 
-  for (const [at, raw] of bodyLines.entries()) {
-    if (!raw.includes("=") && !raw.includes("var")) continue;
-    for (const own of statements(blankStringLiterals(stripGoComment(raw)))) {
+  const code = bodyLines.map((line) => blankStringLiterals(stripGoComment(line)));
+  for (const [at, line] of code.entries()) {
+    if (!line.includes("=") && !line.includes("var")) continue;
+    for (const own of statements(line)) {
       // The value of a declaration may go on over the next lines, which are read for the names they declare in their turn.
-      const statement = VALUE_DECL_RE.test(own) ? wholeStatement(own, (n) => codeLine(GO_CODE.commentFreeLines(bodyLines)[at + 1 + n])) : own;
+      const statement = VALUE_DECL_RE.test(own) ? wholeStatement(own, () => GO_CODE.commentFreeLines(bodyLines), at + 1) : own;
       // What is left to scan for declarations whose type is not read.
       let rest = own;
       // `for _, c := range clubs {` — the variable is the collection's element.
@@ -210,12 +203,8 @@ export function extractGoLocalTypes(
           else record(second, coll && coll.kind !== "chan" ? coll.value : null);
           const from = !coll && !holder && second !== "_" ? rangeSource(range[3]!) : null;
           if (from) {
-            const set = elementFroms.get(second) ?? elementFroms.set(second, new Set()).get(second)!;
-            set.add(from);
-            elementBinds.set(second, (elementBinds.get(second) ?? 0) + 1);
-            const at = `${second}\0${from}`;
-            const generic = genericCall(range[3]!, typed, typeOfName, isValueName);
-            elementGenerics.set(at, elementGenerics.has(at) && JSON.stringify(elementGenerics.get(at)) !== JSON.stringify(generic) ? null : generic);
+            bind(elements, second, from);
+            noteGeneric(elementGenerics, `${second}\0${from}`, range[3]!);
           }
         } else if (holder && first !== "_") bindElementOf(first, holder, true);
         else record(first, coll?.kind === "chan" ? coll.value : null);
@@ -289,45 +278,56 @@ export function extractGoLocalTypes(
   }
   // The error a call returns (`if err := f(); err != nil`) is compared, wrapped and returned, and no link reads its type: a
   // member written on it (`err.Error()`), a copy of it or its address is the only use a row serves.
-  const errorRead = (): boolean => bodyLines.some((l) => ERR_USE_RE.test(blankStringLiterals(stripGoComment(l))));
+  const errorRead = (): boolean => code.some((line) => ERR_USE_RE.test(line));
+  const isAssigned = (name: string): boolean => code.some((line) => !/^\s*var\s/.test(line) && statements(line).some((st) => assignsTo(st, name)));
   for (const [name, calls] of fromCalls) {
     if (unknown.has(name) || seen.has(name) || params.some((p) => p.name === name)) continue;
     if (name === "err" && !errorRead()) continue;
     for (const from of calls) {
       // `r := s.repo`: a field read, typed by the field's declared type (`member`); a name written again may hold
       // something else, so it keeps only the plain alias the passes that follow a field's client read.
-      const field = FIELD_ALIAS_RE.test(from) &&
-        !bodyLines.some((l) => !/^\s*var\s/.test(l) && statements(blankStringLiterals(stripGoComment(l))).some((st) => assignsTo(st, name)));
-      const generic = genericCalls.get(`${name}\0${from}`);
-      out.push({ name, type: "", from, ...(field ? { member: true as const } : {}), ...(generic?.typeArgs ? { typeArgs: generic.typeArgs } : {}), ...(generic?.argTypes ? { argTypes: generic.argTypes } : {}) });
+      const field = FIELD_ALIAS_RE.test(from) && !isAssigned(name);
+      out.push({ name, type: "", from, ...(field ? { member: true as const } : {}), ...genericCalls.get(`${name}\0${from}`) });
     }
   }
-  for (const [name, froms] of elementFroms) {
-    if (seen.has(name) || fromCalls.has(name) || params.some((p) => p.name === name) || name === receiver?.name) continue;
-    // Every other binding of the name was an element read too (a name rebound to anything else says nothing).
-    if ((unknownCount.get(name) ?? 0) !== (elementBinds.get(name) ?? 0)) continue;
-    for (const from of froms) {
-      const generic = elementGenerics.get(`${name}\0${from}`);
-      out.push({ name, type: "", from, element: true, ...(generic?.typeArgs ? { typeArgs: generic.typeArgs } : {}), ...(generic?.argTypes ? { argTypes: generic.argTypes } : {}) });
-    }
+  const isTold = (name: string): boolean => seen.has(name) || fromCalls.has(name) || params.some((p) => p.name === name) || name === receiver?.name;
+  /** Whether the name is bound in no other way: a name rebound to anything else says nothing. */
+  const isAll = (name: string, bindings: Bindings): boolean => (unknownCount.get(name) ?? 0) === bindings.count;
+  for (const [name, bindings] of elements) {
+    if (isTold(name) || !isAll(name, bindings)) continue;
+    for (const from of bindings.to) out.push({ name, type: "", from, element: true, ...elementGenerics.get(`${name}\0${from}`) });
   }
-  for (const [name, holders] of holderTypes) {
-    if (holders.size !== 1 || seen.has(name) || fromCalls.has(name) || elementFroms.has(name) || params.some((p) => p.name === name) || name === receiver?.name) continue;
-    // Every other binding of the name was an element read of that type too.
-    if ((unknownCount.get(name) ?? 0) !== (holderBinds.get(name) ?? 0)) continue;
-    const received = receivedBinds.get(name) ?? 0;
+  for (const [name, bindings] of holders) {
+    const { to, count, received } = bindings;
+    if (to.size !== 1 || isTold(name) || elements.has(name) || !isAll(name, bindings)) continue;
     // A name bound by a one-variable range and by anything else that reads an element says two things.
-    if (received !== 0 && received !== holderBinds.get(name)) continue;
-    out.push({ name, type: "", elementOfType: [...holders][0]!, ...(received !== 0 ? { received: true as const } : {}) });
+    if (received !== 0 && received !== count) continue;
+    out.push({ name, type: "", elementOfType: [...to][0]!, ...(received !== 0 ? { received: true as const } : {}) });
   }
-  for (const [name, aliases] of aliasFroms) {
-    if (aliases.size !== 1 || seen.has(name) || fromCalls.has(name) || elementFroms.has(name) || params.some((p) => p.name === name) || name === receiver?.name) continue;
-    // Every other binding of the name was this alias too, and nothing assigns it again.
-    if ((unknownCount.get(name) ?? 0) !== (aliasBinds.get(name) ?? 0)) continue;
-    if (bodyLines.some((l) => !/^\s*var\s/.test(l) && statements(blankStringLiterals(stripGoComment(l))).some((st) => assignsTo(st, name)))) continue;
-    out.push({ name, type: "", aliasOf: [...aliases][0]! });
+  for (const [name, bindings] of aliases) {
+    if (bindings.to.size !== 1 || isTold(name) || elements.has(name) || !isAll(name, bindings) || isAssigned(name)) continue;
+    out.push({ name, type: "", aliasOf: [...bindings.to][0]! });
   }
   return out;
+}
+
+/** What some ways of binding a name bound it to, and how many times. */
+interface Bindings {
+  to: Set<string>;
+  count: number;
+  /**
+   * The ones that are a one-variable `range`: an index or a key over a slice, a map or an array, the payload over a channel,
+   * which only the declaration tells apart.
+   */
+  received: number;
+}
+
+function bind(all: Map<string, Bindings>, name: string, to: string): Bindings {
+  let bindings = all.get(name);
+  if (!bindings) all.set(name, (bindings = { to: new Set(), count: 0, received: 0 }));
+  bindings.to.add(to);
+  bindings.count++;
+  return bindings;
 }
 
 /** What a generic call states of the type parameters its result is declared with: explicit type arguments, or the argument types. */
@@ -342,7 +342,7 @@ interface GenericCall {
  * result by the callee's declared one alone).
  */
 function genericCall(rhs: string, env: GoTypeEnv, typeOfName: (name: string) => string | null, isValueName: (name: string) => boolean): GenericCall | null {
-  const text = rhs.trim().replace(/;\s*$/, "");
+  const text = withoutEnd(rhs);
   const head = /^([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?\s*(\[)?/.exec(text);
   if (!head || GO_TYPE_KEYWORDS.has(head[1]!)) return null;
   // `model.Pick(cs)`: the qualifier is a package, so it is no name the body (or the file) binds as a value.
@@ -404,9 +404,6 @@ function rangeSource(expr: string): string | null {
   return calls > 0 ? out : null;
 }
 
-/** A line without comments (`commentFreeLines`) with what its strings hold blanked. */
-const codeLine = (line: string | undefined): string | undefined => (line === undefined ? undefined : blankStringLiterals(line));
-
 /** A type without its pointer: `*Club` and `Club` are one for a member call. */
 const bareType = (type: string): string => type.replace(/^[*&]/, "");
 
@@ -423,7 +420,6 @@ function fieldAlias(rhs: string): string | null {
   return m ? m[1]! : null;
 }
 
-/** `repo.Find(id)` / `store.NewRepo()` — the whole expression is ONE call: its chain as a call names it, `repo.Find()`. */
 /** Go's predeclared type names. */
 export const GO_PREDECLARED_TYPES: ReadonlySet<string> = new Set([
   "any", "bool", "byte", "comparable", "complex64", "complex128", "error", "float32", "float64", "int", "int8", "int16", "int32",
@@ -440,9 +436,6 @@ function writtenAsType(part: string): boolean {
 /**
  * An explicit type-argument list after the callee dropped (`NewBox[int](x)` → `NewBox(x)`, `pkg.New[Club, *Player]()`),
  * only where every element is written as a type; an index expression (`handlers[k]()`, `fns[0]()`) stays as written.
- *
- * A local from a generic constructor written with type arguments (`NewBox[int]()`) drops the list when every element
- * is written as a type; `handlers[k]()` stays an index call.
  */
 export function dropTypeArguments(text: string): string {
   const m = /^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\[/.exec(text);
@@ -456,9 +449,10 @@ export function dropTypeArguments(text: string): string {
   return m[1] + text.slice(close + 1);
 }
 
+/** `repo.Find(id)` / `store.NewRepo()` — the whole expression is ONE call: its chain as a call names it, `repo.Find()`. */
 export function singleCall(rhs: string): string | null {
   // A dereferenced receiver calls the same method: `(*c).Response()` → `c.Response()`.
-  const text = dropTypeArguments(rhs.trim().replace(/;\s*$/, "").replace(/^\(\s*\*\s*([A-Za-z_]\w*)\s*\)\./, "$1."));
+  const text = dropTypeArguments(withoutEnd(rhs).replace(/^\(\s*\*\s*([A-Za-z_]\w*)\s*\)\./, "$1."));
   const m = /^([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(/.exec(text);
   if (!m || GO_TYPE_KEYWORDS.has(m[1]!) || /^(?:make|new|len|cap|append|string|int|float64|byte|rune)$/.test(m[1]!)) return null;
   const close = matchingClose(text, m[0].length - 1);
@@ -512,7 +506,7 @@ function splitNames(text: string): string[] {
  * initialises, or null when the expression does not state it.
  */
 export function initializerType(rhs: string, index: number, count: number, constructors?: GoConstructors): string | null {
-  const text = dropTypeArguments(rhs.trim().replace(/;\s*$/, ""));
+  const text = dropTypeArguments(withoutEnd(rhs));
   if (count === 1) {
     // `&T{…}` / `T{…}` / `pkg.T{…}` — a composite literal of a named type.
     const lit = /^(&?)\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\{/.exec(text);
@@ -564,7 +558,7 @@ export function goPackageVars(lines: readonly string[], constructors?: GoConstru
   let inBlock = false;
   let depth = 0;
   const readAt = (i: number, line: string, pattern: RegExp): void => {
-    const m = pattern.exec(wholeStatement(line, (n) => codeLine(code[i + 1 + n])));
+    const m = pattern.exec(wholeStatement(line, () => code, i + 1));
     if (m) read(splitNames(m[1]!), m[2]!, i + 1);
   };
   for (let i = 0; i < code.length; i++) {

@@ -233,7 +233,7 @@ fn without_mark(of: Cow<str>) -> Cow<str> {
 
 /// `switch v := x.(type) { case *Club: v.Promote() }`: in a clause of one type the name has that type.
 ///
-// port: src/extractors/plugins/go/classes.ts#typeSwitchCalls@4aa2d3253c59
+// port: src/extractors/plugins/go/classes.ts#typeSwitchCalls@a5ca506551a0
 #[inline(never)]
 pub fn type_switches<'t>(function: &mut Function<'t>, text: &Text<'t>) {
     for line in function.line..=function.end_line {

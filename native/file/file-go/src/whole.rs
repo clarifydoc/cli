@@ -2,7 +2,6 @@
 
 use std::ops::Range;
 
-use file_core::{Blanked, Line};
 use js_regex::js_regex;
 use model::{depth_of, outside, trim_end, trim_start};
 
@@ -21,18 +20,16 @@ pub fn declares_by_value(statement: &str) -> bool {
 /// (`club, err := league.Find(` … `)`), a chain that goes on behind a `.` at the end of a line. It ends where its line does
 /// or at a `;`, and before the `{` of the block that it heads. One that ends on its line, or never, is given as it is.
 ///
-// port: src/extractors/plugins/go/code-lines.ts#wholeStatement@3524344f74de
+// port: src/extractors/plugins/go/code-lines.ts#wholeStatement@d2e33917e0c5
 pub fn whole_statement<'t>(text: &Text<'t>, statement: &'t str, behind: Range<usize>) -> &'t str {
     let mut whole = String::new();
     let mut depth = 0;
-    let mut form = Blanked::default();
-    for row in std::iter::once(None).chain(behind.map(Some)) {
-        let kept = row.map(|row| Line::new(text.forms.kept(row)));
-        let line = kept.as_ref().map_or(statement, |kept| form.strings(kept));
+    for (nth, line) in std::iter::once(statement).chain(behind.map(|row| text.kept_blanked(row))).enumerate() {
+        let is_first = nth == 0;
         let mut end = before_open_raw(line).len();
         let mut is_ended = false;
         for (at, byte) in outside(&line[..end], 0, STRINGS) {
-            let is_block = byte == b'{' && depth == 0 && !(row.is_none() && opens_collection(&line[..at]));
+            let is_block = byte == b'{' && depth == 0 && !(is_first && opens_collection(&line[..at]));
             depth += depth_of(byte);
             if is_block || depth < 0 || byte == b';' && depth == 0 {
                 (end, is_ended) = (at, true);
@@ -41,7 +38,7 @@ pub fn whole_statement<'t>(text: &Text<'t>, statement: &'t str, behind: Range<us
         }
         let read = trim_end(&line[..end]);
         is_ended |= depth == 0 && !read.ends_with('.');
-        if row.is_none() {
+        if is_first {
             if is_ended {
                 return statement;
             }

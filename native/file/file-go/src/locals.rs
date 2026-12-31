@@ -44,6 +44,7 @@ struct Bindings<'t> {
 }
 
 impl<'t> Bindings<'t> {
+    // port: src/extractors/plugins/go/locals.ts#bind@5486de910968
     fn add(&mut self, to: Cow<'t, str>) {
         self.count += 1;
         add_once(&mut self.to, to);
@@ -95,7 +96,7 @@ fn bare(of: &str) -> &str {
 impl<'e, 't> Scope<'e, 't> {
     /// Reads a body.
     ///
-    // port: src/extractors/plugins/go/locals.ts#extractGoLocalTypes@cf370335ff98
+    // port: src/extractors/plugins/go/locals.ts#extractGoLocalTypes@58a9d5d54dd9
     pub fn read(text: &Text<'t>, body: &Body<'t>, params: Vec<Param<'t>>, given: Given<'e, 't>) -> Self {
         let mut scope = Scope {
             given,
@@ -204,7 +205,7 @@ impl<'e, 't> Scope<'e, 't> {
 
     /// `Pick[*Club](raw)` and `Pick(raw)`: the type arguments that a call writes, and the types of its arguments.
     ///
-    // port: src/extractors/plugins/go/locals.ts#genericCall@394c041dffa8
+    // port: src/extractors/plugins/go/locals.ts#genericCall@6b79bd82b7bd
     fn generic_call(&self, value: &'t str) -> Option<GenericCall<'t>> {
         let text = without_end(value);
         let head = js_regex!(r"^([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?\s*(\[)?").exec(text, 0)?;

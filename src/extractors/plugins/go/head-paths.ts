@@ -16,11 +16,10 @@ const PATH_RE = /(?<![\w.)\]])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)\s*\(/g;
  * another expression of the same line names differently (two heads end in the same two names) is left cut.
  */
 export function withHeadPathNames(lines: readonly string[], fn: FunctionInfo, receiver: string | undefined, declared: ReadonlySet<string>): void {
-  const heads = new Set(declared);
-  const typedHeads = new Set<string>();
-  for (const p of fn.params) if (p.name !== "_") { heads.add(p.name); typedHeads.add(p.name); }
-  if (receiver && receiver !== "_") typedHeads.add(receiver);
-  if (receiver && receiver !== "_") heads.add(receiver);
+  const typedHeads = new Set(fn.params.map((p) => p.name));
+  if (receiver) typedHeads.add(receiver);
+  typedHeads.delete("_");
+  const heads = new Set([...declared, ...typedHeads]);
   if (heads.size === 0) return;
   const renamed: CallInfo[] = [];
   // The calls held back as noise (`String`, `Close`) are named the same way, in place: they are restored by array identity.

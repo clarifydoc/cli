@@ -1,6 +1,7 @@
 import { goCollection } from "./element-types.js";
 import { literalEnd } from "./syntax.js";
 import { braceCodeHooks, covered, type BraceLexicon } from "../shared/brace-code.js";
+import { blankStringLiterals } from "../shared/regex-base.js";
 
 /** Go's literal forms: interpreted strings, runes, and backtick raw strings that may span lines. */
 const GO_LEXICON: BraceLexicon = {
@@ -32,15 +33,18 @@ export const GO_CODE = braceCodeHooks(GO_LEXICON, (line) => {
 /**
  * A statement whole, where the lines behind its own hold the rest of it: a call or a literal of a collection that is not
  * closed there (`club, err := league.Find(` … `)`), a chain that goes on behind a `.` at the end of a line. It ends where
- * its line does or at a `;`, and before the `{` of the block that it heads. `behind` gives the lines behind it, without
- * comments and with what strings hold blanked. A statement that ends on its line, or never, is given as it is.
+ * its line does or at a `;`, and before the `{` of the block that it heads. `code` gives the lines without comments
+ * (`commentFreeLines`), asked for only where one behind it is read; `next` is the place of the first of these. A statement
+ * that ends on its line, or never, is given as it is.
  */
-export function wholeStatement(statement: string, behind: (n: number) => string | undefined): string {
+export function wholeStatement(statement: string, code: () => readonly string[], next: number): string {
   let whole = "";
   let depth = 0;
-  for (let n = 0, line: string | undefined = statement; line !== undefined; line = behind(n++)) {
-    const isFirst = n === 0;
+  for (let at = next - 1; at < next || at < code().length; at++) {
+    const isFirst = at < next;
+    const line = isFirst ? statement : blankStringLiterals(code()[at]!);
     let end = line.length;
+    let isEnded = false;
     for (let i = 0; i < end; i++) {
       const c = line[i]!;
       if (c === '"' || c === "`" || c === "'") {
@@ -48,16 +52,19 @@ export function wholeStatement(statement: string, behind: (n: number) => string 
         // A raw string of several lines: what it holds is no code.
         if (close >= line.length && c === "`") end = i;
         i = close;
-      } else if (c === "(" || c === "[") depth++;
-      else if (c === "{") {
-        if (depth === 0 && !(isFirst && opensCollection(line.slice(0, i)))) return isFirst ? statement : whole + line.slice(0, i).trim();
-        depth++;
-      } else if (c === ")" || c === "]" || c === "}") depth--;
-      if (depth < 0 || (c === ";" && depth === 0)) return isFirst ? statement : whole + line.slice(0, i).trim();
+        continue;
+      }
+      const isBlock = c === "{" && depth === 0 && !(isFirst && opensCollection(line.slice(0, i)));
+      if (c === "(" || c === "[" || c === "{") depth++;
+      else if (c === ")" || c === "]" || c === "}") depth--;
+      if (isBlock || depth < 0 || (c === ";" && depth === 0)) {
+        end = i;
+        isEnded = true;
+      }
     }
     const read = line.slice(0, end).trimEnd();
     whole += isFirst ? read : read.trimStart();
-    if (depth === 0 && !read.endsWith(".")) return isFirst ? statement : whole;
+    if (isEnded || (depth === 0 && !read.endsWith("."))) return isFirst ? statement : whole;
   }
   return statement;
 }

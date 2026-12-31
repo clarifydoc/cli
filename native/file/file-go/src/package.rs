@@ -104,7 +104,7 @@ impl Record for Typed<'_> {
 
 /// The variables of the package with a type. One that is declared twice is left out.
 ///
-// port: src/extractors/plugins/go/locals.ts#goPackageVars@c53b99ab1dca
+// port: src/extractors/plugins/go/locals.ts#goPackageVars@c9f663695fc3
 pub fn typed<'t>(text: &Text<'t>, constructors: Option<&Constructors<'t>>) -> Vec<Typed<'t>> {
     let mut all: Ordered<&'t str, Option<Typed<'t>>> = Ordered::default();
     let mut add = |name: &'t str, of: Option<Cow<'t, str>>, line: u32, from: Option<Cow<'t, str>>| {

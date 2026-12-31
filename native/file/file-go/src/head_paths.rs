@@ -26,7 +26,7 @@ fn path_of<'t>(code: &'t str, name: &str, receiver: Option<&str>, is_head: impl 
 
 /// Names the calls of a function by their whole paths. Two that have one name then are one call.
 ///
-// port: src/extractors/plugins/go/head-paths.ts#withHeadPathNames@eb1470d1d5d8
+// port: src/extractors/plugins/go/head-paths.ts#withHeadPathNames@39c8328e226e
 #[inline(never)]
 pub fn name_paths<'t>(function: &mut Function<'t>, text: &Text<'t>, receiver: Option<&'t str>, declared: &Ordered<&'t str, ()>) {
     let receiver_head = receiver.filter(|name| *name != "_");

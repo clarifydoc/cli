@@ -15,6 +15,8 @@ use crate::syntax::{cut_at_slashes, without_code_in_strings, without_comment, wi
 pub struct Text<'t> {
     pub forms: &'t Forms<'t>,
     imports: OnceCell<Vec<Import<'t>>>,
+    /// Without comments and strings of several lines, and with each string blanked.
+    kept_blanked: OnceCell<Code<'t>>,
     /// Without its comment.
     plain: Vec<&'t str>,
     /// Without its comment, and with `""` for each string: places in it are no places of the line.
@@ -124,7 +126,7 @@ impl<'t> Text<'t> {
         for (row, first) in (0..forms.count()).filter_map(|row| Some((row, first_of(forms, row)?))) {
             signatures.insert(row, first);
         }
-        Text { imports: OnceCell::new(), forms, plain, code, blanked, cut, served, signatures }
+        Text { imports: OnceCell::new(), kept_blanked: OnceCell::new(), forms, plain, code, blanked, cut, served, signatures }
     }
 
     pub fn imports(&self) -> &[Import<'t>] {
@@ -153,14 +155,12 @@ impl<'t> Text<'t> {
         self.blanked.row(row)
     }
 
-    /// Without comments and strings of several lines, and with each string blanked.
     pub fn kept_blanked(&self, row: usize) -> &'t str {
-        let kept = self.forms.kept(row);
-        if kept.contains(['"', '\'']) {
-            self.forms.hold(Blanked::default().strings(&Line::new(kept)).to_owned())
-        } else {
-            kept
-        }
+        let blanked = || {
+            let mut form = Blanked::default();
+            self.forms.joined(|row, out| out.push_str(form.strings(&Line::new(self.forms.kept(row)))))
+        };
+        self.kept_blanked.get_or_init(blanked).row(row)
     }
 
     /// The body of a function: what stands on the line of its declaration from `inline` on, and the lines behind that one.

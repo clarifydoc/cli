@@ -146,7 +146,7 @@ pub fn library_results(text: &Text) -> LookupMap<String, LibraryResult> {
 
 /// What the function that a call ends with takes first: `Club` of `lo.Find(clubs, func(c Club) bool { … })`.
 ///
-// port: src/extractors/plugins/go/library-generics.ts#callbackTakes@260675bd8c58
+// port: src/extractors/plugins/go/library-generics.ts#callbackTakes@22076204a15d
 pub fn callback_takes(call: &str) -> Option<&str> {
     let text = without_end(call);
     let open = text.find('(')?;

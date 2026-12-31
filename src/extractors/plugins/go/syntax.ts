@@ -34,6 +34,11 @@ export function blankGoLiterals(line: string): string {
   return line.replace(GO_LITERAL, '""');
 }
 
+/** An expression without the blanks around it and the `;` it ends with. */
+export function withoutEnd(text: string): string {
+  return text.trim().replace(/;$/, "");
+}
+
 /** Where the statement around column `from` ends on `line`: at its `;` or at the `}` of what it stands in, else with the line. */
 export function statementEnd(line: string, from: number): number {
   let depth = 0;
