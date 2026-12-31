@@ -40,10 +40,13 @@ impl<'t> Tables<'t> {
                 }
             }
         }
-        let name = choice_of(&names).and_then(|names| dynamic(&[r"(?<![\w:.])(", &names, r")\b(?!\s*(?:::|:[^:]|=[^=>]|!))"].concat(), "").ok());
+        // A name can have a comment with it, which may be no pattern. There the TypeScript stops as well.
+        let name = choice_of(&names)
+            .map(|names| dynamic(&[r"(?<![\w:.])(", &names, r")\b(?!\s*(?:::|:[^:]|=[^=>]|!))"].concat(), "").expect("the names are a pattern"));
         // The path of a column, and no call nor a longer path.
-        let column = choice_of(&schema)
-            .and_then(|names| dynamic(&[r"(?<![\w:.])(", &names, r")::(?!table\b|dsl\b)[a-z_][a-z0-9_]*\b(?!\s*(?:::|\(|!))"].concat(), "").ok());
+        let column = choice_of(&schema).map(|names| {
+            dynamic(&[r"(?<![\w:.])(", &names, r")::(?!table\b|dsl\b)[a-z_][a-z0-9_]*\b(?!\s*(?:::|\(|!))"].concat(), "").expect("the names are a pattern")
+        });
         Tables { names, modules, schema, name, column }
     }
 
@@ -201,6 +204,12 @@ mod tests {
             ["-", "club 0", "-", "-", "-", "club 0", "club 0", "club 0", "-"]
         );
         assert_eq!(told("", &["dsl::club", "a_table", "Club::table"]), ["-", "-", "-"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "the names are a pattern")]
+    fn a_name_that_is_no_pattern_stops() {
+        Tables::of("use schema::club::dsl::{id, club as c // the (first\n};");
     }
 
     #[test]
