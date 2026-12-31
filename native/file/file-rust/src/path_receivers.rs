@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use file_core::Line;
 use file_program::{Call, Function, ReceiverSource};
 use js_regex::js_regex;
+use lookup::{LookupMap, LookupSet};
 use model::{is_word, trim_end};
 
 /// The value that a name is read of: `self` before `.kit.wash()`. Empty where the name stands alone, and none where a call, an
@@ -36,6 +37,14 @@ struct Site {
     owner: Option<String>,
 }
 
+/// The calls of one name.
+struct Named {
+    name: String,
+    /// Their places among all calls of the function, the ones that are held behind the others.
+    calls: Vec<usize>,
+    sites: Vec<Site>,
+}
+
 /// A call has the last two names of its path: `self.kit.wash()` and `kit.wash()` are the same, and the second is left out as a
 /// name that is known. Where `kit` is a parameter or a local too, its type would count for the field. So such a call gets what
 /// it is made on, and the one that was left out is added. Where nothing says what the path begins with, the call stays as it is:
@@ -44,51 +53,63 @@ struct Site {
 ///
 // port: src/extractors/plugins/rust/path-receivers.ts#addPathReceivers@cab7504166e0
 pub fn add(function: &mut Function, raw: &[Line], text: &str) {
+    // Each name, and whether its type is known. Of one without a type is known at most what call gives it, and the linker may
+    // not find that one.
+    let mut known: LookupMap<&str, bool> = LookupMap::new();
     let params = function.params.iter().map(|param| (&*param.name, param.of.as_deref().unwrap_or("")));
-    let known: Vec<(String, bool)> =
-        params.chain(function.locals.iter().map(|local| (&*local.name, &*local.of))).map(|(name, of)| (name.to_owned(), !of.is_empty())).collect();
-    let is_known = |name: &str| known.iter().any(|(own, _)| own == name);
-    // Of a name without a type is known at most what call gives it, and the linker may not find that one.
-    let is_typed = |owner: &str| head_of(owner) == "self" || known.iter().any(|(own, is_typed)| own == head_of(owner) && *is_typed);
-    let is_doubtful = |call: &&Call| call.name.split_once('.').is_some_and(|(head, member)| !member.contains(['.', '(', ':']) && is_known(head));
-    let doubtful: Vec<String> = function.calls.iter().chain(function.calls.held()).filter(is_doubtful).map(|call| call.name.to_string()).collect();
-    if doubtful.is_empty() {
+    for (name, of) in params.chain(function.locals.iter().map(|local| (&*local.name, &*local.of))) {
+        *known.entry(name).or_default() |= !of.is_empty();
+    }
+    let is_typed = |owner: &str| head_of(owner) == "self" || known.get(head_of(owner)).is_some_and(|is_typed| *is_typed);
+    let mut names: LookupMap<String, usize> = LookupMap::new();
+    let mut all: Vec<Named> = Vec::new();
+    for (place, call) in function.calls.iter().chain(function.calls.held()).enumerate() {
+        if call.name.split_once('.').is_some_and(|(head, member)| !member.contains(['.', '(', ':']) && known.contains_key(head)) {
+            let at = *names.entry(call.name.to_string()).or_insert(all.len());
+            if at == all.len() {
+                all.push(Named { name: call.name.to_string(), calls: Vec::new(), sites: Vec::new() });
+            }
+            all[at].calls.push(place);
+        }
+    }
+    if all.is_empty() {
         return;
     }
-    let owner = |at: usize| owner_before(text, at).filter(|owner| owner.is_empty() || is_typed(owner) || is_known(head_of(owner)));
-    for (name, sites) in &sites_of(&doubtful, function.line, raw, text, owner) {
-        if sites.iter().all(|site| site.path().is_none()) {
-            continue;
-        }
-        let mut told: Vec<Option<&str>> = Vec::new();
-        let is_held = !function.calls.iter().any(|call| call.name == *name);
-        let mut state = |call: &mut Call| {
-            let Some(site) = sites.iter().find(|site| (site.line, site.column) == (call.line, call.column)) else { return };
-            told.push(site.owner.as_deref());
+    let owner = |at: usize| owner_before(text, at).filter(|owner| owner.is_empty() || is_typed(owner) || known.contains_key(head_of(owner)));
+    let order = read_sites(&names, &mut all, function.line, raw, text, owner);
+    let listed = function.calls.len();
+    let mut calls: Vec<&mut Call> = function.calls.all_mut().collect();
+    let mut left_out = Vec::new();
+    for named in order.into_iter().map(|at| &all[at]).filter(|named| named.sites.iter().any(|site| site.path().is_some())) {
+        let mut told: LookupSet<Option<&str>> = LookupSet::new();
+        for &place in &named.calls {
+            let call = &mut *calls[place];
+            let Some(site) = named.sites.iter().find(|site| (site.line, site.column) == (call.line, call.column)) else { continue };
+            told.insert(site.owner.as_deref());
             if let Some(owner) = site.path() {
                 state_owner(call, owner, is_typed(owner));
             }
-        };
-        function.calls.iter_mut().filter(|call| call.name == *name).for_each(&mut state);
-        function.calls.held_mut().filter(|call| call.name == *name).for_each(&mut state);
+        }
         if told.is_empty() {
             continue;
         }
-        for site in sites {
-            if site.owner.is_none() || told.contains(&site.owner.as_deref()) {
+        for site in &named.sites {
+            if site.owner.is_none() || !told.insert(site.owner.as_deref()) {
                 continue;
             }
-            told.push(site.owner.as_deref());
-            let mut call = Call::new(name.clone(), site.line, site.column);
+            let mut call = Call::new(named.name.clone(), site.line, site.column);
             if let Some(owner) = site.path() {
                 call.receiver_cut = owner != "self";
                 state_owner(&mut call, owner, is_typed(owner));
             }
-            if is_held {
-                function.calls.hold(call);
-            } else {
-                function.calls.push(call);
-            }
+            left_out.push((named.calls[0] >= listed, call));
+        }
+    }
+    for (is_held, call) in left_out {
+        if is_held {
+            function.calls.hold(call);
+        } else {
+            function.calls.push(call);
         }
     }
 }
@@ -103,26 +124,30 @@ fn head_of(path: &str) -> &str {
     path.split('.').next().unwrap_or_default()
 }
 
-/// The places where a body has calls of some names.
-fn sites_of(names: &[String], first_line: u32, raw: &[Line], text: &str, owner: impl Fn(usize) -> Option<String>) -> Vec<(String, Vec<Site>)> {
-    let mut sites: Vec<(String, Vec<Site>)> = Vec::new();
+/// Adds the places where a body has calls of these names. The names that have one, in the order of the first.
+fn read_sites(
+    names: &LookupMap<String, usize>,
+    all: &mut [Named],
+    first_line: u32,
+    raw: &[Line],
+    text: &str,
+    owner: impl Fn(usize) -> Option<String>,
+) -> Vec<usize> {
+    let mut order = Vec::new();
     let (mut row, mut start) = (0, 0);
     for found in js_regex!(r"\b([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)\s*(?:\(|::\s*<)", "g").match_all(text) {
         let name = [found.get(1).unwrap_or_default(), found.get(2).unwrap_or_default()].join(".");
-        if !names.contains(&name) {
-            continue;
-        }
+        let Some(&at) = names.get(&name) else { continue };
         while let Some(end) = text[start..found.start()].find('\n') {
             row += 1;
             start += end + 1;
         }
-        let site = Site { line: first_line + row as u32, column: raw[row].column(found.start() - start) as u32, owner: owner(found.start()) };
-        match sites.iter_mut().find(|(known, _)| *known == name) {
-            Some((_, sites)) => sites.push(site),
-            None => sites.push((name, vec![site])),
+        if all[at].sites.is_empty() {
+            order.push(at);
         }
+        all[at].sites.push(Site { line: first_line + row as u32, column: raw[row].column(found.start() - start) as u32, owner: owner(found.start()) });
     }
-    sites
+    order
 }
 
 /// Says what a call is made on, where its name does not say all of it.
@@ -174,6 +199,15 @@ mod tests {
         assert_eq!(list, [on(2, 20, "kit.wash", from_self), on(4, 2, "kit.fold", ""), on(3, 2, "kit.wash", "")]);
         let from_stage = r#","receiverUntyped":true,"receiverFrom":{"from":"stage.kit","member":true}"#;
         assert_eq!(held, [on(5, 8, "kit.get", from_stage)]);
+    }
+
+    #[test]
+    fn a_call_that_was_left_out_stands_in_the_order_of_the_text() {
+        let text = "fn play(&self, kit: Shirt) {\n  kit.dry(); self.kit.wash(); kit.get(); kit.wash();\n  self.kit.dry(); self.kit.get(); stage.kit.wash(); self.kit.wash();\n}";
+        let (list, held) = read(text, &[("kit.wash", 2, 18), ("kit.dry", 2, 2)], &[("kit.get", 2, 30)]);
+        let places = [(2, 18), (2, 2), (3, 7), (2, 41), (3, 40)].map(|(line, column)| format!(r#""line":{line},"column":{column}"#));
+        assert!(list.len() == 5 && list.iter().zip(&places).all(|(call, place)| call.contains(place)), "{list:?}");
+        assert_eq!(held.len(), 2);
     }
 
     #[test]

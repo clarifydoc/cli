@@ -345,6 +345,11 @@ impl<'t> CallList<'t> {
         self.held.iter_mut().map(|held| &mut held.call)
     }
 
+    /// All calls, the ones that are held behind the others.
+    pub fn all_mut(&mut self) -> impl Iterator<Item = &mut Call<'t>> {
+        self.list.iter_mut().chain(self.held.iter_mut().map(|held| &mut held.call))
+    }
+
     pub fn held(&self) -> impl Iterator<Item = &Call<'t>> {
         self.held.iter().map(|held| &held.call)
     }
