@@ -55,6 +55,9 @@ const MACHINES: [&str; 24] = [
 /// The tags that this build sets.
 // port: src/extractors/plugins/go/build-constraints.ts#DEFAULT_TAGS@0475d0d3550d
 const SET: [&str; 3] = ["linux", "amd64", "unix"];
+/// The tags that only a code generator sets, to read what it works from. A file that asks for one is in no program.
+// port: src/extractors/plugins/go/build-constraints.ts#GENERATOR_TAGS@ee999a72f9e2
+const OF_GENERATORS: [&str; 1] = ["wireinject"];
 /// Constraints below this line are not read.
 const HEADER_LINES: usize = 200;
 
@@ -80,15 +83,16 @@ fn or(a: Answer, b: Answer) -> Answer {
     not(and(not(a), not(b)))
 }
 
-/// A system or a machine that is not the one of this build is not there. Any other tag can be given to it.
+/// A system or a machine that is not the one of this build is not there, and neither is a generator. Any other tag can be
+/// given to it.
 ///
 // port: src/extractors/plugins/go/build-constraints.ts#tag@8d4b2904d026
-// port: src/extractors/plugins/go/build-constraints.ts#DECIDED@b61a38e0e8cc
+// port: src/extractors/plugins/go/build-constraints.ts#DECIDED@5218dfcddf1d
 fn tag(name: &str) -> Answer {
     if SET.contains(&name) {
         return Some(true);
     }
-    (SYSTEMS.contains(&name) || MACHINES.contains(&name)).then_some(false)
+    (SYSTEMS.contains(&name) || MACHINES.contains(&name) || OF_GENERATORS.contains(&name)).then_some(false)
 }
 
 /// What a `//go:build` line says of this build. None as well for one that cannot be read.
@@ -246,6 +250,8 @@ mod tests {
             ("windows, darwin", false),
             ("windows || cup", false),
             ("!cup && linux", false),
+            ("wireinject", true),
+            ("!wireinject", false),
             ("!!linux", false),
             ("(windows", false),
             ("windows)", false),

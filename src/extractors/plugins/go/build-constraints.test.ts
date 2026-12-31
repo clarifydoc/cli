@@ -11,6 +11,9 @@ describe("Go build constraints for the default (Linux/amd64) build", () => {
     expect(evalGoBuildExpr("integration")).toBeNull();
     expect(evalGoBuildExpr("windows && integration")).toBe(false);
     expect(evalGoBuildExpr("linux || integration")).toBe(true);
+    // A tag only a code generator sets.
+    expect(evalGoBuildExpr("wireinject")).toBe(false);
+    expect(evalGoBuildExpr("!wireinject")).toBe(true);
   });
 
   it("reads the header and the file name", () => {

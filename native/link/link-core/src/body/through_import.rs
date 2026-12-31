@@ -74,9 +74,10 @@ impl<'m> Cx<'_, 'm> {
         let (run, texts) = (self.run, &self.run.texts);
         let leaf = parts[parts.len() - 1];
         let class = |hit: &Defined| self.tables.class_at.get(hit.file, hit.def.name).map(|class| class.of(run.model()));
-        let hits: Vec<Defined> = (self.package_files_of(dir, site.file).into_iter())
+        let declared = (self.package_files_of(dir, site.file).into_iter())
             .filter_map(|file| self.tables.symbols.get(file, leaf).map(|def| Defined::of(file, *def)))
             .collect();
+        let hits = self.in_default_build(site.file, declared);
         let of_package: Vec<Defined> = hits.iter().filter(|hit| !texts.get(hit.def.name).contains('.')).copied().collect();
         // What is written behind a call (`pkg.Builder().Create`) is of its result: a method can be that, a function cannot.
         let after_call = parts[1..parts.len() - 1].iter().any(|part| texts.get(*part).ends_with("()"));

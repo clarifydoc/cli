@@ -4,7 +4,7 @@ use crate::basics::packages::same_directory_package;
 use crate::imports::Defined;
 use crate::Cx;
 use link_api::{NumberMap, Text};
-use link_shared::{dir_with_slash, family_name};
+use link_shared::{dir_with_slash, family_name, only};
 use model::{says, FileId};
 use std::borrow::Cow;
 
@@ -23,7 +23,7 @@ impl<'r> Cx<'r, '_> {
         found.is_some_and(|found| self.functions_named(found.file, found.def.name).len() > 0)
     }
 
-    // port: src/core/symbol-linker.ts#directoryFunctionUncached@c4dfde0851ae
+    // port: src/core/symbol-linker.ts#directoryFunctionUncached@8b3e788457fd
     fn directory_function_uncached(self, file: FileId, name: Text) -> Option<Defined> {
         let (run, model) = (self.run, self.run.model());
         let analysis = run.analysis(file);
@@ -33,7 +33,7 @@ impl<'r> Cx<'r, '_> {
         }
         let package = |file: FileId| run.analysis(file).package_name(model).filter(|package| says(Some(*package)));
         let (own_package, own_family, for_test) = (package(file), family_name(run, file), self.is_test_file(file));
-        let mut found = None;
+        let mut found = Vec::new();
         for &other in self.files_in_scope_beside(file).iter() {
             if other == file || family_name(run, other) != own_family || (!for_test && self.is_test_file(other)) || !same_directory_package(run, file, other) {
                 continue;
@@ -50,12 +50,22 @@ impl<'r> Cx<'r, '_> {
             if self.private_class_in(other, name) && self.class_parts_named(other).of(name).any(|class| class.of(model).line == def.line) {
                 continue;
             }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(Defined::of(other, def));
+            found.push(Defined::of(other, def));
         }
-        found
+        only(self.in_default_build(file, found))
+    }
+
+    /// The hits without those of a file that the default build leaves out, where a file that it compiles declares the same
+    /// name: the two are one symbol, written once for each build. A caller that the build leaves out may run either.
+    // port: src/core/symbol-linker.ts#inDefaultBuild@babc7efd6b33
+    pub(crate) fn in_default_build(self, caller: FileId, hits: Vec<Defined>) -> Vec<Defined> {
+        let (run, model) = (self.run, self.run.model());
+        let is_left_out = |file: FileId| says(run.analysis(file).excluded_from_default_build(model));
+        if hits.len() < 2 || is_left_out(caller) {
+            return hits;
+        }
+        let compiled: Vec<Text> = hits.iter().filter(|hit| !is_left_out(hit.file)).map(|hit| hit.def.name).collect();
+        hits.into_iter().filter(|hit| !is_left_out(hit.file) || !compiled.contains(&hit.def.name)).collect()
     }
 
     /// The files of the directory. Where the package is the scope, those of the package in other directories of the sub-project

@@ -7,7 +7,8 @@
  * (`diagnostics_windows.go`, `lift_darwin_arm64.go`), or when its `//go:build`
  * line (or the older `// +build` lines) is false for that target. A tag the
  * target does not fix (`integration`, `cgo`, a Go release) makes the line
- * undecided, and an undecided file is kept: the run may set it.
+ * undecided, and an undecided file is kept: the run may set it. A tag only a code
+ * generator sets (`wireinject`) is false.
  */
 
 const GOOS = new Set([
@@ -20,8 +21,10 @@ const GOARCH = new Set([
 ]);
 /** Tags the default target sets: its OS, its architecture, and `unix` (Linux is one). */
 const DEFAULT_TAGS = new Set(["linux", "amd64", "unix"]);
-/** Every tag the target decides: an OS or architecture it is not is false. */
-const DECIDED = new Set([...GOOS, ...GOARCH, "unix"]);
+/** Tags only a code generator sets to read its input (Wire's injectors): the file is never part of a program. */
+const GENERATOR_TAGS = new Set(["wireinject"]);
+/** Every tag the target decides: an OS or architecture it is not is false, and so is a generator's tag. */
+const DECIDED = new Set([...GOOS, ...GOARCH, "unix", ...GENERATOR_TAGS]);
 
 /** True, false, or undecided (null): a tag the default target does not fix. */
 type Tri = boolean | null;

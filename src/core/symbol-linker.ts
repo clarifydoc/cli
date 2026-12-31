@@ -15184,11 +15184,12 @@ function resolveCallToDefinitionBody(
       if (exactDir !== null) {
         // The package's one declaration of the name; where a type's method shares it, the package-level one (`pkg.Name` names
         // no method).
-        const hits: Array<{ file: string; def: SymbolDef }> = [];
+        const declared: Array<{ file: string; def: SymbolDef }> = [];
         for (const filePath of packageFilesOf(ctx, exactDir, sourceFile)) {
           const d = symbolIndex.get(filePath)?.get(leafName);
-          if (d) hits.push({ file: filePath, def: d });
+          if (d) declared.push({ file: filePath, def: d });
         }
+        const hits = inDefaultBuild(ctx, analysis, declared);
         const topLevel = hits.filter((h) => !h.def.name.includes("."));
         // A member written after a call's `)` (`pkg.Builder().Create`) belongs to that call's result: a package-level
         // function of the name is never it, only a type's method can be.
@@ -18234,7 +18235,7 @@ function directoryFunctionUncached(
   ctx.directoryFiles ??= filesByDirectory(ctx.analyses);
   const sourceIsTest = isTestFile(sourceFile, analysis.language);
   const family = extensionFamily(sourceFile);
-  let found: { file: string; def: SymbolDef } | null = null;
+  const found: Array<{ file: string; def: SymbolDef }> = [];
   // Where the package is the scope (`packageScope`), the files of the caller's declared package in any folder of its
   // sub-project join the folder's own.
   const candidates = factsFor(analysis.language)?.packageScope && analysis.packageName
@@ -18251,10 +18252,22 @@ function directoryFunctionUncached(
     if (!def || def.name.includes(".")) continue;
     // A class that file keeps private is out of scope here; a function of the name beside it is not.
     if (privateClassIn(ctx, file, name) && classPartsNamed(ctx, file).get(name)!.some((c) => c.line === def.line)) continue;
-    if (found) return null;
-    found = { file, def };
+    found.push({ file, def });
   }
-  return found;
+  const built = inDefaultBuild(ctx, analysis, found);
+  return built.length === 1 ? built[0]! : null;
+}
+
+/**
+ * `hits` without the ones whose file the default build leaves out (`FileAnalysis.excludedFromDefaultBuild`) where a file
+ * it compiles declares the same name: the two are one symbol, written once per build, and a caller of the default
+ * build runs the second. A caller that build leaves out may run either, so its hits stay as they are.
+ */
+function inDefaultBuild<T extends { file: string; def: SymbolDef }>(ctx: LinkContext, caller: FileAnalysis, hits: T[]): T[] {
+  if (hits.length < 2 || caller.excludedFromDefaultBuild) return hits;
+  const isLeftOut = (hit: T): boolean => !!ctx.analysisAt.get(hit.file)?.excludedFromDefaultBuild;
+  const compiled = new Set(hits.filter((hit) => !isLeftOut(hit)).map((hit) => hit.def.name));
+  return hits.filter((hit) => !isLeftOut(hit) || !compiled.has(hit.def.name));
 }
 
 /**

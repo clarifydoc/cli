@@ -141,3 +141,26 @@ fn a_package_reaches_the_functions_of_its_other_directories() {
     let other = [("cup/b.kt", holds("squad", "tally")), ("staff/b.kt", holds("league", "tally"))];
     assert_eq!(of(scope, "league", &other, "tally").as_deref(), Some("staff/b.kt"), "a file of another package beside it does not count");
 }
+
+#[test]
+fn a_name_that_two_builds_declare_is_the_one_of_the_default_build() {
+    let whistle = |file: &str, is_left_out: bool| {
+        let left_out = if is_left_out { r#""excludedFromDefaultBuild":"kit""# } else { "" };
+        (file.to_string(), fields(&[left_out, &crate::tests::list("functions", &[function("whistle", [2, 3], "")])]))
+    };
+    let of = |is_caller_out: bool, files: &[(String, String)]| {
+        let own = if is_caller_out { r#""excludedFromDefaultBuild":"kit""# } else { "" };
+        let mut given = vec![("cup/a.go", own)];
+        given.extend(files.iter().map(|(path, holds)| (path.as_str(), holds.as_str())));
+        with_run(Given { language: "go", files: &given, ..Given::default() }, |cx| {
+            let found = cx.directory_function(cx.file_of("cup/a.go"), cx.name("whistle"));
+            found.map(|found| cx.run.path(found.file).to_string())
+        })
+    };
+    let two = [whistle("cup/b.go", true), whistle("cup/c.go", false)];
+    assert_eq!(of(false, &two).as_deref(), Some("cup/c.go"));
+    assert_eq!(of(true, &two), None, "a caller that is left out may run either");
+    assert_eq!(of(false, &two[..1]).as_deref(), Some("cup/b.go"), "the only one stays");
+    assert_eq!(of(false, &[whistle("cup/b.go", true), whistle("cup/c.go", true)]), None);
+    assert_eq!(of(false, &[whistle("cup/b.go", false), whistle("cup/c.go", false)]), None);
+}
