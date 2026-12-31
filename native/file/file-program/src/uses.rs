@@ -55,7 +55,7 @@ impl<'t> Uses<'t> {
     /// Reads a line whose strings are blanked. `is_own` says of a name whether the object of the method has it there, and
     /// `is_typed` whether its type is known. What an assignment stores in is not read by it.
     ///
-    // port: src/extractors/plugins/shared/member-effects-kit.ts#addRegexReads@2cb7b31f5980
+    // port: src/extractors/plugins/shared/member-effects-kit.ts#addRegexReads@f105c8411e62
     pub fn read_line(&mut self, code: &'t str, line: u32, is_own: impl Fn(&str) -> bool, is_typed: impl Fn(&str) -> bool) {
         let bytes = code.as_bytes();
         let mut paths = Vec::new();
@@ -85,10 +85,10 @@ impl<'t> Uses<'t> {
     }
 }
 
-/// Whether a path that `rest` stands behind is read: it is not called, and nothing is stored in it.
+/// Whether a path that `rest` stands behind is read: it is not called (Rust's `::<Kit>(` calls as well), and nothing is stored in it.
 fn is_read(rest: &str) -> bool {
     let rest = trim_start(rest);
-    !rest.starts_with('(') && !rest.strip_prefix('=').is_some_and(|rest| !rest.starts_with(['=', '~']))
+    !rest.starts_with('(') && !rest.starts_with("::<") && !rest.strip_prefix('=').is_some_and(|rest| !rest.starts_with(['=', '~']))
 }
 
 #[cfg(test)]
@@ -108,6 +108,10 @@ mod tests {
         uses.read_line("club.name += x.club.city; l.a.b = 1; l.c.d () ; @club.no; self.no; club.goals; club.a =~ 1", 5, own, typed);
         let all = ["this.points:4", "this.name:4", "this.club:4", "this.club.name:4", "club.goals:4", "this.a:5", "this.c:5", "club.name:5", "club.a:5"];
         assert_eq!(told(&uses.reads), all);
+        // A method that is called with its types.
+        let mut uses = Uses::default();
+        uses.read_line("l.pick::<8>(1); l.bag.sort::<Kit>(); club.name::<Kit>(club.goals)", 7, own, typed);
+        assert_eq!(told(&uses.reads), ["this.bag:7", "club.goals:7"]);
         // A name that another language has for its own object is no name of a value.
         let mut uses = Uses::default();
         uses.read_line("self.goals + this.points + club.name", 6, |name| name == "self", typed);

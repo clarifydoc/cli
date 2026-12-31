@@ -166,8 +166,8 @@ export function addRegexReads(
   const cacheKey = `${self}\0${access}\0${assign}`;
   let p = READ_PATTERNS.get(cacheKey);
   if (!p) {
-    // A whole name, not a call (`x.m(`); whether it is an assignment target is asked after the match.
-    const end = String.raw`(?![\w$])(?!\s*\()`;
+    // A whole name, not a call (`x.m(`, Rust's `x.m::<T>(`); whether it is an assignment target is asked after the match.
+    const end = String.raw`(?![\w$])(?!\s*(?:\(|::<))`;
     p = {
       thisRe: new RegExp(String.raw`(?<![\w.@$])${self}${access}([A-Za-z_$][\w$]*)${end}`, "g"),
       thisFieldRe: new RegExp(String.raw`(?<![\w.@$])${self}${access}([A-Za-z_$][\w$]*)${access}([A-Za-z_$][\w$]*)${end}`, "g"),

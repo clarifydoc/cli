@@ -49,6 +49,11 @@ describe("Rust source is read as code before braces are counted and calls read",
     expect(callNames(src, "load")).toEqual(expect.arrayContaining(["body.parse", "Vec.new", "decode"]));
   });
 
+  it("reads no field where a method is called with its types", () => {
+    const own = analyze("impl Club {\n    fn run(&self, kit: &Kit) {\n        self.pick::<8>(1); self.bag.sort::<Kit>(); kit.name::<Vec<u8>>(kit.size); kit.wash ::<u8>();\n    }\n}").classes[0]!.methods[0]!;
+    expect(own.fieldReads?.map((r) => `${r.receiver}.${r.member}`)).toEqual(["this.bag", "kit.size"]);
+  });
+
   it("names a method called on a call's result as the chain", () => {
     const src = ["fn sign(id: u32) {", "    Club::new(id).register(3);", "    transfer_service().complete();", "}"].join("\n");
     expect(callNames(src, "sign")).toEqual(expect.arrayContaining(["Club.new().register", "transfer_service().complete"]));
