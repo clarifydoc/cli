@@ -1,32 +1,38 @@
 //! The parameters of a function and what it gives.
 
 use std::borrow::Cow;
+use std::iter;
 
-use file_core::{param_list, undecorated, Line, PARAM_LINES};
+use file_core::{param_list, undecorated, Line};
 use file_program::{character_literal, Forms, Param};
 use js_regex::js_regex;
 use model::{split_clamped, trim, Split};
+
+/// The most lines a list is read over.
+// port: src/extractors/plugins/rust/params.ts#PARAM_LINES@40e33e80b1a5
+const PARAM_LINES: usize = 50;
 
 /// The parameters of the function `name` that a line declares.
 ///
 // port: src/extractors/plugins/rust/params.ts#parseRustParam@b75c331dc3b3
 pub fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<Param<'t>> {
-    match param_list(&forms.raw[row..], name) {
-        Some(list) => of_list(forms.keep(list)),
-        None => Vec::new(),
-    }
+    list_at(forms, row, name).map_or_else(Vec::new, of_list)
 }
 
-/// The same of the lines without comments, each with its name and its type.
-pub fn params_without_comments<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<(&'t str, &'t str)> {
-    let lines: Vec<Line> = forms.kept_from(row).take(PARAM_LINES).map(Line::new).collect();
-    let Some(list) = param_list(&lines, name) else { return Vec::new() };
-    split_list(forms.keep(list)).into_iter().filter_map(named).map(|(name, of, _)| (name, of)).collect()
+/// The list of its parameters, without the comments between them.
+fn list_at<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Option<&'t str> {
+    param_list(&Line::new(forms.kept(row)), forms.kept_from(row + 1).take(PARAM_LINES - 1), name).map(|list| forms.keep(list))
+}
+
+/// The same, each with its name and its type.
+pub fn names_and_types<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<(&'t str, &'t str)> {
+    let list = list_at(forms, row, name).unwrap_or_default();
+    split_list(list).into_iter().filter_map(named).map(|(name, of, _)| (name, of)).collect()
 }
 
 /// The same of a declaration that is a part of a line.
 pub fn params_in<'t>(text: &'t str, name: &str) -> Vec<Param<'t>> {
-    match param_list(&[Line::new(text)], name) {
+    match param_list(&Line::new(text), iter::empty(), name) {
         Some(Cow::Borrowed(list)) => of_list(list),
         _ => Vec::new(),
     }
@@ -115,6 +121,22 @@ mod tests {
         assert_eq!(read("fn play(\n    club: &Club,\n    kit: Kit,\n) {"), ["club Club", "kit Kit"]);
         assert_eq!(read("fn play(club: &'a mut Club, kit: Kit)"), ["club Club", "kit Kit"]);
         assert_eq!(read("fn play(club: &Club"), [""; 0]);
+    }
+
+    #[test]
+    fn a_list_has_up_to_fifty_lines_and_comments_between_them() {
+        let list = |count: usize| format!("fn play(\n{}) {{", "    kit: Kit, // old: Kit, (one of last year\n".repeat(count));
+        assert_eq!([11, 12, 48, 49].map(|count| read(&list(count)).len()), [11, 12, 48, 0]);
+        assert_eq!(read("fn play(\n    club: Club, // the home side :)\n    /* ball: Ball, */ kit: Kit,\n) {"), ["club Club", "kit Kit"]);
+    }
+
+    #[test]
+    fn a_body_holds_no_parameters() {
+        for list in ["", "\n", "club: &Club"] {
+            let end = if list.starts_with('c') { "" } else { ")" };
+            let text = format!("fn play({list}{end} {{\n    let kit: Kit = wash(club: Club);\n    fold(kit);\n}}\n\nfn stop(kit: Kit) {{}}");
+            assert_eq!(read(&text), [""; 0], "{text}");
+        }
     }
 
     #[test]

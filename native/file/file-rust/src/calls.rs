@@ -14,7 +14,7 @@ type Add<'a, 't> = dyn FnMut(Range<usize>, FoundCall<'t>) + 'a;
 
 /// Reads the calls of a line, one way to write them after the other. A path has blanks where type arguments stood.
 ///
-// port: src/extractors/plugins/rust/index.ts#rustSpec@6f5878047ab7
+// port: src/extractors/plugins/rust/index.ts#rustSpec@fbe2fd4dd103
 pub fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut Add<'_, 't>) {
     let CallLine { text, code } = line;
     if !code.contains("::") {

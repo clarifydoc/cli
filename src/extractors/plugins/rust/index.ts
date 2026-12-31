@@ -3,7 +3,7 @@ import { withStructLiteralCalls } from "../shared/struct-literals.js";
 import { markRustTests } from "./inline-tests.js";
 import type { FunctionInfo, PropertyInfo } from "../../../types/analysis.js";
 import type { RegexLangSpec } from "../shared/regex-base.js";
-import { parseRustParam, stripRustTypeModifiers } from "./params.js";
+import { PARAM_LINES, parseRustParam, stripRustTypeModifiers } from "./params.js";
 import { collectRocketFacts } from "./rocket-mounts.js";
 import { rustTestModules, RUST_TEST_MODS_FACT } from "./test-modules.js";
 import { extractRustRoutes } from "./routes.js";
@@ -117,6 +117,8 @@ export const rustSpec: RegexLangSpec = {
 
   parseParam: parseRustParam,
   splitParams: splitRustList,
+  paramComments: true,
+  paramLines: PARAM_LINES,
   parseReturnType: parseRustReturnType,
 
   /**

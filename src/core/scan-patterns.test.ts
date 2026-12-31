@@ -164,6 +164,7 @@ describe("the patterns and words of what Rust reads of a file", () => {
   it("have the same limits", () => {
     const limit = (text: string, name: string) => Number(new RegExp(`const ${name}(?:: usize)? = (\\d+);`).exec(text)![1]);
     expect(limit(read(`${RUST}file-core/src/params.rs`), "PARAM_LINES")).toBe(limit(read(BASE), "PARAM_LINES"));
+    expect(limit(read(`${RUST}file-rust/src/params.rs`), "PARAM_LINES")).toBe(limit(read("../extractors/plugins/rust/params.ts"), "PARAM_LINES"));
     // A longer word is taken for none.
     expect(limit(read(`${RUST}file-core/src/calls.rs`), "LONGEST")).toBe(Math.max(...[...CONTROL_FLOW_KEYWORDS].map((word) => word.length)));
   });

@@ -11,26 +11,28 @@ use crate::lines::{has, Line};
 /// Reads one parameter as it is written.
 pub type ParamParser = for<'a> fn(&'a str) -> Option<Param<'a>>;
 
-/// The lines a list may span.
+/// The lines a list may span where its language states no other number.
 // port: src/extractors/plugins/shared/regex-base.ts#PARAM_LINES@43b76ff6dea4
-pub const PARAM_LINES: usize = 12;
+const PARAM_LINES: usize = 12;
 
 /// The parameters of the function `name` that is declared on the first of `lines`; its list may go on below. None where
 /// there is no list, or no end of it.
 pub fn params<'t>(lines: &[Line<'t>], name: &str, parse: ParamParser) -> Vec<Param<'t>> {
-    match param_list(lines, name) {
+    let below = lines.iter().take(PARAM_LINES).skip(1).map(|line| line.text);
+    match param_list(&lines[0], below, name) {
         Some(Cow::Borrowed(list)) => read_list(list, parse),
         Some(Cow::Owned(list)) => read_list(&list, parse).into_iter().map(Param::into_owned).collect(),
         None => Vec::new(),
     }
 }
 
-/// The list of these parameters as it is written, with a blank between two lines of it.
+/// The list of these parameters as it is written, with a blank between two lines of it: it begins on `first` and goes on
+/// in the lines `below`, as many as it may have.
 ///
 // port: src/extractors/plugins/shared/regex-base.ts#extractParamsFromDeclaration@ebabfec11f67
 // port: src/extractors/plugins/shared/regex-base.ts#readParamList@da8ed8d1a629
-pub fn param_list<'t>(lines: &[Line<'t>], name: &str) -> Option<Cow<'t, str>> {
-    let start = list_start(&lines[0], name)?;
+pub fn param_list<'t>(first: &Line<'t>, below: impl Iterator<Item = &'t str>, name: &str) -> Option<Cow<'t, str>> {
+    let start = list_start(first, name)?;
     let mut depth = 1;
     let mut end_in = |text: &str| {
         text.bytes().position(|byte| {
@@ -38,17 +40,17 @@ pub fn param_list<'t>(lines: &[Line<'t>], name: &str) -> Option<Cow<'t, str>> {
             depth == 0
         })
     };
-    let first = &lines[0].text[start..];
+    let first = &first.text[start..];
     if let Some(end) = end_in(first) {
         return Some(first[..end].into());
     }
     let mut list = format!("{first} ");
-    for line in lines.iter().take(PARAM_LINES).skip(1) {
-        if let Some(end) = end_in(line.text) {
-            list.push_str(&line.text[..end]);
+    for line in below {
+        if let Some(end) = end_in(line) {
+            list.push_str(&line[..end]);
             return Some(list.into());
         }
-        list.push_str(line.text);
+        list.push_str(line);
         list.push(' ');
     }
     None

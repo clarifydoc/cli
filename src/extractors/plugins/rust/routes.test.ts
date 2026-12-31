@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { RouteFact } from "../../../types/analysis.js";
 import { extractRustRoutes, type RustNestFacts } from "./routes.js";
+import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { extractRustDataSources, normalizeRawStrings } from "./data-sources.js";
 
 /** Rust produced ZERO routes and ZERO data sources before this. */
@@ -362,6 +363,14 @@ fn app() -> Router {
 });
 
 describe("Rust routes: attribute-macro handler params", () => {
+  it("reads a list on many lines", () => {
+    const more = Array.from({ length: 14 }, (_, n) => `    kit_${n}: web::Data<Kit>, // the ${n}th (of all`).join("\n");
+    const code = `#[post("/clubs")]\nasync fn found(\n${more}\n    club: web::Json<Club>,\n) {}\n`;
+    const route = extractWithRegex(code, "src/clubs.rs", "rust").routes[0]!;
+    expect(route.params?.at(-1)).toEqual({ name: "club", type: "Club", binding: "body" });
+    expect(route.params).toHaveLength(15);
+  });
+
   it("binds actix extractors explicitly, with the payload type inside the wrapper", () => {
     const routes = extractRustRoutes(lines(`
 #[post("/players/{id}")]

@@ -6,6 +6,9 @@ export function stripRustTypeModifiers(raw: string): string {
   return stripTypeModifiers(raw, "rust");
 }
 
+/** The most lines a parameter list is read over: one parameter stands on each, and a generated or a central function has some forty. */
+export const PARAM_LINES = 50;
+
 /** Parameters whose name is only a part of the value: `State(Clubs { db, .. }): State<Clubs>` names `db`, which is no `Clubs`. */
 const PARTS = new WeakSet<ParamInfo>();
 

@@ -79,6 +79,34 @@ fn sit() { report!("{}", 1); }
   });
 });
 
+describe("the parameters of a Rust function", () => {
+  const read = (src: string) => extractFunctionsWithSpec(lines(src), rustSpec).map((fn) => [fn.name, ...fn.params.map((p) => `${p.name}: ${p.type}`)]);
+  const list = (count: number) => Array.from({ length: count }, (_, n) => `    kit_${n}: Kit,`).join("\n");
+
+  it("may be on many lines", () => {
+    for (const count of [10, 11, 12, 40, 48]) expect(read(`fn play(\n${list(count)}\n) -> Club {\n}`)[0]).toHaveLength(count + 1);
+    expect(read(`fn play(\n${list(49)}\n) -> Club {\n}`)).toEqual([["play"]]);
+  });
+
+  it("are not written in the comments between them", () => {
+    const src = `fn play(
+    club: Club, // the home side :)
+    // old: Kit, (the one of last year
+    /* ball: Ball, */ kit: Kit,
+    /// The one who whistles.
+    referee: &Referee,
+) {}`;
+    expect(read(src)).toEqual([["play", "club: Club", "kit: Kit", "referee: Referee"]]);
+  });
+
+  it("end where the list does: a body gives none, and so does a list that never ends", () => {
+    const body = "\n    let kit: Kit = wash(club: Club);\n    fold(kit);\n}\n";
+    expect(read(`fn play() {${body}`)).toEqual([["play"]]);
+    expect(read(`fn play(\n) {${body}`)).toEqual([["play"]]);
+    expect(read(`fn play(club: &Club {${body}\nfn stop(kit: Kit) {}`)).toEqual([["play"], ["stop", "kit: Kit"]]);
+  });
+});
+
 describe("Rust impl blocks", () => {
   const src = `
 pub struct PgRepo {
