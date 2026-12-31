@@ -20,7 +20,7 @@ import { extractCFamilyTypeAliases } from "../shared/c-family-aliases.js";
 import { extractCFamilyMacros } from "../shared/c-family-macros.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { cMemberEffects } from "./member-effects.js";
-import { oldStyleParams } from "./old-style-params.js";
+import { cBlockEnds, dropDeclaredCalls, isOldStyleDefinition, oldStyleParams } from "./old-style-params.js";
 
 function stripCType(raw: string): string {
   return stripTypeModifiers(raw, "c");
@@ -79,10 +79,17 @@ export const cSpec: RegexLangSpec = {
       isAsync: () => false,
       accept: definitionAt(C_CODE),
     },
+    {
+      // An old-style (K&R) head: names alone between the parentheses, or a list that opens on the next line.
+      pattern: /^(?!if\b|while\b|for\b|switch\b|do\b|else\b|return\b|case\b|sizeof\b|typedef\b)(?:\w[\w*\s]*?[*\s])?([a-zA-Z_]\w*)\s*\(\s*(?:[a-zA-Z_]\w*\s*[,)/]|\/|$)/,
+      isExported: (line) => !/^\s*static\b/.test(line),
+      isAsync: () => false,
+      accept: isOldStyleDefinition,
+    },
   ],
   // The ANTLR reading's function tables (`{ "kickoff", on_kickoff }`) are the file's `<setup>` references.
   topLevelCalls: "parsed",
-  blockEnds: C_CODE.blockEnds,
+  blockEnds: cBlockEnds,
   callSourceLines: C_CODE.callSourceLines,
 
   parseParam: parseCParam,
@@ -135,7 +142,10 @@ export const cSpec: RegexLangSpec = {
   extractMacros: (lines, analysis) => extractCFamilyMacros(lines, analysis, false),
   // Field writes/reads through typed receivers (and typedef aliases); structs in headers are C++-owned ClassInfo.
   postProcessFunctions: (lines, fns) => {
-    for (const fn of fns) applyEffects(fn, cMemberEffects(lines, fn));
+    for (const fn of fns) {
+      dropDeclaredCalls(lines, fn);
+      applyEffects(fn, cMemberEffects(lines, fn));
+    }
     return fns;
   },
 };

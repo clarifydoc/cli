@@ -81,3 +81,26 @@ export function blankMemoryModel(text: string): string {
     return mask[at] ? " ".repeat(word.length) : word;
   });
 }
+
+/**
+ * `CONST` and `REGISTER`, which the Windows headers define as the keywords, spelled as them where a name follows:
+ * read as a type's name, `CONST CLUB *club` declares no parameter.
+ */
+export function keywordMacros(text: string): string {
+  let mask: ReturnType<typeof codeMask> | undefined;
+  return text.replace(/\b(?:CONST|REGISTER)\b(?=\s+[A-Za-z_])/g, (word: string, at: number) => {
+    mask ??= codeMask(text);
+    return mask[at] ? word.toLowerCase() : word;
+  });
+}
+
+/** An escape C has: the simple ones, octal, `\x` and `\u` with their digits, and a line's continuation. */
+const STANDARD_ESCAPE = /^\\(?:['"?abfnrtv\\0-7\s]|x[\da-fA-F]|u[\da-fA-F]{4}|U[\da-fA-F]{8})/;
+
+/**
+ * Escapes no standard has (`'\/'`, `"\T"`), which every compiler reads as the character itself: the backslash becomes
+ * a space. Outside a string a backslash only continues a line.
+ */
+export function plainEscapes(text: string): string {
+  return text.replace(/\\[\s\S]/g, (escape, at: number) => (STANDARD_ESCAPE.test(text.slice(at, at + 10)) ? escape : ` ${escape[1]!}`));
+}

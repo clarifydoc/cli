@@ -26,7 +26,7 @@ import type { CallInfo } from "../../../types/analysis.js";
 import { markLocalCalls, recordPatternCalls, type LocalBinding, type PatternCallName } from "../shared/antlr-calls.js";
 import { SPECIFIER_KEYWORDS } from "../../../parsers/antlr/c/CKeywords.js";
 import { callStep, nameCall, type CalleeStep } from "../shared/callee-names.js";
-import { blankAsm, blankMemoryModel } from "./rewrites.js";
+import { blankAsm, blankMemoryModel, keywordMacros, plainEscapes } from "./rewrites.js";
 import { defineFacts, exclusiveFormats, includeFacts, includesIn, mergeFacts, pastedFunctionName, rewriteDefineShapes, withUnstated, type DefineFacts } from "./define-shapes.js";
 import { readWithBranches } from "../shared/preprocessor-branches.js";
 import { defineCalls, leftOutCalls, tokenCalls, type TokenKinds } from "../shared/token-calls.js";
@@ -76,7 +76,7 @@ function readCWith(source: string, macros: BuildMacros | undefined, headers: Hea
   const parsed = readWithBranches(text, false, readHere, macros);
   if (parsed.syntaxErrors === 0) return parsed;
   // A file the grammar refuses is read again without what no grammar of C reads and the analysis does not need.
-  const rewritten = blankMemoryModel(blankAsm(text));
+  const rewritten = keywordMacros(blankMemoryModel(blankAsm(plainEscapes(text))));
   const asmParsed = rewritten === text ? parsed : readWithBranches(rewritten, false, readHere, macros);
   if (asmParsed.syntaxErrors === 0) return asmParsed;
   // Then with the file's own `#define`s standing in for the brace, cast or body the grammar cannot see.

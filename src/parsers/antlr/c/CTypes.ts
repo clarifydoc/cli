@@ -27,6 +27,9 @@ const DECLARATION_BOUNDARY: ReadonlySet<number> = new Set([CLexer.Semi, CLexer.L
 /** What ends a declarator. */
 const DECLARATOR_END: ReadonlySet<number> = new Set([CLexer.Semi, CLexer.Comma, CLexer.LeftBracket, CLexer.Assign, CLexer.RightParen]);
 
+/** Where the search for an old-style parameter's declared name ends. */
+const ENDS_PARAMETER: ReadonlySet<number> = new Set([CLexer.Semi, CLexer.LeftBrace, CLexer.RightBrace, CLexer.Assign]);
+
 export const MACRO_NAME = /^[A-Z_][A-Z0-9_]*[A-Z][A-Z0-9_]*$/;
 
 /** The one-capital names a file defines as function-like macros (`#define X(a, b)`), which an X-macro list calls. */
@@ -251,6 +254,52 @@ function hideMacros(all: Token[]): void {
   if (end < n - 1 && end >= 0 && (type(end) === CLexer.Semi || type(end) === CLexer.RightBrace)) hide(end + 1, n - 1);
 }
 
+/**
+ * The old-style (K&R) heads of a file: for each, the name's position under the position of its list's `)`. A head is a
+ * name at file scope, a list of names alone and, behind it, a declaration of one of them (`kick(ball)⏎BALL *ball;`).
+ */
+function oldStyleHeads(tokens: Token[], names: Array<string | undefined>): Map<number, number> {
+  const out = new Map<number, number>();
+  const type = (i: number) => tokens[i]?.type ?? -1;
+  /** `(*rate)(`, `(FAR *rate[4])(`: the parenthesis at `open` holds a function pointer's name, not a parameter list. */
+  const functionPointer = (open: number) => {
+    let k = open + 1;
+    while (names[k] !== undefined) k++;
+    if (type(k) !== CLexer.Star) return false;
+    while (type(k) === CLexer.Star || names[k] !== undefined) k++;
+    while (type(k) === CLexer.LeftBracket) {
+      while (k < tokens.length && type(k) !== CLexer.RightBracket) k++;
+      k++;
+    }
+    return type(k) === CLexer.RightParen && type(k + 1) === CLexer.LeftParen;
+  };
+  let braces = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    if (type(i) === CLexer.LeftBrace) braces++;
+    else if (type(i) === CLexer.RightBrace) braces--;
+    if (braces !== 0 || names[i] === undefined || type(i + 1) !== CLexer.LeftParen) continue;
+    const listed = new Set<string>();
+    let j = i + 2;
+    for (; names[j] !== undefined; j += 2) {
+      listed.add(names[j]!);
+      if (type(j + 1) !== CLexer.Comma) break;
+    }
+    const close = j + 1;
+    if (listed.size === 0 || type(close) !== CLexer.RightParen) continue;
+    // The declaration's first token is no declared name: `KICK(ball)⏎ball;` calls a macro.
+    if (names[close + 1] === undefined && !SPECIFIER_KEYWORDS.has(type(close + 1))) continue;
+    for (let k = close + 2; k < tokens.length && !ENDS_PARAMETER.has(type(k)); k++) {
+      // Any other parenthesis is a function's or a macro's: `TACTIC(press) void tour(CLUB *club, int press) {`.
+      if (type(k) === CLexer.LeftParen && !functionPointer(k)) break;
+      if (names[k] !== undefined && listed.has(names[k]!) && DECLARATOR_END.has(type(k + 1))) {
+        out.set(close, i);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 export function readTypes(stream: CommonTokenStream): CTokenFacts {
   stream.fill();
   const all = stream.getTokens();
@@ -269,11 +318,20 @@ export function readTypes(stream: CommonTokenStream): CTokenFacts {
   const isId = (i: number) => type(i) === CLexer.Identifier;
   const macroName = (i: number) => isId(i) && isMacro(names[i]!);
   const tag = (i: number) => TAG_KEYWORDS.has(type(i - 1));
-  /** A declaration may start at `i`: after a statement or parameter boundary, or a leading keyword. */
+  const heads = oldStyleHeads(tokens, names);
+  /** A declaration may start at `i`: after a statement or parameter boundary, an old-style head or a leading keyword. */
   const boundary = (i: number) => {
-    if (i === 0) return true;
+    if (i === 0 || heads.has(i - 1)) return true;
     const p = type(i - 1);
     return p === CLexer.LeftParen || p === CLexer.Comma || p === CLexer.LeftBrace || p === CLexer.RightBrace || p === CLexer.Semi || LEADING_KEYWORDS.has(p);
+  };
+  /** The `)` at `i` closes a cast to a type of keywords alone: `(int)`, `(unsigned char *)`. */
+  const keywordCast = (i: number) => {
+    let j = i - 1;
+    while (type(j) === CLexer.Star) j--;
+    if (!TYPE_KEYWORDS.has(type(j))) return false;
+    while (BEFORE_MACRO_KEYWORDS.has(type(j))) j--;
+    return type(j) === CLexer.LeftParen;
   };
   /** The token at `i` is a type keyword, a name or `*`: what a function's return type ends in. */
   const typeish = (i: number) => isId(i) || BEFORE_MACRO_KEYWORDS.has(type(i)) || type(i) === CLexer.Star;
@@ -294,6 +352,8 @@ export function readTypes(stream: CommonTokenStream): CTokenFacts {
     }
     if (type(k) === CLexer.Dot || type(k) === CLexer.Arrow) indexedMembers.add(names[i]!);
   }
+  // `LEAGUE KICK(ball)⏎int ball;`: the name before an old-style head's is its return type, both all caps or not.
+  for (const head of heads.values()) if (isId(head - 1) && !tag(head - 1)) types.add(names[head - 1]!);
   let braces = 0;
   for (let i = 0; i < tokens.length; i++) {
     if (type(i) === CLexer.LeftBrace) braces++;
@@ -406,14 +466,19 @@ export function readTypes(stream: CommonTokenStream): CTokenFacts {
     if (prev === CLexer.LeftParen && type(i + 1) === CLexer.RightParen && OPERAND.has(type(i + 2)) && before !== -1
       && before !== CLexer.Identifier && before !== CLexer.RightParen && before !== CLexer.RightBracket && !NOT_BEFORE_CAST.has(before)
       && !(before === CLexer.LeftParen && type(i - 3) === CLexer.Attribute)) types.add(name);
+    // `(int)(CLUB)pick(team)`: between a cast to a keyword's type and an operand stands another cast.
+    if (prev === CLexer.LeftParen && before === CLexer.RightParen && type(i + 1) === CLexer.RightParen && OPERAND_ONLY.has(type(i + 2)) && keywordCast(i - 2)) types.add(name);
+    // `(LEAGUE (*)(CLUB, CUP))pick`: a name before an abstract function pointer is its return type.
+    if (prev === CLexer.LeftParen && type(i + 1) === CLexer.LeftParen && type(i + 2) === CLexer.Star && type(i + 3) === CLexer.RightParen && type(i + 4) === CLexer.LeftParen) types.add(name);
     // `(CLUB)(LEAGUE *)team`, `return (CLUB)team;`: one cast or more, by the operand after the last.
     if (prev === CLexer.LeftParen && type(i + 1) === CLexer.RightParen && before !== -1 && before !== CLexer.Identifier
       && before !== CLexer.RightParen && before !== CLexer.RightBracket && (before === CLexer.Return || !NOT_BEFORE_CAST.has(before))) {
       const cast = [name];
       let j = i + 2;
-      while (type(j) === CLexer.LeftParen && isId(j + 1)) {
-        cast.push(names[j + 1]!);
+      while (type(j) === CLexer.LeftParen && (isId(j + 1) || BEFORE_MACRO_KEYWORDS.has(type(j + 1)))) {
+        if (isId(j + 1)) cast.push(names[j + 1]!);
         j += 2;
+        while (BEFORE_MACRO_KEYWORDS.has(type(j))) j++;
         while (type(j) === CLexer.Star) j++;
         if (type(j) !== CLexer.RightParen) break;
         j++;
@@ -440,10 +505,10 @@ export function readTypes(stream: CommonTokenStream): CTokenFacts {
       if (depth === 1 && star < j - 1 && type(star) === CLexer.LeftParen && next === CLexer.RightParen) types.add(names[j]!);
     }
   }
-  return facts(all, tokens, names, types, isMacro);
+  return facts(all, tokens, names, types, isMacro, heads);
 }
 
-function facts(all: Token[], tokens: Token[], names: Array<string | undefined>, types: Set<string>, isMacro: (name: string) => boolean): CTokenFacts {
+function facts(all: Token[], tokens: Token[], names: Array<string | undefined>, types: Set<string>, isMacro: (name: string) => boolean, heads: ReadonlyMap<number, number>): CTokenFacts {
   const size = all.length;
   const known = new Uint8Array(size);
   const macro = new Uint8Array(size);
@@ -647,6 +712,8 @@ function facts(all: Token[], tokens: Token[], names: Array<string | undefined>, 
     const beforeMacroCall = braces[i] === 0 && isName(i) && isMacro(names[i]!) && runEnd > i + 1 && callOpen2?.type === CLexer.LeftParen && close[callOpen2.tokenIndex]! >= 0
       && (() => {
         const after = position.get(close[callOpen2.tokenIndex]!)! + 1;
+        // `LEAGUE KICK(ball)⏎int ball; {` defines a function.
+        if (heads.has(after - 1)) return false;
         return after >= tokens.length || SPECIFIER_KEYWORDS.has(typeOf(after)) || macroNamed(after);
       })();
     const capsHere = caps(i) || (isName(i) && isMacro(names[i]!) && (next === CLexer.RightBrace || STATEMENT_KEYWORDS.has(next) || beforeMacroRun || beforeMacroCall));
