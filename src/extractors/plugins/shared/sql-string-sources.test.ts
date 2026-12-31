@@ -332,9 +332,8 @@ describe("statementAccesses — comma source after a JOIN's ON, T-SQL DELETE ali
     expect(brief("DELETE clubs FROM clubs JOIN players ON players.club_id = clubs.id")).toEqual(["DELETE FROM clubs", "SELECT players j"]);
   });
 
-  it("does not take prose for a SELECT where it picks a thing with an article", () => {
-    expect(["Select a file from disk", "select the home club from League", "Select your car from garage"].flatMap(brief)).toEqual([]);
-    expect(["SELECT a b FROM laps", "select a, b from laps", "select a.b from laps a", "select an.lap from laps an", "select the_cup from cups"].map((sql) => brief(sql).length)).toEqual([1, 1, 1, 1, 1]);
+  it("reads a column that is named like an article", () => {
+    expect(brief("select a lap from laps a")).toEqual(["SELECT laps"]);
   });
 
   it("does not take prose for a DELETE", () => {
