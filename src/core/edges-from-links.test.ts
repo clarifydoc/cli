@@ -210,6 +210,15 @@ void both() {
   listPlayers();
 }
 `,
+  "app/lib/hidden.dart": `import './src/rust/api/clubs.dart' hide listClubs;
+import './src/rust/api/players.dart' hide listPlayers;
+import 'desk.dart';
+
+void hidden() {
+  listClubs();
+  listPlayers();
+}
+`,
   "app/lib/away.dart": "bool renewContract(int id) => true;\n\nvoid away() {\n  renewContract(1);\n}\n",
 };
 
@@ -351,12 +360,7 @@ describe("the calls through generated bindings", () => {
     expect(said(links, "app/lib/both.dart")).toEqual(["6 listPlayers → bridge/src/api/players.rs::list_players"]);
     expect(said(links, "app/lib/away.dart")).toEqual([]);
     // An import that leaves a name out leaves it to the other.
-    const analyses = await analysesOf(DART_FILES);
-    analyses.find((a) => a.filePath === "app/lib/both.dart")!.imports[1]!.inScope!.except = ["listClubs"];
-    expect(said((await agreed(analyses, { rules: [FRB] })).links, "app/lib/both.dart")).toEqual([
-      "5 listClubs → bridge/src/api/clubs/mod.rs::list_clubs",
-      "6 listPlayers → bridge/src/api/players.rs::list_players",
-    ]);
+    expect(said(links, "app/lib/hidden.dart")).toEqual(["6 listClubs → bridge/src/api/players.rs::list_clubs"]);
   });
 
   it("need a name, and a module that has a path", async () => {

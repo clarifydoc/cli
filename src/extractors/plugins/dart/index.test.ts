@@ -148,6 +148,26 @@ describe("dartSpec — imports", () => {
     ]);
   });
 
+  it("leaves the names out that an import hides, and binds none of them", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const a = extractWithRegex(`
+      import 'src/kit.dart' hide washCar, polishCar;
+      import 'src/club.dart' show Club, hide
+          hide Coach;
+      import 'src/garage.dart' as garage hide Car;
+      export 'src/league.dart' hide Table;
+      export 'src/cup.dart' show Final hide Table;
+    `, "lib/race.dart", "dart");
+    expect(a.imports.map((i) => [i.source, i.specifiers, i.inScope])).toEqual([
+      ["src/kit.dart", [], { module: "src/kit.dart", except: ["washCar", "polishCar"] }],
+      ["src/club.dart", ["Club", "hide"], { module: "src/club.dart", names: ["Club", "hide"], except: ["Coach"] }],
+      ["src/garage.dart", ["garage"], undefined],
+      ["src/league.dart", [], undefined],
+      ["src/cup.dart", ["Final"], undefined],
+    ]);
+    expect(a.exports.filter((e) => e.kind === "re-export").map((e) => [e.name, e.source])).toEqual([["*", "src/league.dart"], ["Final", "src/cup.dart"]]);
+  });
+
   it("binds the prefix alone, whatever the import shows", () => {
     const imp = imports(`
       import 'src/garage.dart' as garage show Car;
