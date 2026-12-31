@@ -3,22 +3,17 @@
  * arguments: a string literal, a string constant of the file, or a queue's
  * `.Name` where the file declared it (`q, err := ch.QueueDeclare("matches", …)`).
  */
+import { literalEnd } from "./syntax.js";
 
 /** The call's top-level arguments as written, from the `(` at `open` on line `i` (up to eight lines on). */
 export function callArgs(lines: readonly string[], i: number, open: number): string[] {
   const text = [lines[i]!.slice(open + 1), ...lines.slice(i + 1, i + 8)].join("\n");
   const args: string[] = [];
   let depth = 0;
-  let quote: string | null = null;
   let start = 0;
   for (let k = 0; k < text.length; k++) {
     const c = text[k]!;
-    if (quote) {
-      if (c === "\\" && quote !== "`") k++;
-      else if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '"' || c === "`" || c === "'") quote = c;
+    if (c === '"' || c === "`" || c === "'") k = literalEnd(text, k);
     else if (c === "(" || c === "{" || c === "[") depth++;
     else if (c === ")" || c === "}" || c === "]") {
       if (depth === 0) {

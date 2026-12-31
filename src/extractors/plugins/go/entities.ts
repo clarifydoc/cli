@@ -763,12 +763,6 @@ export class GoEntityExtractor extends EntityExtractor {
   // ── Beego registration scan ───────────────────────────────────────────────
 
   /**
-   * Collect names from `orm.RegisterModel(...)` and `RegisterModelWithPrefix`,
-   * handling all argument shapes: `new(X)`, `new(&X)`, `&X{}`, `X{}`, and
-   * multiple comma-separated models in a single call (e.g.
-   * `RegisterModel(new(User), &Post{})`).
-   */
-  /**
    * Receiver type → the table its `TableName() string` method returns, when
    * the body is a single string literal (`return "tasks"`); a computed name
    * still marks the type, with no table (`null`).
@@ -786,6 +780,12 @@ export class GoEntityExtractor extends EntityExtractor {
     return out;
   }
 
+  /**
+   * Collect names from `orm.RegisterModel(...)` and `RegisterModelWithPrefix`,
+   * handling all argument shapes: `new(X)`, `new(&X)`, `&X{}`, `X{}`, and
+   * multiple comma-separated models in a single call (e.g.
+   * `RegisterModel(new(User), &Post{})`).
+   */
   private findBeegoRegistered(lines: string[]): Set<string> {
     const names = new Set<string>();
     // Within the arg list: new(&?X), &X{}, or bare X{}.
@@ -795,6 +795,7 @@ export class GoEntityExtractor extends EntityExtractor {
     const logical = this.logicalLines(lines, { lineComment: GO_LINE_COMMENT });
     for (const ll of logical) {
       const text = ll.text;
+      if (!text.includes("RegisterModel")) continue;
       // The body of a function is one statement, and it may register one model after another.
       for (const call of text.matchAll(/"(?:[^"\\\n]|\\.)*"|`[^`]*`|'(?:[^'\\\n]|\\.)*'|RegisterModel(?:WithPrefix|WithSuffix)?\s*\(/g)) {
         if (!call[0].startsWith("R")) continue; // a string or a rune, whatever it says

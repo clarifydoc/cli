@@ -5,18 +5,22 @@
  * moves a boundary.
  */
 
+/** Index of the quote that closes the string, raw string or rune opening at `open`; the text's length when none does. */
+export function literalEnd(text: string, open: number): number {
+  const quote = text[open];
+  for (let i = open + 1; i < text.length; i++) {
+    if (text[i] === quote) return i;
+    if (text[i] === "\\" && quote !== "`") i++;
+  }
+  return text.length;
+}
+
 /** `line` without its `//` comment (a `//` inside a string, raw string or rune is kept). */
 export function stripGoComment(line: string): string {
   if (!line.includes("//")) return line;
-  let quote: string | null = null;
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!;
-    if (quote) {
-      if (c === "\\" && quote !== "`") { i++; continue; }
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '"' || c === "`" || c === "'") quote = c;
+    if (c === '"' || c === "`" || c === "'") i = literalEnd(line, i);
     else if (c === "/" && line[i + 1] === "/") return line.slice(0, i);
   }
   return line;
@@ -33,13 +37,9 @@ export function blankGoLiterals(line: string): string {
 /** Where the statement around column `from` ends on `line`: at its `;` or at the `}` of what it stands in, else with the line. */
 export function statementEnd(line: string, from: number): number {
   let depth = 0;
-  let quote: string | null = null;
   for (let i = from; i < line.length; i++) {
     const c = line[i]!;
-    if (quote) {
-      if (c === "\\" && quote !== "`") i++;
-      else if (c === quote) quote = null;
-    } else if (c === '"' || c === "`" || c === "'") quote = c;
+    if (c === '"' || c === "`" || c === "'") i = literalEnd(line, i);
     else if (c === "(" || c === "[" || c === "{") depth++;
     else if ((c === ";" || c === "}") && depth <= 0) return i;
     else if (c === ")" || c === "]" || c === "}") depth--;
@@ -125,15 +125,9 @@ export function blankCodeInStrings(lines: readonly string[]): string[] {
  */
 export function matchingClose(text: string, open: number): number {
   let depth = 0;
-  let quote: string | null = null;
   for (let i = open; i < text.length; i++) {
     const c = text[i]!;
-    if (quote) {
-      if (c === "\\" && quote !== "`") { i++; continue; }
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '"' || c === "`" || c === "'") quote = c;
+    if (c === '"' || c === "`" || c === "'") i = literalEnd(text, i);
     else if (c === "(" || c === "[" || c === "{") depth++;
     else if (c === ")" || c === "]" || c === "}") {
       depth--;
@@ -143,21 +137,14 @@ export function matchingClose(text: string, open: number): number {
   return -1;
 }
 
-/** Split on commas at bracket depth 0 (strings skipped). */
 /** Split `text` on `sep` at bracket depth 0, outside strings and backtick tags. */
 function splitGoOutside(text: string, sep: string): string[] {
   const out: string[] = [];
   let depth = 0;
-  let quote: string | null = null;
   let start = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
-    if (quote) {
-      if (c === "\\" && quote !== "`") { i++; continue; }
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '"' || c === "`" || c === "'") quote = c;
+    if (c === '"' || c === "`" || c === "'") i = literalEnd(text, i);
     else if (c === "(" || c === "[" || c === "{") depth++;
     else if (c === ")" || c === "]" || c === "}") depth--;
     else if (c === sep && depth === 0) {
@@ -184,15 +171,9 @@ export function splitGoTopLevel(text: string): string[] {
 /** Net `{`/`(`/`[` depth change across `line`, strings skipped. */
 export function bracketDelta(line: string): number {
   let depth = 0;
-  let quote: string | null = null;
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!;
-    if (quote) {
-      if (c === "\\" && quote !== "`") { i++; continue; }
-      if (c === quote) quote = null;
-      continue;
-    }
-    if (c === '"' || c === "`" || c === "'") quote = c;
+    if (c === '"' || c === "`" || c === "'") i = literalEnd(line, i);
     else if (c === "(" || c === "[" || c === "{") depth++;
     else if (c === ")" || c === "]" || c === "}") depth--;
   }

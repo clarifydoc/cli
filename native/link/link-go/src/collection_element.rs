@@ -5,7 +5,7 @@ use model::{is_space, trim};
 use std::borrow::Cow;
 
 /// Where the bracket at `open` is closed. In a string nothing counts, and a backslash passes over what follows it.
-// port: src/extractors/plugins/go/syntax.ts#matchingClose@5dad10000339
+// port: src/extractors/plugins/go/syntax.ts#matchingClose@dcf736587bab
 fn matching_close(text: &str, open: usize) -> Option<usize> {
     let (mut depth, mut quote) = (0i32, None);
     let mut bytes = text.bytes().enumerate().skip(open);

@@ -15,7 +15,7 @@ use crate::syntax::STRINGS;
 
 /// The arguments of a call, whose text begins behind its bracket. Where nothing closes it the last one is not among them.
 ///
-// port: src/extractors/plugins/go/mq-destinations.ts#callArgs@4719f3383826
+// port: src/extractors/plugins/go/mq-destinations.ts#callArgs@de3e8dc93914
 pub fn arguments(text: &str) -> Vec<&str> {
     let (mut all, mut depth, mut start) = (Vec::new(), 0, 0);
     for (at, byte) in outside(text, 0, STRINGS) {
@@ -41,7 +41,7 @@ pub fn arguments(text: &str) -> Vec<&str> {
 
 /// The arguments of the call whose bracket stands at a place of a line. They may go on for seven lines more.
 ///
-// port: src/extractors/plugins/go/mq-destinations.ts#callArgs@4719f3383826
+// port: src/extractors/plugins/go/mq-destinations.ts#callArgs@de3e8dc93914
 pub fn arguments_at<'t>(forms: &'t Forms<'t>, row: usize, open: usize) -> Vec<&'t str> {
     arguments(&forms.rows(forms.text, row, row + 8)[open + 1..])
 }

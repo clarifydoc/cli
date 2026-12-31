@@ -139,7 +139,7 @@ impl<'t> Text<'t> {
         self.forms.raw.get(row).map_or("", |line| line.text)
     }
 
-    // port: src/extractors/plugins/go/syntax.ts#stripGoComment@782d74756360
+    // port: src/extractors/plugins/go/syntax.ts#stripGoComment@f7ce9494894e
     pub fn plain(&self, row: usize) -> &'t str {
         self.plain.get(row).copied().unwrap_or_default()
     }

@@ -12,6 +12,8 @@ pub use model::without_space;
 pub const NAME: &str = r"[^\x00-@\[-^`{-\x7f][^\x00-/:-@\[-^`{-\x7f]*";
 
 /// The strings and characters of Go. Between backticks a backslash is a sign like any other.
+///
+// port: src/extractors/plugins/go/syntax.ts#literalEnd@a264a71617a3
 pub const STRINGS: Hidden = Hidden::strings("\"'`", "\"'");
 
 /// The strings alone: a `'` is a sign like any other.
@@ -20,7 +22,7 @@ pub const TEXTS: Hidden = Hidden::strings("\"`", "\"");
 /// Where the statement around the place `from` ends on a line: at its `;` or at the `}` of what it stands in, else with the
 /// line.
 ///
-// port: src/extractors/plugins/go/syntax.ts#statementEnd@93980bad2cb6
+// port: src/extractors/plugins/go/syntax.ts#statementEnd@9d588b0949f2
 pub fn statement_end(line: &str, from: usize) -> usize {
     let mut depth = 0;
     for (at, byte) in outside(line, from.min(line.len()), STRINGS) {
@@ -36,7 +38,7 @@ pub fn statement_end(line: &str, from: usize) -> usize {
 
 /// A line without its comment.
 ///
-// port: src/extractors/plugins/go/syntax.ts#stripGoComment@782d74756360
+// port: src/extractors/plugins/go/syntax.ts#stripGoComment@f7ce9494894e
 pub fn without_comment(line: &str) -> &str {
     if !line.contains("//") {
         return line;
@@ -134,7 +136,7 @@ pub fn without_code_in_strings(line: &str) -> Cow<'_, str> {
 
 /// Where the bracket ends that stands at a place. Which kinds of brackets lie between does not count.
 ///
-// port: src/extractors/plugins/go/syntax.ts#matchingClose@5dad10000339
+// port: src/extractors/plugins/go/syntax.ts#matchingClose@dcf736587bab
 pub fn closing(text: &str, open: usize) -> Option<usize> {
     model::closing(text, open, STRINGS, BRACKETS)
 }
@@ -142,7 +144,7 @@ pub fn closing(text: &str, open: usize) -> Option<usize> {
 /// The members of a type that stand on one line.
 ///
 // port: src/extractors/plugins/go/syntax.ts#splitGoStatements@084f5955060e
-// port: src/extractors/plugins/go/syntax.ts#splitGoOutside@babd672b6ff2
+// port: src/extractors/plugins/go/syntax.ts#splitGoOutside@a39b5da977a2
 pub fn statements(text: &str) -> Vec<&str> {
     split_top_level(text, Split { separator: ';', escapes: STRINGS.escapes, tail: Tail::Keep, ..Split::default() })
 }
@@ -156,7 +158,7 @@ pub fn entries(text: &str) -> Vec<&str> {
 
 /// How many more brackets a line opens than it closes.
 ///
-// port: src/extractors/plugins/go/syntax.ts#bracketDelta@8c80f86c86e0
+// port: src/extractors/plugins/go/syntax.ts#bracketDelta@dadbd4c00b23
 pub fn bracket_delta(line: &str) -> i32 {
     outside(line, 0, STRINGS).map(|(_, byte)| depth_of(byte)).sum()
 }

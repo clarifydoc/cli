@@ -167,7 +167,7 @@ fn table_names<'t>(text: &Text<'t>) -> LookupMap<&'t str, Option<&'t str>> {
 
 /// The models that a file registers: `orm.RegisterModel(new(Club), &Player{})`.
 ///
-// port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.findBeegoRegistered@5e29b762323e
+// port: src/extractors/plugins/go/entities.ts#GoEntityExtractor.findBeegoRegistered@c714db571d07
 fn registered<'t>(text: &Text<'t>) -> LookupSet<&'t str> {
     let mut models = LookupSet::new();
     let whole = text.forms.text;
