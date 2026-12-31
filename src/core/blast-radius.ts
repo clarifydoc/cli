@@ -166,40 +166,26 @@ export function analyzeBlastRadius(
   const lineCounts = options.lineCounts ? names.map((n) => options.lineCounts!.get(n)) : undefined;
 
   // ── Build per-symbol usage from symbolLinks ──
-  // targetFile → (symbolName → caller sites)
-  const fileExportedSymbols = new Map<string, Map<string, { file: string; line: number }[]>>();
-
-  // Per-symbol caller sites, deduped by (file, line). Multiple SymbolLinks can
-  // share the same call site — e.g. one emitted by the text-linker scoped to the
-  // enclosing function, and one emitted by LSP findReferences with a generic
-  // "(reference)" sourceSymbol (`relation: "reference"`, `strategy:
-  // "lsp-reference"`). They're correctly distinct at the graph layer
-  // (symbol-dedup keeps both), but the caller list only cares about unique sites.
-  const callerSeen = new Map<{ file: string; line: number }[], Set<string>>();
-  for (const link of symbolLinks) {
-    if (link.sourceFile === link.targetFile) continue;
+  // targetFile → symbolName → its caller sites, each once.
+  //
+  // Multiple SymbolLinks can share the same call site — e.g. one emitted by the
+  // text-linker scoped to the enclosing function, and one emitted by LSP
+  // findReferences with a generic "(reference)" sourceSymbol (`relation:
+  // "reference"`, `strategy: "lsp-reference"`). They're correctly distinct at the
+  // graph layer (symbol-dedup keeps both), but the caller list only cares about
+  // unique sites.
+  const callersOf = new Map<string, Map<string, Map<string, { file: string; line: number }>>>();
+  for (const { sourceFile: file, sourceLine: line, targetFile, targetSymbol, navigational } of symbolLinks) {
+    if (file === targetFile) continue;
     // Navigational edges (interface fan-out, C++ header ↔ definition) are not dependents.
-    if (link.navigational) continue;
+    if (navigational) continue;
 
-    if (!fileExportedSymbols.has(link.targetFile)) {
-      fileExportedSymbols.set(link.targetFile, new Map());
-    }
-    const symMap = fileExportedSymbols.get(link.targetFile)!;
-    if (!symMap.has(link.targetSymbol)) {
-      symMap.set(link.targetSymbol, []);
-    }
-
-    const callers = symMap.get(link.targetSymbol)!;
-    if (!callerSeen.has(callers)) callerSeen.set(callers, new Set());
-    const seen = callerSeen.get(callers)!;
-    const siteKey = `${link.sourceFile}::${link.sourceLine}`;
-    if (seen.has(siteKey)) continue;
-    seen.add(siteKey);
-
-    callers.push({
-      file: link.sourceFile,
-      line: link.sourceLine,
-    });
+    let symbols = callersOf.get(targetFile);
+    if (!symbols) callersOf.set(targetFile, (symbols = new Map()));
+    let sites = symbols.get(targetSymbol);
+    if (!sites) symbols.set(targetSymbol, (sites = new Map()));
+    const site = `${file}::${line}`;
+    if (!sites.has(site)) sites.set(site, { file, line });
   }
 
   const results: BlastRadiusInfo[] = [];
@@ -256,14 +242,14 @@ export function analyzeBlastRadius(
     const dependsOn = (ownValue(componentGraph, filePath) ?? []).slice().sort();
 
     // ── Per-symbol usage ──
-    const symMap = fileExportedSymbols.get(filePath);
+    const symbols = callersOf.get(filePath);
     const exportedSymbols: BlastSymbolUsage[] = [];
-    if (symMap) {
-      for (const [name, callers] of symMap) {
+    if (symbols) {
+      for (const [name, sites] of symbols) {
         exportedSymbols.push({
           name,
-          usedByCount: callers.length,
-          callers: callers
+          usedByCount: sites.size,
+          callers: [...sites.values()]
             .sort((a, b) => byOrdinal(a.file, b.file) || a.line - b.line)
             .slice(0, CALLERS_LIST_CAP),
         });

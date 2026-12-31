@@ -186,7 +186,7 @@ fn usage(names: &Names, uses: &[SymbolUse], symbols: &[&str]) -> Vec<Vec<SymbolU
 
 /// What a change of each file of the graph reaches, the widest first. `files` are those that are read as code, with their
 /// lines; `symbols` are the names that a use gives by number, each there once.
-// port: src/core/blast-radius.ts#analyzeBlastRadius@f6914c855557
+// port: src/core/blast-radius.ts#analyzeBlastRadius@c2f2b24a3061
 pub fn blast_radius(names: &Names, graph: &[Row], files: &[(File, Option<u32>)], uses: &[SymbolUse], symbols: &[&str]) -> Vec<Affected> {
     let edges = Edges::of(names, graph);
     let mut usage = usage(names, uses, symbols);
