@@ -770,8 +770,18 @@ export interface LanguageRegexControlFlowSpec {
   catch?: RegExp;
   /** `finally` / `ensure`. */
   finally?: RegExp;
-  /** A switch arm label, capturing the matched value (absent capture = default). */
+  /**
+   * A switch arm label, capturing the matched value (absent capture = default). A second capture is what the arm says
+   * on the label's own line; it may open a block (`Some(kit) => if kit.clean {`).
+   */
   case?: RegExp;
+  /**
+   * The guard in an arm's label (`Some(kit) if kit.clean && home =>`), capturing its condition: its operators count,
+   * the guard itself is no branch. A label of such a language may run over several lines.
+   */
+  armGuard?: RegExp;
+  /** Whether an arm runs on into the next one, as in C (default). */
+  fallthrough?: boolean;
   /**
    * Blank regular-expression literals as well as strings. Only for languages
    * that have them as a literal form (JavaScript, TypeScript): `/\}\{/` holds

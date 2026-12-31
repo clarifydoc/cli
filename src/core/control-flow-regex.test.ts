@@ -548,3 +548,71 @@ describe("regex tier — operators are counted in code", () => {
     expect(cognitive("rust", ["fn kick<'a, 'b>(s: &'a str, c: char) {", `    if c == '"' {`, "        pass();", "    }", "    if c == '{' {", "        shoot::<'a, 'b>();", "    }", "}"])).toBe(2);
   });
 });
+
+describe("regex tier — arms that stand behind an arrow", () => {
+  const measures = (language: string, lines: string[]) => {
+    const m = regexStructureMetrics(lines, language as Language, { name: "f", line: 1, endLine: lines.length }, REGEX_COMPLEXITY_DEFAULT.logicalOps);
+    return [m?.cognitive, m?.nestingDepth];
+  };
+  const rust = (...body: string[]) => measures("rust", ["fn kick(s: Shot) -> u32 {", ...body, "}"]);
+
+  it("counts what stands in an arm one level deeper than the match", () => {
+    // match 1, if 2, operator 1; else 1; while 2
+    const arms = ["  Shot::High(n) => {", "    if n > 1 && s.home {", "      return 1;", "    } else {", "      return 2;", "    }", "  }", "  Shot::Low => {", "    while ready() {", "      pass();", "    }", "    3", "  }", "}"];
+    expect(rust("match s {", ...arms)).toEqual([7, 2]);
+    for (const head of ["let goals = match s {", "let goals: Vec<(u8, u8)> = match s {", "let Kit { size } = match s {", "goals = match s {", "self.goals[0] = match s {", "*goals += match s {"]) expect(rust(head, ...arms), head).toEqual([7, 2]);
+    // `==` is no assignment, and a name that begins like the word is another one.
+    expect(rust("let goals = matches(s, |c| {", "  1", "});")).toEqual([0, 0]);
+  });
+
+  it("counts an arm that is one expression, and one that is a statement with a block", () => {
+    // match 1, operator 1, operator 1
+    expect(rust("match s {", "  Shot::High(a) => a.ready && a.home,", "  Shot::Low =>", "    s.near || s.far,", "  _ => false,", "}")).toEqual([3, 1]);
+    // match 1, if 2, else if 1, operator 1, else 1, if 3
+    expect(rust("match s {", "  Shot::High(a) => if a {", "    1", "  } else if b || c {", "    2", "  } else {", "    if d {", "      3", "    }", "  },", "  _ => 4,", "}")).toEqual([9, 3]);
+    // match 1, if 2 with its operator 1
+    expect(rust("match s {", "  Shot::High(a) => if a && b { 1 } else { 2 },", "  _ => return 4,", "}")).toEqual([4, 2]);
+    // match 1, closure, if 3
+    expect(rust("match s {", "  Shot::High(a) => a.iter().any(|b| {", "    if b {", "      return true;", "    }", "    false", "  }),", "  _ => false,", "}")).toEqual([4, 3]);
+  });
+
+  it("counts a match in an arm, in its block or behind its arrow", () => {
+    // match 1, match 2, if 3
+    const inner = ["    Foot::Left => {", "      if home {", "        1", "      }", "    }", "    Foot::Right => 2,"];
+    expect(rust("match s {", "  Shot::High(a) => match a {", ...inner, "  },", "  _ => 4,", "}")).toEqual([6, 3]);
+    expect(rust("match s {", "  Shot::High(a) => {", "    let goals = match a {", ...inner, "    };", "    goals", "  }", "  _ => 4,", "}")).toEqual([6, 3]);
+  });
+
+  it("counts the operators of a guard, and no branch for it", () => {
+    // match 1, operator 1
+    expect(rust("match s {", "  Shot::High(a) if a > 1 && a < 9 => 1,", "  Shot::Low if ready() => 2,", "  _ => 3,", "}")).toEqual([2, 1]);
+    // match 1, operators 2, if 2; a guard over lines is no `if` of the arm before it
+    const lines = ["  Shot::Low => 2,", "  Shot::High(a)", "    if a > 1", "      && a < 9", "      || home =>", "  {", "    if ready() {", "      pass();", "    }", "  }", "  _ => 3,"];
+    expect(rust("match s {", ...lines, "}")).toEqual([5, 2]);
+    // match 1, operator 1: a comma in the brackets of a label ends no arm
+    const brackets = ["  Shot::High(a) => 1,", "  Shot::Low(a)", "    if matches!(", "      a.kind(),", "      Kind::Volley | Kind::Header", "    ) =>", "  {", "    return 2;", "  }", "  (", "    Shot::Mid,", "    b,", "  ) if a && b => 3,"];
+    expect(rust("match s {", ...brackets, "}")).toEqual([2, 1]);
+    // A reference to a reference is no operator.
+    expect(rust("match s {", "  &&Shot::Low => 1,", "  _ => 2,", "}")).toEqual([1, 1]);
+  });
+
+  it("reads an arm whose label is a character, a brace or runs over lines", () => {
+    // match 1, if 2, if 2, if 2
+    const armed = (label: string[]) => rust("match (s, c) {", ...label, "    if a {", "      pass();", "    }", "  }", "  '}' => {", "    if b {", "      pass();", "    }", "  }", "  _ => {", "    if c {", "      pass();", "    }", "  }", "}");
+    for (const label of [["  '{' => {"], ["  Kit {", "    size,", "  } => {"], ["  Shot::High", "  | Shot::Low => {"], ["  (Shot::High, 'a')", "    if x => {"]]) expect(armed(label), label.join(" ")).toEqual([7, 2]);
+  });
+
+  it("draws the arms, each leaving the match", () => {
+    const text = ["fn kick(s: Shot) -> u32 {", "    let goals = match s {", "        Shot::High => high(),", "        Shot::Low => {", "            low();", "        }", "        _ => 3,", "    };", "    goals", "}"].join("\n");
+    const cfg = buildRegexControlFlow(text, "rust", { name: "kick", line: 1, endLine: 10 }, "kick.rs")!;
+    const id = (label: string) => cfg.nodes.find((n) => n.label === label)!.id;
+    const from = (label: string) => cfg.edges.filter((e) => e.from === id(label)).map((e) => cfg.nodes.find((n) => n.id === e.to)!.label);
+    expect(from("high(),")).toEqual(["goals"]);
+    expect(from("low();")).toEqual(["goals"]);
+  });
+
+  it("reads a block that opens behind an arrow in a language of `do … end`", () => {
+    // case 1, if 2, operator 1, if 3
+    expect(measures("elixir", ["def kick(s) do", "  case s do", "    {:ok, a} -> if a && home do", "      if b do", "        1", "      end", "    end", "    _ -> 3", "  end", "end"])).toEqual([7, 3]);
+  });
+});

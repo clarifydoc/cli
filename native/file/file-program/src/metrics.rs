@@ -17,9 +17,9 @@ use model::{is_space, is_word_byte, trim};
 use crate::forms::{Forms, Lexicon};
 use crate::program::Language;
 use lines::{BodyLine, Views};
-use statements::{guarded, handler, is_label, other, statement, Handler, Other};
+use statements::{behind_arrow, guard, guarded, handler, is_label, other, statement, Handler, Other};
 
-pub use statements::{BlockStatement, Kind, Tail};
+pub use statements::{BlockStatement, Kind, Labels, Tail};
 
 /// How the statements of a language stand in its lines (`LanguageRegexControlFlowSpec`), where braces hold a block. Its
 /// comments are those of its `Lexicon`.
@@ -33,6 +33,8 @@ pub struct Blocks {
     pub character_literals: bool,
     /// A string may have several lines.
     pub multiline_strings: bool,
+    /// How the arms of its switch begin.
+    pub labels: Labels,
 }
 
 pub struct Metrics {
@@ -51,7 +53,7 @@ const LONGEST_HEAD: usize = 12;
 
 /// The measures of the function on these lines, from 1. None: it has no lines.
 ///
-// port: src/core/control-flow-regex.ts#regexStructureMetrics@658d622a105b
+// port: src/core/control-flow-regex.ts#regexStructureMetrics@f84bbb008741
 // port: src/core/control-flow-regex.ts#buildRegexBody@12078c7ddda6
 pub fn of<L: Language>(forms: &Forms, line: u32, end_line: u32) -> Option<Metrics> {
     let first = (line as usize).saturating_sub(1);
@@ -66,25 +68,27 @@ pub fn of<L: Language>(forms: &Forms, line: u32, end_line: u32) -> Option<Metric
 fn measured(text: &str, lexicon: &Lexicon, blocks: &Blocks, conditionals: bool) -> Metrics {
     let views = Views::of(text, lexicon, blocks);
     let lines: Vec<_> = views.lines().take(MAX_LINES).collect();
-    let mut body = Body { lines: &lines, own: blocks.statements, conditionals, cognitive: 0, deepest: 0 };
     // The last place where a block opens at the level of the function: its head can open some itself.
     let start = (1..lines.len().min(LONGEST_HEAD + 1)).rev().find(|at| lines[at - 1].depth == 0 && lines[*at].depth > 0);
-    match (start, lines[0].code.find('{')) {
+    let (first, count) = (lines[0], lines.len());
+    let mut body = Body { lines, own: blocks.statements, labels: blocks.labels, conditionals, cognitive: 0, deepest: 0 };
+    match (start, first.code.find('{')) {
         // All of it stands on one line.
         (None, Some(open)) => {
-            let code = lines[0].code;
+            let code = first.code;
             let close = code.rfind('}').filter(|close| *close > open).unwrap_or(open + 1);
-            body.written_beside(&lines[0], open + 1, &code[open + 1..close], 0);
+            body.written_beside(&first, open + 1, &code[open + 1..close], 0);
         }
-        _ => body.statements(start.unwrap_or(0), lines.len(), 0, 0),
+        _ => body.statements(start.unwrap_or(0), count, 0, 0),
     }
     Metrics { cognitive: body.cognitive, nesting_depth: body.deepest }
 }
 
 /// The body of a function while it is read.
-struct Body<'a, 'v> {
-    lines: &'a [BodyLine<'v>],
+struct Body<'v> {
+    lines: Vec<BodyLine<'v>>,
     own: &'static [BlockStatement],
+    labels: Labels,
     conditionals: bool,
     cognitive: u32,
     deepest: u32,
@@ -97,7 +101,7 @@ struct Block {
     end: usize,
 }
 
-impl<'v> Body<'_, 'v> {
+impl<'v> Body<'v> {
     /// Something that breaks the way through the body, the harder to follow the deeper it stands.
     fn enter(&mut self, nesting: u32) {
         self.cognitive += 1 + nesting;
@@ -140,10 +144,9 @@ impl<'v> Body<'_, 'v> {
         if depth > MAX_DEPTH {
             return;
         }
-        let lines = self.lines;
         let mut at = from;
         while at < to {
-            let line = &lines[at];
+            let line = self.lines[at];
             if line.is_punctuation() {
                 at += 1;
                 continue;
@@ -209,8 +212,7 @@ impl<'v> Body<'_, 'v> {
     /// What a statement holds: its block, or what stands behind its condition on the line. `counts` says whether the
     /// condition is counted.
     fn held(&mut self, at: usize, block: Block, head: Option<statements::Span>, counts: bool, depth: u32, nesting: u32) {
-        let lines = self.lines;
-        let line = &lines[at];
+        let line = self.lines[at];
         let code = trim(line.code);
         let beside = if block.end == at + 1 { guarded(code) } else { None };
         // Of a part that is only known by its text the first place is taken.
@@ -223,7 +225,7 @@ impl<'v> Body<'_, 'v> {
             self.cognitive += head.map_or(0, |(from, to)| operators(&line.counted[from..to]));
         }
         match beside {
-            Some((_, guarded)) => self.written_beside(line, place(guarded), guarded, nesting),
+            Some((_, guarded)) => self.written_beside(&line, place(guarded), guarded, nesting),
             None => self.statements(block.from, block.end, depth + 1, nesting),
         }
     }
@@ -275,18 +277,52 @@ impl<'v> Body<'_, 'v> {
         at
     }
 
-    /// The arms of a switch. What stands on the line of a label is not read.
+    /// The arms of a switch, each with what stands behind its label on the line where that is a statement of it.
     ///
-    // port: src/core/control-flow-regex.ts#switchBody@a1cee518eaaf
+    // port: src/core/control-flow-regex.ts#switchBody@8b8284072133
     fn arms(&mut self, block: Block, depth: u32, nesting: u32) {
-        let lines = self.lines;
-        let Some(level) = lines.get(block.from).map(|line| line.depth) else { return };
-        let is_arm = |row: &usize| lines[*row].depth <= level && is_label(trim(lines[*row].code));
-        let mut label = (block.from..block.end).find(is_arm);
-        while let Some(at) = label {
-            label = (at + 1..block.end).find(is_arm);
-            self.statements(at + 1, label.unwrap_or(block.end), depth + 1, nesting);
+        let Some(level) = self.lines.get(block.from).map(|line| line.depth) else { return };
+        let labels: Vec<_> = (block.from..block.end)
+            .filter(|at| self.lines[*at].depth <= level)
+            .filter_map(|at| self.behind_label(at).map(|behind| (at, behind.map_or(at, |end| self.label_start(block.from, at, end)), behind)))
+            .collect();
+        for (n, &(at, start, behind)) in labels.iter().enumerate() {
+            let end = labels.get(n + 1).map_or(block.end, |(_, start, _)| *start);
+            let Some(behind) = behind else {
+                self.statements(at + 1, end, depth + 1, nesting);
+                continue;
+            };
+            let before = self.lines[start..at].iter().map(|line| line.counted);
+            let label: Vec<_> = before.chain([&self.lines[at].counted[..behind]]).collect();
+            self.cognitive += guard(&label.join("\n")).map_or(0, operators);
+            self.lines[at] = self.lines[at].behind(behind);
+            self.statements(at, end, depth + 1, nesting);
         }
+    }
+
+    /// Of a line with the label of an arm: the place behind the label, where a statement can stand there.
+    #[expect(clippy::option_option, reason = "no label, and a label with nothing to read behind it, are two answers")]
+    fn behind_label(&self, at: usize) -> Option<Option<usize>> {
+        let code = self.lines[at].code;
+        match self.labels {
+            Labels::Words => is_label(trim(code)).then_some(None),
+            Labels::Arrows => behind_arrow(code).map(Some),
+        }
+    }
+
+    /// The line on which a label begins that ends at a place of another: behind the line that ends the arm before it. A
+    /// comma in brackets that are still open ends none.
+    ///
+    // port: src/core/control-flow-regex.ts#labelStart@8f80f8032a01
+    fn label_start(&self, from: usize, at: usize, end: usize) -> usize {
+        let level = self.lines[at].depth;
+        let mut open = unclosed(&self.lines[at].code[..end]);
+        let goes_on = |line: &&BodyLine| {
+            let is_of_label = open < 0 || line.depth > level || !matches!(line.code.trim_end_matches(is_space).bytes().last(), None | Some(b',' | b'}'));
+            open += unclosed(line.code);
+            is_of_label
+        };
+        at - self.lines[from..at].iter().rev().take_while(goes_on).count()
     }
 
     /// The lines of the block that a line opens, with its brace on this line or the next one.
@@ -315,6 +351,13 @@ impl<'v> Body<'_, 'v> {
 // port: src/core/control-flow-regex.ts#DEFAULT_NESTED_FUNCTION@20ded337da28
 fn opens_function(code: &str) -> bool {
     js_regex!(r"(?:\bfunction\b|=>\s*\{\s*$|\bfunc\s*\(|\bfn\s+\w+\s*\(|\|[^|]*\|\s*\{\s*$|\bdo\s*\|)").test(code)
+}
+
+/// How many more brackets a text opens than it closes.
+///
+// port: src/core/control-flow-regex.ts#unclosed@e914f4c0989a
+fn unclosed(code: &str) -> i32 {
+    code.bytes().map(|byte| i32::from(matches!(byte, b'(' | b'[')) - i32::from(matches!(byte, b')' | b']'))).sum()
 }
 
 /// The logical operators of a text.
@@ -361,18 +404,28 @@ mod tests {
         strings: &[Quoted { quote: b'"', escapes: true, multiline: false }],
         raw_string: None,
     };
-    const PLAIN: Blocks = Blocks { statements: &[], quotes: b"\"'`", character_literals: false, multiline_strings: false };
+    const PLAIN: Blocks = Blocks { statements: &[], quotes: b"\"'`", character_literals: false, multiline_strings: false, labels: Labels::Words };
     const LONG_STRINGS: Blocks = Blocks {
-        statements: &[BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch }],
+        statements: &[BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch, assigned: false }],
         quotes: b"\"`",
         character_literals: true,
         multiline_strings: true,
+        labels: Labels::Words,
     };
     const REPEATS: Blocks = Blocks {
-        statements: &[BlockStatement { word: "repeat", tail: Tail::Open, kind: Kind::LoopBefore }],
+        statements: &[BlockStatement { word: "repeat", tail: Tail::Open, kind: Kind::LoopBefore, assigned: false }],
         quotes: b"\"",
         character_literals: false,
         multiline_strings: false,
+        labels: Labels::Words,
+    };
+
+    const ARROWS: Blocks = Blocks {
+        statements: &[BlockStatement { word: "match", tail: Tail::Head, kind: Kind::Switch, assigned: true }],
+        quotes: b"\"",
+        character_literals: true,
+        multiline_strings: false,
+        labels: Labels::Arrows,
     };
 
     fn measures(text: &str, blocks: &Blocks) -> (u32, u32) {
@@ -425,6 +478,46 @@ mod tests {
         assert_eq!(measures(selected, &LONG_STRINGS), (4, 2));
         let said = "func Kick() {\n\tquery := `one && two\nthree && {`\n\tif c == '\"' {\n\t\tpass()\n\t} else if (a) && b {\n\t\tpass(a || b)\n\t}\n}";
         assert_eq!(measures(said, &LONG_STRINGS), (4, 1));
+    }
+
+    /// The measures of a function whose body is a `match` with these lines.
+    fn of_arms(lines: &[&str]) -> (u32, u32) {
+        measures(&format!("fn kick(s: Shot) -> u32 {{\nmatch s {{\n{}\n}}\n}}", lines.join("\n")), &ARROWS)
+    }
+
+    #[test]
+    fn what_stands_in_an_arm_counts_one_deeper_than_its_match() {
+        let arms = "S::High(n) => {\nif n > 1 && s.home {\nreturn 1;\n} else {\nreturn 2;\n}\n}\nS::Low => {\nwhile ready() {\npass();\n}\n}\n}\n}";
+        for head in ["match s {", "let goals: Vec<(u8, u8)> = match s {", "self.goals[0] = match s {", "*goals += match s {"] {
+            assert_eq!(measures(&format!("fn kick(s: Shot) {{\n{head}\n{arms}"), &ARROWS), (7, 2), "{head}");
+        }
+        assert_eq!(of_arms(&["S::High(a) => a.ready && a.home,", "S::Low =>", "s.near || s.far,", "_ => false,"]), (3, 1));
+        assert_eq!(of_arms(&["S::High(a) => if a {", "1", "} else if b || c {", "2", "} else {", "if d {", "3", "}", "},", "_ => 4,"]), (9, 3));
+        assert_eq!(of_arms(&["S::High(a) => match a {", "Foot::Left => {", "if home {", "1", "}", "}", "Foot::Right => 2,", "},", "_ => 4,"]), (6, 3));
+    }
+
+    #[test]
+    fn the_guard_of_an_arm_counts_its_operators() {
+        assert_eq!(of_arms(&["S::High(a) if a > 1 && a < 9 => 1,", "S::Low if ready() => 2,", "&&S::Mid => 3,"]), (2, 1));
+        let over = ["S::Low => 2,", "S::High(a)", "if a > 1", "&& a < 9", "|| home =>", "{", "if ready() {", "pass();", "}", "}", "_ => 3,"];
+        assert_eq!(of_arms(&over), (5, 2));
+        let brackets = [
+            "S::High(a) => 1,",
+            "S::Low(a)",
+            "if matches!(",
+            "a.kind(),",
+            "Kind::Volley | Kind::Header",
+            ") =>",
+            "{",
+            "return 2;",
+            "}",
+            "(",
+            "S::Mid,",
+            "b,",
+            ") if a && b => 3,",
+        ];
+        assert_eq!(of_arms(&brackets), (2, 1));
+        assert_eq!(of_arms(&["'{' => {", "if a {", "pass();", "}", "}", "Kit {", "size,", "} => {", "if b {", "pass();", "}", "}"]), (5, 2));
     }
 
     #[test]

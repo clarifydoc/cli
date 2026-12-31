@@ -11,8 +11,8 @@ use js_regex::{built, JsRegex};
 use model::Writer;
 
 use crate::{
-    adopt_made, read, Blocks, Call, CallLine, Class, Declared, Draft, Forms, FoundCall, Function, Head, Import, Language, Lexicon, Param, Program, Quoted,
-    Receiver, Texts,
+    adopt_made, read, Blocks, Call, CallLine, Class, Declared, Draft, Forms, FoundCall, Function, Head, Import, Labels, Language, Lexicon, Param, Program,
+    Quoted, Receiver, Texts,
 };
 
 pub(crate) struct Pitch;
@@ -47,7 +47,7 @@ impl Language for Pitch {
     const CONDITIONALS: bool = false;
     const WRAPPERS: &'static [&'static str] = &["Kit"];
     const FOLLOWS_IMPORTS: bool = true;
-    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", character_literals: false, multiline_strings: false };
+    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", character_literals: false, multiline_strings: false, labels: Labels::Words };
     const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = Some(attribute);
     type Reading<'t> = Reading<'t>;
 

@@ -138,7 +138,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         entities::entities(&self.texts, draft)
     }
 
-    // port: src/extractors/plugins/rust/meta.ts#rustMeta@aaaecc5d2479
+    // port: src/extractors/plugins/rust/meta.ts#rustMeta@2436a7d51771
     fn settle(&self, draft: &mut Draft<'t>, imports: &[Import<'t>], facts: &mut Facts) {
         module_calls::follow(self.texts.forms, self.is_root, draft, imports, facts);
         facts.list("routes", &draft.routes);

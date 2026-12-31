@@ -979,7 +979,34 @@ function chainHandlers(
   return cursor;
 }
 
-/** A switch body: each `case`/`default` label owns the lines up to the next. */
+/**
+ * Where the label that ends on line `at`, in front of `end`, begins: behind the line that ends the arm before it. A
+ * comma in brackets that are still open ends none (`Err(error) if matches!(⏎ error.kind(),⏎ …) =>`).
+ */
+function labelStart(lines: readonly ScanLine[], from: number, at: number, end: number | undefined): number {
+  const level = lines[at]!.depth;
+  let start = at;
+  let open = unclosed(lines[at]!.code.slice(0, end));
+  while (start > from && (open < 0 || lines[start - 1]!.depth > level || /[^\s,}]\s*$/.test(lines[start - 1]!.code))) open += unclosed(lines[--start]!.code);
+  return start;
+}
+
+/** How many more brackets a text opens than it closes. */
+function unclosed(code: string): number {
+  let open = 0;
+  for (const c of code) open += c === "(" || c === "[" ? 1 : c === ")" || c === "]" ? -1 : 0;
+  return open;
+}
+
+/** Leaves of `line` what stands from a column of its code on: the statement behind an arm's label, which may open a block of its own. */
+function cutBefore(line: ScanLine, column: number): void {
+  line.code = line.code.slice(column);
+  line.counted = line.counted.slice(column);
+  line.shown = line.shown.slice(column);
+  line.raw = line.shown;
+}
+
+/** A switch body: each `case`/`default` label owns the lines up to the next, and what stands behind it on its own. */
 function switchBody(
   lines: readonly ScanLine[],
   from: number,
@@ -995,7 +1022,7 @@ function switchBody(
   );
   const label = withIndices(spec.case ?? /^(?:case\s+([^:]*)|default)\s*:?/);
 
-  const starts: { index: number; text: string | undefined; inline?: { code: string; shown: string; counted: string } }[] = [];
+  const starts: { from: number; index: number; text: string | undefined; guard: string; behind: number | undefined }[] = [];
   for (let i = from; i < to; i++) {
     const line = lines[i]!;
     if (line.depth > (lines[from]?.depth ?? 0)) continue;
@@ -1004,23 +1031,29 @@ function switchBody(
     // A label that is only a string literal (`when 'Contact'`) was blanked to spaces: read it from the raw line.
     // A second capture is the arm's statement on the label's own line (`{:error, e} -> raise e`, `when 1 then x`).
     const text = hit[1] === undefined ? undefined : shownCapture(hit, 1, line.code, line.shown) || line.raw.trim();
-    const inline = hit[2]?.trim() ? { code: hit[2].trim(), shown: shownCapture(hit, 2, line.code, line.shown)!, counted: countedSpan(line, hit.indices![2]!) } : undefined;
-    starts.push({ index: i, text, inline });
+    const behind = hit.indices![2] && line.code.length - line.code.trimStart().length + hit.indices![2][0];
+    const begins = spec.armGuard ? labelStart(lines, from, i, behind) : i;
+    const guard = spec.armGuard?.exec([...lines.slice(begins, i).map((l) => l.counted), line.counted.slice(0, behind)].join("\n"))?.[1] ?? "";
+    starts.push({ from: begins, index: i, text, guard, behind });
   }
 
   starts.forEach((start, n) => {
-    const end = n + 1 < starts.length ? starts[n + 1]!.index : to;
+    const end = n + 1 < starts.length ? starts[n + 1]!.from : to;
     const line = lines[start.index]!;
     const lastLine = lines[Math.max(start.index, end - 1)]!;
     const isDefault = start.text === undefined;
     const arm = node(isDefault ? "switch_default" : "switch_case", line, lastLine, start.text ?? "default");
+    arm.counted = start.guard;
     if (!isDefault) arm.add(node("value", line, line, start.text!), "value");
-    if (start.inline) arm.add(inlineStatement(start.inline.code, start.inline.shown, start.inline.counted, line, spec));
-    parseRange(lines, start.index + 1, end, spec, depth + 1, arm);
+    if (start.behind !== undefined) cutBefore(line, start.behind);
+    parseRange(lines, start.behind === undefined ? start.index + 1 : start.index, end, spec, depth + 1, arm);
     body.add(arm);
   });
   return body;
 }
+
+/** The shared table for a language whose arms leave their switch where they end. */
+const NO_FALLTHROUGH = { ...DEFAULT_CONTROL_FLOW, fallthrough: false };
 
 /**
  * Build a control-flow graph for one function from its source text.
@@ -1039,7 +1072,7 @@ export function buildRegexControlFlow(
   const body = spec ? buildRegexBody(source.split("\n"), spec, fn) : null;
   if (!body) return null;
   return buildFromBody(body, {
-    spec: DEFAULT_CONTROL_FLOW,
+    spec: spec!.fallthrough === false ? NO_FALLTHROUGH : DEFAULT_CONTROL_FLOW,
     complexity: complexityFor(language) ?? DEFAULT_COMPLEXITY,
     fields: { ...DEFAULT_CONTROL_FLOW_FIELDS } as Record<ControlFlowField, readonly string[]>,
     language,
@@ -1080,7 +1113,7 @@ function countsTernaries(language: Language): boolean {
  * the graph is drawn from — what a regex-path language had no way to report.
  * Cognitive follows the parsed tier's rules (`measureBody` in complexity-analyzer.ts):
  * a branch, loop, switch or `catch` adds 1 plus its nesting; an `else`/`else if`
- * continuation adds 1 without it; every logical operator adds 1; a closure deepens
+ * continuation adds 1 without it; every logical operator adds 1, a guard's of an arm too; a closure deepens
  * the nesting of what it contains. `lines` is the whole file, split once;
  * `logical` is the language's operator pattern (default: its complexity table's).
  */
@@ -1137,6 +1170,9 @@ export function regexStructureMetrics(
         count(n.childForFieldName("condition"));
         for (const c of n.children) if (c.type !== "condition" && c.type !== "value") walk(c, nesting + 1);
         return;
+      case "switch_case":
+        count(n);
+      // falls through
       default:
         for (const c of n.children) walk(c, nesting);
     }

@@ -36,7 +36,11 @@ const RUST_BUILTINS: ReadonlySet<string> = new Set<string>([
 export const rustMeta: LanguagePluginMeta = {
   // Rust: `loop`/`match`/`if let` are covered by the brace defaults; what it
   // adds is `?` as an exit and the lifetime tick, which is not a string quote.
-  regexControlFlow: extendRegexControlFlow([], { quotes: ['"'], characterLiterals: true }),
+  // A `match` stands behind an assignment as often as alone, and its arms are `pattern if guard => expression,`.
+  regexControlFlow: extendRegexControlFlow(
+    [{ match: /^(?:let\b.*?|[\w.[\]*]+\s*[-+*/%&|^]?)=\s*match\b\s*\(?\s*(.*?)\s*\)?\s*\{?\s*$/, type: "switch_statement" }],
+    { quotes: ['"'], characterLiterals: true, case: /^(.*?)=>(.*)$/, armGuard: /\bif\b([^]*)/, fallthrough: false },
+  ),
   ...rustManifest,
   regexSpec: rustSpec,
   securityRules: RUST_SECURITY_RULES,

@@ -65,7 +65,7 @@ mod reader;
 use file_core::docs::{DocComments, C_STYLE_DOCS};
 use file_core::{Claim, File, Spec};
 use file_module::{Language as Reads, Open};
-use file_program::{blank_group_word, blank_word, BlockStatement, Blocks, Kind, Language, Lexicon, Quoted, Tail, Taint, CHAIN_END, CHAIN_STEP};
+use file_program::{blank_group_word, blank_word, BlockStatement, Blocks, Kind, Labels, Language, Lexicon, Quoted, Tail, Taint, CHAIN_END, CHAIN_STEP};
 use js_regex::{built, js_regex, JsRegex};
 
 pub const LANGUAGES: [Reads; 1] = [("go", &GO)];
@@ -110,10 +110,11 @@ impl Language for Go {
     const CONDITIONALS: bool = false;
     // port: src/extractors/plugins/go/meta.ts#goMeta@1040c1c51ddb
     const BLOCKS: Blocks = Blocks {
-        statements: &[BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch }],
+        statements: &[BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch, assigned: false }],
         quotes: b"\"`",
         character_literals: true,
         multiline_strings: true,
+        labels: Labels::Words,
     };
     type Reading<'t> = program::Program<'t>;
 

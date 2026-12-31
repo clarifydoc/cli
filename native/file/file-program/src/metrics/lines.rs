@@ -16,6 +16,7 @@ pub struct Views {
 }
 
 /// One line of a body.
+#[derive(Clone, Copy)]
 pub struct BodyLine<'v> {
     pub code: &'v str,
     /// The text whose operators count. A place in `code` is a place in it.
@@ -155,6 +156,13 @@ impl<'v> BodyLine<'v> {
         self.code.len() - trim_start(self.code).len()
     }
 
+    /// What stands in it from a place on: the statement of an arm behind the arm's label.
+    ///
+    // port: src/core/control-flow-regex.ts#cutBefore@3cb51ae1438a
+    pub fn behind(self, at: usize) -> Self {
+        BodyLine { code: &self.code[at..], counted: &self.counted[at..], ..self }
+    }
+
     /// Whether nothing but brackets and what separates statements stands in it.
     ///
     // port: src/core/control-flow-regex.ts#isPunctuationOnly@f18378d729d1
@@ -167,8 +175,9 @@ impl<'v> BodyLine<'v> {
 mod tests {
     use super::*;
     use crate::forms::tests::LEXICON;
+    use crate::metrics::Labels;
 
-    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"`", character_literals: false, multiline_strings: true };
+    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"`", character_literals: false, multiline_strings: true, labels: Labels::Words };
 
     #[test]
     fn comments_and_strings_are_no_code() {

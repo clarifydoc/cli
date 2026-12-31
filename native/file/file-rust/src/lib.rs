@@ -59,7 +59,7 @@ use std::ops::Range;
 use file_core::docs::{DocComments, C_STYLE_DOCS};
 use file_core::Spec;
 use file_module::{Language as Reads, Open};
-use file_program::{Blocks, CallLine, FoundCall, Language, Lexicon, Quoted, Taint};
+use file_program::{BlockStatement, Blocks, CallLine, FoundCall, Kind, Labels, Language, Lexicon, Quoted, Tail, Taint};
 use js_regex::{js_regex, JsRegex};
 
 pub const LANGUAGES: [Reads; 1] = [("rust", &RUST)];
@@ -92,8 +92,14 @@ impl Language for Rust {
     const CONDITIONALS: bool = false;
     const SETUP: bool = false;
     const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = Some(attribute);
-    // port: src/extractors/plugins/rust/meta.ts#rustMeta@aaaecc5d2479
-    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", character_literals: true, multiline_strings: false };
+    // port: src/extractors/plugins/rust/meta.ts#rustMeta@2436a7d51771
+    const BLOCKS: Blocks = Blocks {
+        statements: &[BlockStatement { word: "match", tail: Tail::Head, kind: Kind::Switch, assigned: true }],
+        quotes: b"\"",
+        character_literals: true,
+        multiline_strings: false,
+        labels: Labels::Arrows,
+    };
     type Reading<'t> = program::Program<'t>;
 
     fn source(text: &str) -> Cow<'_, str> {
