@@ -84,10 +84,13 @@ export interface TaintSpec {
   interpolationTypes?: ReadonlySet<string>;
   /** A function's name (default: its `name` field). */
   functionName?(fn: Node): string | null;
-  /** What a function is called through where its own name does not do: a variable (`const wash = (kit) => …`), the property of an object. Only a call that `callsHeld` accepts reaches it. */
-  heldBy?(fn: Node): Node | null;
-  /** Whether a call of `callee` in `fn` is one of the function that `holder` holds. */
-  callsHeld?(fn: Node, callee: string, holder: Node): boolean;
+  /** The functions that are called through what holds them, where their own name does not do. */
+  held?: {
+    /** What holds a function: a variable (`const wash = (kit) => …`), the property of an object. */
+    holder(fn: Node): Node | null;
+    /** Whether a call of `callee` in `fn` reaches the function that `holder` holds. No other call does. */
+    isCalled(fn: Node, callee: string, holder: Node): boolean;
+  };
   /** A function's parameter names in order (default: read off its parameter list). */
   paramNames?(fn: Node): string[];
   /** Return statement types (default: `return_statement`). */
@@ -518,7 +521,7 @@ function summarize(functions: readonly Node[], ctx: FileContext, facts: TaintFac
           const sinkNote = (steps[steps.length - 1] ?? start!).note;
           sinks.push({ param: index, line: issue.line, category: issue.category, cwe: issue.cwe ?? "", what: /reaches (.+?) of /.exec(sinkNote)?.[1] ?? "a sink", callee: /of (\S+)\(\)/.exec(sinkNote)?.[1] ?? "", path: onItsLine ? [{ line: start!.line, note: onItsLine }, ...steps] : steps });
         }
-        const holder = spec.heldBy?.(node);
+        const holder = spec.held?.holder(node);
         if (sinks.length) facts.summaries.push({ name, line: (holder ?? node).startPosition.row + 1, ...(holder ? { exact: true as const } : {}), sinks });
       }
     }
@@ -737,9 +740,9 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     const leaf = call.callee.split(/[.:>\\]+/).pop() ?? "";
     const named = (ctx.byName.get(leaf) ?? []).filter((f) => f.id !== fn.id && !spec.handler(f));
     // What this very name holds is that function, whatever other one has the name too.
-    const held = named.filter((f) => spec.heldBy?.(f));
-    const called = held.filter((f) => spec.callsHeld?.(fn, call.callee, spec.heldBy!(f)!));
-    const cands = called.length ? called : named.filter((f) => !held.includes(f));
+    const holders = named.map((f) => spec.held?.holder(f));
+    const called = named.filter((_, i) => holders[i] && spec.held!.isCalled(fn, call.callee, holders[i]));
+    const cands = called.length ? called : named.filter((_, i) => !holders[i]);
     if (cands.length !== 1) return null;
     const target = cands[0]!;
     const params = (spec.paramNames ?? defaultParamNames)(target);

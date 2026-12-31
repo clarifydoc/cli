@@ -104,8 +104,7 @@ const spec: TaintSpec = {
     const holder = holderOf(fn);
     return holder ? holderName(holder) : fn.childForFieldName("name")?.text ?? null;
   },
-  heldBy: holderOf,
-  callsHeld,
+  held: { holder: holderOf, isCalled: callsHeld },
   paramNames: helperParams,
   source: /\b(?:req|request)\.(?:query|body|params|headers|cookies)\b|\bctx\.(?:query|params|request\.(?:body|query))\b/,
   assignment(node) {

@@ -66,7 +66,7 @@ pub fn followed(root: Part, spec: &dyn TaintSpec) -> Taint<'static> {
 /// Which parameters of a function that is no handler reach a dangerous call, for those who call it in other files. None: none
 /// does.
 ///
-// port: src/extractors/plugins/shared/handler-taint.ts#summarize@e7bb2260fd1c
+// port: src/extractors/plugins/shared/handler-taint.ts#summarize@41cbc57f8a43
 fn summary<'a>(file: &mut File<'a>, function: Part<'a>) -> Option<TaintedFunction<'static>> {
     let name = file.spec.function_name(function).filter(|name| !name.is_empty())?;
     let all = file.spec.parameters(function);
