@@ -105,7 +105,7 @@ export function featureStamp(): string {
   current();
   const named = [...new Set([...Object.keys(KNOWN_FEATURES), ...on, ...off])].sort();
   return named
-    .filter((n) => featureEnabled(n) !== defaultOf(n))
+    .filter((n) => !featureAtDefault(n))
     .map((n) => (featureEnabled(n) ? n : `-${n}`))
     .join(",");
 }

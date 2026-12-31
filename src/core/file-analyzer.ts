@@ -164,7 +164,8 @@ const GENERATED_HEAD_CHARS = 262_144;
  * tree-sitter grammar when the `tree-sitter` feature covers it (`tree-sitter`
  * or `tree-sitter:<grammar>`), then its ANTLR grammar when `antlr` does
  * (`antlr:<grammar>`; off by default where the language has both) — a file the
- * first reads with syntax errors, or whose reader throws, goes to the next. `parsed` is absent — the patterns read the file — when every front end
+ * first reads with syntax errors, or whose reader throws, goes to the next.
+ * `parsed` is absent — the patterns read the file — when every front end
  * refused it (`frontEnd` then names the last refusal): a recovered tree can
  * give a function the next one's calls. A file its generator signed
  * (`generated`) or one past `FRONT_END_MAX_CHARS` is never parsed, and

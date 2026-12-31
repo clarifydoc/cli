@@ -346,7 +346,8 @@ export interface FileAnalysis {
   /** Syntax errors the parser recovered from — the file was read only in part. Absent for a clean parse. */
   parseErrors?: { nodes: number; missing: number; ratio: number };
   /**
-   * Set when a parser front end read this regex-language file (the `antlr` and `tree-sitter` features): its functions and calls are the parser's. `fallback` says the regex reading was kept instead —
+   * Set when a parser front end read this regex-language file (the `antlr` and `tree-sitter` features): its functions
+   * and calls are the parser's. `fallback` says the regex reading was kept instead —
    * the parse had syntax errors (`syntaxErrors` of them) or the reader failed, or the file was never parsed:
    * its generator signed it (`generated`) or it is past the front ends' size budget (`too-large`). Absent when
    * the feature is off or the language has no grammar.

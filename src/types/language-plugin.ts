@@ -3480,8 +3480,8 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
   antlr?: AntlrFrontEnd;
   /**
    * A tree-sitter grammar for a regex language's functions and calls, tried before the regex patterns when the
-   * `tree-sitter` feature is on. The grammar is the manifest's
-   * `grammar`, which registers it with parser-manager without moving the language off the regex path.
+   * `tree-sitter` feature is on. The grammar is the manifest's `grammar`, which registers it with parser-manager
+   * without moving the language off the regex path.
    */
   treeSitter?: ParserFrontEnd;
   /**
