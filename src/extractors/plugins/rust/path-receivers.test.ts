@@ -97,6 +97,30 @@ async fn awaited(kit: &Shirt) {
 `,
 };
 
+FILES["src/dressing.rs"] = `use crate::club::Club;
+use crate::kit::{Kit, Shirt};
+
+impl Club {
+    fn stored(&mut self, spare: Option<Kit>) {
+        self.spare = spare;
+        self.spare.as_ref().unwrap().wash();
+    }
+    fn stored_later(&mut self, spare: Option<Shirt>, drawer: Option<Kit>) {
+        self.spare = drawer;
+        self.spare.as_ref().unwrap().wash();
+    }
+    fn stored_changed(&mut self, spare: Option<Shirt>) {
+        let spare = pressed(spare);
+        self.spare = spare;
+        self.spare.as_ref().unwrap().wash();
+    }
+    fn stored_elsewhere(&mut self, other: &mut Club, spare: Option<Shirt>) {
+        other.spare = spare;
+        self.spare.as_ref().unwrap().wash();
+    }
+}
+`;
+
 describe("Rust calls on a field that shares its name with a parameter or a local", () => {
   let dir = "";
   let summary: ProjectAnalysis;
@@ -125,6 +149,13 @@ describe("Rust calls on a field that shares its name with a parameter or a local
   it("stand beside the calls on the parameter itself", () => {
     expect(targets("field_then_param")).toEqual(["Kit.wash", "Shirt.wash"]);
     expect(targets("param_then_field")).toEqual(["Kit.get", "Shirt.get"]);
+  });
+
+  it("have the type of the parameter that a method of another file puts into the field", () => {
+    expect(targets("stored")).toEqual(["Kit.wash"]);
+    expect(targets("stored_later")).toEqual([]);
+    expect(targets("stored_changed")).toEqual([]);
+    expect(targets("stored_elsewhere")).toEqual([]);
   });
 
   it("are none in a comment or a string", () => {

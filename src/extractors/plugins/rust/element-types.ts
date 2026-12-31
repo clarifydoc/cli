@@ -370,6 +370,8 @@ function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], codeLines:
   /** The type of what a chain begins with: `self.kit`, `stage.kit`, or `kit` alone. */
   const typeOfHead = (head: string, owner: string | null): string | null => {
     const first = owner?.split(".")[0];
+    // A field that another file declares has the type of the parameter that goes into it here.
+    if (owner === "self" && selfType && !env.fields.has(`${selfType}.${head}`) && storesParam(head)) return typeOfName(head);
     if (first && (first === "self" || typeOfName(first))) return type(`${owner}.${head}`);
     const own = typeOfName(head);
     // A local hides no field where there is no `self`: `fn new() -> Self` makes the values that go into the fields.
@@ -378,6 +380,9 @@ function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], codeLines:
   };
   let body = "";
   const starts: number[] = [];
+  /** Whether the body has `self.kit = kit`, with a parameter of the name. */
+  const storesParam = (name: string): boolean =>
+    fn.params.some((p) => p.name === name) && [...body.matchAll(/(?<![\w.])self\s*\.\s*([a-z_]\w*)\s*=\s*([a-z_]\w*)\s*[;,}]/g)].some((m) => m[1] === name && m[2] === name);
   // Calls whose receiver chain ends on a known class: `map.get(&k).unwrap().promote()`, `shared.lock().unwrap().promote()`.
   for (const call of fn.calls as CallInfo[]) {
     if (call.receiverType || call.receiverUntyped) continue;

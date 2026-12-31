@@ -97,8 +97,12 @@ impl<'t> Names<'t, '_> {
     }
 
     /// The type of what a chain begins with: `self.kit`, `stage.kit`, or `kit` alone.
-    fn of_head(&self, head: &str, owner: Option<&str>, has_self: bool) -> Option<Cow<'t, str>> {
+    fn of_head(&self, head: &str, owner: Option<&str>, has_self: bool, stores: impl Fn(&str) -> bool) -> Option<Cow<'t, str>> {
         let first = owner.and_then(|owner| owner.split('.').next()).unwrap_or_default();
+        // A field that another file declares has the type of the parameter that goes into it here.
+        if owner == Some("self") && self.own.is_some_and(|own| self.stated.field(own, head).is_none()) && stores(head) {
+            return self.of_name(head).filter(|of| !of.is_empty());
+        }
         if first == "self" || self.of_name(first).is_some_and(|of| !of.is_empty()) {
             return self.of(&[owner?, ".", head].concat());
         }
@@ -236,7 +240,7 @@ pub fn add<'t>(function: &mut Function<'t>, forms: &'t Forms<'t>, plain: &Code<'
     path_receivers::add(function, raw, code);
 }
 
-// port: src/extractors/plugins/rust/element-types.ts#addTypesOfValues@a8209f0f05ac
+// port: src/extractors/plugins/rust/element-types.ts#addTypesOfValues@716f365e1123
 fn add_types<'t>(function: &mut Function<'t>, raw: &[Line], (text, code): (&'t str, &str), stated: &Stated<'t>, own: Option<&'t str>) {
     if !js_regex!(r"\bfor\b|\|[^|]*\||\blet\b|\bmatch\b|\[|\.unwrap|\.lock").test(text) {
         return;
@@ -274,6 +278,7 @@ fn add_types<'t>(function: &mut Function<'t>, raw: &[Line], (text, code): (&'t s
 fn type_receivers<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, has_self: bool, names: &Names<'t, '_>) {
     let first = function.line;
     let mut starts: Vec<usize> = Vec::new();
+    let params: Vec<&str> = function.params.iter().map(|param| &*param.name).collect();
     for call in function.calls.iter_mut() {
         if !call.name.contains("()") || call.facts().receiver_type.as_deref().is_some_and(|of| !of.is_empty()) || call.facts().receiver_untyped {
             continue;
@@ -288,7 +293,7 @@ fn type_receivers<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, has
         }
         let row = (call.line - first) as usize;
         let owner = owner_before(text, starts[row] + byte_of(&raw[row], call.column as usize));
-        let mut of = names.of_head(head, owner.as_deref(), has_self);
+        let mut of = names.of_head(head, owner.as_deref(), has_self, |name| params.contains(&name) && stores(text, name));
         for step in steps {
             of = of.filter(|of| !of.is_empty()).and_then(|of| step_from(of, step.trim_end_matches("()")));
         }
@@ -296,6 +301,12 @@ fn type_receivers<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, has
             call.facts_mut().receiver_type = Some(class.to_owned().into());
         }
     }
+}
+
+/// Whether a body puts the value of a name into the field of that name: `self.kit = kit`.
+fn stores(text: &str, name: &str) -> bool {
+    let stored = js_regex!(r"(?<![\w.])self\s*\.\s*([a-z_]\w*)\s*=\s*([a-z_]\w*)\s*[;,}]", "g");
+    stored.match_all(text).any(|found| found.get(1) == Some(name) && found.get(2) == Some(name))
 }
 
 /// The byte of a line that has a column.
@@ -480,6 +491,21 @@ mod tests {
             add(&mut function, forms, &plain(forms), &stated(), Some("League"));
             assert_eq!(function.calls.iter().next().and_then(|call| call.receiver_type()), Some("Club"));
         });
+    }
+
+    #[test]
+    fn a_field_of_another_file_has_the_type_of_the_parameter_put_into_it() {
+        let of = |body: &str| {
+            with_forms(&format!("fn sign(&mut self, star: Option<Player>) {{\n  {body}\n  self.star.as_ref().unwrap().play(); }}"), |forms| {
+                let mut function = Function::new("sign", 1, 3);
+                function.params = vec![Param { name: "star".into(), of: Some("Option<Player>".into()), ..Param::default() }];
+                function.calls.push(Call::new("star.as_ref().unwrap().play", 3, 7));
+                add(&mut function, forms, &plain(forms), &stated(), Some("League"));
+                function.calls.iter().next().and_then(|call| call.receiver_type()).unwrap_or("").to_owned()
+            })
+        };
+        assert_eq!([of("self.star = star;"), of("if signed { self.star = star }")], ["Player", "Player"]);
+        assert_eq!([of(""), of("other.star = star;"), of("self.star = guest;"), of("// self.star = star;")], ["", "", "", ""]);
     }
 
     #[test]
