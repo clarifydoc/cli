@@ -22,7 +22,7 @@ const CODE: Hidden = Hidden { line_comment: "//", ..STRINGS };
 
 /// The operations of a file, read from its lines without samples (`Text::served`), and where it serves an API.
 ///
-// port: src/extractors/plugins/go/huma.ts#extractHumaRoutes@c1bc16d82dbe
+// port: src/extractors/plugins/go/huma.ts#extractHumaRoutes@b3757c910f47
 pub fn routes<'t>(text: &Text<'t>, facts: &mut Vec<RouteFact<'t>>) -> Vec<Route<'t>> {
     let source = text.served.text;
     if !source.contains("huma") {
@@ -137,10 +137,11 @@ impl<'t> Reading<'t, '_> {
         // The last one that begins before the call ends.
         let within = self.source.floor_char_boundary(end + function.len());
         let Some(at) = self.source[..within].rfind(function) else { return CallList::default() };
-        let brace = at + head.end() - 1;
-        let row = self.text.served.row_of(brace);
-        let last = self.text.served.row_of(at + function.len() - 1);
-        closure_calls(self.text, (row, brace - self.text.served.start_of(row) + 1), row + 1..last + 1)
+        let place = |at: usize| {
+            let row = self.text.served.row_of(at);
+            (row, at - self.text.served.start_of(row))
+        };
+        closure_calls(self.text, place(at + head.end()), place(at + function.len() - 1))
     }
 
     /// The names in a path that are what the function around it is given, or what a method of that gives.

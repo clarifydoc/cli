@@ -157,16 +157,29 @@ pub struct CallLine<'t, 'c> {
 pub fn calls_in<'t, L: Language>(forms: &Forms<'t>, inline: Option<(usize, usize)>, rows: std::ops::Range<usize>) -> CallList<'t> {
     let mut scan = Scan::new::<L>();
     if let Some((row, from)) = inline {
-        forms.calls(row..row + 1).for_each(|(row, line)| scan.read::<L>(&line, row, from));
+        forms.calls(row..row + 1).for_each(|(row, line)| scan.read::<L>(&line, row, from..line.text.len()));
     }
-    forms.calls(rows).for_each(|(row, line)| scan.read::<L>(&line, row, 0));
+    forms.calls(rows).for_each(|(row, line)| scan.read::<L>(&line, row, 0..line.text.len()));
+    scan.recorder.finish()
+}
+
+/// The calls between two places of a file, each a line and a byte of it.
+pub fn calls_between<'t, L: Language>(forms: &Forms<'t>, begin: (usize, usize), end: (usize, usize)) -> CallList<'t> {
+    let mut scan = Scan::new::<L>();
+    for (row, line) in forms.calls(begin.0..end.0 + 1) {
+        let from = if row == begin.0 { begin.1 } else { 0 };
+        let to = if row == end.0 { end.1 } else { line.text.len() };
+        if from < to {
+            scan.read::<L>(&line, row, from..to);
+        }
+    }
     scan.recorder.finish()
 }
 
 /// The calls of lines that stand in no form of a file: those of what lies outside of its functions.
 pub fn calls_of_lines<'t, L: Language>(lines: &[Line<'t>]) -> CallList<'t> {
     let mut scan = Scan::new::<L>();
-    lines.iter().enumerate().for_each(|(row, line)| scan.read::<L>(line, row, 0));
+    lines.iter().enumerate().for_each(|(row, line)| scan.read::<L>(line, row, 0..line.text.len()));
     scan.recorder.finish()
 }
 
@@ -182,11 +195,12 @@ impl<'t> Scan<'t> {
         Scan { recorder: Recorder::new::<L>(), blanked: Blanked::default(), taken: Vec::new() }
     }
 
-    fn read<L: Language>(&mut self, whole: &Line<'t>, row: usize, from: usize) {
+    fn read<L: Language>(&mut self, whole: &Line<'t>, row: usize, part: std::ops::Range<usize>) {
         if !whole.has(has::PAREN) || whole.is_comment() {
             return;
         }
-        let part = if from == 0 { *whole } else { Line::new(&whole.text[from..]) };
+        let from = part.start;
+        let part = if part == (0..whole.text.len()) { *whole } else { Line::new(&whole.text[part]) };
         let code = self.blanked.line(&part);
         let text = part.text;
         let line = row as u32 + 1;

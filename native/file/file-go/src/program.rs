@@ -65,7 +65,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         Program { func_vars: func_vars::func_vars(texts.forms), functions: functions(&text), text, source: file.text, path: file.path }
     }
 
-    // port: src/extractors/plugins/go/index.ts#goSpec@f565d7a8b4b0
+    // port: src/extractors/plugins/go/index.ts#goSpec@cd3d8a2a004d
     fn declared(&self, row: usize) -> Option<Declared<'t>> {
         let line = self.text.raw(row);
         let name = match func_name(line) {

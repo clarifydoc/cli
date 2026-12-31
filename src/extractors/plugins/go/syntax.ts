@@ -30,6 +30,23 @@ export function blankGoLiterals(line: string): string {
   return line.replace(GO_LITERAL, '""');
 }
 
+/** Where the statement around column `from` ends on `line`: at its `;` or at the `}` of what it stands in, else with the line. */
+export function statementEnd(line: string, from: number): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = from; i < line.length; i++) {
+    const c = line[i]!;
+    if (quote) {
+      if (c === "\\" && quote !== "`") i++;
+      else if (c === quote) quote = null;
+    } else if (c === '"' || c === "`" || c === "'") quote = c;
+    else if (c === "(" || c === "[" || c === "{") depth++;
+    else if ((c === ";" || c === "}") && depth <= 0) return i;
+    else if (c === ")" || c === "]" || c === "}") depth--;
+  }
+  return line.length;
+}
+
 /** Line `ln` (1-based) as code: its comment cut and its literals blanked. */
 export function codeOfLine(lines: readonly string[], ln: number): string {
   return blankGoLiterals(stripGoComment(lines[ln - 1] ?? ""));

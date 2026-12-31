@@ -17,6 +17,23 @@ pub const STRINGS: Hidden = Hidden::strings("\"'`", "\"'");
 /// The strings alone: a `'` is a sign like any other.
 pub const TEXTS: Hidden = Hidden::strings("\"`", "\"");
 
+/// Where the statement around the place `from` ends on a line: at its `;` or at the `}` of what it stands in, else with the
+/// line.
+///
+// port: src/extractors/plugins/go/syntax.ts#statementEnd@93980bad2cb6
+pub fn statement_end(line: &str, from: usize) -> usize {
+    let mut depth = 0;
+    for (at, byte) in outside(line, from.min(line.len()), STRINGS) {
+        match byte {
+            b'(' | b'[' | b'{' => depth += 1,
+            b';' | b'}' if depth <= 0 => return at,
+            b')' | b']' | b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    line.len()
+}
+
 /// A line without its comment.
 ///
 // port: src/extractors/plugins/go/syntax.ts#stripGoComment@782d74756360

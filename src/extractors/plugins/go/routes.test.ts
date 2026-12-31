@@ -442,6 +442,21 @@ describe("Go routes: several closures in one registering function", () => {
     ]);
   });
 
+  it("takes what follows the closure in its statement, and leaves the next statement to the function that registers it", async () => {
+    const { goSpec } = await import("./index.js");
+    const src = `func register(r *gin.Engine) {
+	r.GET("/clubs", func(c *gin.Context) { clubs.List(c) }); warmUp()
+	r.GET("/players", func(c *gin.Context) {
+		players.List(c)
+		players.Count(c) }).Bind(Quiet("a;)}"), limit(1)); refresh()
+	if open { r.GET("/cups", func(c *gin.Context) { cups.List(c) }) } else { shut() }
+	huma.Get(api, "/cars", func(ctx context.Context, in *In) (*Out, error) {
+		return cars.List(ctx) }); polish()
+}`;
+    const routes = goSpec.extractRoutes!(lines(src), [], "web/routes.go", [], []);
+    expect(routes.map((r) => `${r.path} [${r.calls.map((c) => c.name).join(", ")}]`)).toEqual(["/clubs [clubs.List]", "/players [players.List, players.Count, Quiet, limit]", "/cups [cups.List]", "/cars [cars.List]"]);
+  });
+
   it("reads a closure of any length to its end, and one that never closes no further than the next function", async () => {
     const { goSpec } = await import("./index.js");
     const src = `func registerTransfers(m *web.Router) {

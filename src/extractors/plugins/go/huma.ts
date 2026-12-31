@@ -63,9 +63,8 @@ export function extractHumaRoutes(lines: string[], facts?: RouteFact[], closureC
     const at = open ? text.lastIndexOf(arg.trim(), end) : -1;
     if (!open || at < 0 || !closureCalls) return [];
     const brace = at + open[0].length - 1;
-    const row = lineAt(brace) - 1;
-    const column = brace - (text.lastIndexOf("\n", brace - 1) + 1);
-    return closureCalls(row + 1, lineAt(at + arg.trim().length - 1), { line: row, column: column + 1 });
+    const place = (offset: number): { row: number; column: number } => ({ row: lineAt(offset) - 1, column: offset - (text.lastIndexOf("\n", offset - 1) + 1) });
+    return closureCalls(place(brace + 1), place(at + arg.trim().length - 1));
   };
   // The top-level function declaring the call at `offset`: the last `func` at a line start before it, a method
   // by its receiver's type too (`(*Club).Register` and `(*Car).Register` are two registrars).

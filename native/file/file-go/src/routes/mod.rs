@@ -11,17 +11,18 @@ mod values;
 
 use std::ops::Range;
 
-use file_program::{calls_in, CallList, Route, RouteFact};
+use file_program::{calls_between, CallList, Route, RouteFact};
 use js_regex::js_regex;
 use lookup::LookupSet;
 
+use crate::syntax::statement_end;
 use crate::text::{with_spaces, Text};
 use crate::Go;
 
 /// The routes of a file, read from its lines without samples (`Text::served`), and what it tells of routers that it is
 /// given or hands on.
 ///
-// port: src/extractors/plugins/go/routes.ts#extractGoRoutes@8df0b9d1199a
+// port: src/extractors/plugins/go/routes.ts#extractGoRoutes@c64151ac9a7e
 pub fn routes<'t>(text: &Text<'t>, facts: &mut Vec<RouteFact<'t>>) -> Vec<Route<'t>> {
     let mut reading = reading::Reading::new(text);
     (0..text.count()).for_each(|row| reading.read(row));
@@ -60,10 +61,12 @@ pub fn function_values<'t>(text: &Text<'t>) -> Option<RouteFact<'t>> {
     Some(RouteFact::new("func-ref", 0, |out| out.key("names").list(names, |out, name| out.text(name))))
 }
 
-/// The calls of a function that is written where a route is registered. Its body begins at a place, in bytes, of a line and
-/// goes on over the lines behind it; all are counted from 0.
-pub fn closure_calls<'t>(text: &Text<'t>, begin: (usize, usize), rows: Range<usize>) -> CallList<'t> {
-    calls_in::<Go>(text.forms, Some(begin), rows)
+/// The calls of a function that is written where a route is registered, from behind its `{` to its `}`. Both are a line and
+/// a byte of it, counted from 0. What follows in the same statement on that line is of the route too, and what stands behind
+/// that is of the function around it.
+pub fn closure_calls<'t>(text: &Text<'t>, begin: (usize, usize), end: (usize, usize)) -> CallList<'t> {
+    let last = text.forms.calls(end.0..end.0 + 1).next().map_or(end.1, |(_, line)| statement_end(line.text, end.1 + 1));
+    calls_between::<Go>(text.forms, begin, (end.0, last))
 }
 
 /// A line of a file, and what is made of it.
@@ -95,9 +98,14 @@ mod tests {
 
     #[test]
     fn a_function_on_the_spot_has_its_calls() {
-        with_text("r.Get(\"/clubs\", func(c Ctx) { find(c)\n\tc.Send()\n})\nstop()", |text| {
-            let calls = closure_calls(text, (0, text.raw(0).find('{').unwrap() + 1), 1..2);
-            assert_eq!(calls.iter().map(|call| (&*call.name, call.line)).collect::<Vec<_>>(), [("find", 1), ("c.Send", 2)]);
+        with_text("r.Get(\"/clubs\", func(c Ctx) { find(c)\n\tc.Send() }).Bind(quiet(\";)\")); stop()\nstop()", |text| {
+            let calls = closure_calls(text, (0, text.raw(0).find('{').unwrap() + 1), (1, text.raw(1).find('}').unwrap()));
+            assert_eq!(calls.iter().map(|call| (&*call.name, call.line)).collect::<Vec<_>>(), [("find", 1), ("c.Send", 2), ("quiet", 2)]);
+        });
+        with_text("if open { r.Get(\"/clubs\", func(c Ctx) { find(c) }, audit(1)) } else { stop() }", |text| {
+            let line = text.raw(0);
+            let calls = closure_calls(text, (0, line.find("{ find").unwrap() + 1), (0, line.find("}, audit").unwrap()));
+            assert_eq!(calls.iter().map(|call| &*call.name).collect::<Vec<_>>(), ["find", "audit"]);
         });
     }
 

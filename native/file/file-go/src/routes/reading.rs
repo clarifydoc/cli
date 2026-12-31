@@ -814,7 +814,7 @@ impl<'t, 'f> Reading<'t, 'f> {
                     handler = unwrapped(last, at, &mut |name| values.is_value(name, row)).handler;
                 }
             }
-            let calls = span.filter(|_| handler.is_none()).map(|span| closure_calls(self.text, span.begin, span.begin.0 + 1..span.end.0 + 1));
+            let calls = span.filter(|_| handler.is_none()).map(|span| closure_calls(self.text, span.begin, span.end));
             let route = &mut self.routes[at_route];
             route.handler = handler.map(Cow::Borrowed);
             if let Some(calls) = calls {

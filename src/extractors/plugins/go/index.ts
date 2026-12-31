@@ -27,7 +27,7 @@ import { extractGoTypeAliases } from "./type-aliases.js";
 import { thriftHandlerFacts } from "../shared/thrift-handlers.js";
 import { grpcRegisterFacts } from "../shared/grpc-register.js";
 import { goDeclaredReturn } from "./generic-signature.js";
-import { blankCodeInStrings } from "./syntax.js";
+import { blankCodeInStrings, statementEnd } from "./syntax.js";
 import { goSignature, goSignatureNamedAt, goStatedResult, groupedParams, parseGoParam } from "./signature.js";
 import { extractGoImports } from "./imports.js";
 import { extractGoResponses } from "./responses.js";
@@ -203,7 +203,13 @@ export const goSpec: RegexLangSpec = {
     const code = blankCodeInStrings(GO_CODE.commentFreeLines(lines));
     // A route handled by an inline closure carries its own body's calls.
     const callLines = GO_CODE.callSourceLines(lines) as string[];
-    const closureCalls: ClosureCalls = (start, end, inline) => extractCallsFromBody(callLines, start, end, ["//"], goSpec.callPatterns, inline, undefined, goSpec.keywordsCaseSensitive);
+    const closureCalls: ClosureCalls = (begin, end) => {
+      const last = callLines[end.row]!;
+      callLines[end.row] = last.slice(0, statementEnd(last, end.column + 1));
+      const calls = extractCallsFromBody(callLines, begin.row + 1, end.row + 1, ["//"], goSpec.callPatterns, { line: begin.row, column: begin.column }, undefined, goSpec.keywordsCaseSensitive);
+      callLines[end.row] = last;
+      return calls;
+    };
     const routes = [...extractGoRoutes(code, facts, closureCalls, GO_CODE.codeLines(lines)), ...extractHumaRoutes(code, facts, closureCalls)];
     if (facts) facts.push(...thriftHandlerFacts(code.join("\n"), "go"), ...grpcRegisterFacts(code.join("\n"), "go"));
     if (facts) {

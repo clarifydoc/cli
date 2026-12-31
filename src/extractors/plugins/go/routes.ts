@@ -587,11 +587,11 @@ function closureSpan(lines: readonly string[], row: number, endOf: BraceEnds): {
 }
 
 /**
- * The calls a closure body makes, from its opening line (`inline`: the text
- * after the `{`) through the rows below it; supplied by the plugin, which owns
- * the call patterns.
+ * The calls of a route's closure, from behind its `{` to its `}` (rows and columns from 0), with what follows in the same
+ * statement on that line: `}).Bind(Quiet())` is the route's too, `}); serve()` the registering function's. Supplied by the
+ * plugin, which owns the call patterns.
  */
-export type ClosureCalls = (startRow: number, endRow: number, inline: { line: number; column: number }) => CallInfo[];
+export type ClosureCalls = (begin: { row: number; column: number }, end: { row: number; column: number }) => CallInfo[];
 
 /** `{ middlewareCalls }` when the texts name a function, else nothing (the field is optional). */
 function middlewareNames(texts: readonly string[]): { middlewareCalls?: string[] } {
@@ -1237,7 +1237,7 @@ export function extractGoRoutes(lines: string[], facts?: RouteFact[], closureCal
   }
   for (const [route, span] of spans) {
     route.handler = null;
-    if (span && closureCalls) route.calls = closureCalls(span.row + 1, span.endRow + 1, { line: span.row, column: span.column + 1 });
+    if (span && closureCalls) route.calls = closureCalls({ row: span.row, column: span.column + 1 }, { row: span.endRow, column: span.endColumn });
   }
 
   return routes;
