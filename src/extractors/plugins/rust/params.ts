@@ -1,6 +1,7 @@
 import type { ParamInfo } from "../../../types/analysis.js";
 import { extractParamsFromDeclaration } from "../shared/regex-base.js";
 import { splitRustList } from "./lexicon.js";
+import { charLiteralEnd } from "../../shared/split-top-level.js";
 import { stripTypeModifiers } from "../../shared/type-parser.js";
 
 /** Bare the Rust type identifier — `&'a mut User` / `*const User` → `User`. */
@@ -34,14 +35,16 @@ function typeParamsOpen(line: string, name: string): number {
 
 /**
  * The text behind the `>` that closes the type parameters opened at `open`; null when none does. The `>` of an arrow
- * (`F: Fn(Kit) -> Kit`) and what a default value in braces compares (`const N: usize = { 1 << 2 }`) close nothing.
+ * (`F: Fn(Kit) -> Kit`) and what a default value in braces compares (`const N: usize = { 1 << 2 }`) close nothing,
+ * nor does a character (`Letter<'>'>`).
  */
 export function behindTypeParams(text: string, open: number): string | null {
   let angles = 0;
   let braces = 0;
   for (let i = open; i < text.length; i++) {
     const c = text[i]!;
-    if (c === "{") braces++;
+    if (c === "'") i = Math.max(i, charLiteralEnd(text, i) - 1);
+    else if (c === "{") braces++;
     else if (c === "}") braces--;
     else if (braces > 0) continue;
     else if (c === "<") angles++;

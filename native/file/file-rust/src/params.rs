@@ -45,14 +45,20 @@ fn type_params_open(line: &str, name: &str) -> Option<usize> {
 }
 
 /// What stands behind the `>` that closes the type parameters opened at a place. The `>` of an arrow and what a default value in
-/// braces compares close nothing.
+/// braces compares close nothing,
+/// nor does a character (`Letter<'>'>`).
 ///
-// port: src/extractors/plugins/rust/params.ts#behindTypeParams@845f93ec7b38
+// port: src/extractors/plugins/rust/params.ts#behindTypeParams@2ae702189dcd
 fn behind_type_params(text: &str, open: usize) -> Option<&str> {
     let bytes = text.as_bytes();
     let (mut angles, mut braces) = (0, 0);
+    let mut behind_character = open;
     for (at, byte) in bytes.iter().enumerate().skip(open) {
+        if at < behind_character {
+            continue;
+        }
         match byte {
+            b'\'' => behind_character = at + character_literal(&text[at..]).unwrap_or(1),
             b'{' => braces += 1,
             b'}' => braces -= 1,
             _ if braces > 0 => {}
@@ -199,6 +205,10 @@ mod tests {
         assert_eq!(read("fn stop<T>(ball: T) {} pub(crate) fn play<T>(kit: T) {}"), ["kit T"]);
         assert_eq!(read("fn play<\n    T: Fn(Kit) -> Kit, // was (ball: Ball)\n    U,\n>(\n    done: T,\n    club: Club,\n) {}"), ["done T", "club Club"]);
         assert_eq!(read("pub(crate) fn play<T>\n(kit: T) {}"), ["kit T"]);
+        for sign in [">", "<", "{", "}", "\\'", "é"] {
+            assert_eq!(read(&format!("fn play<'a, T: Letter<'{sign}'>>(kit: &'a Kit) {{}}")), ["kit Kit"], "{sign}");
+        }
+        assert_eq!(read("fn play<const N: char = { '}' }>(kit: Kit) {}"), ["kit Kit"]);
         for text in
             ["pub(crate) fn play<T>() { kick(ball: Ball) }", "fn play<T: Fn(u8)>(kit: Kit\n{\n    let club: Club = 1;\n}", "fn play<T: Fn(kit: Kit)\n{\n}"]
         {

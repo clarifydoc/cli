@@ -78,6 +78,12 @@ describe("a Rust function with type parameters", () => {
     expect(params("pub(crate) fn play<T>\n(kit: T) {}")).toEqual(["kit: T"]);
   });
 
+  it("has them behind a bracket that is a character", () => {
+    for (const sign of [">", "<", "{", "}", "\\'"]) expect([sign, params(`pub fn play<'a, T: Letter<'${sign}'>>(kit: &'a Kit) -> Club {}`)]).toEqual([sign, ["kit: Kit"]]);
+    expect(params("fn play<const N: char = { '}' }>(kit: Kit) {}")).toEqual(["kit: Kit"]);
+    expect(fn("fn play<T: Letter<'>'>>(kit: Kit) -> Club {}", "play").returnType).toBe("Club");
+  });
+
   it("has none where the list is empty or never ends", () => {
     expect(params("pub(crate) fn play<T>() { let x = kick(ball: Ball); }")).toEqual([]);
     expect(params("fn play<T: Fn(u8)>(kit: Kit\n{\n    let club: Club = 1;\n}")).toEqual([]);
