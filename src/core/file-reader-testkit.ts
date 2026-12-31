@@ -69,6 +69,11 @@ export const READER_CASES: Record<string, string> = {
   "garage/columns.graphql": "type Club {\n  hidden: Kit\n  visible: [Kit!]!\n  table: Int\n  fillable(first: Int): String @auth\n  withCount: Int\n  tables: Int\n}\ninput Kit {\n  attributes: Club\n  colour: String!\n}\ntype Query {\n  hidden: Club\n}\n",
   "garage/secret.graphql": "# TODO: tidy the pitch\ntype Club {\n  api_key: String = 'Zx81kPq0vLw3TnB7'\n}\n",
   "garage/long.graphql": `type Club {\n${"  a: Int\n".repeat(3000)}}\n${"query { a }\n".repeat(500)}type Lap { ${"b: [Club!]! ".repeat(9000)}}\n`,
+  "garage/quotes.graphql": [
+    '"""', 'Written as \\""" once', '"""', "type Club { id: ID }", '# a """ in a comment', "type Kit { size: Int }", 'type Query { club: Club @deprecated(reason: "\\"""") kit: Kit }',
+    '"""', 'say \\""" and type Ghost { id: ID }', '"""', 'type Cup { "a \\"\\"\\" b" id: ID }', "directive @interface on OBJECT", "directive @type(of: Int) on OBJECT", "type Coach implements Named", "schema { query: Root }",
+    "type Fan implements Named & Dated", "extend type Coach { age: Int }", 'query Squad { club }', "",
+  ].join("\n"),
   "garage/empty.graphql": "",
   "drills/kit.graphql": "type Query { club: Club }\ntype Query {\n  club: Club\n}\ntype Club {\n  id: ID\n}\n",
   ...DOCUMENT_CASES,

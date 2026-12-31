@@ -107,18 +107,31 @@ impl<'t> Reader<'t> {
         self.tokens[self.next - 1]
     }
 
-    /// `type Club`. A field or an argument named `type` has a `:` or a `(` behind it.
-    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.startsType@28ebf62d2ebd
+    /// `type Club`. A field or an argument named `type` has a `:` or a `(` behind it, a directive `@type` an `@` before it.
+    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.startsType@1b13371c059c
     fn starts_type(&self) -> bool {
-        KINDS.contains(&self.word(0)) && self.word(1).starts_with(begins_name)
+        let is_directive = self.next > 0 && self.tokens[self.next - 1].text == "@";
+        KINDS.contains(&self.word(0)) && self.word(1).starts_with(begins_name) && !is_directive
     }
 
-    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.type@148b62d46221
+    /// Whether a definition begins here, of a type or of something else.
+    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.startsDefinition@4e4fcb6df47e
+    // port: src/extractors/plugins/shared/graphql-sdl.ts#OTHER_DEFINITIONS@99d8515010e9
+    fn starts_definition(&self) -> bool {
+        match self.word(0) {
+            "schema" => matches!(self.word(1), "{" | "@"),
+            "directive" => self.word(1) == "@",
+            "extend" | "fragment" | "query" | "mutation" | "subscription" => self.word(1).starts_with(begins_name),
+            _ => self.starts_type(),
+        }
+    }
+
+    // port: src/extractors/plugins/shared/graphql-sdl.ts#SchemaReader.type@c2e10dcf69c5
     fn type_declared(&mut self) -> SchemaType {
         let (kind, name) = (self.take(), self.take());
         // `implements Named & Dated`.
         if self.is("implements") {
-            while (self.word(0).starts_with(begins_name) || self.is("&")) && !self.starts_type() {
+            while (self.word(0).starts_with(begins_name) || self.is("&")) && !self.starts_definition() {
                 self.next += 1;
             }
         }

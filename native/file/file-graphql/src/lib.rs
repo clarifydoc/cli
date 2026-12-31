@@ -21,12 +21,11 @@ const GRAPHQL: Spec = Spec { facts: Some(read), ..Spec::NONE };
 
 // port: src/extractors/plugins/graphql/index.ts#graphqlSpec@998438932987
 fn read(reading: &Reading, facts: &mut Facts) {
-    let text = text::without_descriptions(reading.whole());
-    let types = schema::types(&text);
+    let types = schema::types(reading.whole());
     facts.list("routes", &routes(&types));
     let entities: Vec<&SchemaType> = types.iter().filter(|of| of.is_entity()).collect();
     facts.classes(entities.iter().copied().map(entity).collect(), &relations(&entities));
-    facts.list("dataSources", &document::requests(&text));
+    facts.list("dataSources", &document::requests(&text::without_descriptions(reading.whole())));
 }
 
 /// Each field of a root type is a route.

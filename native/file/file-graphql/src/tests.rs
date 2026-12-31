@@ -90,6 +90,14 @@ fn a_description_says_nothing_and_keeps_the_columns() {
     assert!(json.contains(r#""line":7,"column":10}"#), "{json}");
 }
 
+#[test]
+fn a_description_ends_where_the_grammar_ends_it() {
+    let text = "\"\"\"\nWritten as \\\"\"\" once\n\"\"\"\ntype Club { id: ID }\n# a \"\"\" in a comment\ntype Kit { id: ID }\n\"\"\"\nsay \\\"\"\" and type Ghost { id: ID }\n\"\"\"\ntype Query {\n  club: Club @deprecated(reason: \"\\\"\"\"\")\n  kit: Kit\n}";
+    let json = json(text);
+    assert_eq!(values(&json, "sourceSymbol"), ["Club.id", "Kit.id"]);
+    assert_eq!(values(&json, "handler"), ["club", "kit"]);
+}
+
 /// Each type with its line and its fields, then each route with its line and its arguments.
 fn outline(text: &str) -> Vec<String> {
     let types = types(text);
@@ -130,6 +138,16 @@ fn a_schema_is_read_by_its_grammar() {
         outline("type Club {\n  captain:\n  coach: Coach\n  9: Kit\n  id: ID!\n}\ntype Kit {\n  size: Int\ntype Player { id: ID }"),
         ["Club:1, coach Coach, id ID!", "Kit:7, size Int", "Player:9, id ID"]
     );
+}
+
+#[test]
+fn another_definition_is_no_type_and_no_interface() {
+    assert_eq!(outline("directive @interface on OBJECT\ndirective @input(of: Int) on OBJECT\ntype Club @input { id: ID }"), ["Club:3, id ID"]);
+    assert_eq!(
+        outline("type Coach implements Named\nschema { query: Root }\ntype Kit implements Named & Dated\nextend type Club { id: ID }\ntype Fan implements Named\ndirective @auth(role: Role) on OBJECT\ntype Cup implements Named\nquery Squad { a: b }"),
+        ["Coach:1", "Kit:3", "Club:4, id ID", "Fan:5", "Cup:7"]
+    );
+    assert_eq!(outline("type Coach implements Named, Dated & Aged { id: ID }"), ["Coach:1, id ID"]);
 }
 
 #[test]

@@ -53,6 +53,22 @@ describe("a schema is read by its grammar", () => {
     expect(routes('type Query {\n  club: Club @deprecated(reason: "see #9 (old)")\n  clubs: [Club]\n}')).toEqual(["club:2", "clubs:3"]);
   });
 
+  it("ends a description where the grammar ends it", () => {
+    expect(entities('"""\nWritten as \\""" once\n"""\ntype Club { id: ID }\n# a """ in a comment\ntype Kit { id: ID }\n"""\nsay \\""" and type Ghost { id: ID }\n"""')).toEqual(["Club:4, id ID", "Kit:6, id ID"]);
+    expect(routes('type Query {\n  club: Club @deprecated(reason: "\\"""")\n  kit: Kit\n}')).toEqual(["club:2", "kit:3"]);
+  });
+
+  it("takes the name of a directive for no type", () => {
+    expect(entities("directive @interface on OBJECT\ndirective @input(of: Int) on OBJECT\ndirective @type on FIELD_DEFINITION\ntype Club @input { id: ID }")).toEqual(["Club:4, id ID"]);
+  });
+
+  it("ends the interfaces of a type where a definition begins", () => {
+    expect(entities("type Coach implements Named\nschema { query: Root }\ntype Kit implements Named & Dated\nextend type Club { id: ID }\ntype Fan implements Named\ndirective @auth(role: Role) on OBJECT\ntype Cup implements Named\nquery Squad { a: b }")).toEqual([
+      "Coach:1", "Kit:3", "Club:4, id ID", "Fan:5", "Cup:7",
+    ]);
+    expect(entities("type Coach implements Named, Dated & Aged { id: ID }")).toEqual(["Coach:1, id ID"]);
+  });
+
   it("reads fields and arguments that are named like a word of the grammar", () => {
     expect(entities("type Club {\n  type: Kind\n  input: String\n  enum(type: Int): Int\n  scalar: Date\n}")).toEqual([
       "Club:1, type Kind, input String, enum Int, scalar Date",

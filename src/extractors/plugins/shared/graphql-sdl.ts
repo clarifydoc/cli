@@ -155,6 +155,8 @@ function parsedOf(lines: string[]): GqlType[] {
 
 /** The words that declare a type. */
 const TYPE_KINDS = new Set(["type", "interface", "input", "enum", "scalar", "union"]);
+/** Those that begin another definition, with a name behind them. */
+const OTHER_DEFINITIONS = new Set(["extend", "fragment", "query", "mutation", "subscription"]);
 
 /**
  * The types a schema declares, read by its grammar and not by its lines: a type on one line, a brace on the line below
@@ -192,9 +194,16 @@ class SchemaReader {
     return IS_NAME.test(this.tokens[this.i + ahead]?.text ?? "");
   }
 
-  /** `type Club`. A field or an argument named `type` has a `:` or a `(` behind it. */
+  /** `type Club`. A field or an argument named `type` has a `:` or a `(` behind it, a directive `@type` an `@` before it. */
   private startsType(): boolean {
-    return TYPE_KINDS.has(this.tokens[this.i]?.text ?? "") && this.isName(1);
+    return TYPE_KINDS.has(this.tokens[this.i]?.text ?? "") && this.isName(1) && !this.is("@", -1);
+  }
+
+  /** Whether a definition begins here, of a type or of something else. */
+  private startsDefinition(): boolean {
+    if (this.is("schema")) return this.is("{", 1) || this.is("@", 1);
+    if (this.is("directive")) return this.is("@", 1);
+    return this.startsType() || (OTHER_DEFINITIONS.has(this.tokens[this.i]?.text ?? "") && this.isName(1));
   }
 
   private type(): GqlType {
@@ -202,7 +211,7 @@ class SchemaReader {
     const type: GqlType = { kind, name: this.tokens[this.i + 1]!.text, fields: [], directives: [], line };
     this.i += 2;
     // `implements Named & Dated`.
-    if (this.is("implements")) while ((this.isName() || this.is("&")) && !this.startsType()) this.i++;
+    if (this.is("implements")) while ((this.isName() || this.is("&")) && !this.startsDefinition()) this.i++;
     type.directives = this.directives();
     if (kind === "scalar" || kind === "union" || !this.is("{")) return type;
     if (kind === "enum") {
