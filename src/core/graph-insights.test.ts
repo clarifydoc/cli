@@ -139,15 +139,16 @@ describe.skipIf(!hasNativeModule("linker"))("the graph insights in Rust", () => 
   it.each([
     ["club", "home::goal", "club::home", "goal"],
     ["club", ":kick", "club:", "kick"],
-  ])("count a place once for %s, %s and %s, %s, as TypeScript does", (file, symbol, other, otherSymbol) => {
+  ])("count a place for each symbol: %s, %s and %s, %s", (file, symbol, other, otherSymbol) => {
     const use = (targetFile: string, targetSymbol: string) => ({ sourceFile: "car.ts", sourceLine: 1, targetFile, targetSymbol }) as SymbolLink;
-    const uses = [use(file, symbol), use(other, otherSymbol)];
+    // The first is used twice on its line, which is one place.
+    const uses = [use(file, symbol), use(other, otherSymbol), use(file, symbol)];
     for (const symbolLinks of [uses, [...uses].reverse()]) {
       const [ts, rust] = both({ files: [file, other, "car.ts"].map((path) => ({ path })), linkGraph: [], componentGraph: { "car.ts": [file, other] }, symbolLinks });
       expect(rust).toBe(ts);
       const { blastRadius } = JSON.parse(rust) as ReturnType<typeof insightSteps>;
       const usedBy = (path: string) => blastRadius.find((row) => row.filePath === path)!.exportedSymbols.map((used) => used.usedByCount);
-      expect(symbolLinks.map((link) => usedBy(link.targetFile))).toEqual([[1], [0]]);
+      expect([file, other].map(usedBy)).toEqual([[1], [1]]);
     }
   });
 

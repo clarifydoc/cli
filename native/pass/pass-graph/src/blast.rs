@@ -1,7 +1,6 @@
 //! What a change of a file reaches, over its imports and the links to its symbols.
 
 use crate::{rounded, File, Names, Row};
-use lookup::LookupMap;
 use model::compare;
 
 // port: src/core/blast-radius.ts#AFFECTED_LIST_CAP@dbe0fe823d2d
@@ -168,27 +167,16 @@ fn context_burden(start: File, edges: &Edges, lines: &[Option<u32>], met: &mut M
 
 /// Who uses the symbols of each file, by its number: the most used symbol first. A place that uses one twice is one place.
 fn usage(names: &Names, uses: &[SymbolUse], symbols: &[&str]) -> Vec<Vec<SymbolUsage>> {
-    let uses: Vec<_> = uses.iter().filter(|link| link.source != link.target).collect();
-    let mut places: Vec<_> = uses.iter().map(|link| (link.target, link.symbol, false, names.rank(link.source), link.line)).collect();
-    // TypeScript keeps the places it has seen under `file::symbol`, so two symbols whose texts come to the same share them,
-    // and the place counts for the first: `goal` in `club::home` and `home::goal` in `club`. That takes a path with `::`,
-    // or one that ends in `:`.
-    if uses.iter().map(|link| names.path(link.target)).any(|path| path.contains("::") || path.ends_with(':')) {
-        let mut seen: LookupMap<(String, File, u32), (File, u32)> = LookupMap::new();
-        for (link, place) in uses.iter().zip(&mut places) {
-            let own = (link.target, link.symbol);
-            let key = format!("{}::{}", names.path(link.target), symbols[link.symbol as usize]);
-            place.2 = *seen.entry((key, link.source, link.line)).or_insert(own) != own;
-        }
-    }
+    let uses = uses.iter().filter(|link| link.source != link.target);
+    let mut places: Vec<_> = uses.map(|link| (link.target, link.symbol, names.rank(link.source), link.line)).collect();
     places.sort_unstable();
     places.dedup();
 
     let mut by_file: Vec<Vec<SymbolUsage>> = vec![Vec::new(); names.len()];
     for of_symbol in places.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
         let (target, symbol, ..) = of_symbol[0];
-        let callers = || of_symbol.iter().filter(|(_, _, taken, ..)| !taken).map(|(.., rank, line)| (names.ranked(*rank), *line));
-        by_file[target.at()].push(SymbolUsage { symbol, used_by: callers().count(), callers: callers().take(CALLERS_LIST_CAP).collect() });
+        let callers = of_symbol.iter().map(|(.., rank, line)| (names.ranked(*rank), *line)).take(CALLERS_LIST_CAP).collect();
+        by_file[target.at()].push(SymbolUsage { symbol, used_by: of_symbol.len(), callers });
     }
     for usages in &mut by_file {
         usages.sort_unstable_by(|a, b| b.used_by.cmp(&a.used_by).then_with(|| compare(symbols[a.symbol as usize], symbols[b.symbol as usize])));
@@ -198,7 +186,7 @@ fn usage(names: &Names, uses: &[SymbolUse], symbols: &[&str]) -> Vec<Vec<SymbolU
 
 /// What a change of each file of the graph reaches, the widest first. `files` are those that are read as code, with their
 /// lines; `symbols` are the names that a use gives by number, each there once.
-// port: src/core/blast-radius.ts#analyzeBlastRadius@72849d0c9402
+// port: src/core/blast-radius.ts#analyzeBlastRadius@f6914c855557
 pub fn blast_radius(names: &Names, graph: &[Row], files: &[(File, Option<u32>)], uses: &[SymbolUse], symbols: &[&str]) -> Vec<Affected> {
     let edges = Edges::of(names, graph);
     let mut usage = usage(names, uses, symbols);

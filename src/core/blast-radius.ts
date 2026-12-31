@@ -175,7 +175,7 @@ export function analyzeBlastRadius(
   // "(reference)" sourceSymbol (`relation: "reference"`, `strategy:
   // "lsp-reference"`). They're correctly distinct at the graph layer
   // (symbol-dedup keeps both), but the caller list only cares about unique sites.
-  const callerSeen = new Map<string, Set<string>>();
+  const callerSeen = new Map<{ file: string; line: number }[], Set<string>>();
   for (const link of symbolLinks) {
     if (link.sourceFile === link.targetFile) continue;
     // Navigational edges (interface fan-out, C++ header ↔ definition) are not dependents.
@@ -189,14 +189,14 @@ export function analyzeBlastRadius(
       symMap.set(link.targetSymbol, []);
     }
 
-    const symKey = `${link.targetFile}::${link.targetSymbol}`;
-    if (!callerSeen.has(symKey)) callerSeen.set(symKey, new Set());
-    const seen = callerSeen.get(symKey)!;
+    const callers = symMap.get(link.targetSymbol)!;
+    if (!callerSeen.has(callers)) callerSeen.set(callers, new Set());
+    const seen = callerSeen.get(callers)!;
     const siteKey = `${link.sourceFile}::${link.sourceLine}`;
     if (seen.has(siteKey)) continue;
     seen.add(siteKey);
 
-    symMap.get(link.targetSymbol)!.push({
+    callers.push({
       file: link.sourceFile,
       line: link.sourceLine,
     });
