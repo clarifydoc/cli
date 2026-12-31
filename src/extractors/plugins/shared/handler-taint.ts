@@ -477,7 +477,9 @@ export function handlerTaint(tree: Tree, spec: TaintSpec, filePath: string, fact
       const key = `${issue.line}\u0000${issue.category}`;
       if (!seen.has(key)) {
         seen.add(key);
-        out.push(issue);
+        // One step is the line of the finding.
+        const { flow, ...alone } = issue;
+        out.push(flow && flow.length > 1 ? issue : alone);
       }
     }
   }
@@ -499,7 +501,7 @@ function summarize(functions: readonly Node[], ctx: FileContext, facts: TaintFac
           return [p, { line, path: [{ line, note: `parameter ${p}` }] }];
         }));
         const sinks: TaintFacts["summaries"][number]["sinks"] = [];
-        for (const issue of taintFunction(node, seeds, { ...ctx, facts: undefined, summary: true }, 1)) {
+        for (const issue of taintFunction(node, seeds, { ...ctx, facts: undefined }, 1)) {
           const [start, ...steps] = issue.flow ?? [];
           // What stands on the line of the function itself is told in the note of the parameter.
           const [, p, onItsLine] = /^parameter ([^\s;]+)(?:; ([\s\S]+))?/.exec(start?.note ?? "") ?? [];
@@ -523,8 +525,6 @@ interface FileContext {
   summaries: Map<string, { issues: SecurityIssue[]; returns: Taint | null }>;
   /** Where calls into other files are recorded (handlers only). */
   facts?: TaintFacts;
-  /** The summary of a function is made: a finding tells its path even where that is one step. */
-  summary?: true;
 }
 
 function defaultFunctionName(fn: Node): string | null {
@@ -819,7 +819,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
           line,
           snippet: cutText(node.text.split("\n")[0]!.trim(), 100),
           cwe: sink.cwe,
-          ...(flow.length > 1 || ctx.summary ? { flow } : {}),
+          flow,
         });
         break;
       }

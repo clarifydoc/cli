@@ -26,7 +26,7 @@ use walk::{Facts, File, Way, Ways};
 
 /// Follows the values of requests through the functions of a tree. `text` is what the tree was made of.
 ///
-// port: src/extractors/plugins/shared/handler-taint.ts#handlerTaint@36e01a37499e
+// port: src/extractors/plugins/shared/handler-taint.ts#handlerTaint@d6549abd0065
 pub fn followed(tree: &Tree, text: &str, spec: &dyn TaintSpec) -> Taint<'static> {
     let mut functions = Vec::new();
     let mut by_name: LookupMap<&str, Vec<Part>> = LookupMap::new();
@@ -67,7 +67,7 @@ pub fn followed(tree: &Tree, text: &str, spec: &dyn TaintSpec) -> Taint<'static>
 /// Which parameters of a function that is no handler reach a dangerous call, for those who call it in other files. None: none
 /// does.
 ///
-// port: src/extractors/plugins/shared/handler-taint.ts#summarize@18b8b27ac3a0
+// port: src/extractors/plugins/shared/handler-taint.ts#summarize@d0535a118763
 fn summary<'a>(file: &mut File<'a>, function: Part<'a>) -> Option<TaintedFunction<'static>> {
     let name = file.spec.function_name(function).filter(|name| !name.is_empty())?;
     let all = file.spec.parameters(function);

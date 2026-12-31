@@ -81,9 +81,9 @@ pub fn chain_head(written: &str) -> Cow<'_, str> {
 /// Blanks a line that is an attribute, the types that a call is given (`parse::<Club>(`), and what reads like a call:
 /// `let (a, b)`, `match (a, b)`, `impl Fn(u8)`.
 ///
-// port: src/extractors/plugins/rust/index.ts#RUST_CODE@1031cac40d45
-// port: src/extractors/plugins/rust/index.ts#TURBOFISH@0397c3a7a99f
-// port: src/extractors/plugins/rust/index.ts#KEYWORD_PAREN@65be4bd6f753
+// port: src/extractors/plugins/rust/lexicon.ts#RUST_CODE@1031cac40d45
+// port: src/extractors/plugins/rust/lexicon.ts#TURBOFISH@0397c3a7a99f
+// port: src/extractors/plugins/rust/lexicon.ts#KEYWORD_PAREN@65be4bd6f753
 pub fn call_code(line: &mut [u8]) {
     let written = std::str::from_utf8(line).unwrap_or_default();
     let head = written.trim_start_matches(is_space);
