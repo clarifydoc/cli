@@ -11,6 +11,7 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{closing, trim, trim_end, trim_start, Hidden, Ordered};
 
+use crate::path_receivers::{self, owner_before};
 use crate::syntax::closing_in_code;
 use crate::type_steps::{bare, class_of, payload, step_from, yield_of, Stated, Yield};
 
@@ -93,6 +94,20 @@ impl<'t> Names<'t, '_> {
 
     fn of(&self, expression: &str) -> Option<Cow<'t, str>> {
         self.stated.of(expression, self.own, |name| self.of_name(name))
+    }
+
+    /// The type of what a chain begins with: `self.kit`, `stage.kit`, or `kit` alone.
+    fn of_head(&self, head: &str, owner: Option<&str>, has_self: bool) -> Option<Cow<'t, str>> {
+        let first = owner.and_then(|owner| owner.split('.').next()).unwrap_or_default();
+        if first == "self" || self.of_name(first).is_some_and(|of| !of.is_empty()) {
+            return self.of(&[owner?, ".", head].concat());
+        }
+        let own = self.of_name(head).filter(|of| !of.is_empty());
+        // A local hides no field where there is no `self`: `fn new() -> Self` makes the values that go into the fields.
+        if own.is_some() || (owner == Some("") && has_self && self.bound.get(head).is_some()) {
+            return own;
+        }
+        self.stated.field(self.own?, head)
     }
 
     /// Binds each name of a pattern, and the one of `item` to its type.
@@ -211,10 +226,17 @@ fn takes_items(member: &str) -> bool {
 /// Adds the types of the names that a body binds, and of the receivers of its calls. `raw` are the lines of the file, `plain`
 /// is the file as bodies are read.
 ///
-// port: src/extractors/plugins/rust/element-types.ts#addRustElementTypes@6e3f798b9ec9
+// port: src/extractors/plugins/rust/element-types.ts#addRustElementTypes@1bb64e3066ae
 pub fn add<'t>(function: &mut Function<'t>, raw: &[Line], plain: &Code<'t>, stated: &Stated<'t>, own: Option<&'t str>) {
     let row = function.line as usize - 1;
     let text = plain.rows(row, (function.end_line as usize).min(plain.count())).0;
+    let raw = &raw[row.min(raw.len())..];
+    add_types(function, raw, text, stated, own);
+    path_receivers::add(function, raw, text);
+}
+
+// port: src/extractors/plugins/rust/element-types.ts#addTypesOfValues@3248d42e662a
+fn add_types<'t>(function: &mut Function<'t>, raw: &[Line], text: &'t str, stated: &Stated<'t>, own: Option<&'t str>) {
     if !js_regex!(r"\bfor\b|\|[^|]*\||\blet\b|\bmatch\b|\[|\.unwrap|\.lock").test(text) {
         return;
     }
@@ -242,13 +264,16 @@ pub fn add<'t>(function: &mut Function<'t>, raw: &[Line], plain: &Code<'t>, stat
         }
         names.read_closures(segment.text);
     }
-    type_receivers(function, &names);
-    add_indexed_calls(function, &raw[row..], text, &names);
+    type_receivers(function, raw, text, &names);
+    add_indexed_calls(function, raw, text, &names);
     add_locals(function, &names);
 }
 
 /// `club.kits().first().wash()`: the type of what the call is made on, where each part before it is known.
-fn type_receivers<'t>(function: &mut Function<'t>, names: &Names<'t, '_>) {
+fn type_receivers<'t>(function: &mut Function<'t>, raw: &[Line], text: &str, names: &Names<'t, '_>) {
+    let first = function.line;
+    let mut starts: Vec<usize> = Vec::new();
+    let has_self = js_regex!(r"\bself\b").test(text);
     for call in function.calls.iter_mut() {
         if !call.name.contains("()") || call.facts().receiver_type.as_deref().is_some_and(|of| !of.is_empty()) || call.facts().receiver_untyped {
             continue;
@@ -258,7 +283,12 @@ fn type_receivers<'t>(function: &mut Function<'t>, names: &Names<'t, '_>) {
         if steps.is_empty() || !steps.iter().all(|step| js_regex!(r"^[a-z_]\w*\(\)$").test(*step)) {
             continue;
         }
-        let mut of = names.of_name(head).or_else(|| names.stated.field(names.own?, head));
+        if starts.is_empty() {
+            starts.extend(std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)));
+        }
+        let row = (call.line - first) as usize;
+        let at = starts[row] + byte_of(&raw[row], call.column as usize);
+        let mut of = names.of_head(head, owner_before(text, at).as_deref(), has_self);
         for step in steps {
             of = of.filter(|of| !of.is_empty()).and_then(|of| step_from(of, step.trim_end_matches("()")));
         }
@@ -266,6 +296,17 @@ fn type_receivers<'t>(function: &mut Function<'t>, names: &Names<'t, '_>) {
             call.facts_mut().receiver_type = Some(class.to_owned().into());
         }
     }
+}
+
+/// The byte of a line that has a column.
+fn byte_of(line: &Line, column: usize) -> usize {
+    let mut left = column;
+    let is_before = |c: &char| {
+        let is_before = left > 0;
+        left = left.saturating_sub(c.len_utf16());
+        is_before
+    };
+    line.text.chars().take_while(is_before).map(char::len_utf8).sum()
 }
 
 /// `clubs[0].promote()` is a call on an item of `clubs`.
@@ -347,7 +388,7 @@ fn loop_source(expression: &str) -> Option<String> {
 
 /// The receiver of the member whose `.` stands at `end`, from its head on.
 ///
-// port: src/extractors/plugins/rust/element-types.ts#receiverChainBefore@31919c831f4b
+// port: src/extractors/plugins/rust/element-types.ts#receiverChainBefore@4e4b729d55d6
 fn chain_before(text: &str, end: usize) -> Option<&str> {
     let mut depth = 0;
     let begins = |(at, c): (usize, char)| {
@@ -365,7 +406,7 @@ fn chain_before(text: &str, end: usize) -> Option<&str> {
     };
     let start = text[..end].char_indices().rev().find_map(begins).unwrap_or(0);
     let chain = trim(&text[start..end]);
-    let lead = js_regex!(r"^(?:let\s+[\s\S]*?=|for\s+[\s\S]*?\bin\b|return\b|if\b|while\b|match\b)\s*").exec(chain, 0);
+    let lead = js_regex!(r"^(?:let\s+[\s\S]*?=|for\s+[\s\S]*?\bin\b|in\b|return\b|if\b|while\b|match\b)\s*").exec(chain, 0);
     let chain = lead.map_or(chain, |lead| trim_start(&chain[lead.end()..]));
     (!chain.is_empty()).then_some(chain)
 }
@@ -435,7 +476,7 @@ mod tests {
         let before = |text: &str| chain_before(text, text.rfind('.').unwrap()).map(str::to_owned);
         assert_eq!(before("let a = b.c(d, e).map").as_deref(), Some("b.c(d, e)"));
         assert_eq!(before("load(club.iter().map").as_deref(), Some("club.iter()"));
-        assert_eq!(before("for a in b.iter().map").as_deref(), Some("in b.iter()"));
+        assert_eq!(before("for a in b.iter().map").as_deref(), Some("b.iter()"));
         assert_eq!(before("a, .map"), None);
     }
 }

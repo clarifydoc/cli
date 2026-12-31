@@ -1,6 +1,7 @@
 import type { UsedPaths } from "./state-wrappers.js";
 import type { CallInfo, FunctionInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
+import { addPathReceivers, ownerBefore } from "./path-receivers.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 
 /**
@@ -182,7 +183,7 @@ export function exprType(expr: string, env: RustTypeEnv, selfType: string | null
   } else type = typeOfName(head[1]!);
   while (at < text.length && type) {
     const rest = text.slice(at);
-    const field = /^\s*\.\s*([A-Za-z_]\w*)\b(?!\s*\()/.exec(rest);
+    const field = /^\s*\.\s*(?!await\b)([A-Za-z_]\w*)\b(?!\s*\()/.exec(rest);
     if (field) {
       const owner = deref(type).replace(/<.*$/s, "").split("::").pop()!;
       type = env.fields.get(`${owner}.${field[1]}`) ?? null;
@@ -265,6 +266,11 @@ function closureNames(params: string): string[] {
 export function addRustElementTypes(fn: FunctionInfo, bodyLines: readonly string[], env: RustTypeEnv, selfType: string | null): void {
   const clean = bodyLines.map((l) => blankStringLiterals(l.replace(/\/\/.*$/, "")));
   const code = clean.join("\n");
+  addTypesOfValues(fn, clean, code, env, selfType);
+  addPathReceivers(fn, code);
+}
+
+function addTypesOfValues(fn: FunctionInfo, clean: readonly string[], code: string, env: RustTypeEnv, selfType: string | null): void {
   if (!/\bfor\b|\|[^|]*\||\blet\b|\bmatch\b|\[|\.unwrap|\.lock/.test(code)) return;
   const bound = new Map<string, Set<string | null>>();
   // Names a `for` binds over a field or a call's result the file does not type, and how often each name is bound.
@@ -358,12 +364,24 @@ export function addRustElementTypes(fn: FunctionInfo, bodyLines: readonly string
     }
   }
 
+  const hasSelf = /\bself\b/.test(code);
+  /** The type of what a chain begins with: `self.kit`, `stage.kit`, or `kit` alone. */
+  const typeOfHead = (head: string, owner: string | null): string | null => {
+    const first = owner?.split(".")[0];
+    if (first && (first === "self" || typeOfName(first))) return type(`${owner}.${head}`);
+    const own = typeOfName(head);
+    // A local hides no field where there is no `self`: `fn new() -> Self` makes the values that go into the fields.
+    if (own || !selfType || (owner === "" && hasSelf && bound.has(head))) return own;
+    return env.fields.get(`${selfType}.${head}`) ?? null;
+  };
+  const starts: number[] = [];
+  for (let i = 0, at = 0; i < clean.length; at += clean[i++]!.length + 1) starts.push(at);
   // Calls whose receiver chain ends on a known class: `map.get(&k).unwrap().promote()`, `shared.lock().unwrap().promote()`.
   for (const call of fn.calls as CallInfo[]) {
     if (call.receiverType || call.receiverUntyped) continue;
     const parts = call.name.split(".");
     if (parts.length < 3 || !parts.slice(1, -1).every((p) => /^[a-z_]\w*\(\)$/.test(p))) continue;
-    let t = typeOfName(parts[0]!) ?? (selfType ? env.fields.get(`${selfType}.${parts[0]}`) ?? null : null);
+    let t = typeOfHead(parts[0]!, ownerBefore(code, starts[call.line - fn.line]! + (call.column ?? 0)));
     for (const step of parts.slice(1, -1)) {
       if (!t) break;
       t = stepType(t, step.replace(/\(\)$/, ""));
@@ -440,7 +458,7 @@ function receiverChainBefore(s: string, index: number): string | null {
     else if (depth === 0 && /\s/.test(c) && /^\s*(?:let|in|return|else|if|match|while)\b/.test(s.slice(i))) { start = i + 1; break; }
     if (i === 0) start = 0;
   }
-  const text = s.slice(start, index).trim().replace(/^(?:let\s+[\s\S]*?=|for\s+[\s\S]*?\bin\b|return\b|if\b|while\b|match\b)\s*/, "").trim();
+  const text = s.slice(start, index).trim().replace(/^(?:let\s+[\s\S]*?=|for\s+[\s\S]*?\bin\b|in\b|return\b|if\b|while\b|match\b)\s*/, "").trim();
   return text || null;
 }
 

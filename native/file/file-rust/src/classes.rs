@@ -115,7 +115,7 @@ impl<'t> Reader<'t, '_> {
     /// Writes the bounds of type parameters for them, and the type for `Self`, in what a function says of types. Then the
     /// names get their types that only its body tells.
     ///
-    // port: src/extractors/plugins/rust/classes.ts#resolveGenerics@d72e07c24efd
+    // port: src/extractors/plugins/rust/classes.ts#resolveGenerics@7208420e081a
     fn resolve(&self, function: &mut Function<'t>, around: Around<'t, '_>) {
         let head = function_head(&head_of(self.forms, function.line as usize - 1).text, &function.name);
         let names = names_of(&head).into_iter();
@@ -131,9 +131,7 @@ impl<'t> Reader<'t, '_> {
         };
         function.params.iter_mut().filter_map(|param| param.of.as_mut()).for_each(write);
         function.locals.iter_mut().map(|local| &mut local.of).for_each(write);
-        if function.end_line > function.line {
-            element_types::add(function, &self.forms.raw, self.plain, &self.stated, around.own);
-        }
+        element_types::add(function, &self.forms.raw, self.plain, &self.stated, around.own);
         if let Some(used) = self.used {
             state_wrappers::add(function, used);
         }

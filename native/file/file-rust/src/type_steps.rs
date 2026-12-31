@@ -182,7 +182,7 @@ impl<'t> Stated<'t> {
     /// The type of an expression that is a path of fields and members of the standard library: `self.clubs[0]`,
     /// `self.shared.lock().unwrap()`, `make()?`. `own` is the type of `self`, `of_name` gives the type of another name.
     ///
-    // port: src/extractors/plugins/rust/element-types.ts#exprType@ba83688adb9c
+    // port: src/extractors/plugins/rust/element-types.ts#exprType@2d26acccc9c1
     // port: src/extractors/plugins/rust/element-types.ts#matching@82be91927224
     pub fn of(&self, expression: &str, own: Option<&'t str>, of_name: impl FnOnce(&str) -> Option<Cow<'t, str>>) -> Option<Cow<'t, str>> {
         let text = trim(expression);
@@ -202,7 +202,7 @@ impl<'t> Stated<'t> {
         while at < text.len() {
             let held = of.take_if(|of| !of.is_empty())?;
             let rest = &text[at..];
-            if let Some(field) = js_regex!(r"^\s*\.\s*([A-Za-z_]\w*)\b(?!\s*\()").exec(rest, 0) {
+            if let Some(field) = js_regex!(r"^\s*\.\s*(?!await\b)([A-Za-z_]\w*)\b(?!\s*\()").exec(rest, 0) {
                 let owner = deref(&held);
                 of = self.field(leaf(&owner[..owner.find('<').unwrap_or(owner.len())]), field.get(1)?);
                 at += field.end();
@@ -210,6 +210,9 @@ impl<'t> Stated<'t> {
                 let end = close(at + member.end() - 1)?;
                 of = step_from(held, member.get(1)?);
                 at = end + 1;
+            } else if let Some(awaited) = js_regex!(r"^\s*\.\s*await\b").exec(rest, 0) {
+                of = Some(held);
+                at += awaited.end();
             } else if trim_start(rest).starts_with('?') {
                 of = next(held, |of| payload(of).map(Into::into));
                 at += rest.find('?')? + 1;
@@ -263,7 +266,7 @@ mod tests {
         assert_eq!(of("&mut self.clubs[a[0]].kit").as_deref(), Some("Kit"));
         assert_eq!(of("load(1, (2))?.clubs.first()").as_deref(), Some("Option<Club>"));
         assert_eq!(of("club").as_deref(), Some("&Club"));
-        assert_eq!(of("club.kit.await"), None);
+        assert_eq!(of("load().await?.clubs").as_deref(), Some("Vec<Club>"));
         assert_eq!(of("club + 1"), None);
         assert_eq!(of("other.kit"), None);
         assert_eq!(of("load(1"), None);

@@ -490,7 +490,7 @@ function resolveGenerics(fn: FunctionInfo, lines: string[], outer: ReadonlyMap<s
     for (const l of fn.localTypes ?? []) l.type = substitute(l.type, bounds, selfType);
   }
   // The loop variables, closure parameters, patterns and std chains the body types by what it declares.
-  if (fn.endLine > fn.line) addRustElementTypes(fn, lines.slice(fn.line - 1, fn.endLine), typeEnv, selfType);
+  addRustElementTypes(fn, lines.slice(fn.line - 1, fn.endLine), typeEnv, selfType);
   if (typeEnv.used) addWrappedStates(fn, typeEnv.used);
 }
 
