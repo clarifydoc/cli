@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { readWithParser } from "../../../core/file-analyzer.js";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
@@ -195,14 +195,16 @@ describe("Rust through tree-sitter (WebAssembly)", () => {
     expect(performance.now() - started).toBeLessThan(3000);
   });
 
-  it("reports syntax errors for a form the grammar does not parse, so the ANTLR reader reads the file", async () => {
+  it("reports a syntax error for a form the grammar does not parse: the patterns read the file, or ANTLR where it is switched on", async () => {
     const source = `unsafe mod pitch {}
 fn stop() { whistle(1) }
 `;
     expect(readRustTreeSitter(source).syntaxErrors).toBeGreaterThan(0);
+    expect(await readWithParser("rust", source, "src/referee.rs")).toEqual({ frontEnd: { parser: "tree-sitter", grammar: "rust", fallback: "syntax-errors", syntaxErrors: 1 } });
+    vi.stubEnv("CLARIFYDOC_FEATURES", "antlr:rust");
     const read = await readWithParser("rust", source, "src/referee.rs");
-    expect(read?.frontEnd).toEqual({ parser: "antlr", grammar: "rust" });
-    expect(read?.parsed).toEqual(readRust(source));
+    vi.unstubAllEnvs();
+    expect(read).toEqual({ parsed: readRust(source), frontEnd: { parser: "antlr", grammar: "rust" } });
   });
 
   // The foreign block of Rust 2024: a rule of our copy of the grammar.

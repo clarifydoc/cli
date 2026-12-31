@@ -69,7 +69,8 @@ export const goMeta: LanguagePluginMeta = {
   ...goManifest,
   regexSpec: goSpec,
   // Functions and calls read by tree-sitter-go in a WebAssembly module while the `tree-sitter:go` feature is on
-  // (tree-sitter.ts); a file it reads with a syntax error goes to the grammars-v4 Go grammar (`antlr:go`, antlr.ts).
+  // (tree-sitter.ts); a file it reads with a syntax error keeps the line patterns, or goes to the
+  // grammars-v4 Go grammar where the `antlr:go` feature is switched on (antlr.ts).
   treeSitter: { grammar: "go", load: () => import("./tree-sitter.js").then((m) => m.readGoTreeSitter) },
   antlr: { grammar: "go", load: () => import("./antlr.js").then((m) => m.readGo) },
   // Request input followed to a sink in a handler, on a tree-sitter-go parse of files that name a handler type (taint.ts).

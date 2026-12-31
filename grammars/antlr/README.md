@@ -1,6 +1,6 @@
 # ANTLR grammars
 
-Grammars for the `antlr` feature (`src/core/feature-flags.ts`, on by default): an ANTLR4 parser reads the functions and
+Grammars for the `antlr` feature (`src/core/feature-flags.ts`; on by default for Lua, C and C++, and switched on by `antlr:go` and `antlr:rust` for the two that tree-sitter reads): an ANTLR4 parser reads the functions and
 calls of a language the regex path otherwise reads by pattern. The parsers are generated with
 [antlr-ng](https://github.com/mike-lischke/antlr-ng) for the [antlr4ng](https://github.com/mike-lischke/antlr4ng)
 runtime into `src/parsers/antlr/<lang>/`, and the generated TypeScript is committed:

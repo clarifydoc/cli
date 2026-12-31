@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { readWithParser } from "../../../core/file-analyzer.js";
 import { ensureLanguagesLoaded } from "../../registry.js";
@@ -104,7 +104,7 @@ describe("Go through tree-sitter (WebAssembly)", () => {
     expect(open.calls.filter((c) => c.passed).map((c) => c.name)).toEqual(["coach.Sign"]);
   });
 
-  it("reports syntax errors for a form the grammar does not parse, so the ANTLR reader reads the file", async () => {
+  it("reports a syntax error for a form the grammar does not parse: the patterns read the file, or ANTLR where it is switched on", async () => {
     // A method with type parameters of its own: tree-sitter-go 0.25 parses none.
     const source = `package league
 
@@ -113,9 +113,11 @@ func (c *Club) Sign[T any](h *Handler, player T) {
 }
 `;
     expect(readGoTreeSitter(source).syntaxErrors).toBeGreaterThan(0);
+    expect(await readWithParser("go", source, "league/draw.go")).toEqual({ frontEnd: { parser: "tree-sitter", grammar: "go", fallback: "syntax-errors", syntaxErrors: 1 } });
+    vi.stubEnv("CLARIFYDOC_FEATURES", "antlr:go");
     const read = await readWithParser("go", source, "league/draw.go");
-    expect(read?.frontEnd).toEqual({ parser: "antlr", grammar: "go" });
-    expect(read?.parsed).toEqual(readGo(source));
+    vi.unstubAllEnvs();
+    expect(read).toEqual({ parsed: readGo(source), frontEnd: { parser: "antlr", grammar: "go" } });
   });
 
   it("reads a file it parses with tree-sitter, and one without a final newline", async () => {

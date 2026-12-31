@@ -31,12 +31,12 @@ pub struct Span<'t> {
     pub flow: Vec<Flow<'t>>,
 }
 
-/// Decodes a reading. None: a part of the text is no code, and nothing else is said of it.
-pub fn decode(json: &str) -> Read<Option<Tree<'_>>> {
-    let (mut tree, mut is_torn) = (Tree::default(), false);
+/// Decodes a reading. In a text with errors nothing but their number is said.
+pub fn decode(json: &str) -> Read<Result<Tree<'_>, u32>> {
+    let (mut tree, mut errors) = (Tree::default(), 0);
     Reader::new(json).record("reading", &mut |r, key| {
         match key {
-            "e" => is_torn = whole(r)? > 0,
+            "e" => errors = whole(r)?,
             "f" => tree.functions = list(r, function)?,
             "t" => tree.outside = list(r, call)?,
             "m" => tree.flow = list(r, flow)?,
@@ -44,7 +44,7 @@ pub fn decode(json: &str) -> Read<Option<Tree<'_>>> {
         }
         Ok(true)
     })?;
-    Ok((!is_torn).then_some(tree))
+    Ok(if errors == 0 { Ok(tree) } else { Err(errors) })
 }
 
 fn whole(r: &mut Reader) -> Read<u32> {
@@ -196,6 +196,6 @@ mod tests {
         assert_eq!((nearest.of.as_deref(), nearest.source.from.as_deref()), (Some("D"), Some("e()")));
         assert_eq!(nearest.source.handed, Some(Handed { line: 1, argument: 2, param: 3 }));
         assert!(call.keeps_noise && nearest.source.is_element && nearest.source.is_dereferenced && nearest.source.is_awaited && nearest.source.is_member);
-        assert!(decode(r#"{"e":1}"#).unwrap().is_none());
+        assert_eq!(decode(r#"{"e":2}"#).unwrap().err(), Some(2));
     }
 }

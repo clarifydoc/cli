@@ -1,7 +1,7 @@
 //! Rust files (`src/extractors/plugins/rust/`): what is Rust's own of reading one through its tree and its lines.
 //!
 //! The tree gives the functions, their calls and how values go through them. All else is read of the lines, as the
-//! TypeScript does. A file whose tree has an error is left to the TypeScript, which has a second grammar for it.
+//! TypeScript does. Of a file whose tree has an error the lines say the functions and calls as well.
 
 mod bindings;
 mod calls;

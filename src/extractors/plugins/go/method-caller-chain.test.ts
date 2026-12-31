@@ -63,8 +63,8 @@ func join(a, b string) string { return a + b }
 
 describe.each([
   ["tree-sitter", undefined, "tree-sitter"],
-  ["ANTLR", "no-tree-sitter:go", "antlr"],
-  ["regex", "no-tree-sitter:go,no-antlr:go", undefined],
+  ["ANTLR", "antlr:go,no-tree-sitter:go", "antlr"],
+  ["regex", "no-tree-sitter:go", undefined],
 ])("Go method caller's chain through a free function (%s front end)", (_name, features, parser) => {
   let dir = "";
   let summary: ProjectAnalysis;

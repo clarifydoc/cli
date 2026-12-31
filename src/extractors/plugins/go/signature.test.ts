@@ -260,11 +260,11 @@ func Rerun() {
 };
 
 /** The patterns alone, which read one function per line and no call that writes its type arguments. */
-const PATTERNS = "no-tree-sitter:go,no-antlr:go";
+const PATTERNS = "no-tree-sitter:go";
 
 describe.each([
   ["tree-sitter", undefined],
-  ["ANTLR", "no-tree-sitter:go"],
+  ["ANTLR", "antlr:go,no-tree-sitter:go"],
   ["regex", PATTERNS],
 ])("Go signatures with the %s front end", (_name, features) => {
   const before = process.env.CLARIFYDOC_FEATURES;

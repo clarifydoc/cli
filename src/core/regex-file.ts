@@ -15,7 +15,7 @@ import type { ParsedStructure, PreprocessOutcome } from "../types/language-plugi
 import { computeRegexComplexity } from "./complexity-regex.js";
 import { attachDocComments } from "./doc-comments.js";
 import { engineOf, runUnit } from "./engine-switch.js";
-import { featureEnabled } from "./feature-flags.js";
+import { featureAtDefault } from "./feature-flags.js";
 import { isReaderClosed, readWithModule } from "./file-reader-module.js";
 import { stampFlags, type FileFlags } from "./file-flags.js";
 import { fragmentClaim, isFragmentCandidate } from "./fragment-files.js";
@@ -57,8 +57,8 @@ export interface RefusedFile {
   refused: string;
 }
 
-/** What the unit gives. `readAs`: the file is to be read by that language. `unclaimed`: TypeScript is to read it, as the module's grammar cannot. */
-export type RegexReading = RegexAnalysis | RefusedFile | { readAs: Language } | { unclaimed: true };
+/** What the unit gives. `readAs`: the file is to be read by that language. */
+export type RegexReading = RegexAnalysis | RefusedFile | { readAs: Language };
 
 /** What is known of a file besides its text, each only where its language has it. */
 export interface RegexParts {
@@ -71,7 +71,7 @@ export interface RegexParts {
 /**
  * The module in Rust that can be asked for the file: its language names it (`readInRust`), and the one that has handed it
  * on names the same. TypeScript alone reads a fragment that other files include, and a language of which this run has
- * switched a part off: the module knows of no switch.
+ * switched a part on or off: the module knows of no switch.
  */
 export function readerInRust(file: Pick<RegexFile, "language" | "relativePath" | "readAs">): string | undefined {
   const plugin = pluginFor(file.readAs ?? file.language);
@@ -79,7 +79,7 @@ export function readerInRust(file: Pick<RegexFile, "language" | "relativePath" |
   if (!module || pluginFor(file.language)?.readInRust !== module || isFragmentCandidate(file.relativePath)) return undefined;
   const { treeSitter, antlr, regexTaint } = plugin;
   const parts = [treeSitter && `tree-sitter:${treeSitter.grammar}`, antlr && `antlr:${antlr.grammar}`, regexTaint && "taint"];
-  return parts.every((part) => !part || featureEnabled(part)) ? module : undefined;
+  return parts.every((part) => !part || featureAtDefault(part)) ? module : undefined;
 }
 
 /**
@@ -114,7 +114,7 @@ export async function readEither(
     await ensureLanguagesLoaded([reading.readAs]);
     if (readerInRust(handedOn)) reading = ask(handedOn);
   }
-  return !reading || "readAs" in reading || "unclaimed" in reading ? (ts ?? inTypeScript)() : reading;
+  return !reading || "readAs" in reading ? (ts ?? inTypeScript)() : reading;
 }
 
 /** What has come of `work`, to be asked for as often as needed: its value, or what it threw. */
@@ -127,16 +127,11 @@ async function settled<T>(work: () => Promise<T>): Promise<() => T> {
   }
 }
 
-/**
- * What TypeScript has made of a file as the answer to one question of the unit: a file that another language has read was
- * handed on to it, and one that the grammar could not read, which the module has as well, is no claim of the module.
- */
+/** What TypeScript has made of a file as the answer to one question of the unit: a file that another language has read was handed on to it. */
 function answerTo(given: RegexFile, made: RegexAnalysis | RefusedFile): RegexReading {
   if ("refused" in made) return made;
-  const { language, frontEnd } = made.analysis;
-  if (language !== (given.readAs ?? given.language)) return { readAs: language as Language };
-  const isTorn = frontEnd && pluginFor(language)?.treeSitter && (frontEnd.parser !== "tree-sitter" || frontEnd.fallback === "syntax-errors");
-  return isTorn ? { unclaimed: true } : made;
+  const { language } = made.analysis;
+  return language === (given.readAs ?? given.language) ? made : { readAs: language as Language };
 }
 
 /** A reading with its JSON, where the file asks for that. */

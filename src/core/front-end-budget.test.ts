@@ -15,18 +15,18 @@ import type { FileAnalysis } from "../types/analysis.js";
 let root: string;
 let out: string;
 beforeAll(async () => {
-  await ensureLanguagesLoaded(["c"]);
+  await ensureLanguagesLoaded(["c", "go", "rust"]);
   root = mkdtempSync(join(tmpdir(), "clarifydoc-front-end-"));
   out = join(root, "out");
   mkdirSync(out, { recursive: true });
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const run = (name: string, source: string, reportSkips = false) => {
+const run = (name: string, source: string, reportSkips = false, language = "c") => {
   const abs = join(root, name);
   writeFileSync(abs, source);
   return analyzeFileOutcome({
-    file: { absolutePath: abs, relativePath: name, language: "c" },
+    file: { absolutePath: abs, relativePath: name, language },
     frameworkIds: [],
     projectId: "root",
     outputOpts: { outputDir: out, pretty: false },
@@ -36,7 +36,7 @@ const run = (name: string, source: string, reportSkips = false) => {
     reportSkips,
   } as never);
 };
-const analyze = async (name: string, source: string) => ((await run(name, source)) as { analysis: FileAnalysis }).analysis;
+const analyze = async (name: string, source: string, language = "c") => ((await run(name, source, false, language)) as { analysis: FileAnalysis }).analysis;
 
 describe("parser front end budget", () => {
   it("parses an authored file", async () => {
@@ -53,6 +53,24 @@ describe("parser front end budget", () => {
     expect(a.generated).toBe(true);
     expect(a.frontEnd).toEqual({ parser: "antlr", grammar: "c", fallback: "generated" });
     expect(a.functions.map((f) => f.name)).toContain("lex_car");
+  });
+
+  // The ANTLR reader of Rust takes twice as long with each further part behind the fault.
+  it("reads a long condition that has lost a bracket at once, by the patterns", async () => {
+    const parts = (own: string, alike: string) => Array.from({ length: 20 }, (_, i) => `${alike}${own}.fouls_${i} == ${i}`).join("");
+    const club = {
+      rust: `impl Club {\n    fn validate(&self) -> bool {\n        if self.season != 1\n            || self.goals| n == 0 || n > 1024)${parts("self", "\n            || ")}\n        {\n            return referee::book(self);\n        }\n        true\n    }\n}\n\nfn whistle() {\n    stop();\n}\n`,
+      go: `package league\n\nfunc (c *Club) Validate() bool {\n\tif c.season != 1 ||\n\t\tc.goals| n == 0 || n > 1024)${parts("c", " ||\n\t\t")} {\n\t\treturn referee.Book(c)\n\t}\n\treturn true\n}\n\nfunc Whistle() {\n\tstop()\n}\n`,
+    };
+    for (const [language, source] of Object.entries(club)) {
+      await analyze(`warm.${language}`, "", language);
+      const started = performance.now();
+      const { frontEnd, functions, classes } = await analyze(`club.${language}`, source, language);
+      expect(performance.now() - started, language).toBeLessThan(1000);
+      expect(frontEnd).toEqual({ parser: "tree-sitter", grammar: language, fallback: "syntax-errors", syntaxErrors: 1 });
+      const read = [...functions, ...classes.flatMap(({ methods }) => methods)].map((fn) => [fn.name.toLowerCase(), fn.calls.map((call) => call.name)]);
+      expect(new Map(read as [string, string[]][]), language).toEqual(new Map([["validate", [language === "go" ? "referee.Book" : "referee::book"]], ["whistle", ["stop"]]]));
+    }
   });
 
   it("never parses a file past the budget", async () => {

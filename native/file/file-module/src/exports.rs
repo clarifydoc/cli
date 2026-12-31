@@ -15,7 +15,6 @@ const DONE: i32 = 0;
 const ASKS: i32 = 2;
 const REFUSED: i32 = 3;
 const READ_AS: i32 = 4;
-const UNCLAIMED: i32 = 5;
 const ERROR: i32 = -1;
 
 /// A reader and what its last call gave.
@@ -101,7 +100,6 @@ pub unsafe extern "C" fn read_file(open: *mut Open, language: usize, ptr: *const
         Answer::Asks(paths) => (ASKS, asked(&paths)),
         Answer::Refused(why) => (REFUSED, why),
         Answer::ReadAs(language) => (READ_AS, language),
-        Answer::Unclaimed => (UNCLAIMED, String::new()),
     }))
 }
 

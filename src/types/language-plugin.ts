@@ -3325,8 +3325,8 @@ export interface ParsedStructure {
 
 /**
  * A parser for a `parsing: "regex"` language's functions and calls — an ANTLR4 (antlr4ng) grammar under the
- * `antlr` feature, or a tree-sitter grammar under the `tree-sitter` feature (both on by default;
- * core/feature-flags.ts). It replaces the regex path's function spans and calls; every other extractor of the
+ * `antlr` feature, or a tree-sitter grammar under the `tree-sitter` feature (both on by default, but for ANTLR in
+ * a language that has both; core/feature-flags.ts). It replaces the regex path's function spans and calls; every other extractor of the
  * language's `regexSpec` still reads the lines, and a file it reads with a syntax error keeps the regex reading.
  */
 export interface ParserFrontEnd {
@@ -3474,12 +3474,13 @@ export interface LanguagePluginMeta extends LanguagePluginManifest {
   regexControlFlow?: LanguageRegexControlFlowSpec;
   /**
    * A parser for a regex language's functions and calls, tried before the regex patterns when the `antlr`
-   * feature is on. A file it reads with a syntax error keeps the regex reading.
+   * feature is on. A file it reads with a syntax error keeps the regex reading. Where the language has a `treeSitter`
+   * reader too, that one is asked first, and the feature is off by default (`antlr:go`).
    */
   antlr?: AntlrFrontEnd;
   /**
    * A tree-sitter grammar for a regex language's functions and calls, tried before the regex patterns when the
-   * `tree-sitter` feature is on and the language has no ANTLR front end that is. The grammar is the manifest's
+   * `tree-sitter` feature is on. The grammar is the manifest's
    * `grammar`, which registers it with parser-manager without moving the language off the regex path.
    */
   treeSitter?: ParserFrontEnd;

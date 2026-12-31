@@ -9,7 +9,7 @@ import { nativeReader } from "../shared/native-reader.js";
  * the same reading as the ANTLR reader (antlr.ts, nearer-binding.ts, value-flow.ts) — function spans, macros opened,
  * calls named as the regex scan names them, what the nearest binding of a receiver states and function-value flow —
  * for the files tree-sitter parses without an `ERROR` or `MISSING` node. A file with one reports syntax errors, and
- * the ANTLR reader reads it (`readWithParser`).
+ * the line patterns read it (`readWithParser`).
  *
  * The module parses, walks and names; this side normalizes the source as the ANTLR reader does (`normalizeSource`)
  * and records the calls with the shared recorder.

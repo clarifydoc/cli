@@ -266,8 +266,14 @@ fn a_tree_says_what_the_functions_and_their_calls_are() {
 }
 
 #[test]
-fn a_file_with_an_error_in_its_tree_is_left() {
-    assert_eq!(answer("club.pitch", "play Win( {\n// tree {\"e\":1}", &[]), Err(Answer::Unclaimed));
+fn a_file_with_an_error_in_its_tree_is_read_of_its_lines() {
+    let json = analysis("play Win() {\n  kick()\n}\n// tree {\"e\":2}");
+    assert_eq!(told(&json), ["Win kick:2"]);
+    assert!(json.contains(r#""frontEnd":{"parser":"tree-sitter","grammar":"pitch","fallback":"syntax-errors","syntaxErrors":2}"#), "{json}");
+}
+
+#[test]
+fn a_reading_that_cannot_be_understood_is_a_failure() {
     assert!(matches!(answer("club.pitch", "start()", &[]), Err(Answer::Failed(_))));
     assert!(matches!(answer("club.pitch", "// tree {\"x\":1}", &[]), Err(Answer::Failed(_))));
 }

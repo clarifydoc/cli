@@ -162,9 +162,9 @@ const GENERATED_HEAD_CHARS = 262_144;
 /**
  * A parser front end's reading of a regex-language file: the language's
  * tree-sitter grammar when the `tree-sitter` feature covers it (`tree-sitter`
- * or `tree-sitter:<grammar>`), then its ANTLR grammar when `antlr` does — a
- * file the first reads with syntax errors, or whose reader throws, goes to the
- * next. `parsed` is absent — the patterns read the file — when every front end
+ * or `tree-sitter:<grammar>`), then its ANTLR grammar when `antlr` does
+ * (`antlr:<grammar>`; off by default where the language has both) — a file the
+ * first reads with syntax errors, or whose reader throws, goes to the next. `parsed` is absent — the patterns read the file — when every front end
  * refused it (`frontEnd` then names the last refusal): a recovered tree can
  * give a function the next one's calls. A file its generator signed
  * (`generated`) or one past `FRONT_END_MAX_CHARS` is never parsed, and
@@ -182,7 +182,7 @@ export async function readWithParser(
   includeDirs?: readonly string[],
 ): Promise<{ parsed?: ParsedStructure; frontEnd: NonNullable<FileAnalysis["frontEnd"]>; reads?: string[] } | null> {
   const plugin = pluginFor(language);
-  // A language with both front ends reads with tree-sitter first; a file it reads with a syntax error goes to ANTLR.
+  // A language with both front ends on reads with tree-sitter first; a file it reads with a syntax error goes to ANTLR.
   const choices = [
     plugin?.treeSitter && featureEnabled(`tree-sitter:${plugin.treeSitter.grammar}`) ? { parser: "tree-sitter" as const, frontEnd: plugin.treeSitter } : null,
     plugin?.antlr && featureEnabled(`antlr:${plugin.antlr.grammar}`) ? { parser: "antlr" as const, frontEnd: plugin.antlr } : null,

@@ -10,7 +10,7 @@ import type { PreprocessOutcome } from "../types/language-plugin.js";
 import { readByPatterns, readerFile } from "./file-reader-testkit.js";
 
 /** A module that finds nothing in any file. `read` says its error, or its answer with a status of its own. */
-const pit = vi.hoisted(() => ({ there: true, version: 8, pages: 2, said: "", opened: 0, read: (_text: string, _language: number): string | [number, string] => "" }));
+const pit = vi.hoisted(() => ({ there: true, version: 9, pages: 2, said: "", opened: 0, read: (_text: string, _language: number): string | [number, string] => "" }));
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
   const nativeInstance = (name: string) => {
@@ -19,7 +19,7 @@ vi.mock("./native-module.js", async (original) => {
     let length = 0;
     const answer = (text: string): number => ((length = new TextEncoder().encodeInto(text, new Uint8Array(memory.buffer, 65536)).written), 0);
     const exports = {
-      memory, alloc: () => 1024, dealloc: () => {}, reader_version: () => (name === "file-reader" ? pit.version : 8), reader_open: () => 1, result_ptr: () => 65536, result_len: () => length,
+      memory, alloc: () => 1024, dealloc: () => {}, reader_version: () => (name === "file-reader" ? pit.version : 9), reader_open: () => 1, result_ptr: () => 65536, result_len: () => length,
       tell: () => 0,
       begin: () => answer(name === "file-reader" ? "less\nscss" : "bash"),
       read_file: (_open: number, language: number, ptr: number, size: number) => {
@@ -34,7 +34,7 @@ vi.mock("./native-module.js", async (original) => {
   return { ...real, hasNativeModule: () => pit.there, nativeModule: () => null, nativeInstance };
 });
 
-beforeEach(() => Object.assign(pit, { there: true, version: 8, pages: 2, said: "", read: () => "" }));
+beforeEach(() => Object.assign(pit, { there: true, version: 9, pages: 2, said: "", read: () => "" }));
 afterEach(() => {
   vi.unstubAllEnvs();
   takeEngineDifferences();
@@ -240,26 +240,6 @@ describe("what a language makes of a file before it is read", () => {
     await differs('its output at $.readAs, "sass" in TypeScript and "less" in Rust');
   });
 
-  it("a file whose text the grammar cannot read is TypeScript's, and nobody is warned", async () => {
-    const UNCLAIMED = 5;
-    pit.read = () => [UNCLAIMED, ""];
-    const mine = { from: "bay.scss", by: "scss", functions: [], warnings: [], asked: 1 };
-    expect(await outcome("rust")).toEqual(mine);
-    // Where both run, TypeScript's second reader says that the first one could not.
-    const torn = (frontEnd: object) => preprocess.mockReset().mockReturnValue({ ...handedTo("scss"), postExtract: (analysis) => void Object.assign(analysis, { frontEnd }) });
-    Object.assign(scss, { treeSitter: { grammar: "scss" } });
-    try {
-      for (const frontEnd of [{ parser: "antlr", grammar: "scss" }, { parser: "tree-sitter", grammar: "scss", fallback: "syntax-errors" }]) {
-        torn(frontEnd);
-        expect(await outcome("both")).toEqual(mine);
-      }
-      torn({ parser: "tree-sitter", grammar: "scss" });
-      await expect(outcome("both")).rejects.toThrow('the two engines differ in unit "files", bay.scss: its output at ');
-    } finally {
-      Reflect.deleteProperty(scss, "treeSitter");
-    }
-  });
-
   it("a file of the working tree that is refused is none, whichever engine says so", async () => {
     preprocess.mockReturnValue({ skip: "no kit" });
     pit.read = () => [REFUSED, "no kit"];
@@ -275,9 +255,9 @@ it("a module that cannot be opened is tried once and said once, and TypeScript r
   vi.resetModules();
   await (await import("../extractors/registry.js")).ensureLanguagesLoaded(["scss", "bash"]);
   const thread = await import("./regex-file.js");
-  pit.version = 9;
+  pit.version = 10;
   const opened = pit.opened;
-  const why = "file-reader module is version 9, expected 8";
+  const why = "file-reader module is version 10, expected 9";
   const all = [await read("bay.scss", "rust", thread), await read("lane.scss", "rust", thread), await read("flat.scss", "rust", thread)];
   expect(all.map(({ from, functions }) => [from, functions])).toEqual([["bay.scss", ["park"]], ["lane.scss", ["park"]], ["flat.scss", ["park"]]]);
   expect(all.flatMap(({ warnings }) => warnings)).toEqual([`  native/file-reader.wasm cannot be opened, so TypeScript reads its files: ${why}`]);

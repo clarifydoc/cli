@@ -48,8 +48,8 @@ func conversion() { club.Level(3).Label() }
 
 describe.each([
   ["tree-sitter", undefined, "tree-sitter"],
-  ["ANTLR", "no-tree-sitter:go", "antlr"],
-  ["regex", "no-tree-sitter:go,no-antlr:go", undefined],
+  ["ANTLR", "antlr:go,no-tree-sitter:go", "antlr"],
+  ["regex", "no-tree-sitter:go", undefined],
 ])("Go member after a call's result (%s front end)", (_name, features, parser) => {
   let dir = "";
   let summary: ProjectAnalysis;

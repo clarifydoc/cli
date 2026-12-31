@@ -9,7 +9,7 @@ import { recordGoCalls } from "./record-calls.js";
  * Go's functions and calls read with tree-sitter-go inside one WebAssembly module (`native/go-reader/`, Rust): the
  * same reading as the ANTLR reader (antlr.ts, value-flow.ts) — function spans, calls named as the regex scan names
  * them, method values handed on as arguments and function-value flow — for the files tree-sitter parses without an
- * `ERROR` or `MISSING` node. A file with one reports syntax errors, and the ANTLR reader reads it (`readWithParser`).
+ * `ERROR` or `MISSING` node. A file with one reports syntax errors, and the line patterns read it (`readWithParser`).
  *
  * The module parses, walks and names; this side normalizes the source as the ANTLR reader does (`normalizeSource`),
  * records the calls with the shared recorder and appends the passed method values the recorded calls do not name.

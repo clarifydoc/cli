@@ -45,7 +45,8 @@ export const rustMeta: LanguagePluginMeta = {
   regexSpec: rustSpec,
   securityRules: RUST_SECURITY_RULES,
   // Functions and calls read by tree-sitter-rust inside a WebAssembly module (native/rust-reader, tree-sitter.ts) while the
-  // `tree-sitter:rust` feature is on; a file it reads with a syntax error by the grammars-v4 Rust grammar (`antlr:rust`, antlr.ts).
+  // `tree-sitter:rust` feature is on; a file it reads with a syntax error keeps the line patterns, or goes to the
+  // grammars-v4 Rust grammar where the `antlr:rust` feature is switched on (antlr.ts).
   treeSitter: { grammar: "rust", load: () => import("./tree-sitter.js").then((m) => m.readRustTreeSitter) },
   antlr: { grammar: "rust", load: () => import("./antlr.js").then((m) => m.readRust) },
   // Request input followed to a sink in an axum, actix-web or rocket handler, on a tree-sitter-rust parse of files that name the framework (taint.ts).

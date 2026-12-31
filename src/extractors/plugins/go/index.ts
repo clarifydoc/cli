@@ -217,8 +217,8 @@ export const goSpec: RegexLangSpec = {
       if (valueNames.length > 0) facts.push({ kind: FUNC_REF, line: 0, data: { names: valueNames } });
     }
     const members = [...(fns ?? []), ...classes.flatMap((c) => c.methods)];
-    // The ANTLR front end reads method values handed on itself; the regex reading does it here — also for a file
-    // that front end gave up on (syntax errors), whose functions the patterns read.
+    // A parser reads method values handed on itself; the regex reading does it here, also for a file that has a syntax
+    // error, whose functions the patterns read.
     if (!parsed) addRegexMethodValues(code, members);
     dropRouteHandlerValues(routes, members);
     return routes;

@@ -1,7 +1,8 @@
 //! Go files (`src/extractors/plugins/go/`): what is Go's own of reading one through its tree and its lines.
 //!
 //! The tree gives the functions, their calls and how values go through them. All else is read of the lines, as the
-//! TypeScript does: types, locals and what a file tells of routes, data and requests.
+//! TypeScript does: types, locals and what a file tells of routes, data and requests. Of a file whose tree has an error they
+//! say the functions and calls as well.
 
 // A step marked `#[inline(never)]` stays a function of its own: the build refuses one that a browser would compile slowly.
 mod addressed_types;

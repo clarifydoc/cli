@@ -92,7 +92,7 @@ func Block(club *model.Club) error {
 `,
 };
 
-describe.each([["tree-sitter", undefined], ["ANTLR", "no-tree-sitter"], ["regex", "no-antlr no-tree-sitter"]])("Go type switches and literal receivers (%s front end)", (_name, features) => {
+describe.each([["tree-sitter", undefined], ["ANTLR", "antlr:go no-tree-sitter"], ["regex", "no-tree-sitter"]])("Go type switches and literal receivers (%s front end)", (_name, features) => {
   let dir = "";
   let summary: ProjectAnalysis;
   let saved: string | undefined;

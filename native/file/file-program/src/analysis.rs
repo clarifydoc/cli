@@ -30,6 +30,13 @@ enum Parsed {
     No(&'static str),
 }
 
+/// Why the functions and calls are those of the lines.
+struct Fallback {
+    why: &'static str,
+    /// How many errors the tree has, in a file that was parsed.
+    errors: u32,
+}
+
 /// Reads a file: its analysis as JSON, or why there is none.
 ///
 // port: src/core/file-analyzer.ts#readWithParser@9d3b81afc95c
@@ -46,11 +53,15 @@ pub fn read<L: Language>(file: &File, spec: &Spec, hints: &FrameworkHints) -> Re
         Parsed::Tree(L::parse(&text).ok_or("the tree could not be made".to_string())?)
     };
     let (tree, fallback) = match &parsed {
-        // A part of the text is no code: such a file is read by another grammar.
-        Parsed::Tree(json) => (Some(decode(json).map_err(|problem| problem.to_string())?.ok_or(Answer::Unclaimed)?), None),
-        Parsed::No(why) => (None, Some(*why)),
+        // A tree with an error can give a function the calls of the next one.
+        Parsed::Tree(json) => match decode(json).map_err(|problem| problem.to_string())? {
+            Ok(tree) => (Some(tree), None),
+            Err(errors) => (None, Some(Fallback { why: "syntax-errors", errors })),
+        },
+        Parsed::No(why) => (None, Some(Fallback { why, errors: 0 })),
     };
-    let taint = (tree.is_some() && !of_text.is_minified() && !is_test(file, spec)).then(|| L::taint(&text)).flatten();
+    // It parses the text itself, and in another spelling: whether that has an error is its own matter.
+    let taint = (matches!(parsed, Parsed::Tree(_)) && !of_text.is_minified() && !is_test(file, spec)).then(|| L::taint(&text)).flatten();
     let taint = taint.map(|mut taint| {
         let lines: Vec<&str> = changed.split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line)).collect();
         of_text.add_tainted(std::mem::take(&mut taint.tainted), &lines);
@@ -100,7 +111,7 @@ fn analysis<'t, L: Language>(
     texts: Texts<'t>,
     OfFile { of_text, taint }: OfFile,
     tree: Option<Tree<'t>>,
-    fallback: Option<&str>,
+    fallback: Option<Fallback>,
 ) -> String {
     let forms = texts.forms;
     let program = L::Reading::new(texts, file);
@@ -175,8 +186,11 @@ fn analysis<'t, L: Language>(
     out.key("frontEnd").object(|out| {
         out.key("parser").text("tree-sitter");
         out.key("grammar").text(L::GRAMMAR);
-        if let Some(why) = fallback {
+        if let Some(Fallback { why, errors }) = fallback {
             out.key("fallback").text(why);
+            if errors > 0 {
+                out.key("syntaxErrors").whole(errors.into());
+            }
         }
     });
     facts.write_own_lists(&mut out);

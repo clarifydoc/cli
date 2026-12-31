@@ -24,6 +24,9 @@ recorded in the git history only.
 - **C for 16-bit Windows:** files with `far`/`near` types, `_asm` blocks, old-style definitions or a Ctrl-Z at the end are
   read by the grammar and no longer lose functions and calls.
 - **Rust:** a file with an `unsafe extern` block is read by the grammar like any other.
+- **Go and Rust files with a syntax error** are read by their lines at once. A Rust condition that had lost a bracket could
+  hold the analysis up until its deadline, and the file was missing from the map. The parser that read such files before
+  is still there: `--feature antlr:go`, `--feature antlr:rust`.
 - **Several screens in one file:** the report lists each of them, with the controls of its own, and names the code that
   opens it. The screen specs do the same.
 
