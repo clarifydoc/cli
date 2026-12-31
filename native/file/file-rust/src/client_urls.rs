@@ -123,7 +123,7 @@ pub fn of_format(forms: &Forms, row: usize, open: usize) -> Address {
 /// `self.club_url("/v2")?`. One that the file has from elsewhere is a hole that says the call: `${urls.club_url(id)}`.
 ///
 // port: src/extractors/plugins/rust/data-sources.ts#urlOfHelperCall@225dda38119f
-// port: src/extractors/plugins/rust/data-sources.ts#joinedText@4b2e3bb189e0
+// port: src/extractors/plugins/rust/data-sources.ts#joinedText@55d4f64a72f2
 pub fn of_helper(text: &str, line: &str, open: usize) -> Address {
     let given = &line[open + 1..];
     let Some(call) = js_regex!(r"^\s*&?\s*(?:(self)\.)?((?:[A-Za-z_]\w*::)*)([A-Za-z_]\w*)\s*\(").exec(given, 0) else { return Address::Other };

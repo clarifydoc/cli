@@ -1,5 +1,5 @@
 import type { RouteFact, RouteInfo, RouteParamInfo } from "../../../types/analysis.js";
-import { buildAuth, inferredParam, pathParamNames, type GuardAttr } from "../../shared/route-metadata.js";
+import { buildAuth, pathParamNames, type GuardAttr } from "../../shared/route-metadata.js";
 import { rustParamsAt } from "./params.js";
 import { classifyRustParamType } from "./request-schema.js";
 import { isAuthGuard } from "../../shared/route-metadata.js";
@@ -187,29 +187,28 @@ function methodHandlers(args: string): Array<{ verb: string; handler: string | n
   const around: boolean[] = [];
   let inCall = 0;
   let begun = false;
-  const open = (bracket: string): void => {
-    around.push(begun);
-    if (bracket === "(") inCall++;
-    begun = false;
-  };
   ROUTE_PART_RE.lastIndex = 0;
   for (let part = ROUTE_PART_RE.exec(args); part; part = ROUTE_PART_RE.exec(args)) {
-    const [text, dot, path, bracket] = part;
+    const [text, dot, path, open] = part;
     if (path) {
-      const verb = VERB_NAME_RE.exec(path)?.[1];
       if (!dot) begun = CHAIN_HEAD_RE.test(path);
-      if (verb && bracket && (!dot || begun || around.length === 0)) {
+      if (!open) continue;
+      const verb = VERB_NAME_RE.exec(path)?.[1];
+      if (verb && (!dot || begun || around.length === 0)) {
         const handler = HANDLER_NAME_RE.exec(args.slice(ROUTE_PART_RE.lastIndex))![1];
         told.push({ verb, handler: handler ? handler.replace(/^:+/, "").split("::").pop()!.replace(/^r#/, "") : null });
       }
-      if (bracket) open(bracket);
-    } else if (text === "{" && inCall > 0) {
+    }
+    const bracket = open ?? text;
+    if (bracket === "{" && inCall > 0) {
       ROUTE_PART_RE.lastIndex = balanced(args, part.index).end;
-    } else if (text === "(" || text === "[" || text === "{") {
-      open(text);
-    } else if (text === ")" || text === "]" || text === "}") {
+    } else if (bracket === "(" || bracket === "[" || bracket === "{") {
+      around.push(begun);
+      if (bracket === "(") inCall++;
+      begun = false;
+    } else if (bracket === ")" || bracket === "]" || bracket === "}") {
       begun = around.pop() ?? false;
-      if (text === ")" && inCall > 0) inCall--;
+      if (bracket === ")" && inCall > 0) inCall--;
     } else {
       begun = false;
     }
@@ -270,8 +269,7 @@ function attributeParams(
   const q = path.indexOf("?");
   if (q >= 0) for (const m of path.slice(q + 1).matchAll(/<(\w+)(?:\.\.)?>/g)) queryNames.add(m[1]!);
   // `<rest..>` is the parameter `rest`.
-  const served = normalizeParams(path);
-  const tokens = pathParamNames(q >= 0 ? normalizeParams(path.slice(0, q)) : served);
+  const tokens = pathParamNames(normalizeParams(q >= 0 ? path.slice(0, q) : path));
 
   const params: RouteParamInfo[] = [];
   const guards: GuardAttr[] = [];
@@ -284,7 +282,7 @@ function attributeParams(
     if (c.binding && c.binding !== "services") { params.push({ name: p.name, type: c.inner, binding: c.binding }); continue; }
     if (dataName === p.name) { params.push({ name: p.name, type: p.type, binding: "body" }); continue; }
     if (queryNames.has(p.name)) { params.push({ name: p.name, type: p.type, binding: "query" }); continue; }
-    if (tokens.has(p.name.toLowerCase())) { params.push(inferredParam(p.name, p.type, served, null)); continue; }
+    if (tokens.has(p.name.toLowerCase())) { params.push({ name: p.name, type: p.type, binding: "route", inferred: true }); continue; }
     if (c.guard) {
       guards.push({ text: c.guard, policies: [c.guard] });
       params.push({ name: p.name, type: p.type, binding: "services", inferred: true });
@@ -497,26 +495,22 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
       }
     }
 
-    // `.route(` with its path on the next line (`.route(` / `"/c/{name}/followers",` / `web::get().to(h),`):
-    // the call read as one line. A path-less `.route(post().to(h))` under `web::resource("/x")` is the resource's own path.
-    let routeText = line;
     const routeAt = line.search(/\.\s*route\s*\(/);
     // A scope or resource opened earlier on this very line (`web::scope("/x").route("/y", get().to(h))`) is on the stack by now.
     if (routeAt > 0) { scanActix(line.slice(0, routeAt), scopes, services, onConfigure, () => parenDepth, (d) => { parenDepth = d; }); scanned = routeAt; }
     // Every `.route(` call starting on this line, each read by its own arguments: a one-line chain
     // (`.route("/:id", get(a)).route("/", post(b))`) keeps each path with its own verbs.
     const routeOpens = routeAt < 0 ? [] : [...line.matchAll(ROUTE_CALL_RE)].map((m) => m.index + m[0].length - 1);
-    const unclosed = (): boolean => routeOpens.some((open) => !balanced(routeText, open).closed);
-    if (routeOpens.length > 0 && unclosed()) {
-      const through = (count: number): string => wholeText.slice(lineStart[i]!, lineStart[i + count] ?? wholeText.length);
-      routeText = through(ROUTE_LINES);
-      if (unclosed()) routeText = through(OPEN_ROUTE_LINES);
-    }
+    // The line, with those below it that its calls need (`.route(` / `"/c/{name}/followers",` / `web::get().to(h),`).
+    const through = (count: number): string => wholeText.slice(lineStart[i]!, lineStart[i + count] ?? wholeText.length);
+    const isWhole = (text: string): boolean => routeOpens.every((open) => balanced(text, open).closed);
+    const routeText = isWhole(line) ? line : isWhole(through(ROUTE_LINES)) ? through(ROUTE_LINES) : through(OPEN_ROUTE_LINES);
     const routeCalls: Array<{ path: string; args: string; at: number }> = [];
     for (const open of routeOpens) {
       const { inner } = balanced(routeText, open);
       const withPath = ROUTE_ARGS_RE.exec(inner);
       if (withPath) routeCalls.push({ path: withPath[1]!, args: withPath[2]!, at: open });
+      // A path-less `.route(post().to(h))` under `web::resource("/x")` is the resource's own path.
       else if (scopes.length > 0 && /^\s*(?:web::)?(?:get|post|put|patch|delete|head)\s*\(\s*\)\s*\.\s*to\s*\(/.test(inner)) routeCalls.push({ path: "", args: inner, at: open });
     }
     /** Routes this line adds → where their `.route(` opens: a `.layer` later on the line covers only those before it. */

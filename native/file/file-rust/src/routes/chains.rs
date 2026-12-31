@@ -85,7 +85,7 @@ impl<'t> Reading<'t> {
         }
     }
 
-    // port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@5a3b537d8351
+    // port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@8dd584bbe69e
     pub fn read_line(&mut self, row: usize) {
         let line = self.forms.kept(row);
         let from = self.passed;
@@ -294,14 +294,7 @@ impl<'t> Reading<'t> {
     /// A line with those below it that the calls at these places need: handlers written in a call have their code there.
     fn whole(&self, row: usize, line: &'t str, calls: &[usize]) -> &'t str {
         let is_whole = |text: &str| calls.iter().all(|&open| Balanced::of(text, open).is_closed);
-        let through = |count: usize| {
-            let text = &self.forms.kept_text[self.forms.start_of(row)..];
-            if row + count < self.forms.count() {
-                &text[..self.forms.start_of(row + count) - self.forms.start_of(row)]
-            } else {
-                text
-            }
-        };
+        let through = |count: usize| self.forms.rows(self.forms.kept_text, row, row + count);
         // port: src/extractors/plugins/rust/routes.ts#ROUTE_LINES@a66089425907
         // port: src/extractors/plugins/rust/routes.ts#OPEN_ROUTE_LINES@3c16c8338ec7
         [line, through(200)].into_iter().find(|text| is_whole(text)).unwrap_or_else(|| through(6))
@@ -370,7 +363,7 @@ fn handlers(arguments: &str) -> Vec<(&str, Option<&str>)> {
 /// (`get(|| async { client.get(url) })`) names none. Inside brackets a member call is a method only in a chain that begins with
 /// one: `wrap(get(club).post(add))`, never `.layer(cache(store.get(key)))`.
 ///
-// port: src/extractors/plugins/rust/routes.ts#methodHandlers@35c64e857087
+// port: src/extractors/plugins/rust/routes.ts#methodHandlers@eb171e68c3d1
 fn methods(text: &str) -> Vec<(&str, Option<&str>)> {
     // port: src/extractors/plugins/rust/routes.ts#ROUTE_PART_RE@611871fc35e2
     let parts = js_regex!(r#""(?:[^"\\]|\\[\s\S])*"?|(\.\s*)?((?:\w+\s*::\s*)*\w+)\s*(\()?|[()[\]{};,=|]"#, "g");

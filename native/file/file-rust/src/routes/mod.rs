@@ -18,7 +18,7 @@ use chains::Reading;
 
 /// The routes that a file registers, read of its lines without comments. What only the project can follow goes to `facts`.
 ///
-// port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@5a3b537d8351
+// port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@8dd584bbe69e
 pub fn routes<'t>(forms: &'t Forms<'t>, facts: &mut Vec<RouteFact<'t>>) -> Vec<Route<'t>> {
     let mut reading = Reading::new(forms);
     (0..forms.count()).for_each(|row| reading.read_line(row));

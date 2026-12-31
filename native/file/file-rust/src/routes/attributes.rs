@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use file_core::{inferred_param, path_param_names, Guard, RouteParam};
+use file_core::{path_param_names, Guard, RouteParam};
 use file_program::{Forms, Route};
 use js_regex::js_regex;
 use model::trim;
@@ -20,7 +20,7 @@ pub struct Declared<'t> {
 
 /// The routes that the attribute on a line declares. None where there is no such attribute.
 ///
-// port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@5a3b537d8351
+// port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@8dd584bbe69e
 pub fn declared<'t>(forms: &'t Forms<'t>, row: usize) -> Option<Declared<'t>> {
     let line = forms.kept(row);
     // port: src/extractors/plugins/rust/routes.ts#ATTR_VERB_RE@a8c19d9b5bdb
@@ -93,12 +93,12 @@ fn function_below<'t>(forms: &'t Forms<'t>, row: usize, behind: &'t str) -> Opti
 
 /// The parameters of a handler, by their types and by the names that the attribute gives to the body and the query.
 ///
-// port: src/extractors/plugins/rust/routes.ts#attributeParams@5acf570313f1
+// port: src/extractors/plugins/rust/routes.ts#attributeParams@d0697cd4a9bc
 fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str, Attribute { path, rest, .. }: Attribute<'t>) -> (Vec<RouteParam<'t>>, Vec<Rc<Guard>>) {
     let body = js_regex!(r#"\bdata\s*=\s*"<(\w+)>""#).first_group(rest);
     let (served, query) = path.split_once('?').unwrap_or((path, ""));
     let query: Vec<&str> = js_regex!(r"<(\w+)(?:\.\.)?>", "g").match_all(query).filter_map(|found| found.get(1)).collect();
-    let (in_path, named) = (path_param_names(&in_braces(served)), in_braces(path));
+    let in_path = path_param_names(&in_braces(served));
     let mut guards = Vec::new();
     let read = |(name, of): (&'t str, &'t str)| {
         if of.is_empty() {
@@ -113,7 +113,7 @@ fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str, Attribute { path, re
         } else if query.contains(&name) {
             param(of, Some("query"))
         } else if in_path.contains(&name.to_lowercase()) {
-            inferred_param(name, Some(of.into()), &named, None)
+            RouteParam { inferred: true, ..param(of, Some("route")) }
         } else {
             guards.extend(from.guard.map(|guard| Rc::new(Guard { text: guard.into(), policies: vec![guard.into()], ..Guard::default() })));
             RouteParam { inferred: from.binding.is_some(), ..param(of, from.binding) }
