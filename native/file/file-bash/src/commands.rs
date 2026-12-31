@@ -60,7 +60,7 @@ pub fn word<'t>(command: Node<'t>, kinds: &Kinds) -> Option<&'t str> {
 }
 
 /// The program that a command with this word runs. Nothing where the shell works the name out.
-// port: src/extractors/plugins/bash/commands.ts#commandName@0f1aaa04c035
+// port: src/extractors/plugins/bash/commands.ts#commandName@0b9467e2c29a
 pub fn program(name: &str) -> Option<&str> {
     js_regex!(r"^[A-Za-z_][\w.+-]*$|^[.~]?\/|^[\w.-]+\/").test(name).then_some(name)
 }

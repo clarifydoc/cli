@@ -641,6 +641,11 @@ export function sqlAccessRow(hit: SqlStatementAccess, name: string, line: number
   };
 }
 
+/** The rows of a statement that stands for itself, each named by its verb. A routine is a row and no table: it is run. */
+export function statementRows(text: string, line: number): DataSourceInfo[] {
+  return statementAccesses(text).map((hit) => sqlAccessRow(hit, hit.routine ? "EXEC" : hit.verb, line));
+}
+
 /**
  * The tables a statement reads beside the one its caller already recorded as
  * the statement's own (`own`, compared by last part): JOINed and comma-joined
@@ -679,10 +684,7 @@ export function extractSqlStringDataSources(lines: string[]): DataSourceInfo[] {
   let pending: PendingStatement | null = null;
 
   const finalize = () => {
-    if (!pending) return;
-    // A stored procedure is a real access but no relation: it names no ER node,
-    // and the trace shows it by name (`routine`).
-    for (const hit of statementAccesses(pending.text)) sources.push(sqlAccessRow(hit, hit.routine ? "EXEC" : hit.verb, pending.line));
+    if (pending) sources.push(...statementRows(pending.text, pending.line));
     pending = null;
   };
 

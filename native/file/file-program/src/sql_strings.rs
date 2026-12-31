@@ -59,7 +59,7 @@ fn ends_statement(line: &str) -> bool {
 
 /// The statements in the strings of these lines, in the order of the lines. One goes on as long as each line has a string.
 ///
-// port: src/extractors/plugins/shared/sql-string-sources.ts#extractSqlStringDataSources@788edffbe7d7
+// port: src/extractors/plugins/shared/sql-string-sources.ts#extractSqlStringDataSources@0d284cf2818a
 pub fn sources<'l>(lines: impl Iterator<Item = &'l str>) -> Vec<DataSource<'static>> {
     let mut all = Vec::new();
     // The text of a statement and its first line.

@@ -1,7 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import { DataSourceExtractor } from "../../data-sources/base.js";
 import type { DataSourceInfo, Language } from "../../../types/analysis.js";
-import { opensStatement, sqlAccessRow, statementAccesses } from "../shared/sql-string-sources.js";
+import { opensStatement, statementRows } from "../shared/sql-string-sources.js";
 import { commandArgs, commandName, operandText } from "./commands.js";
 
 /** Programs whose operands (or here-document) are SQL. */
@@ -59,7 +59,7 @@ function sqlSources(text: string, firstLine: number): DataSourceInfo[] {
   let pending = "";
   let start = firstLine;
   const read = (): void => {
-    if (opensStatement(pending)) for (const hit of statementAccesses(pending)) out.push(sqlAccessRow(hit, hit.routine ? "EXEC" : hit.verb, start));
+    if (opensStatement(pending)) out.push(...statementRows(pending, start));
     pending = "";
   };
   text.split("\n").forEach((raw, i) => {

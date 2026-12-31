@@ -94,7 +94,7 @@ fn helpers<'t>(file: &File<'t>, test_folder: &str) -> Result<Vec<&'t str>, Vec<S
 
 /// Puts the folders that a text names before the `PATH` in front of those known. One that drops the old `PATH` begins
 /// again. What stands in the body of one test is that test's own and says nothing of the file.
-// port: src/extractors/plugins/bash/bats-path.ts#pathFolders@c9e0362ba176
+// port: src/extractors/plugins/bash/bats-path.ts#pathFolders@3e5359168026
 fn put_before(folders: &mut Vec<String>, text: &str, test_folder: &str, has_tests: bool) {
     let mut is_in_test = false;
     for line in text.split('\n') {

@@ -73,7 +73,7 @@ function pathFolders(text: string, testDir: string, folders: string[], inTests: 
     for (const seg of segments.slice(0, ref)) {
       const own = OWN_DIR.exec(seg);
       if (!own || /[$`*?]/.test(seg.slice(own[0].length))) continue;
-      added.push(posix.normalize(posix.join(testDir || ".", seg.slice(own[0].length))));
+      added.push(posix.join(testDir || ".", seg.slice(own[0].length)));
     }
     dirs = [...added, ...dirs];
   }

@@ -44,5 +44,5 @@ export function commandWord(node: Node): string | null {
 export function commandName(node: Node): string | null {
   const name = commandWord(node);
   if (name === null) return null;
-  return /^[A-Za-z_][\w.+-]*$|^[.~]?\/|^[\w.-]+\//.test(name) && !name.startsWith("$") ? name : null;
+  return /^[A-Za-z_][\w.+-]*$|^[.~]?\/|^[\w.-]+\//.test(name) ? name : null;
 }

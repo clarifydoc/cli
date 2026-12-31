@@ -69,7 +69,7 @@ impl<'t> Sources<'t> {
 
     /// The tables of each statement in a text that begins in this row, each with the line its statement begins in. A
     /// statement ends with a line that ends in `;`.
-    // port: src/extractors/plugins/bash/data-sources.ts#sqlSources@7192713ad7ef
+    // port: src/extractors/plugins/bash/data-sources.ts#sqlSources@3a5b404f96bf
     fn statements(&mut self, at: usize, text: &str, row: usize) {
         if !js_regex!(r"\b(?:SELECT|INSERT|UPDATE|DELETE|MERGE|REPLACE|TRUNCATE|CREATE|DROP|ALTER)\b", "i").test(text) {
             return;
