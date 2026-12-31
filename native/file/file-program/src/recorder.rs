@@ -182,7 +182,11 @@ pub fn calls_in<'t, L: Language>(line_at: &dyn Fn(usize) -> Line<'t>, inline: Op
 pub fn calls_between<'t, L: Language>(forms: &Forms<'t>, begin: (usize, usize), end: (usize, usize)) -> CallList<'t> {
     let line_at = |row| {
         let line = forms.call_line(row);
-        if row == end.0 { Line::new(&line.text[..end.1]) } else { line }
+        if row == end.0 {
+            Line::new(&line.text[..end.1])
+        } else {
+            line
+        }
     };
     calls_in::<L>(&line_at, Some(begin), begin.0 + 1..end.0 + 1)
 }

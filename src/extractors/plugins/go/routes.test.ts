@@ -457,10 +457,10 @@ describe("Go routes: several closures in one registering function", () => {
     expect(routes.map((r) => `${r.path} [${r.calls.map((c) => c.name).join(", ")}]`)).toEqual(["/clubs [clubs.List]", "/players [players.List, players.Count, Quiet, limit]", "/cups [cups.List]", "/cars [cars.List]"]);
   });
 
-  it("keeps what follows the closure when it is handed a function", async () => {
+  it("keeps what follows the closure when it is handed a function or a conversion", async () => {
     const { goSpec } = await import("./index.js");
     const src = `func register(r *Router) {
-	r.Get("/clubs", func(c Ctx) { find(c) }).Bind(func(c Ctx) { audit(c) }, key(1)); stop()
+	r.Get("/clubs", func(c Ctx) { find(c) }).Bind(func(c Ctx) { audit(c) }, []byte(key(1))); stop()
 }`;
     const routes = goSpec.extractRoutes!(lines(src), [], "web/routes.go", [], []);
     expect(routes.map((r) => r.calls.map((c) => c.name))).toEqual([["find", "audit", "key"]]);

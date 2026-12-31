@@ -66,7 +66,9 @@ mod reader;
 use file_core::docs::{DocComments, C_STYLE_DOCS};
 use file_core::{Claim, File, Spec};
 use file_module::{Language as Reads, Open};
-use file_program::{blank_group_word, blanked_text, cover_word, BlockStatement, Blocks, Kind, Labels, Language, Lexicon, Quoted, Tail, Taint, CHAIN_END, CHAIN_STEP};
+use file_program::{
+    blank_group_word, blanked_text, cover_word, BlockStatement, Blocks, Kind, Labels, Language, Lexicon, Quoted, Tail, Taint, CHAIN_END, CHAIN_STEP,
+};
 use js_regex::{built, js_regex, JsRegex};
 
 pub const LANGUAGES: [Reads; 1] = [("go", &GO)];
@@ -160,7 +162,7 @@ impl Language for Go {
         ]
     }
 
-    // port: src/extractors/plugins/go/index.ts#goSpec@d6b26cb5bfa5
+    // port: src/extractors/plugins/go/index.ts#goSpec@52dcfdc8dadd
     fn own_block(code: &str, from: usize) -> Option<usize> {
         js_regex!(r"^\s*(?:type\s+)?[A-Za-z_]\w*\s+interface\s*\{\s*$").exec(code, from).map(|found| found.start())
     }

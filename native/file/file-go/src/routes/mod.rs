@@ -107,7 +107,7 @@ mod tests {
             let calls = closure_calls(text, (0, line.find("{ find").unwrap() + 1), (0, line.find("}, audit").unwrap()));
             assert_eq!(calls.iter().map(|call| &*call.name).collect::<Vec<_>>(), ["find", "audit"]);
         });
-        with_text("r.Get(\"/clubs\", func(c Ctx) { find(c) }).Bind(func(c Ctx) { audit(c) }, key(1)); stop()", |text| {
+        with_text("r.Get(\"/clubs\", func(c Ctx) { find(c) }).Bind(func(c Ctx) { audit(c) }, []byte(key(1))); stop()", |text| {
             let line = text.raw(0);
             let calls = closure_calls(text, (0, line.find("{ find").unwrap() + 1), (0, line.find("}).Bind").unwrap()));
             assert_eq!(calls.iter().map(|call| &*call.name).collect::<Vec<_>>(), ["find", "audit", "key"]);

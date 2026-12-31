@@ -105,7 +105,7 @@ fn mark_references<L: Language>(forms: &Forms, function: &mut Function) {
 
 /// The functions that the lines declare, each with the calls of its body.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@170c7109d5eb
+// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@4d2cf5069d65
 pub fn of_lines<'t, L: Language>(forms: &'t Forms<'t>, program: &L::Reading<'t>) -> Vec<Function<'t>> {
     let mut functions = Vec::new();
     for (row, line) in forms.raw.iter().enumerate() {

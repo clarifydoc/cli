@@ -22,7 +22,7 @@ fn declared_type(line: &str) -> Option<(js_regex::Match<'_>, Option<ClassKind>)>
     }
 }
 
-// port: src/extractors/plugins/shared/regex-base.ts#extractClassesWithSpec@a93aa17cb8de
+// port: src/extractors/plugins/shared/regex-base.ts#extractClassesWithSpec@55d9f3f6bd80
 // port: src/extractors/plugins/shared/regex-base.ts#linesInside@7bfbfd882266
 pub fn declared<'t>(forms: &'t Forms<'t>, program: &Program<'t>) -> Vec<Class<'t>> {
     let mut classes: Vec<Class<'t>> = Vec::new();

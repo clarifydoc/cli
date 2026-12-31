@@ -122,7 +122,7 @@ pub fn call_code(line: &mut [u8]) {
     if js_regex!(r"\)\s*(?:[:|=]|if\b)").test(std::str::from_utf8(line).unwrap_or_default()) {
         cover_listed(line, js_regex!(r"\b[A-Z]\w*\s*\((?:[^()]|\([^()]*\))*\)\s*(?::(?!:)|=>|\|(?!\|)|if\b)", "g"), |taken| {
             // No pattern holds a function that is called: `Kit(rank(1)) | Kit(2)` is a value.
-            // port: src/extractors/plugins/rust/index.ts#CALLED@60c29d8f8ca4
+            // port: src/extractors/plugins/rust/lexicon.ts#CALLED@60c29d8f8ca4
             !js_regex!(r"\b[a-z_]\w*\s*\(").test(taken)
         });
     }
@@ -137,7 +137,7 @@ pub fn own_block(code: &str, from: usize) -> Option<usize> {
 
 /// Takes the names before a list out of what a pattern matches, where that is one that builds nothing.
 ///
-// port: src/extractors/plugins/rust/index.ts#withoutNames@166aacba5475
+// port: src/extractors/plugins/rust/lexicon.ts#withoutNames@166aacba5475
 fn cover_listed(line: &mut [u8], pattern: &JsRegex, builds_nothing: impl Fn(&str) -> bool) {
     let written = std::str::from_utf8(line).unwrap_or_default();
     let mut names: Vec<Range<usize>> = Vec::new();
