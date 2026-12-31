@@ -128,9 +128,10 @@ impl Language for Go {
     }
 
     /// `func` of a literal, the methods of an interface and the word of a group (`var (`) read like calls. What stands for `func`
-    /// is no name, so the name before it calls nothing: `var pass func(int)`.
+    /// is no name, so the name before it calls nothing: `var pass func(int)`. The type of a list that a value is turned into (`[]byte(text)`)
+    /// calls nothing either.
     ///
-    // port: src/extractors/plugins/go/index.ts#GO_CODE@1199b5dec033
+    // port: src/extractors/plugins/go/index.ts#GO_CODE@f176e3720a49
     fn call_code(line: &mut [u8]) {
         cover_word(line, "func", b';');
         let interfaces: Vec<_> = std::str::from_utf8(line)
@@ -139,6 +140,11 @@ impl Language for Go {
         for at in interfaces {
             let blank = blanked_text(std::str::from_utf8(&line[at.clone()]).unwrap_or_default());
             line[at].copy_from_slice(blank.as_bytes());
+        }
+        if line.contains(&b']') {
+            let written = std::str::from_utf8(line).unwrap_or_default();
+            let types: Vec<_> = js_regex!(r"(?<=\])[A-Za-z_][\w.]*(?=\s*\()", "g").match_all(written).map(|found| found.range()).collect();
+            types.into_iter().for_each(|at| line[at].fill(b';'));
         }
         blank_group_word(line, &["import", "var", "const", "type"]);
     }
@@ -190,6 +196,7 @@ mod tests {
             })
         };
         assert_eq!(read("var pass func(int) error\ngo func(n int) { count(n) }(1)\nkeeper, ok := ball.(interface{ Save(n int) error })"), ["count"]);
+        assert_eq!(read("db.Run(`INSERT INTO squad(name) VALUES ($1)`, []byte(name(1)))\nkeep([]league.Badge(nil))"), ["db.Run", "name", "keep"]);
         assert_eq!(read("c.store.\n\tRank(1)\nc.Squad().\n\tTrain(2)"), ["store.Rank", "c.Squad().Train", "c.Squad"]);
         assert_eq!(Go::own_block("\ttype referee interface {"), Some(0));
         assert_eq!(Go::own_block("\tvar referee interface{}"), None);

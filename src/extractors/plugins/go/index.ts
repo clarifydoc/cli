@@ -50,14 +50,15 @@ const GO_LEXICON: BraceLexicon = {
  * Block ends counted over code only, and the call scan's lines with raw strings
  * and block comments blanked — and the `func` of a function literal or type, which
  * `func(t *testing.T) {` would otherwise record as a call (signs that are no name stand for it, so the name before it calls
- * nothing: `var pass func(int)`, `go func() {`), the methods of an interface on one line (`x.(interface{ Rest(int) })`), and
+ * nothing: `var pass func(int)`, `go func() {`), the type of a list or a map that a value is turned into (`[]byte(text)`), the methods of an interface on one line (`x.(interface{ Rest(int) })`), and
  * the keyword of a grouped declaration (`import (`, `var (`, `const (`, `type (`).
  */
 const GO_CODE = braceCodeHooks(GO_LEXICON, (line) => {
   let code = line.includes("func") ? line.replace(/\bfunc\b/g, ";;;;") : line;
   if (code.includes("interface")) code = code.replace(/\binterface\s*\{[^{}]*\}/g, (type) => " ".repeat(type.length));
+  if (code.includes("]")) code = code.replace(/(?<=\])[A-Za-z_][\w.]*(?=\s*\()/g, (type) => ";".repeat(type.length));
   return code.replace(/^(\s*)(import|var|const|type)(?=\s*\()/, (_m, indent: string, keyword: string) => indent + " ".repeat(keyword.length));
-});
+}, undefined, true);
 
 /** A chain's head: a function, or a package or variable member — never the tail of a longer selector. */
 const GO_CHAIN_HEAD = String.raw`(?<![\w.])((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*)`;

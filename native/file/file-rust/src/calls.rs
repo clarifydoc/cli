@@ -80,11 +80,14 @@ pub fn chain_head(written: &str) -> Cow<'_, str> {
 
 /// Blanks a line that is an attribute, the types that a call is given (`parse::<Club>(`), and what reads like a call:
 /// `let (a, b)`, `match (a, b)`, `impl Fn(u8)`. The name that a declaration gives (`fn rest(`) is taken out of the line, and `$`
-/// before a metavariable is a part of its name.
+/// before a metavariable is a part of its name. What `let`, a
+/// parameter or an arm takes apart (`State(club): State<Club>`) builds nothing.
 ///
-// port: src/extractors/plugins/rust/lexicon.ts#RUST_CODE@e5af5f450b2d
+// port: src/extractors/plugins/rust/lexicon.ts#RUST_CODE@3fa0dfe5aa2f
 // port: src/extractors/plugins/rust/lexicon.ts#TURBOFISH@0397c3a7a99f
 // port: src/extractors/plugins/rust/lexicon.ts#KEYWORD_PAREN@65be4bd6f753
+// port: src/extractors/plugins/rust/lexicon.ts#LET_PATTERN@42f420dba2c7
+// port: src/extractors/plugins/rust/lexicon.ts#TAKEN_APART@3c64b63e2ac1
 // port: src/extractors/plugins/rust/lexicon.ts#DECLARED_NAME@6781cfba1ccb
 pub fn call_code(line: &mut [u8]) {
     let written = std::str::from_utf8(line).unwrap_or_default();
@@ -108,7 +111,14 @@ pub fn call_code(line: &mut [u8]) {
     let written = std::str::from_utf8(line).unwrap_or_default();
     let names: Vec<_> = js_regex!(r"\b(fn|struct)(\s+)([A-Za-z_]\w*)(?=\s*\()", "g").match_all(written).filter_map(|found| found.span(3)).collect();
     names.into_iter().for_each(|at| line[at].fill(b';'));
-    blank_each(line, js_regex!(r"\b(?:let|match|in|as|mut|ref|move|unsafe|loop|where|else|dyn|impl|Fn|FnMut|FnOnce)(?=\s*\()", "g"));
+    let written = std::str::from_utf8(line).unwrap_or_default();
+    if written.contains("let") {
+        cover_listed(line, js_regex!(r"\blet\s[^=;]*=(?!=)", "g"));
+    }
+    if js_regex!(r"\)\s*(?:[:|=]|if\b)").test(std::str::from_utf8(line).unwrap_or_default()) {
+        cover_listed(line, js_regex!(r"\b[A-Z]\w*\s*\((?:[^()]|\([^()]*\))*\)\s*(?::(?!:)|=>|\|(?!\|)|if\b)", "g"));
+    }
+    cover_each(line, js_regex!(r"\b(?:let|match|in|as|mut|ref|move|unsafe|loop|where|else|dyn|impl|Fn|FnMut|FnOnce)(?=\s*\()", "g"));
 }
 
 /// What declares a function or a type inside of a function. A name before a list is taken out of these lines.
@@ -116,6 +126,25 @@ pub fn call_code(line: &mut [u8]) {
 // port: src/extractors/plugins/rust/index.ts#rustSpec@5f8e5576f268
 pub fn own_block(code: &str) -> Option<usize> {
     js_regex!(r"\b(?:fn\s+[;A-Za-z_]|(?:struct|enum|trait)\s+[;A-Z])").exec(code, 0).map(|found| found.start())
+}
+
+/// Takes the names before a list out of what a pattern matches: it builds nothing.
+///
+// port: src/extractors/plugins/rust/index.ts#withoutNames@166aacba5475
+fn cover_listed(line: &mut [u8], pattern: &JsRegex) {
+    let written = std::str::from_utf8(line).unwrap_or_default();
+    let mut names: Vec<Range<usize>> = Vec::new();
+    for found in pattern.match_all(written) {
+        let listed = js_regex!(r"[A-Za-z_]\w*(?=\s*\()", "g").match_all(found.as_str());
+        names.extend(listed.map(|name| found.start() + name.start()..found.start() + name.start() + name.as_str().len()));
+    }
+    names.into_iter().for_each(|at| line[at].fill(b';'));
+}
+
+fn cover_each(line: &mut [u8], pattern: &JsRegex) {
+    let written = std::str::from_utf8(line).unwrap_or_default();
+    let words: Vec<_> = pattern.match_all(written).map(|found| found.range()).collect();
+    words.into_iter().for_each(|at| line[at].fill(b';'));
 }
 
 fn blank_each(line: &mut [u8], pattern: &JsRegex) {
@@ -197,6 +226,19 @@ mod tests {
         for (line, at) in [("    fn ;;;;(cup: Cup) {", Some(4)), ("pub struct Cup {", Some(4)), ("enum Card {", Some(0)), ("let trait_of = kick();", None)] {
             assert_eq!(super::own_block(line), at, "{line}");
         }
+    }
+
+    #[test]
+    fn a_pattern_a_string_and_the_end_of_a_path_call_nothing() {
+        assert_eq!(read("let Lineup(home, away) = pick(1);\nif let Some(Cup(year)) = won() { polish(year); }"), ["pick", "won", "polish"]);
+        assert_eq!(
+            read("match card { Red(n) | Card::Blue(n) => show(n), Red(n) if n > 1 => {} }\nroutes(|Path(id): Path<u32>| kick(id));"),
+            ["show", "routes", "kick"]
+        );
+        assert_eq!(
+            read("for i in (0..goals(3)).rev() {}\nrun(\"select count(*) from squad(1) ${bench(2)}\");\nrest(&laps[..cup::rounds(1)]);"),
+            ["goals", "run", "rest"]
+        );
     }
 
     #[test]

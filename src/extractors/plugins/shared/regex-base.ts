@@ -1935,6 +1935,8 @@ export function extractCallsFromBody(
       if (m.index >= 3 && CALL_NOISE.has(m[1]) && line.startsWith(">::", m.index - 3)) continue;
       // A leaf a language pattern reads itself (`CallPattern.claimsLeafAt`: Rust's qualified-self path).
       if (leafClaims.length > 0 && leafClaims.some((claims) => claims(line, m!.index))) continue;
+      // A name behind a path is a part of it, also where no pattern could read the path (`<T as Ranked<(A, B)>>::rank(`).
+      if (members && line.startsWith("::", m.index - 2)) continue;
       const at = placeOf(m.index);
       const dot = members && !m[1].includes(".") ? memberDot(line, m.index) : -1;
       if (dot >= 0) {

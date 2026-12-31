@@ -191,16 +191,26 @@ export function blankedText(lines: readonly string[], lex: BraceLexicon, keepSin
   return (forms[at] ??= blankCode(lines.join("\n"), lex, keepSingleLine));
 }
 
+/** The line with a `;` for each sign that `code` has blanked: what a string says is no code, and no space either (`"lap".rest()`). */
+function stringsCovered(line: string, code: string): string {
+  if (line === code) return line;
+  let out = "";
+  for (let k = 0; k < line.length; k++) out += line[k] === code[k] ? line[k] : line[k]! < "\x80" ? ";" : code[k];
+  return out;
+}
+
 /**
  * The hooks a brace language's `RegexLangSpec` takes from its lexicon,
  * computed once per file. `callCode` may rewrite the call scan's lines
- * further (blank a keyword that reads like a call, Go's `func(`).
+ * further (blank a keyword that reads like a call, Go's `func(`). With `coverStrings` those lines hold no string at all
+ * (Go, Rust: `SELECT count(*)` calls nothing, and `${` in a string holds no code).
  */
 export function braceCodeHooks(
   lex: BraceLexicon,
   callCode?: (line: string) => string,
   /** Where the block declared on a line ends, over blanked code — brace matching unless the language says otherwise. */
   endOf?: (code: string[], i: number) => number,
+  coverStrings = false,
 ): BraceCodeHooks {
   const blanked = new WeakMap<readonly string[], string[]>();
   const ends = new WeakMap<readonly string[], ReadonlyMap<number, number>>();
@@ -238,7 +248,7 @@ export function braceCodeHooks(
     callSourceLines(lines) {
       let c = calls.get(lines);
       if (!c) {
-        const code = keptOf(lines);
+        const code = coverStrings ? keptOf(lines).map((line, i) => stringsCovered(line, codeOf(lines)[i]!)) : keptOf(lines);
         c = callCode ? code.map(callCode) : code;
         calls.set(lines, c);
         calls.set(c, c);

@@ -29,6 +29,13 @@ const KEYWORD_PAREN = /\b(?:let|match|in|as|mut|ref|move|unsafe|loop|where|else|
 /** The name a function or a tuple struct is declared with, before its list. */
 const DECLARED_NAME = /\b(fn|struct)(\s+)([A-Za-z_]\w*)(?=\s*\()/g;
 
+/** What `let` binds: `let Lineup(home, away) = …`, `if let Ok(Cup(year)) = …`. */
+const LET_PATTERN = /\blet\s[^=;]*=(?!=)/g;
+/** What a parameter or the arm of a `match` takes apart: `State(club): State<Club>`, `Red(a) | Some(Red(a)) =>`. */
+const TAKEN_APART = /\b[A-Z]\w*\s*\((?:[^()]|\([^()]*\))*\)\s*(?::(?!:)|=>|\|(?!\|)|if\b)/g;
+/** The names before a list, taken out of a pattern: it builds nothing. */
+const withoutNames = (pattern: string): string => pattern.replace(/[A-Za-z_]\w*(?=\s*\()/g, (name) => ";".repeat(name.length));
+
 /**
  * Block ends counted over code only; the call scan reads code with raw and
  * multi-line strings, comments, attribute lines (`#[cfg(test)]`), keyword
@@ -40,8 +47,10 @@ export const RUST_CODE = braceCodeHooks(RUST_LEXICON, (line) => {
   let out = line.includes("::<") ? line.replace(TURBOFISH, (t) => " ".repeat(t.length)) : line;
   if (out.includes("$")) out = out.replace(/\$(?=[A-Za-z_])(?!crate\b)/g, "_");
   out = out.replace(DECLARED_NAME, (_m, word: string, gap: string, name: string) => word + gap + ";".repeat(name.length));
-  return out.replace(KEYWORD_PAREN, (k) => " ".repeat(k.length));
-});
+  if (out.includes("let")) out = out.replace(LET_PATTERN, withoutNames);
+  if (/\)\s*(?:[:|=]|if\b)/.test(out)) out = out.replace(TAKEN_APART, withoutNames);
+  return out.replace(KEYWORD_PAREN, (k) => ";".repeat(k.length));
+}, undefined, true);
 
 /**
  * The lines as a body is read for what it binds and stores in: without comments, the text of each string blanked. The quotes

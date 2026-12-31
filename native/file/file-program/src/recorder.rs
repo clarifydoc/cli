@@ -167,7 +167,7 @@ pub struct CallLine<'t, 'c> {
 /// Reads the calls of lines: `inline` has a row and a place in its line, and the lines of `rows` follow. A line of `rows` is
 /// what `line_at` has for it.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#extractCallsFromBody@6338eea09a14
+// port: src/extractors/plugins/shared/regex-base.ts#extractCallsFromBody@6b842b9884a6
 pub fn calls_in<'t, L: Language>(line_at: &dyn Fn(usize) -> Line<'t>, inline: Option<(usize, usize)>, rows: Range<usize>) -> CallList<'t> {
     let mut scan = Scan { line_at, recorder: Recorder::new::<L>(), blanked: Blanked::default(), pending: None };
     if let Some((row, from)) = inline {
@@ -353,7 +353,8 @@ fn read<'x, L: Language>(CallLine { text, code }: CallLine<'x, '_>, parts: &[Par
         if before.ends_with(b">::") && is_noise(written) {
             continue;
         }
-        if L::claims_leaf(code, at) {
+        // A name behind a path is a part of it, also where nothing could read the path.
+        if L::claims_leaf(code, at) || before.ends_with(b"::") {
             continue;
         }
         if let Some(point) = point_before(code, at).filter(|_| !written.contains('.')) {
@@ -426,6 +427,7 @@ mod tests {
             calls("squad()\n  // the coach\n\n  .train(3).\n  rest()\n..kick()", None),
             ["squad().train 1:0", "squad().train().rest 1:0", "squad 1:0", "kick 6:2"]
         );
+        assert_eq!(calls("league::(a)::kick(1); pass(\"é goal(\")\n\"lap\".wash()", None), ["pass 1:22"]);
         assert_eq!(calls("a[0]\n .kick();\nKit {\n  size,\n}.wash()", None), ["Kit.wash 5:2"]);
     }
 

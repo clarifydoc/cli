@@ -72,6 +72,18 @@ describe("Rust members by the patterns", () => {
     expect(await read("    struct Cup(u32);\n    enum Card { Red(u8) }\n    fn lift(cup: Cup) {\n        polish(cup);\n    }\n    lift(Cup(1));")).toEqual(["lift 7:4", "Cup 7:9"]);
   });
 
+  it("reads no call in a pattern, a string or the end of a path", async () => {
+    expect(await read([
+      "    let Lineup(home, away) = pick(1);",
+      "    if let Some(Cup(year)) = won() { polish(year); }",
+      "    match card { Red(n) | Card::Blue(n) => show(n), Red(n) if n > 1 => {} }",
+      "    routes(|Path(id): Path<u32>| kick(id));",
+      "    for i in (0..goals(3)).rev() {}",
+      '    run("select count(*) from squad(1) ${bench(2)}");',
+      "    rest(&laps[..cup::rounds(1)]);",
+    ].join("\n"))).toEqual(["pick 2:29", "won 3:29", "polish 3:37", "show 4:43", "routes 5:4", "kick 5:33", "goals 6:17", "run 7:4", "rest 8:4"]);
+  });
+
   it("spells a metavariable as the parser does", async () => {
     expect(await read("    macro_rules! rest { ($club:ident) => { $club.sleep(); $crate::league::pause(); struct $club(u8); } }")).toEqual(["crate::league::pause 2:59", "_club.sleep 2:43"]);
   });

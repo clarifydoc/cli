@@ -124,6 +124,17 @@ describe("Go source is read as code before braces are counted and calls read", (
     expect(callNames(src, "Play")).toEqual(["count", "rest", "keeper.Save", "pass"]);
   });
 
+  it("reads no call in a raw string or in the type a value is turned into", () => {
+    const src = [
+      "package league",
+      "func Play(db *DB) {",
+      "\tdb.Run(`INSERT INTO squad(name) VALUES ($1)`, []byte(name(1)))",
+      "\tkeep([]league.Badge(nil))",
+      "}",
+    ].join("\n");
+    expect(callNames(src, "Play")).toEqual(["db.Run", "name", "keep"]);
+  });
+
   it("serves no route a comment holds", () => {
     const src = [
       "package league",

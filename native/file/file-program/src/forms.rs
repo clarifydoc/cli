@@ -60,9 +60,16 @@ impl Blankings {
         Blankings { text, kept: whole(kept), code: whole(code), calls: OnceCell::new(), call_code }
     }
 
+    // port: src/extractors/plugins/shared/brace-code.ts#stringsCovered@7e5bb16bb1ce
     fn calls(&self) -> &str {
         self.calls.get_or_init(|| {
             let mut calls = self.kept.clone().into_bytes();
+            // What a string says is no code, and no space either: `"lap".rest()`.
+            for (sign, code) in calls.iter_mut().zip(self.code.bytes()) {
+                if *sign != code {
+                    *sign = if sign.is_ascii() { b';' } else { code };
+                }
+            }
             calls.split_mut(|byte| *byte == b'\n').for_each(self.call_code);
             whole(calls)
         })
@@ -180,13 +187,13 @@ impl<'t> Forms<'t> {
     }
 
     /// The last line, from 1, of the declaration that begins on a line.
-    // port: src/extractors/plugins/shared/brace-code.ts#braceCodeHooks@97f92b7fcf71
+    // port: src/extractors/plugins/shared/brace-code.ts#braceCodeHooks@cc1fdb6c0007
     pub fn block_end(&self, row: usize) -> usize {
         brace_end(&self.code, row)
     }
 
     /// Whether the text of a line begins in code, and in no comment or string of several lines.
-    // port: src/extractors/plugins/shared/brace-code.ts#braceCodeHooks@97f92b7fcf71
+    // port: src/extractors/plugins/shared/brace-code.ts#braceCodeHooks@cc1fdb6c0007
     pub fn starts_in_code(&self, row: usize) -> bool {
         let Some(line) = self.raw.get(row) else { return true };
         line.is_blank()
