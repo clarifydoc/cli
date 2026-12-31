@@ -111,7 +111,10 @@ mod tests {
         let source = "func (c *Club) f(p *Player, q int) (n int) { // x\n c.Name = p.Name; c.Stats.Goals++\n p.Score[1] += c.Stats.Kit.Size\n count, cache[id] = 1, 2\n n = 3\n var own int; own = 4\n q = 1; *p = x; s.a = 1; c.a.b.c = 1\n shared.Size = 0; shared = nil; loc.x <<= 2; soft.x = 1; c = nil; q.z = 1\n if a == b || c.Is() { total -= 1 }\n}";
         with_text(source, |text| {
             let mut function = Function::new("f", 1, 10);
-            function.params = vec![Param { name: "p".into(), of: Some("*Player".into()) }, Param { name: "q".into(), of: Some("int".into()) }];
+            function.params = vec![
+                Param { name: "p".into(), of: Some("*Player".into()), ..Param::default() },
+                Param { name: "q".into(), of: Some("int".into()), ..Param::default() },
+            ];
             let local = |name: &'static str, soft| Local { name: name.into(), of: "Kit".into(), soft, ..Local::default() };
             function.locals = vec![local("loc", false), local("soft", true)];
             let mut bound = Ordered::default();

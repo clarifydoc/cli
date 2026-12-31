@@ -1,11 +1,11 @@
 //! The types that the lines of a file declare: their names, fields and the functions in their bodies.
 
-use file_core::{is_keyword, split_list, undecorated, Blanked, Line};
+use file_core::{is_keyword, undecorated, Blanked, Line};
 use file_program::{attributes_above, calls_of_lines, inline_body_column, of_line, Class, ClassKind, Field, Forms, Function, Layout, Program as _};
 use js_regex::js_regex;
 use model::trim;
 
-use crate::params;
+use crate::params::{self, split_list};
 use crate::program::{declared_name, is_open, Program};
 use crate::Rust;
 
@@ -22,7 +22,7 @@ fn declared_type(line: &str) -> Option<(js_regex::Match<'_>, Option<ClassKind>)>
     }
 }
 
-// port: src/extractors/plugins/shared/regex-base.ts#extractClassesWithSpec@0a70ae752504
+// port: src/extractors/plugins/shared/regex-base.ts#extractClassesWithSpec@71123b30a682
 // port: src/extractors/plugins/shared/regex-base.ts#linesInside@7bfbfd882266
 pub fn declared<'t>(forms: &'t Forms<'t>, program: &Program<'t>) -> Vec<Class<'t>> {
     let mut classes: Vec<Class<'t>> = Vec::new();
@@ -85,7 +85,7 @@ fn body_end(line: &Line, from: usize) -> Option<usize> {
 
 /// The functions that a line declares behind its first `{`, each up to the next one.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#headerLineMethods@76740204fd5f
+// port: src/extractors/plugins/shared/regex-base.ts#headerLineMethods@c8589a5037c6
 pub fn methods_in(line: &str, row: usize) -> Vec<Function<'_>> {
     let mut starts = Vec::new();
     let mut from = line.find('{').map_or(line.len(), |open| open + 1);
@@ -156,7 +156,7 @@ fn fields<'t>(lines: &[Line<'t>]) -> Vec<Field<'t>> {
 
 /// The fields of a struct whose body stands on the line that declares it.
 ///
-// port: src/extractors/plugins/rust/classes.ts#readInlineFields@4938ffba1f86
+// port: src/extractors/plugins/rust/classes.ts#readInlineFields@c12b4b44a322
 pub fn fields_in<'t>(forms: &'t Forms<'t>, row: usize) -> Vec<Field<'t>> {
     let line = forms.raw[row].text;
     let (Some(open), Some(close)) = (line.find('{'), line.rfind('}')) else { return Vec::new() };

@@ -1,3 +1,4 @@
+import { charLiteralEnd } from "../../shared/split-top-level.js";
 import { findEndLine } from "./regex-base.js";
 
 /**
@@ -38,7 +39,6 @@ export interface BraceLexicon {
 }
 
 const IDENT_CHAR = /[A-Za-z0-9_]/;
-const CHAR_LITERAL = /'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3}|.)|[^\\'\n])'/y;
 
 /**
  * `text` with comments and literals blanked. With `keepSingleLine`, a string
@@ -108,14 +108,9 @@ export function blankCode(text: string, lex: BraceLexicon, keepSingleLine = fals
       }
     }
     if (c === "'" && lex.charLiterals) {
-      CHAR_LITERAL.lastIndex = i;
-      const m = CHAR_LITERAL.exec(text);
-      if (m) {
-        if (!keepSingleLine) blank(i, i + m[0].length);
-        i += m[0].length;
-        continue;
-      }
-      i++;
+      const end = charLiteralEnd(text, i);
+      if (end > i && !keepSingleLine) blank(i, end);
+      i = Math.max(i + 1, end);
       continue;
     }
     const form = lex.strings.find((s) => text.startsWith(s.open, i));

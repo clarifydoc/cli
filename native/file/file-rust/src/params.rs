@@ -2,14 +2,14 @@
 
 use std::borrow::Cow;
 
-use file_core::{param_list, split_list, undecorated, Line};
-use file_program::{Forms, Param};
+use file_core::{param_list, split_list_with, string_length, undecorated, Line};
+use file_program::{character_literal, Forms, Param};
 use js_regex::js_regex;
 use model::trim;
 
 /// The parameters of the function `name` that a line declares.
 ///
-// port: src/extractors/plugins/rust/params.ts#parseRustParam@6e5124f19512
+// port: src/extractors/plugins/rust/params.ts#parseRustParam@b75c331dc3b3
 pub fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str) -> Vec<Param<'t>> {
     match param_list(&forms.raw[row..], name) {
         Some(Cow::Borrowed(list)) => of_list(list),
@@ -26,7 +26,7 @@ pub fn params_without_comments<'t>(forms: &'t Forms<'t>, row: usize, name: &str)
         Some(Cow::Owned(list)) => forms.hold(row, list),
         None => return Vec::new(),
     };
-    split_list(list).into_iter().filter_map(named).collect()
+    split_list(list).into_iter().filter_map(named).map(|(name, of, _)| (name, of)).collect()
 }
 
 /// The same of a declaration that is a part of a line.
@@ -41,13 +41,24 @@ fn of_list(list: &str) -> Vec<Param<'_>> {
     split_list(list).into_iter().filter_map(param).collect()
 }
 
+/// The text cut at its commas outside of brackets, strings and characters: the `'` of a lifetime opens nothing.
+///
+// port: src/extractors/plugins/rust/lexicon.ts#splitRustList@04fa412806b5
+pub fn split_list(text: &str) -> Vec<&str> {
+    split_list_with(text, |rest| if rest.starts_with('"') { string_length(rest) } else { character_literal(rest).unwrap_or(1) })
+}
+
 /// `name: Type`, or a pattern in place of the name: `Json(club): Json<Club>`. The name of a pattern is the first one in it
 /// that can be a variable. `self` is no parameter.
 pub fn param(text: &str) -> Option<Param<'_>> {
-    named(text).map(|(name, of)| Param { name: name.into(), of: Some(of.into()) })
+    let (name, of, pattern) = named(text)?;
+    // `State(Clubs { db, .. }): State<Clubs>` names a part of the value, and `State(clubs)` all of it.
+    let is_part = name != pattern && !js_regex!(r"^[\w:]+\(\s*(?:ref\s+)?(?:mut\s+)?\w+\s*\)$").test(pattern);
+    Some(Param { name: name.into(), of: Some(of.into()), is_part })
 }
 
-fn named(text: &str) -> Option<(&str, &str)> {
+/// The name, the type and the pattern that names it.
+fn named(text: &str) -> Option<(&str, &str, &str)> {
     let text = trim(text);
     if js_regex!(r"^&?(?:mut\s+)?self\s*:").test(text) {
         return None;
@@ -61,7 +72,7 @@ fn named(text: &str) -> Option<(&str, &str)> {
     } else {
         js_regex!(r"[a-zA-Z_]\w*", "g").match_all(pattern).map(|found| found.as_str()).find(|name| is_binding(name))?
     };
-    (!of.is_empty()).then(|| (name, undecorated(of)))
+    (!of.is_empty()).then(|| (name, undecorated(of), pattern))
 }
 
 fn is_binding(name: &str) -> bool {
@@ -107,9 +118,17 @@ mod tests {
         );
         assert_eq!(read("fn play(self: Arc<Self>, league::Id(a): league::Id, Kit: u8, _: u8, (): (), x:)"), ["league league::Id", "Kit u8", "_ u8"]);
         assert_eq!(read("fn play(\n    club: &Club,\n    kit: Kit,\n) {"), ["club Club", "kit Kit"]);
-        // The `'` of a lifetime opens a string for the one who cuts the list.
-        assert_eq!(read("fn play(club: &'a mut Club, kit: Kit)"), ["club Club, kit: Kit"]);
+        assert_eq!(read("fn play(club: &'a mut Club, kit: Kit)"), ["club Club", "kit Kit"]);
         assert_eq!(read("fn play(club: &Club"), [""; 0]);
+    }
+
+    #[test]
+    fn a_character_hides_what_it_holds_and_a_lifetime_nothing() {
+        assert_eq!(
+            split_list("a: [u8; b',' as usize], b: X<{ '(' }>, c: &'a Y, d: Z<'a', '\\''>, e: \"x, 'y\", f"),
+            ["a: [u8; b',' as usize]", " b: X<{ '(' }>", " c: &'a Y", " d: Z<'a', '\\''>", " e: \"x, 'y\"", " f"]
+        );
+        assert_eq!(split_list("'a, 'é', \"b, '"), ["'a", " 'é'", " \"b, '"]);
     }
 
     #[test]

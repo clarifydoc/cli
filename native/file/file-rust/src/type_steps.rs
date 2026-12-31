@@ -169,7 +169,7 @@ pub struct Stated<'t> {
 }
 
 /// Makes one type of another, and keeps its text where it is the text of the file.
-fn next<'t>(of: Cow<'t, str>, make: impl for<'x> FnOnce(&'x str) -> Option<Cow<'x, str>>) -> Option<Cow<'t, str>> {
+pub fn next<'t>(of: Cow<'t, str>, make: impl for<'x> FnOnce(&'x str) -> Option<Cow<'x, str>>) -> Option<Cow<'t, str>> {
     match of {
         Cow::Borrowed(of) => make(of),
         Cow::Owned(of) => make(&of).map(|made| made.into_owned().into()),

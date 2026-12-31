@@ -13,6 +13,8 @@ use crate::flow::Flow;
 pub struct Param<'t> {
     pub name: Cow<'t, str>,
     pub of: Option<Cow<'t, str>>,
+    /// The name is only a part of the value that has the type. The analysis does not say it.
+    pub is_part: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]

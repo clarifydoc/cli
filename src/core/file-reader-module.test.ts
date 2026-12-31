@@ -83,6 +83,7 @@ const READ: Record<string, true | ((value: unknown, spec: RegexLangSpec) => bool
   "regexSpec.callPatterns.buildName": true,
   "regexSpec.callPatterns.replacesBaseline": (replaces) => replaces === true,
   "regexSpec.parseParam": true,
+  "regexSpec.splitParams": true,
   "regexSpec.blockEnds": true,
   "regexSpec.blockStyle": (style) => style === "brace" || style === "indent",
   "regexSpec.postProcessFunctions": true,

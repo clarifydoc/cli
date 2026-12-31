@@ -1,3 +1,4 @@
+import type { UsedPaths } from "./state-wrappers.js";
 import type { CallInfo, FunctionInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "../shared/regex-base.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
@@ -14,6 +15,8 @@ export interface RustTypeEnv {
   fields: ReadonlyMap<string, string>;
   /** Free functions of this file → their return type as written. */
   returns: ReadonlyMap<string, string>;
+  /** What the file's `use` lines name, where it uses a framework that wraps shared state (state-wrappers.ts). */
+  used?: UsedPaths | null;
 }
 
 /** Types that are not a project class a member call can land on. */

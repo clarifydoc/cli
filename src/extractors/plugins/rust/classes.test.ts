@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { extractFunctionsWithSpec } from "../shared/regex-base.js";
 import { extractWithRegex } from "../../../core/regex-extractor.js";
 import { rustSpec } from "./index.js";
+import { splitRustList } from "./lexicon.js";
 import { extractRustLocalTypes } from "./locals.js";
 
 const lines = (src: string) => src.split("\n");
@@ -385,5 +386,33 @@ impl Other {
     expect(methods["search"]!.decorators).toEqual(["wasm_bindgen"]);
     expect(methods["open_payload_js"]!.decorators?.[0]).toMatch(/^wasm_bindgen/);
     expect(byName(a.classes.find((c) => c.name === "Other")!.methods)["plain"]!.decorators ?? []).toEqual([]);
+  });
+});
+
+describe("the quote of a lifetime", () => {
+  const params = (src: string) => analyze(src).functions.map((f) => f.params.map((p) => `${p.name}: ${p.type}`));
+
+  it("hides no parameter behind it", () => {
+    expect(params("pub fn swap<'a>(who: &'a Club, kit: &Kit) {}\n")).toEqual([["who: Club", "kit: Kit"]]);
+    expect(params("pub fn swap<'a, 'b>(\n    who: &'a mut Club,\n    by: Cow<'b, str>,\n    kit: Kit,\n) {}\n")).toEqual([["who: Club", "by: Cow<'b, str>", "kit: Kit"]]);
+    const { classes } = analyze("pub struct Bus;\nimpl Bus {\n    pub fn seat<'a>(&'a self, player: &'a Player, row: Row) {}\n}\n");
+    expect(classes[0]!.methods[0]!.params.map((p) => p.name)).toEqual(["player", "row"]);
+  });
+
+  it("hides no field of a struct on one line", () => {
+    const { classes } = analyze("pub struct Bag<'a> { owner: &'a Club, item: Kit }\n");
+    expect(classes[0]!.properties.map((p) => [p.name, p.type])).toEqual([["owner", "Club"], ["item", "Kit"]]);
+  });
+
+  it("hides no type parameter behind it", () => {
+    const { classes } = analyze("pub struct Table<'a, T: Ranked> { rows: Vec<&'a T> }\nimpl<'a, T: Ranked> Table<'a, T> {\n    fn top(&self) {}\n}\nimpl<'a, T: Ranked> Sorted for T {\n    fn sort(&self) {}\n}\n");
+    // An impl for its own type parameter is an impl for no type here.
+    expect(classes.map((c) => [c.name, c.implements])).toEqual([["Table", []]]);
+  });
+
+  it("is none where a character stands", () => {
+    expect(splitRustList("a: [u8; b',' as usize], b: X<{ '(' }>, c: &'a Y, d: Z<'a', '\\''>, e: \"x, 'y\", f")).toEqual([
+      "a: [u8; b',' as usize]", " b: X<{ '(' }>", " c: &'a Y", " d: Z<'a', '\\''>", " e: \"x, 'y\"", " f",
+    ]);
   });
 });

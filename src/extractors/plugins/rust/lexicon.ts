@@ -1,3 +1,4 @@
+import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 import type { BraceLexicon } from "../shared/brace-code.js";
 
 const RAW_STRING = /(?:b|c)?r(#*)"/y;
@@ -18,3 +19,8 @@ export const RUST_LEXICON: BraceLexicon = {
   },
   charLiterals: true,
 };
+
+/** Split on commas outside brackets, strings and characters: the `'` of a lifetime (`&'a Club, kit: Kit`) opens nothing. */
+export function splitRustList(text: string): string[] {
+  return splitTopLevelWith(text, { brackets: "()[]<>{}", quotes: "\"", charLiterals: true, clamp: true });
+}

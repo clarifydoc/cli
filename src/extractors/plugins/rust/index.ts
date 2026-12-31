@@ -17,7 +17,7 @@ import { extractRustImports } from "./imports.js";
 import { extractRustLocalTypes } from "./locals.js";
 import { extractRustTypeAliases } from "./type-aliases.js";
 import { braceCodeHooks } from "../shared/brace-code.js";
-import { RUST_LEXICON } from "./lexicon.js";
+import { RUST_LEXICON, splitRustList } from "./lexicon.js";
 import { callChainPatterns } from "../shared/call-chains.js";
 import { isLibraryTypePath, qualifiedSelfCall, qualifiedSelfLeafAt, qualifiedSelfOpen, splitQualifiedSelf } from "./qualified-self.js";
 
@@ -117,6 +117,7 @@ export const rustSpec: RegexLangSpec = {
   },
 
   parseParam: parseRustParam,
+  splitParams: splitRustList,
   parseReturnType: parseRustReturnType,
 
   /**

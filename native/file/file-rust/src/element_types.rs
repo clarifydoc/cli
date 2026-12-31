@@ -386,7 +386,7 @@ mod tests {
     fn locals(text: &str) -> Vec<String> {
         with_forms(text, |forms| {
             let mut function = Function::new("rank", 1, forms.count() as u32);
-            function.params = vec![Param { name: "clubs".into(), of: Some("&[Club]".into()) }];
+            function.params = vec![Param { name: "clubs".into(), of: Some("&[Club]".into()), ..Param::default() }];
             add(&mut function, &forms.raw, &plain(forms), &stated(), Some("League"));
             function.locals.iter().map(record).collect()
         })
@@ -421,7 +421,7 @@ mod tests {
     fn calls_on_items_have_a_type() {
         with_forms("fn rank() {\n  let a = \"é\", clubs[0].play(1);\n  self.clubs[a[1]].play();\n}", |forms| {
             let mut function = Function::new("rank", 1, 4);
-            function.params = vec![Param { name: "clubs".into(), of: Some("Vec<Club>".into()) }];
+            function.params = vec![Param { name: "clubs".into(), of: Some("Vec<Club>".into()), ..Param::default() }];
             function.calls.push(Call::new("clubs.first().unwrap().play", 2, 1));
             add(&mut function, &forms.raw, &plain(forms), &stated(), Some("League"));
             let calls: Vec<_> = function.calls.iter().map(|call| (&*call.name, call.line, call.column, call.receiver_type().unwrap_or(""))).collect();

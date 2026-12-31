@@ -81,7 +81,7 @@ fn function_below<'t>(forms: &'t Forms<'t>, row: usize) -> Option<(usize, &'t st
 
 /// The parameters of a handler, by their types and by the names that the attribute gives to the body and the query.
 ///
-// port: src/extractors/plugins/rust/routes.ts#attributeParams@d4a17c3bf4d5
+// port: src/extractors/plugins/rust/routes.ts#attributeParams@d02fa6c60962
 fn params<'t>(forms: &'t Forms<'t>, row: usize, name: &str, Attribute { path, rest, .. }: Attribute<'t>) -> (Vec<RouteParam<'t>>, Vec<Rc<Guard>>) {
     let body = js_regex!(r#"\bdata\s*=\s*"<(\w+)>""#).first_group(rest);
     let (served, query) = path.split_once('?').unwrap_or((path, ""));

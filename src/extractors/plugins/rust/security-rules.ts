@@ -26,7 +26,7 @@ export const RUST_SECURITY_RULES: readonly SecurityRule[] = [
     category: "command-injection",
     severity: "medium",
     // The script after `-c` is a value, not text written in place (`.arg("-c").arg("command -v rustfmt")` runs nothing it is handed).
-    pattern: /Command::new\s*\(\s*"(?:\/bin\/)?(?:ba|z)?sh"\s*\)\s*\.\s*args?\s*\(\s*(?:\[\s*|&\s*\[\s*|vec!\s*\[\s*)?"-c"(?:\s*\)\s*\.\s*args?\s*\(|\s*,)\s*(?!["\s])/g,
+    pattern: /Command::new\s*\(\s*"(?:\/bin\/)?(?:ba|z)?sh"\s*\)\s*\.\s*args?\s*\(\s*(?:\[\s*|&\s*\[\s*|vec!\s*\[\s*)?"-c"(?:\s*\)\s*\.\s*args?\s*\(|\s*,)\s*(?!["\s])/,
     multiline: true,
     message: "A command runs through the shell (sh -c). Never build it from request data; pass arguments directly.",
     priority: 52,

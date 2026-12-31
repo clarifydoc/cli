@@ -140,7 +140,7 @@ mod tests {
 
     fn read(of: &'static str, body: &str) -> String {
         with_text(body, |text| {
-            let params = [Param { name: "c".into(), of: Some(of.into()) }];
+            let params = [Param { name: "c".into(), of: Some(of.into()), ..Param::default() }];
             responses(text, 0..text.count(), &params).iter().map(record).collect::<Vec<_>>().join(" ")
         })
     }

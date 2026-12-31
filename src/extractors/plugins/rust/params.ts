@@ -6,6 +6,14 @@ export function stripRustTypeModifiers(raw: string): string {
   return stripTypeModifiers(raw, "rust");
 }
 
+/** Parameters whose name is only a part of the value: `State(Clubs { db, .. }): State<Clubs>` names `db`, which is no `Clubs`. */
+const PARTS = new WeakSet<ParamInfo>();
+
+/** Whether the parameter's type is that of the value its pattern takes apart, and not of its name. */
+export function bindsPart(param: ParamInfo): boolean {
+  return PARTS.has(param);
+}
+
 /**
  * One parameter: `name: Type`, `mut name: Type`, or a destructuring pattern
  * the web frameworks lean on — `Json(payload): Json<CreateUser>`,
@@ -33,5 +41,7 @@ export function parseRustParam(paramText: string): ParamInfo | null {
     name = idents.find((id) => /^[a-z_]/.test(id) && id !== "mut" && id !== "ref") ?? null;
   }
   if (!name) return null;
-  return { name, type: stripRustTypeModifiers(type), defaultValue: null };
+  const param: ParamInfo = { name, type: stripRustTypeModifiers(type), defaultValue: null };
+  if (name !== pattern && !/^[\w:]+\(\s*(?:ref\s+)?(?:mut\s+)?\w+\s*\)$/.test(pattern)) PARTS.add(param);
+  return param;
 }

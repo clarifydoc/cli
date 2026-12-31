@@ -182,7 +182,7 @@ mod tests {
     fn read(text: &str) -> [Vec<String>; 2] {
         with_forms(text, |forms| {
             let mut function = Function::new("f", 1, forms.count() as u32 + 1);
-            let param = |name: &'static str, of: Option<&'static str>| Param { name: name.into(), of: of.map(Into::into) };
+            let param = |name: &'static str, of: Option<&'static str>| Param { name: name.into(), of: of.map(Into::into), ..Param::default() };
             function.params = vec![param("self", Some("Self")), param("club", Some("Club")), param("any", None)];
             let local = |name: &'static str, soft| Local { name: name.into(), of: "Kit".into(), soft, ..Local::default() };
             function.locals = vec![local("kit", false), local("soft", true)];

@@ -75,7 +75,7 @@ mod tests {
 
     fn told(text: &str) -> Option<String> {
         with_forms(text, |forms| {
-            let params = ["mut club", "id"].map(|name| Param { name: name.into(), of: None });
+            let params = ["mut club", "id"].map(|name| Param { name: name.into(), of: None, ..Param::default() });
             let mut functions = [Function { params: params.into(), ..Function::new("club_url", 1, forms.count() as u32) }];
             add(forms, &mut functions);
             functions[0].url_template.take()

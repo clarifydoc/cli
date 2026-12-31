@@ -102,7 +102,7 @@ mod tests {
         let source = "\nfunc (h *Club) Go(m Match) {\n\tx, _ := f()\n\tuse(1, h.a.Kick, x.Stop, m.Run, y.Go, _.A)\n\tlen(h.Name)\n\tfmt.Print(h.Name)\n\tuse(h.a.Kick)\n}";
         with_text(source, |text| {
             let mut function = Function::new("Go", 2, 8);
-            function.params = vec![Param { name: "m".into(), of: None }];
+            function.params = vec![Param { name: "m".into(), of: None, ..Param::default() }];
             function.calls.list = vec![Call::new("m.Run", 9, 0)];
             add(&mut function, &text.served);
             let told: Vec<_> = function.calls.iter().map(|call| (&*call.name, call.line, call.column)).collect();

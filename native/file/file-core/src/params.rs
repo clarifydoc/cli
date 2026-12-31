@@ -27,8 +27,8 @@ pub fn params<'t>(lines: &[Line<'t>], name: &str, parse: ParamParser) -> Vec<Par
 
 /// The list of these parameters as it is written, with a blank between two lines of it.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#extractParamsFromDeclaration@8c8b31dbadc3
-// port: src/extractors/plugins/shared/regex-base.ts#readParamList@047033dbc0bc
+// port: src/extractors/plugins/shared/regex-base.ts#extractParamsFromDeclaration@ebabfec11f67
+// port: src/extractors/plugins/shared/regex-base.ts#readParamList@da8ed8d1a629
 pub fn param_list<'t>(lines: &[Line<'t>], name: &str) -> Option<Cow<'t, str>> {
     let start = list_start(&lines[0], name)?;
     let mut depth = 1;
@@ -102,14 +102,21 @@ fn read_list(list: &str, parse: ParamParser) -> Vec<Param<'_>> {
 ///
 // port: src/extractors/plugins/shared/regex-base.ts#splitBracketedArgs@675d71fcc228
 pub fn split_list(text: &str) -> Vec<&str> {
+    split_list_with(text, string_length)
+}
+
+/// The same, where the language says how long the literal is that a quote opens: the quote alone where it opens none.
+pub fn split_list_with(text: &str, literal_length: fn(&str) -> usize) -> Vec<&str> {
     let mut pieces = Vec::new();
     let mut start = 0;
     let mut depth = 0u32;
-    let mut quote = None;
-    for (at, byte) in text.bytes().enumerate() {
+    let mut at = 0;
+    while let Some(byte) = text.as_bytes().get(at) {
         match byte {
-            _ if quote.is_some() => quote = quote.filter(|open| *open != byte),
-            b'"' | b'\'' => quote = Some(byte),
+            b'"' | b'\'' => {
+                at += literal_length(&text[at..]);
+                continue;
+            }
             b'(' | b'[' | b'<' | b'{' => depth += 1,
             b')' | b']' | b'>' | b'}' => depth = depth.saturating_sub(1),
             b',' if depth == 0 => {
@@ -118,9 +125,15 @@ pub fn split_list(text: &str) -> Vec<&str> {
             }
             _ => {}
         }
+        at += 1;
     }
     pieces.extend(Some(&text[start..]).filter(|last| !trim(last).is_empty()));
     pieces
+}
+
+/// The length of the string that a text begins with: it ends at the next quote of its kind, or with the text.
+pub fn string_length(text: &str) -> usize {
+    text[1..].find(&text[..1]).map_or(text.len(), |end| end + 2)
 }
 
 #[cfg(test)]

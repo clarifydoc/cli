@@ -1,12 +1,14 @@
 import { addRustElementTypes, type RustTypeEnv } from "./element-types.js";
+import { addWrappedStates, usedPaths } from "./state-wrappers.js";
 import { applyEffects } from "../shared/member-effects-kit.js";
 import { stripAngleGroups } from "../shared/path-utils.js";
 import { blankStringAwareComments } from "../shared/text-scan.js";
 import { itemsInMacros, restrictedScope } from "./module-privacy.js";
+import { splitRustList } from "./lexicon.js";
 import { rustMemberEffects, rustStaticMuts } from "./member-effects.js";
 import type { ClassInfo, FunctionInfo } from "../../../types/analysis.js";
 import { classHolders } from "../../../core/class-nesting.js";
-import { blockEndLine, extractClassesWithSpec, headerLineMethods, splitBracketedArgs, type RegexLangSpec } from "../shared/regex-base.js";
+import { blockEndLine, extractClassesWithSpec, headerLineMethods, type RegexLangSpec } from "../shared/regex-base.js";
 
 /**
  * Rust types as the linker needs them. Methods live in `impl` blocks apart
@@ -53,6 +55,7 @@ export function extractRustClasses(lines: string[], fns: FunctionInfo[], spec: R
   const typeEnv: RustTypeEnv = {
     fields: new Map(classes.flatMap((c) => c.properties.filter((p) => p.type).map((p) => [`${c.name}.${p.name}`, p.type!] as const))),
     returns: new Map(fns.filter((f) => f.returnType && /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\b/.test(lines[f.line - 1] ?? "")).map((f) => [f.name, f.returnType!] as const)),
+    used: usedPaths(lines),
   };
   const stubs = new Map<string, ClassInfo>();
   const attached = new Set<FunctionInfo>();
@@ -349,7 +352,7 @@ function parseImplHead(head: string): ImplHead | null {
     self = rest.slice(forAt + 3).trim();
     if (trait.startsWith("!")) trait = null; // negative impl: implements nothing
   }
-  const params = new Set(splitBracketedArgs(generics).map((g) => g.trim().split(/[\s:=]/)[0]!).filter(Boolean));
+  const params = new Set(splitRustList(generics).map((g) => g.trim().split(/[\s:=]/)[0]!).filter(Boolean));
   const name = selfTypeName(self);
   if (!name || params.has(name)) return null; // blanket impl over a type parameter
   return { type: name, trait: trait || null, bounds: genericBounds(`<${generics}> where ${where}`), names: listNames(generics) };
@@ -397,7 +400,7 @@ function genericNames(head: string): string[] {
 
 function listNames(list: string): string[] {
   const out: string[] = [];
-  for (const g of splitBracketedArgs(list)) {
+  for (const g of splitRustList(list)) {
     const name = /^\s*(?:const\s+)?([A-Za-z_]\w*)/.exec(g)?.[1];
     if (name) out.push(name);
   }
@@ -418,7 +421,7 @@ function genericBounds(head: string): Map<string, string> {
   if (open >= 0 && (whereAt < 0 || open < whereAt)) {
     const close = closeAngle(head, open);
     if (close > open) {
-      for (const g of splitBracketedArgs(head.slice(open + 1, close))) {
+      for (const g of splitRustList(head.slice(open + 1, close))) {
         const m = /^\s*([A-Za-z_]\w*)\s*:(?!:)\s*(.+)$/s.exec(g);
         if (m && !/^\s*const\b/.test(g)) add(m[1]!, m[2]!);
         else if (/^\s*[A-Z]\w*\s*$/.test(g)) add(g.trim(), "");
@@ -426,7 +429,7 @@ function genericBounds(head: string): Map<string, string> {
     }
   }
   if (whereAt >= 0) {
-    for (const clause of splitBracketedArgs(head.slice(whereAt + 5))) {
+    for (const clause of splitRustList(head.slice(whereAt + 5))) {
       const m = /^\s*([A-Za-z_]\w*)\s*:(?!:)\s*(.+)$/s.exec(clause);
       if (m) add(m[1]!, m[2]!);
     }
@@ -484,6 +487,7 @@ function resolveGenerics(fn: FunctionInfo, lines: string[], outer: ReadonlyMap<s
   }
   // The loop variables, closure parameters, patterns and std chains the body types by what it declares.
   if (fn.endLine > fn.line) addRustElementTypes(fn, lines.slice(fn.line - 1, fn.endLine), typeEnv, selfType);
+  if (typeEnv.used) addWrappedStates(fn, typeEnv.used);
 }
 
 /**
@@ -506,7 +510,7 @@ function readInlineFields(line: string, cls: ClassInfo, spec: RegexLangSpec): vo
   const open = line.indexOf("{");
   const close = line.lastIndexOf("}");
   if (open < 0 || close <= open) return;
-  for (const part of splitBracketedArgs(line.slice(open + 1, close))) {
+  for (const part of splitRustList(line.slice(open + 1, close))) {
     for (const pp of spec.propertyPatterns ?? []) {
       const text = ` ${part.trim()}`;
       const m = text.match(pp.pattern);
@@ -553,7 +557,7 @@ function derivedTraits(decorators: readonly string[]): string[] {
   for (const d of decorators) {
     const m = /^derive\s*\(([\s\S]*)\)\s*$/.exec(d.trim());
     if (!m) continue;
-    for (const part of splitBracketedArgs(m[1]!)) {
+    for (const part of splitRustList(m[1]!)) {
       const name = part.trim().split("::").pop()?.trim();
       if (name && /^[A-Za-z_]\w*$/.test(name)) out.push(name);
     }

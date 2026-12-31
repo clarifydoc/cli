@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { allPluginMetas, loadAllPlugins } from "../extractors/registry.js";
 import { scanSecurity } from "./security-scanner.js";
 import type { Language } from "../types/analysis.js";
 
@@ -113,5 +114,17 @@ describe("per-language sink and configuration rules", () => {
     const risky = ["policy.AllowAnyOrigin()", "      .AllowAnyHeader()", "      .AllowCredentials();"].join("\n");
     expect(scanSecurity(risky, "src/Startup.cs", "csharp").map((i) => [i.category, i.line])).toEqual([["insecure-config", 1]]);
     expect(scanSecurity("policy.AllowAnyOrigin().AllowAnyHeader();", "src/Startup.cs", "csharp")).toEqual([]);
+  });
+});
+
+describe("a rule", () => {
+  // `test()` on a pattern with `g` or `y` starts where its last match ended, which was in another file.
+  it("keeps no place between two files", async () => {
+    await loadAllPlugins();
+    const run = (script: string) => `${"\n".repeat(3)}let out = Command::new("sh").arg("-c").arg(&${script});\n`;
+    const found = [run("transfer_script"), run("kit")].map((text) => scanSecurity(text, "src/run.rs", "rust").length);
+    expect(found).toEqual([1, 1]);
+    const languages = allPluginMetas().flatMap((meta) => (meta.securityRules ?? []).filter((r) => r.pattern.global || r.pattern.sticky).map((r) => `${meta.language} ${r.message}`));
+    expect(languages).toEqual([]);
   });
 });

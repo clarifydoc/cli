@@ -160,7 +160,7 @@ mod tests {
     fn told(source: &str, params: &[(&'static str, &'static str)], calls: &[(&'static str, u32)]) -> Vec<Vec<String>> {
         with_text(source, |text| {
             let mut function = Function::new("Kick", 1, text.count() as u32);
-            function.params = params.iter().map(|(name, of)| Param { name: (*name).into(), of: Some((*of).into()) }).collect();
+            function.params = params.iter().map(|(name, of)| Param { name: (*name).into(), of: Some((*of).into()), ..Param::default() }).collect();
             function.calls.list = calls.iter().map(|(name, line)| Call::new(*name, *line, 0)).collect();
             CallArgs::new(text).add(&mut function);
             function.calls.iter().map(|call| call.facts().arguments.iter().map(|argument| argument.to_string()).collect()).collect()

@@ -18,7 +18,7 @@ use crate::recorder::{calls_in, calls_of_lines, record, FoundCall};
 
 /// The functions that a tree gives, each with what its declaration says.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsFromParse@829dc213b116
+// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsFromParse@1810a2854c5b
 pub fn of_tree<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>, spans: Vec<Span<'t>>) -> Vec<Function<'t>> {
     spans.into_iter().map(|span| of_span::<L>(forms, program, span)).collect()
 }
@@ -104,7 +104,7 @@ fn mark_references<L: Language>(forms: &Forms, function: &mut Function) {
 
 /// The functions that the lines declare, each with the calls of its body.
 ///
-// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@4dc15f55043a
+// port: src/extractors/plugins/shared/regex-base.ts#extractFunctionsWithSpec@b630c6f18f90
 pub fn of_lines<'t, L: Language>(forms: &Forms<'t>, program: &L::Reading<'t>) -> Vec<Function<'t>> {
     let mut functions = Vec::new();
     for (row, line) in forms.raw.iter().enumerate() {

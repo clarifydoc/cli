@@ -143,7 +143,7 @@ mod tests {
         let read = |source: &str, of: &str| {
             with_text(source, |text| {
                 let signature = signature(text, 0, None);
-                let params = [Param { name: "a".into(), of: None }, Param { name: "b".into(), of: None }];
+                let params = [Param { name: "a".into(), of: None, ..Param::default() }, Param { name: "b".into(), of: None, ..Param::default() }];
                 let mut written = LookupMap::new();
                 written.insert("a".into(), Cow::Owned(of.to_string()));
                 generic(signature.as_deref(), &params, &written).map(|generic| format!("{:?} {:?}", generic.type_params, generic.params))

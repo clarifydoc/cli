@@ -81,7 +81,7 @@ mod tests {
         let source = "func (s *Svc) f(club *Club) {\n for _, c := range x { c.Status.String(\"a.b.c(\") }\n club.Kit.Size(); s.repo.Find(); s.repo.db.Find(); pkg.Store.Load()\n club.A.Go(); c.A.Go(); club.Status.String()\n club.Kit.Size()\n}";
         with_text(source, |text| {
             let mut function = Function::new("f", 1, 6);
-            function.params.push(Param { name: "club".into(), of: Some("*Club".into()) });
+            function.params.push(Param { name: "club".into(), of: Some("*Club".into()), ..Param::default() });
             for (name, line) in
                 [("Status.String", 2), ("Kit.Size", 3), ("repo.Find", 3), ("db.Find", 3), ("Store.Load", 3), ("A.Go", 4), ("Status.String", 4), ("Kit.Size", 5)]
             {

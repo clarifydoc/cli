@@ -489,6 +489,7 @@ export interface KnownPackageRule {
 export interface SecurityRule {
   category: SecurityCategory;
   severity: SecuritySeverity;
+  /** Never with `g` or `y`: the scanner asks `test()`, which would then begin where its last match ended, in another file. */
   pattern: RegExp;
   message: string;
   /**

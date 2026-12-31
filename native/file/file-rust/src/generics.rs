@@ -2,11 +2,13 @@
 
 use std::borrow::Cow;
 
-use file_core::{line_without_comments_and_strings, split_list};
+use file_core::line_without_comments_and_strings;
 use file_program::Forms;
 use js_regex::{built, js_regex, JsRegex};
 use model::type_text::strip_angle_groups;
 use model::{is_word, trim};
+
+use crate::params::split_list;
 
 /// How many lines a head has.
 const LONGEST: usize = 10;
@@ -97,7 +99,7 @@ impl Bounds {
         self.0.iter().find(|(param, _)| param == name).map(|(_, bound)| &**bound)
     }
 
-    // port: src/extractors/plugins/rust/classes.ts#genericBounds@32697407da29
+    // port: src/extractors/plugins/rust/classes.ts#genericBounds@949600ed51a6
     pub fn of(head: &str) -> Self {
         let mut raw: Vec<(&str, Vec<&str>)> = Vec::new();
         let mut add = |text| {
@@ -234,7 +236,7 @@ pub fn names_of(head: &str) -> Vec<&str> {
     list.map_or_else(Vec::new, names_in)
 }
 
-// port: src/extractors/plugins/rust/classes.ts#listNames@6e358e9b5c10
+// port: src/extractors/plugins/rust/classes.ts#listNames@e1fff3588dbe
 fn names_in(list: &str) -> Vec<&str> {
     split_list(list).into_iter().filter_map(|text| js_regex!(r"^\s*(?:const\s+)?([A-Za-z_]\w*)").first_group(text)).collect()
 }
@@ -291,7 +293,7 @@ pub fn begins_impl(line: &str) -> Option<usize> {
 impl Impl {
     /// None: it is for no type, as `impl<T: Store> Club for T`.
     ///
-    // port: src/extractors/plugins/rust/classes.ts#parseImplHead@d42257eedfd2
+    // port: src/extractors/plugins/rust/classes.ts#parseImplHead@7f68c3465da6
     pub fn of(head: &str) -> Option<Impl> {
         let mut rest = trim(&head[begins_impl(head).unwrap_or(0)..]);
         let mut parameters = "";
@@ -368,8 +370,7 @@ mod tests {
         );
         assert_eq!(of("fn a() where R: Store + Kit, S: Clone, a: Kit"), [""; 0]);
         assert_eq!(names_of("struct Club<T: Kit, const N: usize> {"), ["T", "N"]);
-        // The quote of a lifetime opens a text for the TypeScript.
-        assert_eq!(names_of("struct Club<'a, T: Kit, const N: usize> {"), [""; 0]);
+        assert_eq!(names_of("struct Club<'a, T: Kit, const N: usize> {"), ["T", "N"]);
         assert_eq!(names_of("struct Club(Vec<u8>)"), [""; 0]);
         assert_eq!(function_head("pub fn rank<T>(a: T) where T: Kit ", "rank"), "<T>(a: T) where T: Kit ");
         assert_eq!(function_head("fn ranked() fn rank(a: Vec<u8>) -> u8 where T: Kit", "rank"), "where T: Kit");

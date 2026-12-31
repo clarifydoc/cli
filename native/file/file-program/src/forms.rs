@@ -155,7 +155,7 @@ impl<'t> Forms<'t> {
 
 /// The text without comments and strings of several lines, and the text without comments and all strings.
 ///
-// port: src/extractors/plugins/shared/brace-code.ts#blankCode@3c7bf0107a9c
+// port: src/extractors/plugins/shared/brace-code.ts#blankCode@c97204d1436c
 fn blanked(text: &str, lexicon: &Lexicon) -> (Vec<u8>, Vec<u8>) {
     let (mut kept, mut code) = (text.as_bytes().to_vec(), text.as_bytes().to_vec());
     let bytes = text.as_bytes();
@@ -256,8 +256,9 @@ fn string_end(bytes: &[u8], open: usize, quoted: &Quoted) -> (usize, bool) {
 
 /// The length of the character in quotes that a text begins with: another `'` is code.
 ///
-// port: src/extractors/plugins/shared/brace-code.ts#CHAR_LITERAL@f955d955e590
-fn character_literal(text: &str) -> Option<usize> {
+// port: src/extractors/shared/split-top-level.ts#CHAR_LITERAL@f955d955e590
+// port: src/extractors/shared/split-top-level.ts#charLiteralEnd@68d194f6cc46
+pub fn character_literal(text: &str) -> Option<usize> {
     let literal = js_regex!(r"'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3}|.)|[^\\'\n])'", "y");
     const LONGEST: usize = 16;
     let cut = text.char_indices().nth(LONGEST).map_or(text.len(), |(at, _)| at);

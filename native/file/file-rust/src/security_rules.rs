@@ -17,7 +17,7 @@ const fn word(text: &'static str, mark: Mark) -> Word {
 
 /// The rules of every text with those of Rust.
 ///
-// port: src/extractors/plugins/rust/security-rules.ts#RUST_SECURITY_RULES@40475e6f5b75
+// port: src/extractors/plugins/rust/security-rules.ts#RUST_SECURITY_RULES@c04654ec5a05
 pub fn search() -> &'static Search {
     static SEARCH: LazyLock<Search> = LazyLock::new(|| Search::new(&WORDS, &RULES));
     const WORDS: [Word; 4] = [word("command::new", SHELL), word("danger_accept_invalid_", NO_CHECK), word("md5::", WEAK), word("sha1::", WEAK)];

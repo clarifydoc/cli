@@ -124,7 +124,7 @@ impl<'t> Program<'t> for Reading<'t> {
         let params = at.and_then(|at| self.line(row)[at..].split_once('(')?.1.split_once(')')).map_or("", |(params, _)| params);
         let param = |text: &'t str| {
             let (name, of) = text.trim().split_once(' ').map_or((text.trim(), None), |(name, of)| (name, Some(of.into())));
-            Param { name: name.trim_start_matches('&').into(), of }
+            Param { name: name.trim_start_matches('&').into(), of, ..Param::default() }
         };
         Head { params: params.split(',').filter(|text| !text.is_empty()).map(param).collect(), return_type: None, ..Head::default() }
     }

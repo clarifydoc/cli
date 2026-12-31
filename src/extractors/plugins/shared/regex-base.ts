@@ -223,6 +223,8 @@ export interface RegexLangSpec {
   paramComments?: true;
   /** The most lines a wrapped parameter list is read over (12 where unset). A language whose empty list refuses a call's arguments states one no list reaches. */
   paramLines?: number;
+  /** Cuts a parameter list at its commas, where `splitBracketedArgs` would misread the language (a Rust lifetime's `'` opens no string). */
+  splitParams?: (list: string) => string[];
   /**
    * The language writes a member call without a receiver (Swift, Dart, Scala, Ruby): a bare call named like stdlib noise
    * (`delete(…)`, `format(…)`) states `CallInfo.bareSelf`, and reads as the enclosing type's own method when it declares one.
@@ -719,7 +721,7 @@ export function extractFunctionsWithSpec(lines: string[], spec: RegexLangSpec): 
         const calls = extractCallsFromBody(callLines, i + 1, endLine, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: i, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
         const fn: FunctionInfo = {
           name: rename ? rename(m[1], line) : m[1],
-          params: spec.extractParams?.(lines, i, m[1]) ?? extractParamsFromDeclaration(lines, i, m[1], spec.parseParam, false, spec.paramComments, spec.paramLines),
+          params: spec.extractParams?.(lines, i, m[1]) ?? extractParamsFromDeclaration(lines, i, m[1], spec.parseParam, false, spec.paramComments, spec.paramLines, spec.splitParams),
           returnType: spec.parseReturnType?.(line, line.indexOf(m[1], m.index ?? 0), lines, i) ?? null,
           isAsync: asyncCheck?.(line, lines, i) ?? false,
           isExported: isExported?.(line, m[1]) ?? true,
@@ -837,7 +839,7 @@ function functionsAfterHeaderLineClass(lines: string[], i: number, spec: RegexLa
       .map((c) => ({ ...c, line: c.line + i }));
     const fn: FunctionInfo = {
       name: rename ? rename(m[1], tail) : m[1],
-      params: extractParamsFromDeclaration(view, 0, m[1], spec.parseParam, false, spec.paramComments, spec.paramLines),
+      params: extractParamsFromDeclaration(view, 0, m[1], spec.parseParam, false, spec.paramComments, spec.paramLines, spec.splitParams),
       returnType: spec.parseReturnType?.(tail, at, view, 0) ?? null,
       isAsync: asyncCheck?.(tail, view, 0) ?? false,
       isExported: isExported?.(tail, m[1]) ?? true,
@@ -873,7 +875,7 @@ export function extractFunctionsFromParse(lines: string[], spec: RegexLangSpec, 
     const inline = at >= 0 ? (spec.inlineBodyColumn ?? inlineBodyColumn)(line, at + span.name.length) : -1;
     const fn: FunctionInfo = {
       name: span.name,
-      params: spec.extractParams?.(lines, i, span.name) ?? extractParamsFromDeclaration(lines, i, span.name, spec.parseParam, false, spec.paramComments, spec.paramLines),
+      params: spec.extractParams?.(lines, i, span.name) ?? extractParamsFromDeclaration(lines, i, span.name, spec.parseParam, false, spec.paramComments, spec.paramLines, spec.splitParams),
       returnType: spec.parseReturnType?.(line, at, lines, i) ?? null,
       isAsync: pattern?.isAsync?.(line, lines, i) ?? false,
       isExported: span.isExported ?? pattern?.isExported?.(line, span.name) ?? true,
@@ -1056,7 +1058,7 @@ export function extractClassesWithSpec(lines: string[], spec: RegexLangSpec): Cl
               const calls = extractCallsFromBody(callLines, methodStart + 1, methodEnd, spec.lineCommentPrefixes, spec.callPatterns, inline >= 0 ? { line: methodStart, column: inline } : undefined, spec.bareCallsAreSelf, spec.keywordsCaseSensitive);
               const method: FunctionInfo = {
                 name: rename ? rename(fm[1], bodyLine) : fm[1],
-                params: spec.extractParams?.(lines, methodStart, fm[1]) ?? extractParamsFromDeclaration(lines, methodStart, fm[1], spec.parseParam, false, spec.paramComments, spec.paramLines),
+                params: spec.extractParams?.(lines, methodStart, fm[1]) ?? extractParamsFromDeclaration(lines, methodStart, fm[1], spec.parseParam, false, spec.paramComments, spec.paramLines, spec.splitParams),
                 returnType: spec.parseReturnType?.(bodyLine, bodyLine.indexOf(fm[1], fm.index ?? 0), lines, methodStart) ?? null,
                 isAsync: asyncCheck?.(bodyLine, lines, methodStart) ?? false,
                 isExported: isExported?.(bodyLine, fm[1]) ?? true,
@@ -1238,10 +1240,12 @@ export function extractParamsFromDeclaration(
   comments = false,
   /** The most lines the list may span (`RegexLangSpec.paramLines`); a longer one reads as none. */
   maxLines = PARAM_LINES,
+  /** Cuts the list at its commas (`RegexLangSpec.splitParams`). */
+  split: (list: string) => string[] = splitBracketedArgs,
 ): ParamInfo[] {
   // Both ways of finding the list start at a `(` of this line.
   if (!lines[i]?.includes("(")) return [];
-  if (!comments) return readParamList(lines, i, name, parseParam, groups, maxLines) ?? [];
+  if (!comments) return readParamList(lines, i, name, parseParam, groups, maxLines, split) ?? [];
   // Nearly every list closes within a few lines, so a longer window is blanked only for one that does not.
   for (const span of maxLines > PARAM_LINES ? [PARAM_LINES, maxLines] : [maxLines]) {
     // Same line count and lengths, so the columns read still hold; with no `/` there is no comment to blank.
@@ -1249,7 +1253,7 @@ export function extractParamsFromDeclaration(
     const code = window.some((l) => l.includes("/"))
       ? blankStringAwareComments(window.join("\n"), { quotes: '"', stringsEndAtLine: true }).split("\n")
       : window;
-    const params = readParamList(code, 0, name, parseParam, groups, span);
+    const params = readParamList(code, 0, name, parseParam, groups, span, split);
     if (params) return params;
   }
   return [];
@@ -1259,7 +1263,7 @@ export function extractParamsFromDeclaration(
 const LIST_AFTER_NAME = /\]?\s*\(/y;
 
 /** The parameters of the list `extractParamsFromDeclaration` finds at `lines[i]`; null for one still open after `maxLines` lines. */
-function readParamList(lines: string[], i: number, name: string | null, parseParam: ParamParser, groups: boolean, maxLines: number): ParamInfo[] | null {
+function readParamList(lines: string[], i: number, name: string | null, parseParam: ParamParser, groups: boolean, maxLines: number, split: (list: string) => string[]): ParamInfo[] | null {
   const first = lines[i]!;
   let start = -1;
   if (name) {
@@ -1309,7 +1313,7 @@ function readParamList(lines: string[], i: number, name: string | null, parsePar
 
   const result: ParamInfo[] = [];
   if (!text.trim()) return result;
-  const pieces = splitBracketedArgs(text);
+  const pieces = split(text);
   for (const p of groups ? pieces.flatMap(ungroupParams) : pieces) {
     const param = parseParam(p);
     if (param && param.name && param.name.length > 0) result.push(param);
@@ -1907,7 +1911,7 @@ export function headerLineMethods(line: string, row: number, spec: RegexLangSpec
       : [];
     return {
       name: s.name,
-      params: extractParamsFromDeclaration([segment], 0, s.name, spec.parseParam),
+      params: extractParamsFromDeclaration([segment], 0, s.name, spec.parseParam, false, false, undefined, spec.splitParams),
       returnType: spec.parseReturnType?.(segment) ?? null,
       isAsync: s.pat.isAsync?.(segment) ?? false,
       isExported: s.pat.isExported?.(segment, s.name) ?? true,

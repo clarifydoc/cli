@@ -220,7 +220,7 @@ mod tests {
     }
 
     fn param<'t>(name: &'t str, of: &'t str) -> Param<'t> {
-        Param { name: name.into(), of: Some(of.into()) }
+        Param { name: name.into(), of: Some(of.into()), ..Param::default() }
     }
 
     #[test]

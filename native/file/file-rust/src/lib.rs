@@ -39,6 +39,7 @@ mod routes;
 mod rust_code;
 mod security_rules;
 mod source;
+mod state_wrappers;
 mod struct_receivers;
 mod syntax;
 mod taint;

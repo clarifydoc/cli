@@ -489,7 +489,7 @@ mod tests {
             env.results.insert("NewClub".into(), vec![Some("*Club".into()), Some("error".into())]);
             let mut library = LookupMap::new();
             library.insert("lo.ErrorsAs".to_string(), 0);
-            let params = params.iter().map(|(name, of)| Param { name: (*name).into(), of: Some((*of).into()) }).collect();
+            let params = params.iter().map(|(name, of)| Param { name: (*name).into(), of: Some((*of).into()), ..Param::default() }).collect();
             let body = text.body(0, lines, None);
             let given = Given { env: &env, receiver: Some(Receiver { name: Some("l"), of: "League" }), written: LookupMap::new(), library: &library };
             let scope = Scope::read(&body, params, given);

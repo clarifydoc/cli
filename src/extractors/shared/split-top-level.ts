@@ -9,6 +9,8 @@ export interface SplitTopLevelOptions {
   quotes?: string;
   /** The quote characters inside which a backslash skips the next character (default none). */
   escapes?: string;
+  /** A `'` opens a character where one stands (`','`, `'\\''`) and is code anywhere else (a Rust lifetime, `&'a`); leave it out of `quotes`. */
+  charLiterals?: boolean;
   /** Trim every piece. */
   trim?: boolean;
   /** What happens to the last piece when it is empty: `keep` it (so `""` gives `[""]`), drop it when `blank` (whitespace only; the default) or when `empty` (zero length). */
@@ -49,7 +51,8 @@ export function splitTopLevel(text: string, o: SplitTopLevelOptions = {}): strin
       else if (ch === quote) quote = "";
       continue;
     }
-    if (quotes.includes(ch)) quote = ch;
+    if (ch === "'" && o.charLiterals) i = Math.max(i, charLiteralEnd(text, i) - 1);
+    else if (quotes.includes(ch)) quote = ch;
     else if (o.lineComment && text.startsWith(o.lineComment, i)) {
       const nl = text.indexOf("\n", i);
       i = nl < 0 ? text.length : nl - 1; // the newline itself is still read, so `sep: "\n"` splits there
@@ -79,6 +82,14 @@ export function splitTopLevel(text: string, o: SplitTopLevelOptions = {}): strin
     return true;
   });
   return o.trim ? kept.map((p) => p.trim()) : kept;
+}
+
+const CHAR_LITERAL = /'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3}|.)|[^\\'\n])'/y;
+
+/** The index just past the character literal (`'x'`, `'\n'`, `'\u{1F600}'`) that starts at `i`, or -1: any other `'` is code. */
+export function charLiteralEnd(text: string, i: number): number {
+  CHAR_LITERAL.lastIndex = i;
+  return CHAR_LITERAL.test(text) ? CHAR_LITERAL.lastIndex : -1;
 }
 
 /** The opener and closer sets of a `brackets` string, built once per spelling (callers use a handful). */

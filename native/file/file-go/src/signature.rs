@@ -308,7 +308,7 @@ pub fn param<'x>(written: &Cow<'x, str>) -> Option<Param<'x>> {
         return None;
     }
     if !names_entry(trimmed) {
-        return Some(Param { name: "_".into(), of: Some(part_of(written, undecorated)) });
+        return Some(Param { name: "_".into(), of: Some(part_of(written, undecorated)), ..Param::default() });
     }
     let name_ends = |text: &str| text.find(is_space).unwrap_or(text.len());
     let name = part_of(written, |text| {
@@ -322,7 +322,7 @@ pub fn param<'x>(written: &Cow<'x, str>) -> Option<Param<'x>> {
     // Between two words of a type stands one blank.
     let is_plain = !of.contains(|c| c != ' ' && is_space(c)) && !of.contains("  ");
     let of = if is_plain { of } else { of.split(is_space).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ").into() };
-    Some(Param { name, of: Some(part_of(&of, undecorated)) })
+    Some(Param { name, of: Some(part_of(&of, undecorated)), ..Param::default() })
 }
 
 /// The parameters of a list: a name alone has the type that is said behind it.
@@ -338,7 +338,7 @@ pub fn grouped_params<'x>(written: &[Cow<'x, str>]) -> Vec<Param<'x>> {
     let mut of = None;
     for (param, entry) in params.iter_mut().zip(written).rev() {
         if bare.test(trim(entry)) {
-            *param = Param { name: part_of(entry, trim), of: of.clone() };
+            *param = Param { name: part_of(entry, trim), of: of.clone(), ..Param::default() };
         } else {
             of.clone_from(&param.of);
         }

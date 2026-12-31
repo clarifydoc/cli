@@ -5,7 +5,6 @@
 
 use std::borrow::Cow;
 
-use file_core::split_list;
 use file_program::{by_place, tell, tell_made, Class, ClassKind, Code, Forms, Function, Layout};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
@@ -15,9 +14,11 @@ use crate::class_bodies::{declared, fields_in, methods_in};
 use crate::generics::{begins_impl, function_head, head_of, names_of, substituted, Bounds, Impl};
 use crate::member_effects::Effects;
 use crate::module_privacy::{Item, Privacy};
+use crate::params::split_list;
 use crate::program::Program;
+use crate::state_wrappers::Used;
 use crate::type_steps::Stated;
-use crate::{element_types, text};
+use crate::{element_types, state_wrappers, text};
 
 /// How many lines the attributes above an `impl` can have, and the longest one of them.
 const ATTRIBUTES: usize = 12;
@@ -88,6 +89,8 @@ struct Reader<'t, 'r> {
     plain: &'r Code<'t>,
     privacy: Privacy<'t>,
     stated: Stated<'t>,
+    /// What the file's `use` lines name, where it uses a framework that wraps shared state.
+    used: Option<Used<'t>>,
 }
 
 /// What stands around a function: the bounds and names of its block, and the type of `self`.
@@ -111,7 +114,7 @@ impl<'t> Reader<'t, '_> {
     /// Writes the bounds of type parameters for them, and the type for `Self`, in what a function says of types. Then the
     /// names get their types that only its body tells.
     ///
-    // port: src/extractors/plugins/rust/classes.ts#resolveGenerics@1f40d0f50146
+    // port: src/extractors/plugins/rust/classes.ts#resolveGenerics@d72e07c24efd
     fn resolve(&self, function: &mut Function<'t>, around: Around<'t, '_>) {
         let head = function_head(&head_of(self.forms, function.line as usize - 1).text, &function.name);
         let names = names_of(&head).into_iter();
@@ -129,6 +132,9 @@ impl<'t> Reader<'t, '_> {
         function.locals.iter_mut().map(|local| &mut local.of).for_each(write);
         if function.end_line > function.line {
             element_types::add(function, &self.forms.raw, self.plain, &self.stated, around.own);
+        }
+        if let Some(used) = &self.used {
+            state_wrappers::add(function, used);
         }
     }
 
@@ -150,7 +156,7 @@ impl<'t> Reader<'t, '_> {
         }
     }
 
-    // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@6ec9c754f27f
+    // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@9385af5d019e
     fn read_declaration(&self, class: &mut Class<'t>) {
         let row = class.line as usize - 1;
         class.restricted_to = self.privacy.scope_of(class.line, &class.name, Item::Type).map(Into::into);
@@ -237,7 +243,7 @@ fn attributes<'t>(forms: &Forms<'t>, row: usize) -> Vec<Cow<'t, str>> {
 
 /// The traits that the attributes of a type write an `impl` of.
 ///
-// port: src/extractors/plugins/rust/classes.ts#derivedTraits@763609be71fe
+// port: src/extractors/plugins/rust/classes.ts#derivedTraits@2b865ccfd022
 fn derived(decorators: &[Cow<str>]) -> Vec<String> {
     let mut out = Vec::new();
     for attribute in decorators {
@@ -323,9 +329,9 @@ fn condition(decorators: &[Cow<str>]) -> Option<String> {
     (!written.is_empty()).then_some(written)
 }
 
-// port: src/extractors/plugins/rust/classes.ts#extractRustClasses@6ec9c754f27f
+// port: src/extractors/plugins/rust/classes.ts#extractRustClasses@9385af5d019e
 pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
-    let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default() };
+    let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default(), used: Used::of(forms) };
     let mut classes = declared(forms, program);
     classes.iter_mut().for_each(|class| reader.read_declaration(class));
     for class in &classes {
