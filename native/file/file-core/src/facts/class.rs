@@ -2,10 +2,11 @@
 
 use std::borrow::Cow;
 
-use file_core::facts::keys::{flag, names, text, text_list, write_keys, Order};
-use file_core::facts::Function;
-use file_core::{write_record, Record};
 use model::Writer;
+
+use super::keys::{flag, names, text, text_list, write_keys, Order};
+use super::Function;
+use crate::records::{write_record, Record};
 
 /// What a type is, where the TypeScript says it (`ClassInfo.kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,11 @@ pub struct Field<'t> {
     pub name: Cow<'t, str>,
     pub of: Option<Cow<'t, str>>,
     pub is_public: bool,
+    pub read_only: bool,
+    /// It is never without a value.
+    pub required: bool,
+    /// The field of another type that it is said to be a copy of.
+    pub copy_of: Option<&'t str>,
     pub decorators: Vec<Cow<'t, str>>,
     pub markers: Vec<Cow<'t, str>>,
     /// The part of a request that the framework puts there: what it is, and by what name.
@@ -83,7 +89,9 @@ impl Record for Field<'_> {
         out.key("type").text_or_null(self.of.as_deref());
         out.key("visibility").text(if self.is_public { "public" } else { "private" });
         out.key("isStatic").boolean(false);
-        out.key("isReadonly").boolean(false);
+        out.key("isReadonly").boolean(self.read_only);
+        flag(out, "isRequired", self.required);
+        text(out, "ref", self.copy_of);
         names(out, "decorators", &self.decorators);
         names(out, "markers", &self.markers);
         if let Some((kind, name)) = &self.bound_from {

@@ -7,7 +7,6 @@ use model::{begins_name, is_space, is_word_byte};
 use crate::code::Blanked;
 use crate::facts::Function;
 use crate::lines::Line;
-use crate::records::TypeReference;
 
 /// The complexity of each function, which has a body of its own: one, and one for each branch, logical operator and conditional value in its body.
 ///
@@ -104,27 +103,14 @@ fn closes(behind: &str) -> bool {
     js_regex!(r"^\s+(?:if|do|select|while|for|case|match|loop|try|with)\b", "i").test(behind)
 }
 
-/// The types that the functions name in a call of one of their members, each once a line. A function is its name and its
-/// calls, a call its name and its line. No language that is read here has an import prefix that leads to a class.
+/// The types that a function names in a call of one of their members, each once a line, with that line. No language that is
+/// read here has an import prefix that leads to a class.
 ///
-// port: src/core/type-reference-extractor.ts#extractTypeReferences@c6e043913295
 // port: src/core/type-reference-extractor.ts#emitClassMethodCallRefs@e469c88e8225
-pub fn type_references<'f, C>(functions: impl Iterator<Item = (&'f str, C)>, builtin_types: &[&str]) -> Vec<TypeReference<'f>>
-where
-    C: Iterator<Item = (&'f str, u32)>,
-{
-    let mut found: Vec<TypeReference> = Vec::new();
-    for (function, calls) in functions {
-        let mut seen = LookupSet::default();
-        for (call, line) in calls {
-            let Some(name) = named_type(call).filter(|name| !builtin_types.contains(name)) else { continue };
-            if seen.insert((name, line)) {
-                let symbol = function.into();
-                found.push(TypeReference { raw: name, name, usage: "instantiation", line, symbol, confidence: "INFERRED", class: None });
-            }
-        }
-    }
-    found
+pub fn called_types<'f>(function: &'f Function, builtin_types: &[&str]) -> Vec<(&'f str, u32)> {
+    let mut seen = LookupSet::default();
+    let named = function.calls.iter().filter_map(|call| Some((named_type(&call.name)?, call.line)));
+    named.filter(|(name, line)| !builtin_types.contains(name) && seen.insert((*name, *line))).collect()
 }
 
 /// `Kit` of `Kit.map` and of `Kit::map`.

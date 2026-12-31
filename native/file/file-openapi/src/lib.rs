@@ -24,9 +24,9 @@ fn read(reading: &Reading, facts: &mut Facts) {
     facts.list("routes", &requests::Shared::of(root).routes());
     // The schemas that the document declares, and which hold others.
     let entities: Vec<Class> = schemas::named_schemas(root).map(|(name, schema)| schemas::entity(name, schema)).collect();
-    let known: LookupSet<&str> = entities.iter().map(|class| class.name).collect();
+    let known: LookupSet<&str> = entities.iter().map(|class| &*class.name).collect();
     let relations = schemas::relations(root, &known);
-    facts.classes(entities, &relations);
+    facts.classes(&entities, &relations);
     match described(reading.text, reading.path) {
         Some(Described::Channels) => read_channels(root, &relations, facts),
         Some(Described::Schema) => read_schema(root, reading.path, &relations, facts),
@@ -39,7 +39,7 @@ fn read_channels(root: Node, declared: &[Relation], facts: &mut Facts) {
     let channels = Channels::read(root);
     let relations = channels.relations();
     facts.after();
-    facts.classes(channels.entities(), if relations.is_empty() { declared } else { &relations });
+    facts.classes(&channels.entities(), if relations.is_empty() { declared } else { &relations });
     facts.list("busContracts", &channels.contracts);
 }
 
@@ -50,5 +50,5 @@ fn read_schema(root: Node, path: &str, declared: &[Relation], facts: &mut Facts)
     let mut relations = Vec::new();
     schemas::relations_of(name, root, &LookupSet::new(), &mut relations);
     facts.after();
-    facts.classes(vec![schemas::entity(name, root)], if relations.is_empty() { declared } else { &relations });
+    facts.classes(&[schemas::entity(name, root)], if relations.is_empty() { declared } else { &relations });
 }

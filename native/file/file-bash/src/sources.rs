@@ -146,7 +146,7 @@ fn request<'t>(node: Node<'t>, client: &str, kinds: &Kinds) -> Option<DataSource
     Some(DataSource {
         kind: "api-call",
         name: format!("{verb} {target}").into(),
-        target: target.into(),
+        target: Some(target.into()),
         base_env: base.and_then(|base| base.get(1)).filter(|variable| js_regex!(r"^[A-Z][A-Z0-9_]*$").test(*variable)),
         ..DataSource::default()
     })

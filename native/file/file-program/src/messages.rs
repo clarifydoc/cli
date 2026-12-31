@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::data::DataSource;
+use file_core::facts::DataSource;
 
 /// A message that Dapr's kit sends or takes: the topic is where the two ends meet.
 ///

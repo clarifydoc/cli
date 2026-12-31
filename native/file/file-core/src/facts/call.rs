@@ -1,6 +1,7 @@
 //! A call of a function's body, and the list of them.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
 use model::Writer;
 
@@ -127,25 +128,8 @@ impl<'t> Call<'t> {
     }
 
     pub fn facts(&self) -> &CallFacts<'t> {
-        const NONE: &CallFacts = &CallFacts {
-            constructs: false,
-            is_passed: false,
-            fallback_name: None,
-            fallback_of: None,
-            fallback_trait: None,
-            bound_locally: false,
-            receiver_type: None,
-            arguments: Vec::new(),
-            receiver_is_element: false,
-            noise_named: false,
-            argument_sources: Vec::new(),
-            receiver_untyped: false,
-            receiver_from: None,
-            reaches: Reaches::Internal,
-            member: None,
-            order: Order::new(),
-        };
-        self.more.as_deref().unwrap_or(NONE)
+        static NONE: LazyLock<CallFacts> = LazyLock::new(CallFacts::default);
+        self.more.as_deref().unwrap_or(&NONE)
     }
 
     pub fn facts_mut(&mut self) -> &mut CallFacts<'t> {

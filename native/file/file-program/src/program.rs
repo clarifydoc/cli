@@ -5,12 +5,11 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use file_core::docs::DocComments;
-use file_core::facts::{Function, Import, Param};
+use file_core::facts::{Class, Function, Import, Param};
 use file_core::{Facts, File};
 use js_regex::JsRegex;
 use model::Writer;
 
-use crate::class::Class;
 use crate::entities::Entities;
 use crate::forms::{Forms, Lexicon};
 use crate::metrics::Blocks;

@@ -51,6 +51,7 @@ pub fn fields<'x>(member: &'x str) -> Vec<Field<'x>> {
             decorators,
             markers: vec!["embedded".into()],
             bound_from,
+            ..Field::default()
         }];
     }
     let Some(named) = js_regex!(r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s+(\S.*)$").exec(text, 0) else { return Vec::new() };
@@ -66,6 +67,7 @@ pub fn fields<'x>(member: &'x str) -> Vec<Field<'x>> {
         decorators: decorators.clone(),
         markers: Vec::new(),
         bound_from: bound_from.clone(),
+        ..Field::default()
     };
     names.map(field).collect()
 }
@@ -87,6 +89,7 @@ pub fn owned_fields<'y>(member: &str) -> Vec<Field<'y>> {
         decorators: field.decorators.into_iter().map(own).collect(),
         markers: field.markers.into_iter().map(own).collect(),
         bound_from: field.bound_from.map(|(kind, name)| (kind, own(name))),
+        ..Field::default()
     };
     fields(member).into_iter().map(owned).collect()
 }

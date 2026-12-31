@@ -1,10 +1,9 @@
 //! The statements in SQL that stand in strings, one line after the other. What one of them says is read by
 //! `file_core::queries`.
 
+use file_core::facts::DataSource;
 use file_core::queries::{accesses, opens_statement};
 use js_regex::js_regex;
-
-use crate::data::DataSource;
 
 /// The texts of the strings of a line with a space between them, and whether there is one. A name of capitals between two
 /// strings, or at the head of the line, stands for a text of its own.
@@ -66,7 +65,7 @@ pub fn sources<'l>(lines: impl Iterator<Item = &'l str>) -> Vec<DataSource<'stat
     let mut open: Option<(String, u32)> = None;
     let mut end = |open: &mut Option<(String, u32)>| {
         if let Some((text, line)) = open.take() {
-            all.extend(accesses(&text).into_iter().map(|access| DataSource::from(access.record(line))));
+            all.extend(accesses(&text).into_iter().map(|access| access.record(line)));
         }
     };
     for (row, line) in lines.enumerate() {

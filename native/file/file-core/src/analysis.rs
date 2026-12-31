@@ -7,7 +7,7 @@ use crate::code::Blanked;
 use crate::frameworks::FrameworkHints;
 use crate::functions::{functions, setup};
 use crate::lines::Texts;
-use crate::measures::{complexities, type_references};
+use crate::measures::complexities;
 use crate::of_text::{is_test, OfText};
 use crate::records::{write_export, write_record, Facts};
 use crate::source::Source;
@@ -137,19 +137,12 @@ fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, 
     write_items(&mut out, &std::mem::take(&mut facts.exports).finish());
     out.close(Kind::List);
     out.key("functions").list(&functions, write_record);
-    let of_classes = std::mem::take(&mut facts.type_references).finish();
     facts.write_lists(&mut out);
     of_text.write_lines(&mut out);
     of_text.write_flags(&mut out);
     of_text.write_issues(&mut out, file.path);
-    let references =
-        type_references(functions.iter().map(|function| (&*function.name, function.calls.iter().map(|call| (&*call.name, call.line)))), file.builtin_types);
-    if !(references.is_empty() && of_classes.is_empty()) {
-        out.key("typeReferences").open(Kind::List);
-        write_items(&mut out, &of_classes);
-        references.iter().for_each(|reference| reference.write(&mut out, file.path));
-        out.close(Kind::List);
-    }
+    functions.iter().for_each(|function| facts.references.calls(function, &function.name, None));
+    facts.references.write(&mut out);
     let measured: Vec<_> = functions[exported..].iter().zip(complexities).collect();
     out.some_list("complexities", &measured, |out, (function, complexity)| {
         out.open(Kind::Object);
@@ -181,9 +174,11 @@ mod tests {
     use model::{SecurityCategory, SecuritySeverity};
 
     use super::*;
+    use crate::facts::{Class, Field, Relation};
     use crate::marks::{Mark, Word};
     use crate::pieces::file;
-    use crate::records::{Class, Field, Record, Relation, SaidBy};
+    use crate::records::Record;
+    use crate::references::References;
     use crate::security::{Rule, Search};
 
     /// A language whose files name others, `needs <path>` on a line of its own, and those others again.
@@ -247,8 +242,8 @@ mod tests {
         assert_eq!((of(false, &["Text"]), of(true, &["Kit"])), ((true, false), (false, true)));
     }
 
-    /// A language with words, rules and records of its own: a line is `squad <name>`, or `entity <name>`,
-    /// with ` of <field> <type>; <field> <type>` behind it.
+    /// A language with words, rules and records of its own: a line is `squad <name>`, with ` of <field> <type>; <field> <type>`
+    /// behind it.
     const CLUB: Spec = Spec { search: club_search, facts: Some(squads), ..Spec::NONE };
 
     fn club_search() -> &'static Search {
@@ -276,21 +271,14 @@ mod tests {
         let mut names = Vec::new();
         let mut squads = Vec::new();
         for (line, text) in (1..).zip(reading.lines.iter().map(|line| line.text)) {
-            let (markers, squad): (&[&str], _) = match (text.strip_prefix("squad "), text.strip_prefix("entity ")) {
-                (Some(squad), _) => (&[], squad),
-                (_, Some(squad)) => (&["entity"], squad),
-                _ => continue,
-            };
+            let Some(squad) = text.strip_prefix("squad ") else { continue };
             let (name, fields) = squad.split_once(" of ").unwrap_or((squad, ""));
-            let fields = fields.split("; ").filter_map(|field| field.split_once(' ')).map(|(name, of)| Field { name, of: Some(of.into()), ..Field::default() });
+            let fields = fields.split("; ").filter_map(|field| field.split_once(' ')).map(|(name, of)| Field::column(name, Some(of)));
             names.push(Name(name));
-            squads.push(Class { name, markers, fields: fields.collect(), line, end_line: line, ..Class::default() });
+            squads.push(Class { name: name.into(), fields: fields.collect(), is_exported: true, line, end_line: line, ..Class::default() });
         }
         if !squads.is_empty() {
-            facts.classes(
-                squads,
-                &[Relation { from_entity: "First", from_field: "hidden", to_entity: "Coach", many: false, orm: "club", said_by: SaidBy::Schema }],
-            );
+            facts.classes(&squads, &[Relation::certain("First", "hidden", "Coach")]);
         }
         facts.list("routes", &names);
         facts.list("testSuites", &names);
@@ -353,18 +341,18 @@ mod tests {
 
     #[test]
     fn a_class_names_what_it_takes_over_from() {
-        let squad = |name, fields: &[(&'static str, &'static str)]| Class {
-            name,
-            extends: Some("Side"),
-            implements: vec!["League.Coach<Kit>", "Fan", "Club"],
-            fields: fields.iter().map(|(name, of)| Field { name, of: Some((*of).into()), ..Field::default() }).collect(),
+        let squad = |name: &'static str, fields: &[(&'static str, &'static str)]| Class {
+            name: name.into(),
+            extends: Some("Side".into()),
+            implements: ["League.Coach<Kit>", "Fan", "Club"].map(Into::into).into(),
+            fields: fields.iter().map(|&(name, of)| Field::column(name, Some(of))).collect(),
             line: 3,
             end_line: 3,
             ..Class::default()
         };
-        let to = |from_field, to_entity| Relation { from_entity: "Home", from_field, to_entity, many: false, orm: "club", said_by: SaidBy::Schema };
         let names = |facts: &mut Facts| {
-            let json = std::mem::take(&mut facts.type_references).finish();
+            let references = std::mem::replace(&mut facts.references, References::new("", &[]));
+            let json = Writer::text_of(|out| references.write(out));
             let of = |reference: &str| {
                 ["typeName", "usageKind", "sourceSymbol"]
                     .map(|key| reference.split(&format!(r#""{key}":""#)).nth(1).unwrap().split('"').next().unwrap().to_string())
@@ -373,42 +361,17 @@ mod tests {
             json.split("},").map(of).collect::<Vec<_>>().join(", ")
         };
         let mut facts = Facts::new("a.club", false, &["Text"]);
-        facts.classes(vec![squad("Home", &[("hidden", "Text"), ("kit", "Kit")])], &[to("coach", "Coach")]);
+        facts.classes(&[squad("Home", &[("hidden", "Text"), ("kit", "Kit")])], &[Relation::certain("Home", "coach", "Coach")]);
         assert_eq!(names(&mut facts), "Side extends Home, Fan implements Home, Club implements Home, Coach field Home.coach, Kit field Home.kit");
         // A reading that comes behind keeps the exports of the one before it and every field.
         let mut facts = Facts::new("a.club", false, &["Text"]);
-        let entity = Class { markers: &["entity"], ..squad("Home", &[("hidden", "Kit")]) };
-        facts.classes(vec![squad("Away", &[("kit", "Cup")])], &[]);
+        facts.classes(&[squad("Away", &[("kit", "Cup")])], &[]);
         facts.after();
-        facts.classes(vec![entity], &[]);
+        facts.classes(&[squad("Home", &[("hidden", "Kit")])], &[]);
         assert!(facts.of("classes").unwrap().contains(r#""name":"hidden""#));
-        facts.classes(Vec::new(), &[]);
+        facts.classes(&[], &[]);
         assert!(facts.of("classes").is_none());
         assert!(facts.exports.finish().contains("Away"));
-    }
-
-    #[test]
-    fn what_a_mapper_takes_for_another_entity_is_no_column() {
-        let squad = |name, markers| {
-            let fields = ["coach", "coachId", "kit", "rival", "goals"].map(|name| Field { name, of: Some("Text".into()), ..Field::default() });
-            Class { name, markers, fields: fields.into(), line: 1, end_line: 1, ..Class::default() }
-        };
-        let to = |from_entity, from_field, said_by| Relation { from_entity, from_field, to_entity: "Coach", many: false, orm: "club", said_by };
-        let mapper = |foreign_key| SaidBy::Mapper { foreign_key };
-        let relations = [
-            to("Home", "coach", mapper(Some("coachId"))),
-            to("Home", "coachId", mapper(None)),
-            to("Home", "kit", mapper(None)),
-            to("Home", "rival", SaidBy::Schema),
-            to("Away", "goals", mapper(None)),
-            to("Bench", "goals", mapper(None)),
-        ];
-        let mut facts = Facts::new("a.club", false, &[]);
-        facts.classes(vec![squad("Home", &["entity"]), squad("Away", &["entity"]), squad("Bench", &[])], &relations);
-        let fields = |json: &str| ["coach", "coachId", "kit", "rival", "goals"].map(|name| json.contains(&format!(r#"{{"name":"{name}","type""#)));
-        let classes: Vec<_> = facts.of("classes").unwrap().split(r#""markers""#).skip(1).map(fields).collect();
-        assert_eq!(classes, [[false, true, false, true, true], [true, true, true, true, false], [true; 5]]);
-        assert!(facts.of("entityRelations").unwrap().contains(r#""cardinality":"many-to-one","foreignKey":"coachId","orm":"club""#));
     }
 
     #[test]

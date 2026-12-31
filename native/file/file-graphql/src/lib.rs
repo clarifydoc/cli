@@ -8,7 +8,7 @@ mod schema;
 mod text;
 mod tokens;
 
-use file_core::{Facts, Reading, Relation, SaidBy, Spec};
+use file_core::{Facts, Reading, Relation, Spec};
 use lookup::LookupSet;
 
 use records::{entity, Route};
@@ -24,7 +24,7 @@ fn read(reading: &Reading, facts: &mut Facts) {
     let types = schema::types(reading.whole());
     facts.list("routes", &routes(&types));
     let entities: Vec<&SchemaType> = types.iter().filter(|of| of.is_entity()).collect();
-    facts.classes(entities.iter().copied().map(entity).collect(), &relations(&entities));
+    facts.classes(&entities.iter().copied().map(entity).collect::<Vec<_>>(), &relations(&entities));
     facts.list("dataSources", &document::requests(&text::without_descriptions(reading.whole())));
 }
 
@@ -44,12 +44,9 @@ fn relations<'t>(entities: &[&'t SchemaType<'t>]) -> Vec<Relation<'t>> {
             let to = field.named();
             if !BUILTIN.contains(&to) && known.contains(to) && to != of.name {
                 relations.push(Relation {
-                    from_entity: of.name,
-                    from_field: field.name,
-                    to_entity: to,
-                    many: field.kind.contains('['),
+                    cardinality: if field.kind.contains('[') { "one-to-many" } else { "many-to-one" },
                     orm: "graphql",
-                    said_by: SaidBy::Schema,
+                    ..Relation::certain(of.name, field.name, to)
                 });
             }
         }

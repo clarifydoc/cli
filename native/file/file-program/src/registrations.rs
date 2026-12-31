@@ -3,11 +3,10 @@
 use std::borrow::Cow;
 
 use file_core::facts::keys::{flag, maybe_texts, names, text, write_keys, Order};
+use file_core::facts::BaseRef;
 use file_core::Record;
 use js_regex::js_regex;
 use model::Writer;
-
-use crate::data::BaseRef;
 
 /// The type that stands for an interface (`DiBinding`).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

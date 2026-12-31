@@ -4,14 +4,13 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use file_core::facts::{Call, CallList, Flow, Function};
+use file_core::facts::{Call, CallList, Class, Flow, Function};
 use file_core::Line;
 use js_regex::{escape, js_regex};
 use lookup::{LookupMap, LookupSet};
 use model::depth_of;
 
 use crate::attributes::attributes_above;
-use crate::class::Class;
 use crate::forms::{blanked_text, Forms};
 use crate::parsed::Span;
 use crate::program::{Declared, Draft, Language, Program};

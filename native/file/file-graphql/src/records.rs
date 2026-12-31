@@ -8,13 +8,9 @@ use crate::schema::{Field, SchemaType};
 /// A type that holds data.
 // port: src/extractors/plugins/shared/graphql-sdl.ts#extractGraphqlEntities@16518e1c5633
 pub fn entity<'t>(of: &'t SchemaType) -> Class<'t> {
-    let fields = of.fields.iter().map(|field| file_core::Field {
-        name: field.name,
-        of: Some((&*field.kind).into()),
-        required: field.kind.ends_with('!'),
-        ..Default::default()
-    });
-    Class { name: of.name, markers: &["entity", "graphql"], fields: fields.collect(), line: of.line, end_line: of.line, ..Class::default() }
+    let fields =
+        of.fields.iter().map(|field| file_core::Field { required: field.kind.ends_with('!'), ..file_core::Field::column(field.name, Some(&field.kind)) });
+    Class { fields: fields.collect(), line: of.line, end_line: of.line, ..Class::entity(of.name, "graphql") }
 }
 
 /// A field of a root type: what a client asks for with `POST`, by the name of the field.

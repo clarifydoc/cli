@@ -2,12 +2,11 @@
 
 use std::borrow::Cow;
 
-use file_core::facts::{Call, Function, Import, Local};
+use file_core::facts::{Call, Class, Function, Import, Local};
 use file_core::is_type_shaped;
 use lookup::{LookupMap, LookupSet};
 use model::{is_word, receiver_type, without_space};
 
-use crate::class::Class;
 use crate::program::{Draft, Language};
 
 type Names<'t> = LookupSet<Cow<'t, str>>;

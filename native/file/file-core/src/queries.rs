@@ -8,8 +8,8 @@ use js_regex::{dynamic, escape, js_regex, Match};
 use lookup::{LookupMap, LookupSet};
 use model::is_word_byte;
 
+use crate::facts::DataSource;
 use crate::flags::head;
-use crate::records::DataSource;
 
 /// A table or a routine that a statement touches.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,7 +33,18 @@ impl Access {
         let table = (!self.routine).then(|| Cow::Owned(self.name.clone()));
         let access = if self.routine { None } else { verb_access(&self.verb) };
         let (routine, joined) = (self.routine, self.joined);
-        DataSource { kind: "database", name: self.verb, target: self.name.into(), routine, access, entity: table, joined, line, ..DataSource::default() }
+        DataSource {
+            kind: "database",
+            name: self.verb,
+            target: Some(self.name.into()),
+            routine,
+            access,
+            entity: table,
+            joined,
+            line,
+            order: vec![("access", "routine")],
+            ..DataSource::default()
+        }
     }
 }
 

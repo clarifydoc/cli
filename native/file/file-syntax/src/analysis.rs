@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use file_core::docs::{DocComments, Docs};
-use file_core::{is_test, type_references, write_record, Answer, DataSource, Facts, File, FrameworkHints, Function, OfText, Source, Spec, SETUP};
+use file_core::{called_types, is_test, write_record, Answer, DataSource, Facts, File, FrameworkHints, Function, OfText, References, Source, Spec, SETUP};
 use file_tree::{LanguageFn, Tree};
 use js_regex::{js_regex, units};
 use lookup::LookupSet;
@@ -109,17 +109,16 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     });
     of_text.write_issues(&mut out, file.path);
     // port: src/core/file-analyzer.ts#mergeTypeRefs@5c2a59d395a9
-    let references = type_references(
-        found.functions.iter().map(|function| (&*function.name, function.calls.iter().map(|call| (&*call.name, call.line)))),
-        file.builtin_types,
-    );
+    let mut references = References::new(file.path, file.builtin_types);
     let mut seen = LookupSet::default();
-    let references: Vec<_> = references.iter().filter(|reference| seen.insert((reference.name, reference.line, &*reference.symbol))).collect();
-    if !references.is_empty() {
-        out.key("typeReferences").open(Kind::List);
-        references.iter().for_each(|reference| reference.write(&mut out, file.path));
-        out.close(Kind::List);
+    for function in &found.functions {
+        for (name, line) in called_types(function, file.builtin_types) {
+            if seen.insert((name, line, &*function.name)) {
+                references.called(name, line, &function.name, None);
+            }
+        }
     }
+    references.write(&mut out);
     out.close(Kind::Object);
     Ok(out.finish())
 }
@@ -163,5 +162,5 @@ fn directives(text: &str) -> impl Iterator<Item = DataSource<'_>> {
                 matches!((line[..at].chars().next_back(), line[at + name.len()..].chars().next()), (Some('\''), Some('\'')) | (Some('"'), Some('"')))
             })
         })
-        .map(|(name, target)| DataSource { kind: "prop", name: name.into(), target: target.into(), line: 1, ..DataSource::default() })
+        .map(|(name, target)| DataSource { kind: "prop", name: name.into(), target: Some(target.into()), line: 1, ..DataSource::default() })
 }

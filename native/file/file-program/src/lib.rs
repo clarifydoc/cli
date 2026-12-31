@@ -8,10 +8,8 @@ mod alias_flow;
 mod analysis;
 mod attributes;
 mod body;
-mod class;
 mod code;
 mod core_type;
-mod data;
 mod declared;
 mod entities;
 mod forms;
@@ -27,7 +25,6 @@ mod parsed;
 mod program;
 mod receivers;
 mod recorder;
-mod references;
 mod registrations;
 mod route;
 pub mod sql_strings;
@@ -39,20 +36,18 @@ mod uses;
 mod verbs;
 
 pub use file_core::facts::{
-    ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, Cell, FieldUse, Flow, Function, Generic, Handed, Import, Local, Origin, Param, Reaches,
-    ReceiverSource, RequestAccess, Response, Test,
+    ArgumentOrigin, ArgumentSource, BaseRef, Call, CallFacts, CallList, Cell, Class, ClassKind, DataSource, Field, FieldUse, Flow, Function, Generic, Handed,
+    Import, Local, Origin, Param, Reaches, ReceiverSource, Relation, RequestAccess, Response, Said, Test, WhereField, WhereObject,
 };
 
 pub use alias_flow::{AliasFlow, Flowed};
 pub use analysis::read;
 pub use attributes::attributes_above;
 pub use body::{inline_body_column, Body};
-pub use class::{Class, ClassKind, Field};
 pub use code::Code;
 pub use core_type::core_type;
-pub use data::{BaseRef, DataSource, WhereField, WhereObject};
 pub use declared::{Named, Variable};
-pub use entities::{Entities, Relation, Said};
+pub use entities::Entities;
 pub use forms::{blank_group_word, blank_range, blanked_text, character_literal, code_of, cover, cover_word, spans_of, Blankings, Forms, Lexicon, Quoted};
 pub use functions::{move_methods, of_line, place_of_name};
 pub use http_status::status_code;

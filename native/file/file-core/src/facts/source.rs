@@ -2,10 +2,11 @@
 
 use std::borrow::Cow;
 
-use file_core::facts::keys::{flag, names, text, whole, write_keys, Order};
-use file_core::facts::Origin;
-use file_core::{write_record, Record};
 use model::Writer;
+
+use super::keys::{flag, names, text, whole, write_keys, Order};
+use super::Origin;
+use crate::records::{write_record, Record};
 
 /// A request, a statement, a message (`DataSourceInfo`).
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -34,6 +35,8 @@ pub struct DataSource<'t> {
     pub where_objects: Vec<WhereObject<'t>>,
     /// The server that a request goes to, where the file says it.
     pub base: Option<BaseRef<'t>>,
+    /// The variable that holds that server.
+    pub base_env: Option<&'t str>,
     pub order: Order,
 }
 
@@ -45,7 +48,7 @@ pub struct BaseRef<'t> {
 }
 
 impl BaseRef<'_> {
-    pub(crate) fn write_to(&self, out: &mut Writer) {
+    pub fn write_to(&self, out: &mut Writer) {
         out.object(|out| {
             out.key("kind").text(self.kind);
             out.key("key").text(&self.key);
@@ -69,25 +72,6 @@ pub struct WhereObject<'t> {
     pub origin: Origin<'t>,
     /// The fields that the function gives a value itself.
     pub except: Vec<Cow<'t, str>>,
-}
-
-/// What a statement in SQL touches.
-impl<'t> From<file_core::DataSource<'t>> for DataSource<'t> {
-    fn from(source: file_core::DataSource<'t>) -> Self {
-        DataSource {
-            kind: source.kind,
-            name: source.name,
-            target: Some(source.target),
-            entity: source.entity,
-            access: source.access,
-            routine: source.routine,
-            joined: source.joined,
-            line: source.line,
-            column: source.column,
-            order: vec![("access", "routine")],
-            ..DataSource::default()
-        }
-    }
 }
 
 impl Record for DataSource<'_> {
@@ -116,6 +100,7 @@ impl Record for DataSource<'_> {
                         base.write_to(out.key(key));
                     }
                 }),
+                ("baseEnv", |of, key, out| text(out, key, of.base_env)),
             ],
             &self.order,
             out,
@@ -142,7 +127,7 @@ impl Record for WhereObject<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use file_core::pieces::json;
+    use crate::pieces::json;
 
     #[test]
     fn a_statement_says_what_it_filters_on() {
@@ -178,8 +163,8 @@ mod tests {
 
     #[test]
     fn a_statement_in_sql_is_a_source() {
-        let hits = file_core::queries::accesses("SELECT name FROM clubs JOIN players ON 1 = 1");
-        let sources: Vec<_> = hits.into_iter().map(|hit| json(&DataSource::from(hit.record(7)))).collect();
+        let hits = crate::queries::accesses("SELECT name FROM clubs JOIN players ON 1 = 1");
+        let sources: Vec<_> = hits.into_iter().map(|hit| json(&hit.record(7))).collect();
         assert_eq!(
             sources,
             [

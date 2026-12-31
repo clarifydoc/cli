@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use file_core::{Class, Field, Node, Relation, SaidBy};
+use file_core::{Class, Field, Node, Relation};
 use js_regex::js_regex;
 use lookup::LookupSet;
 use model::{begins_name, only};
@@ -115,11 +115,11 @@ pub fn entity<'t>(name: &'t str, schema: Node<'t>) -> Class<'t> {
     let required = with_parts(schema).filter_map(|of| of.get("required")).flat_map(|names| names.items()).filter_map(|name| name.value());
     let required: LookupSet<&str> = required.filter(|name| !name.is_empty()).collect();
     let fields = fields(schema).map(|(name, field)| Field {
-        name,
         of: type_text(Some(field)),
         read_only: field.text("readOnly") == Some("true"),
         required: required.contains(name),
         copy_of: field.said("$ref").filter(|to| is_field_of_another(to)),
+        ..Field::column(name, None)
     });
     let mut parents: Vec<&str> = Vec::new();
     let mut seen: LookupSet<&str> = [name].into_iter().collect();
@@ -130,13 +130,12 @@ pub fn entity<'t>(name: &'t str, schema: Node<'t>) -> Class<'t> {
     }
     let mut parents = parents.into_iter();
     Class {
-        name,
-        extends: parents.next(),
-        implements: parents.collect(),
-        markers: &["entity", "openapi"],
+        extends: parents.next().map(Cow::Borrowed),
+        implements: parents.map(Cow::Borrowed).collect(),
         fields: fields.collect(),
         line: schema.line(),
         end_line: schema.line(),
+        ..Class::entity(name, "openapi")
     }
 }
 
@@ -164,7 +163,8 @@ pub fn relations_of<'t>(name: &'t str, schema: Node<'t>, known: &LookupSet<&str>
         let Some(to) = one.or(several) else { continue };
         let said = if one.is_some() { itself } else { each };
         if to != name && (known.contains(to) || said.is_some_and(is_file)) {
-            relations.push(Relation { from_entity: name, from_field: field, to_entity: to, many: several.is_some(), orm: "openapi", said_by: SaidBy::Schema });
+            let cardinality = if several.is_some() { "one-to-many" } else { "many-to-one" };
+            relations.push(Relation { cardinality, orm: "openapi", ..Relation::certain(name, field, to) });
         }
     }
 }

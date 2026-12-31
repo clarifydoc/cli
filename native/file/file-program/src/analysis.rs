@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_core::docs::Docs;
 use file_core::facts::{CallList, Import, Reaches};
-use file_core::{complexity, is_test, write_export, write_record, Answer, Blanked, Facts, File, FrameworkHints, OfText, Source, Spec, SETUP};
+use file_core::{complexity, is_test, write_export, write_record, Answer, Blanked, Facts, File, FrameworkHints, OfText, References, Source, Spec, SETUP};
 use js_regex::{js_regex, units};
 use lookup::LookupMap;
 use model::{is_space, Kind, Writer};
@@ -16,7 +16,6 @@ use crate::metrics;
 use crate::parsed::{decode, Tree};
 use crate::program::{Draft, Language, Program, Texts};
 use crate::receivers;
-use crate::references;
 use crate::taint::Taint;
 
 /// The longest text that is parsed, in UTF-16 units.
@@ -196,7 +195,10 @@ fn analysis<'t, L: Language>(
         taint.write(&mut out);
     }
     of_text.write_issues(&mut out, file.path);
-    references::write(&mut out, &draft, &relations, file.builtin_types, file.path);
+    let mut references = References::new(file.path, file.builtin_types);
+    references.classes(&draft.classes, &relations);
+    draft.functions.iter().for_each(|function| references.function(function));
+    references.write(&mut out);
     write_complexities::<L>(&mut out, forms, &draft);
     write_warnings(&mut out, &imports);
     out.close(Kind::Object);
