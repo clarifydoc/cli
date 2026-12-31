@@ -231,7 +231,7 @@ pub fn handler(line: &str) -> Option<Handler> {
 
 /// Whether a line is the label of an arm.
 ///
-// port: src/core/control-flow-regex.ts#switchBody@8b8284072133
+// port: src/core/control-flow-regex.ts#switchBody@c9f0ccdfef2f
 pub fn is_label(line: &str) -> bool {
     line.starts_with("default") || line.strip_prefix("case").is_some_and(|rest| rest.starts_with(is_space))
 }

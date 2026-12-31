@@ -1482,9 +1482,7 @@ export function blankStringLiterals(line: string, commentPrefixes: readonly stri
         }
       }
       if (close < 0) return out + line.slice(from);
-      // `$"Hi {name.Trim()}"` (C#/VB interpolation, also `$@"…"`/`@$"…"`).
-      const braceHoles = /\$@?$|@\$$/.test(line.slice(Math.max(0, i - 2), i));
-      out += line.slice(from, i) + c + keepInterpolations(line.slice(i + 1, close), braceHoles) + c;
+      out += line.slice(from, i) + c + keepInterpolations(line.slice(i + 1, close), opensBraceHoles(line, i)) + c;
       i = close + 1;
       from = i;
       continue;
@@ -1492,6 +1490,11 @@ export function blankStringLiterals(line: string, commentPrefixes: readonly stri
     i++;
   }
   return out + line.slice(from);
+}
+
+/** Whether the string whose quote stands at `quote` computes what is in plain braces: `$"Hi {name.Trim()}"` (C#/VB, also `$@"…"`/`@$"…"`). */
+export function opensBraceHoles(text: string, quote: number): boolean {
+  return /\$@?$|@\$$/.test(text.slice(Math.max(0, quote - 2), quote));
 }
 
 /** The text of a string with all but what it computes as spaces: the holes that {@link blankStringLiterals} keeps. */

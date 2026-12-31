@@ -12,7 +12,7 @@ impl Blanked {
     /// The line with each character of a string and of a comment as spaces, one for each byte, so that a place in it is a
     /// place in the line. What a string computes (`${…}`, `#{…}`, `\(…)`) is code and stays.
     ///
-    // port: src/extractors/plugins/shared/regex-base.ts#blankStringLiterals@36872a302728
+    // port: src/extractors/plugins/shared/regex-base.ts#blankStringLiterals@7a854aee73ba
     pub fn line<'a>(&'a mut self, line: &Line<'a>) -> &'a str {
         if !line.has(has::QUOTE) && !(line.has(has::SLASH) && line.text.contains("//")) {
             return line.text;
@@ -79,6 +79,7 @@ fn blank_strings(text: &mut [u8], has_comments: bool) {
             at += 1;
             continue;
         }
+        // port: src/extractors/plugins/shared/regex-base.ts#opensBraceHoles@d95a9d078bc2
         let brace_holes = before(1) == Some(b'$') || (before(1) == Some(b'@') && before(2) == Some(b'$'));
         let Some(close) = close_of(text, at + 1, quote) else { return };
         keep_interpolations(&mut text[at + 1..close], brace_holes);

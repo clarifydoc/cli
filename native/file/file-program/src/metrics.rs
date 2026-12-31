@@ -54,7 +54,7 @@ const LONGEST_HEAD: usize = 12;
 /// The measures of the function on these lines, from 1. None: it has no lines.
 ///
 // port: src/core/control-flow-regex.ts#regexStructureMetrics@f84bbb008741
-// port: src/core/control-flow-regex.ts#buildRegexBody@12078c7ddda6
+// port: src/core/control-flow-regex.ts#buildRegexBody@09133035faf8
 pub fn of<L: Language>(forms: &Forms, line: u32, end_line: u32) -> Option<Metrics> {
     let first = (line as usize).saturating_sub(1);
     let last = forms.count().min(end_line as usize);
@@ -124,7 +124,7 @@ impl<'v> Body<'v> {
 
     /// Statements that stand on one line with what holds them. `at` is the place of `text` in the line's code.
     ///
-    // port: src/core/control-flow-regex.ts#inlineStatement@af76c86a6a86
+    // port: src/core/control-flow-regex.ts#addInline@7eeff2944d1d
     fn written_beside(&mut self, line: &BodyLine<'v>, mut at: usize, text: &str, nesting: u32) {
         for part in text.split(';') {
             let code = trim(part);
@@ -177,7 +177,7 @@ impl<'v> Body<'v> {
 
     /// Reads a statement with its block and what belongs to it, and gives the line to go on from.
     ///
-    // port: src/core/control-flow-regex.ts#emit@27971153d70c
+    // port: src/core/control-flow-regex.ts#emit@099e2645bfb3
     #[expect(clippy::too_many_arguments, reason = "the statement, its block and where both stand")]
     fn construct(&mut self, at: usize, to: usize, kind: Kind, head: Option<statements::Span>, block: Block, depth: u32, nesting: u32) -> usize {
         match kind {
@@ -279,7 +279,7 @@ impl<'v> Body<'v> {
 
     /// The arms of a switch, each with what stands behind its label on the line where that is a statement of it.
     ///
-    // port: src/core/control-flow-regex.ts#switchBody@8b8284072133
+    // port: src/core/control-flow-regex.ts#switchBody@c9f0ccdfef2f
     fn arms(&mut self, block: Block, depth: u32, nesting: u32) {
         let Some(level) = self.lines.get(block.from).map(|line| line.depth) else { return };
         let labels: Vec<_> = (block.from..block.end)

@@ -29,7 +29,7 @@ impl Views {
     /// White space in place of comments, and of strings in `code`. A quote that nothing ends on its line is no string,
     /// where one ends with its line.
     ///
-    // port: src/core/control-flow-regex.ts#blankViews@0b5e65d13a4f
+    // port: src/core/control-flow-regex.ts#blankViews@61b49f792d0b
     // port: src/core/control-flow-regex.ts#renderBlanked@8d2da7790f4c
     pub fn of(text: &str, lexicon: &Lexicon, blocks: &Blocks) -> Self {
         let bytes = text.as_bytes();
@@ -132,7 +132,7 @@ fn character(text: &str) -> Option<usize> {
 /// The bytes of a string from its quote to the one that ends it that are of what it computes. A string of several lines
 /// computes nothing.
 ///
-// port: src/core/control-flow-regex.ts#computedInString@733f15221327
+// port: src/core/control-flow-regex.ts#computedInString@fd6a165ea09f
 fn computed_in(text: &str, from: usize, to: usize) -> Vec<usize> {
     let mut body = text.as_bytes()[from..to].to_vec();
     if body.contains(&b'\n') {

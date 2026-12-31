@@ -10,7 +10,7 @@ import {
   DEFAULT_CONTROL_FLOW,
   DEFAULT_CONTROL_FLOW_FIELDS,
 } from "../extractors/shared/control-flow-defaults.js";
-import { keepInterpolations } from "../extractors/plugins/shared/regex-base.js";
+import { keepInterpolations, opensBraceHoles } from "../extractors/plugins/shared/regex-base.js";
 import { buildFromBody, type FunctionRef } from "./control-flow.js";
 
 /**
@@ -187,8 +187,8 @@ function blankViews(source: string, spec: LanguageRegexControlFlowSpec): { code:
   const starts = tokens.every((t) => t.length > 0) ? new Set(tokens.map((t) => t[0]!)) : undefined;
   const blockOpen = blockComment[0];
   const blockFirst = blockOpen ? blockOpen.charCodeAt(0) : -1;
-  /** What strings compute; most sources have none. */
-  let computed: Uint8Array | undefined;
+  /** Where strings compute something; most sources have none. */
+  const computed: number[] = [];
 
   let i = 0;
   while (i < source.length) {
@@ -224,9 +224,10 @@ function blankViews(source: string, spec: LanguageRegexControlFlowSpec): { code:
 
     if (spec.characterLiterals && source[i] === "'") {
       CHARACTER.lastIndex = i;
-      const end = CHARACTER.exec(source) ? CHARACTER.lastIndex : i + 1;
-      for (; end > i + 1 && i < end; i++) blanked[i] = 1;
-      i = end;
+      if (CHARACTER.test(source)) {
+        blanked.fill(1, i, CHARACTER.lastIndex);
+        i = CHARACTER.lastIndex;
+      } else i++;
       continue;
     }
 
@@ -245,10 +246,7 @@ function blankViews(source: string, spec: LanguageRegexControlFlowSpec): { code:
         if (source.startsWith(quote, i)) {
           for (let k = 0; k < quote.length; k++) blanked[i + k] = 1;
           const kept = quote === '"' || quote === "'" ? computedInString(source, open, i) : null;
-          if (kept) {
-            computed ??= new Uint8Array(source.length);
-            for (let k = 0; k < kept.length; k++) if (kept[k] !== " ") computed[open + 1 + k] = 1;
-          }
+          if (kept) for (let k = 0; k < kept.length; k++) if (kept[k] !== " ") computed.push(open + 1 + k);
           i += quote.length;
           break;
         }
@@ -265,13 +263,14 @@ function blankViews(source: string, spec: LanguageRegexControlFlowSpec): { code:
     i++;
   }
   const code = renderBlanked(source, blanked);
-  return { code, shown: renderBlanked(source, comments), counted: computed ? renderBlanked(source, blanked.map((b, at) => b & ~computed![at]!)) : code };
+  for (const at of computed) blanked[at] = 0;
+  return { code, shown: renderBlanked(source, comments), counted: computed.length > 0 ? renderBlanked(source, blanked) : code };
 }
 
 /** What the string from its quote at `open` to the one at `close` computes, the rest as spaces; null for a string that computes nothing or spans lines. */
 function computedInString(source: string, open: number, close: number): string | null {
   const body = source.slice(open + 1, close);
-  const braceHoles = /\$@?$|@\$$/.test(source.slice(Math.max(0, open - 2), open));
+  const braceHoles = opensBraceHoles(source, open);
   return (braceHoles || /[$#]\{|\\\(/.test(body)) && !body.includes("\n") ? keepInterpolations(body, braceHoles) : null;
 }
 
@@ -473,10 +472,25 @@ function bodyRange(
   return { from: i + 1, end: direct };
 }
 
-/** One statement written inline on `line` (`if x then return`, `when 1 then go`), classified by its blanked `code`, labelled by its `shown` text. */
-function inlineStatement(code: string, shown: string, counted: string, line: ScanLine, spec: LanguageRegexControlFlowSpec): SynthNode {
-  const as = { ...line, code, raw: shown, shown, counted, delta: 0 };
-  return node(classify(code, spec)?.type ?? "expression_statement", as, as);
+/**
+ * Add the statements that stand on `line` with what holds them (`if x then return`, `{ flag = false; continue; }`), each
+ * classified in its own right. `at` is the place of `text` in the trimmed blanked line, -1 where it is no part of it.
+ */
+function addInline(into: SynthNode, line: ScanLine, at: number, text: string, spec: LanguageRegexControlFlowSpec): void {
+  for (const part of text.split(";")) {
+    const code = part.trim();
+    if (code !== "") {
+      const raw = at === -1 ? code : shownSpan(line.code, line.shown, at, part.length);
+      const as = { ...line, code, raw, counted: at === -1 ? code : countedSpan(line, [at, at + part.length]) };
+      into.add(node(classify(code, spec)?.type ?? "expression_statement", as, as));
+    }
+    if (at !== -1) at += part.length + 1;
+  }
+}
+
+/** How many blanks `code` begins with: what a place in the trimmed line lacks to one in the line. */
+function indentOf(code: string): number {
+  return code.length - code.trimStart().length;
 }
 
 /**
@@ -489,8 +503,7 @@ function inlineStatement(code: string, shown: string, counted: string, line: Sca
  * past it.
  */
 function shownSpan(code: string, shown: string, start: number, length: number): string {
-  const lead = code.length - code.trimStart().length;
-  let from = lead + start;
+  let from = indentOf(code) + start;
   let to = from + length;
   while (from > 0 && /\s/.test(code[from - 1]!)) from--;
   while (to < code.length && /\s/.test(code[to]!)) to++;
@@ -499,7 +512,7 @@ function shownSpan(code: string, shown: string, start: number, length: number): 
 
 /** The part of `line.counted` at a span of its trimmed blanked line. */
 function countedSpan(line: ScanLine, at: readonly [number, number]): string {
-  const lead = line.code.length - line.code.trimStart().length;
+  const lead = indentOf(line.code);
   return line.counted.slice(lead + at[0], lead + at[1]);
 }
 
@@ -806,15 +819,7 @@ function emit(
       // `if (x) return null;` yields a branch AND the exit it guards — and
       // `if (x) { flag = false; continue; }`, which is two statements on one
       // line, does not quietly lose the `continue`.
-      let at = line.code.trim().indexOf(inline.tail);
-      for (const part of inline.tail.split(";")) {
-        const text = part.trim();
-        if (text !== "") {
-          const shown = at === -1 ? text : shownSpan(line.code, line.shown, at, part.length);
-          block.add(inlineStatement(text, shown, at === -1 ? text : countedSpan(line, [at, at + part.length]), line, spec));
-        }
-        if (at !== -1) at += part.length + 1;
-      }
+      addInline(block, line, line.code.trim().indexOf(inline.tail), inline.tail, spec);
     } else {
       parseRange(lines, range.from, bodyEnd, spec, depth + 1, block);
     }
@@ -1031,7 +1036,7 @@ function switchBody(
     // A label that is only a string literal (`when 'Contact'`) was blanked to spaces: read it from the raw line.
     // A second capture is the arm's statement on the label's own line (`{:error, e} -> raise e`, `when 1 then x`).
     const text = hit[1] === undefined ? undefined : shownCapture(hit, 1, line.code, line.shown) || line.raw.trim();
-    const behind = hit.indices![2] && line.code.length - line.code.trimStart().length + hit.indices![2][0];
+    const behind = hit.indices![2] && indentOf(line.code) + hit.indices![2][0];
     const begins = spec.armGuard ? labelStart(lines, from, i, behind) : i;
     const guard = spec.armGuard?.exec([...lines.slice(begins, i).map((l) => l.counted), line.counted.slice(0, behind)].join("\n"))?.[1] ?? "";
     starts.push({ from: begins, index: i, text, guard, behind });
@@ -1233,13 +1238,7 @@ function buildRegexBody(all: readonly string[], spec: ScanSpec, fn: FunctionRef)
     const code = lines[0]!.code;
     const open = code.indexOf("{");
     const close = code.lastIndexOf("}");
-    const inner = close > open ? code.slice(open + 1, close) : "";
-    let at = open + 1 - (code.length - code.trimStart().length);
-    for (const part of inner.split(";")) {
-      const text = part.trim();
-      if (text !== "") root.add(inlineStatement(text, shownSpan(code, lines[0]!.shown, at, part.length), countedSpan(lines[0]!, [at, at + part.length]), lines[0]!, spec));
-      at += part.length + 1;
-    }
+    if (close > open) addInline(root, lines[0]!, open + 1 - indentOf(code), code.slice(open + 1, close), spec);
     return root;
   }
   // `def x … rescue … ensure … end`: a handler at the function's own level makes
