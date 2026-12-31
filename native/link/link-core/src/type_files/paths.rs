@@ -34,7 +34,7 @@ impl<'m> Cx<'_, 'm> {
     /// The file of the type that a path in the file leads to (`crate::spare::Store`, `spare::Store` under `use crate::spare;`):
     /// the one declaration that the path reaches. [`Told::Nothing`] where it reaches none while the file declares a type of the
     /// name itself, which no path out of it means. [`Told::Unsaid`] where the written type is no such path.
-    // port: src/core/symbol-linker.ts#pathTypeRef@ff9a5dd9f79f
+    // port: src/core/symbol-linker.ts#pathTypeRef@4f82e6f8fbaa
     pub(crate) fn path_type_ref(self, written: &str, name: Text, file: FileId, line: Option<u32>) -> Res<Told<FileId>> {
         let Some((rule, separator)) = self.scope_rule(file).filter(|(_, separator)| written.contains(separator)) else { return Ok(Told::Unsaid) };
         let (run, model, analysis) = (self.run, self.run.model(), self.run.analysis(file));
@@ -86,10 +86,7 @@ impl<'m> Cx<'_, 'm> {
     /// The type of a path that leads to no file, where the file cannot name some of its namesakes. With those gone the bare
     /// name would settle for the one that is left.
     fn path_past_hidden(self, name: Text, file: FileId, paths: &[String], separator: &str) -> Res<Told<FileId>> {
-        let mut library = true;
-        for path in paths {
-            library = library && self.hands_library_type(path, name, file)?;
-        }
+        let library = self.each_hands_library_type(name, file, paths)?;
         let extends = |file: &FileId| self.class_info(TypeRef { name, file: *file }).is_some_and(|class| class.extension.is_some());
         let nameable: Vec<FileId> = self.nameable_class_files(name, file)?.into_iter().filter(|file| !library || extends(file)).collect();
         let open = self.declaration_candidates(&self.tables.class_at, name, &nameable, Keep::Declared);
@@ -118,8 +115,34 @@ impl<'m> Cx<'_, 'm> {
         module_name_of(self.run.path(file), |stem| stems.iter().any(|index| self.run.text(*index) == stem))
     }
 
+    /// Whether the path that a type is written with (`kit::Club`) is a library's, by every import that binds its first name.
+    // port: src/core/symbol-linker.ts#pathOfLibrary@33ee8b4e0734
+    pub(crate) fn path_of_library(self, written: &str, name: Text, file: FileId) -> Res<bool> {
+        let Some((_, separator)) = self.scope_rule(file) else { return Ok(false) };
+        let Some(receiver) = written_name_of(written, self.run.texts.get(name), separator) else { return Ok(false) };
+        let segments: Vec<&str> = receiver.split(separator).collect();
+        if segments.len() < 2 {
+            return Ok(false);
+        }
+        let mut paths = self.path_from_imports(file, &segments, separator);
+        if paths.is_empty() {
+            paths.push(segments[..segments.len() - 1].join(separator));
+        }
+        self.each_hands_library_type(name, file, &paths)
+    }
+
+    fn each_hands_library_type(self, name: Text, file: FileId, paths: &[String]) -> Res<bool> {
+        for path in paths {
+            if !self.hands_library_type(path, name, file)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Whether the source leads to a library, or to a module of the project that hands on a library's type (`pub use
     /// tempfile::TempDir;`).
+    // port: src/core/symbol-linker.ts#handsLibraryType@929b49d8ff2c
     fn hands_library_type(self, source: &str, name: Text, file: FileId) -> Res<bool> {
         if self.leads_to_library(source, name, file)? {
             return Ok(true);

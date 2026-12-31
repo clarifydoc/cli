@@ -476,3 +476,134 @@ int halfTime(int value) {
     expect(targets("halfTime", /blow$/)).toEqual(["kit/whistle.cc"]);
   });
 });
+
+/** A path that the linker cannot follow says nothing about whose class it names. */
+describe("a file's own class written through a path of its own crate", () => {
+  let scan: Scan;
+  const CLUB = "pub struct Club;\nimpl Club { pub fn open() {} }\n";
+  beforeAll(async () => {
+    scan = await scanFiles({
+      "Cargo.toml": `[package]\nname = "league"\nversion = "0.1.0"\n[dependencies]\nfootball_kit = "1"\n`,
+      "src/lib.rs": `extern crate self as kit;
+macro_rules! hand_on { ($module:ident) => { pub use $module::Club; }; }
+pub mod v1 { mod home; pub use home::Club; }
+#[path = "odd/place.rs"]
+pub mod side;
+mod named;
+hand_on!(named);
+mod cup;
+mod away;
+mod library;
+`,
+      "src/v1/home.rs": `${CLUB}pub fn fromCrate() { crate::v1::Club::open(); }\npub fn fromSuper() { super::Club::open(); }\n`,
+      "src/odd/place.rs": `${CLUB}pub fn movedModule() { crate::side::Club::open(); }\n`,
+      "src/named.rs": `${CLUB}pub fn throughMacro() { crate::Club::open(); }\npub fn throughOwnName() { kit::Club::open(); }\n`,
+      "src/cup.rs": "pub mod home;\n",
+      "src/cup/home.rs": `use super::*;\n${CLUB}pub fn globModule() { home::Club::open(); }\n`,
+      "src/away.rs": CLUB,
+      "src/library.rs": `use football_kit::ground;
+${CLUB}pub fn library() { football_kit::Club::open(); }
+pub fn libraryModule() { ground::Club::open(); }
+pub fn neighbour() { crate::away::Club::open(); }
+`,
+    });
+  }, 60_000);
+  afterAll(async () => { await scan.done(); });
+
+  const targets = (caller: string) => (scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === caller && /\bopen$/.test(l.targetSymbol)).map((l) => l.targetFile);
+
+  it.each([
+    ["fromCrate", "src/v1/home.rs"], ["fromSuper", "src/v1/home.rs"], ["movedModule", "src/odd/place.rs"], ["throughMacro", "src/named.rs"],
+    ["throughOwnName", "src/named.rs"], ["globModule", "src/cup/home.rs"],
+  ])("%s keeps its link", (caller, file) => {
+    expect(targets(caller)).toEqual([file]);
+  });
+
+  it("but a library's path, or one that leads to another file, is not the own class's", () => {
+    expect(["library", "libraryModule", "neighbour"].map(targets)).toEqual([[], [], ["src/away.rs"]]);
+  });
+});
+
+/** `namespace\Club` is the class of the namespace the file is in, whatever its imports call `Club`. */
+describe("a result written from the namespace of its file", () => {
+  let scan: Scan;
+  const club = (space: string, name = "Club") => `<?php\nnamespace ${space};\nclass ${name} { public function train() {} }\n`;
+  beforeAll(async () => {
+    scan = await scanFiles({
+      "src/Away/Club.php": club("League\\Away"),
+      "src/Home/Club.php": club("League\\Home"),
+      "src/Home/Sub/Kit.php": club("League\\Home\\Sub", "Kit"),
+      "src/Other/Kit.php": club("League\\Other", "Kit"),
+      "src/Home/Season.php": `<?php
+namespace League\\Home;
+use League\\Away\\Club;
+class Season {
+  public function own(): namespace\\Club { return null; }
+  public function kit(): ?namespace\\Sub\\Kit { return null; }
+  public function beside(): namespace\\Coach { return null; }
+  public function ofOwn() { $c = $this->own(); $c->train(); }
+  public function chained() { $this->own()->train(); }
+  public function ofKit() { $c = $this->kit(); $c->train(); }
+  public function ofSameFile() { $c = $this->beside(); $c->train(); }
+  public function handed(namespace\\Club $c) { $c->train(); }
+}
+class Coach { public function train() {} }
+`,
+    });
+  }, 60_000);
+  afterAll(async () => { await scan.done(); });
+
+  it.each([
+    ["ofOwn", "src/Home/Club.php"], ["chained", "src/Home/Club.php"], ["ofKit", "src/Home/Sub/Kit.php"], ["ofSameFile", "src/Home/Season.php"], ["handed", "src/Home/Club.php"],
+  ])("%s", (caller, file) => {
+    const links = (scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === `Season.${caller}` && /\btrain$/.test(l.targetSymbol));
+    expect(links.map((l) => [l.targetFile, l.confidence])).toEqual([[file, "INFERRED"]]);
+  });
+});
+
+/** A longer path through an import prefix starts at the class of the imported library, not at the file's own of that name. */
+describe.each(["", " show Club"])("a chain through an import prefix%s", (show) => {
+  let scan: Scan;
+  const CLUB = `class Club {
+  Player train() => Player();
+  static Club open() => Club();
+  static final Club first = Club();
+  final Club rival = Club();
+}
+class Player { void kick() {} }
+`;
+  // Two more classes with the names of the members: a member's name alone does not say which one is meant.
+  const NAMESAKES = "class Kit { void train() {} void kick() {} }\nclass Boot { void train() {} void kick() {} }\n";
+  beforeAll(async () => {
+    scan = await scanFiles({
+      "pubspec.yaml": "name: league\ndependencies:\n  football_kit: ^1.0.0\n",
+      "lib/away/club.dart": NAMESAKES + CLUB,
+      "lib/match.dart": `import 'away/club.dart' as away${show};
+import 'package:football_kit/football_kit.dart' as kit${show};
+${CLUB}void called() { away.Club.open().train(); }
+void calledTwice() { away.Club.open().train().kick(); }
+void held() { away.Club.first.train(); }
+void heldTwice() { away.Club.first.rival.train(); }
+void built() { away.Club().train().kick(); }
+void builtField() { away.Club().rival.train(); }
+void ownCalled() { Club.open().train(); }
+void ownHeld() { Club.first.train(); }
+void library() { kit.Club.open().train(); }
+void libraryHeld() { kit.Club.first.train(); }
+`,
+    });
+  }, 60_000);
+  afterAll(async () => { await scan.done(); });
+
+  const targets = (caller: string, member: string) => (scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === caller && l.targetSymbol.endsWith(member)).map((l) => `${l.targetFile} ${l.targetSymbol}`);
+
+  it.each([["called", "Club.train"], ["calledTwice", "Player.kick"], ["held", "Club.train"], ["heldTwice", "Club.train"], ["built", "Player.kick"], ["builtField", "Club.train"]])("%s", (caller, member) => {
+    expect(targets(caller, member.slice(member.indexOf(".") + 1))).toEqual([`lib/away/club.dart ${member}`]);
+  });
+
+  it("the file's own class keeps the chains without the prefix, and a library's class has none", () => {
+    expect([targets("ownCalled", "train"), targets("ownHeld", "train"), targets("library", "train"), targets("libraryHeld", "train")]).toEqual([
+      ["lib/match.dart Club.train"], ["lib/match.dart Club.train"], [], [],
+    ]);
+  });
+});

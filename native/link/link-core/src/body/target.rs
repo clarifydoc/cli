@@ -397,19 +397,21 @@ impl<'r, 'm> Cx<'r, 'm> {
 
     /// The class `name` that the file, which declares a namesake, writes through a module: `away::Club`, `away.Club` where an
     /// import binds `away`.
-    // port: src/core/symbol-linker.ts#classThroughModule@b23475e9ed85
+    // port: src/core/symbol-linker.ts#classThroughModule@2ae2f77d9b05
     fn class_through_module(self, (file, line): (FileId, u32), written: &str, (name, member): (Text, Text)) -> Res<Elsewhere> {
         if !self.tables.class_at.has(file, name) || self.implements_for(file, name, member) {
             return Ok(Elsewhere::Unsaid);
         }
-        let found = if written.contains("::") {
+        let scoped = written.contains("::");
+        let found = if scoped {
             self.path_type_ref(written, name, file, Some(line))?.map(|file| TypeRef { name, file })
         } else {
             self.through_imported_module(written, file)?
         };
         Ok(match found {
             Told::Is(class) if class.file != file => Elsewhere::In(class),
-            Told::Nothing => Elsewhere::Outside,
+            // A path that leads to no declaration may be one that the linker cannot follow (`#[path]`, a glob import).
+            Told::Nothing if !scoped || self.path_of_library(written, name, file)? => Elsewhere::Outside,
             _ => Elsewhere::Unsaid,
         })
     }

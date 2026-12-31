@@ -174,6 +174,8 @@ class Side extends away.Club {
     away.Club().train();
     new away.Club.named();
     home.Club.shut();
+    away.Club.open().rest();
+    away.Club.first.rest();
   }
 }
 `;
@@ -182,6 +184,7 @@ class Side extends away.Club {
     const calls = [...functions, ...classes.flatMap((c) => c.methods)].find((f) => f.name === "go")!.calls;
     expect(calls.filter((c) => c.name.includes("Club")).map((c) => [c.name, c.receiverType])).toEqual([
       ["Club.open", "away.Club"], ["Club().train", "away.Club"], ["away.Club", undefined], ["Club.named", "away.Club"], ["Club.shut", undefined],
+      ["away.Club.open().rest", undefined], ["away.Club.first.rest", undefined],
     ]);
   });
 });

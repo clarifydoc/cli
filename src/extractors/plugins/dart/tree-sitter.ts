@@ -395,12 +395,17 @@ function cascadeCall(section: TSNode, owner: PatternCallName[]): void {
   owner.push({ name: name.text, leafName: name.text, line: name.startPosition.row + 1, column: name.startPosition.column });
 }
 
-/** A call through a class an import prefix names (`away.Club.open(`, `away.Club().train(`): its name leaves the prefix off, its receiver's type keeps it. */
+/**
+ * A call through a class an import prefix names. A call on the class itself (`away.Club.open(`, `away.Club().train(`) leaves the
+ * prefix off its name and keeps it in its receiver's type; a longer path (`away.Club.open().train(`) is named from the prefix on.
+ */
 function withPrefix(named: PatternCallName | null, steps: readonly CalleeStep[], prefixes: ReadonlySet<string>): PatternCallName | null {
   const [head, type] = steps;
   if (!named || named.receiverType || head?.kind !== "id" || !prefixes.has(head.name) || type?.kind !== "id" || !/^_?[A-Z]/.test(type.name)) return named;
+  if (!named.name.startsWith(type.name)) return named;
   const rest = named.name.slice(type.name.length);
-  return named.name.startsWith(type.name) && /^(?:\(\))?\.\w+$/.test(rest) ? { ...named, receiverType: `${head.name}.${type.name}` } : named;
+  if (/^(?:\(\))?\.\w+$/.test(rest)) return { ...named, receiverType: `${head.name}.${type.name}` };
+  return /^(?:\(\))?\./.test(rest) ? { ...named, name: `${head.name}.${named.name}` } : named;
 }
 
 /** `const Club(…)`, `new Club.named(…)`, `new away.Club(…)`: the class with its import prefix and without, and the call. */

@@ -19201,13 +19201,15 @@ function chainPoint(
         }
       }
     }
-    // `away.Club.open().train()`: the class that the prefix of a whole module leads to.
-    if (!point && receiver.length >= 3 && !receiver[1]!.call && receiver.some((r) => r.call) && analysis.imports.some((i) => i.isNamespace && i.specifiers.includes(head.name))) {
+    // `away.Club.open().train()`, `away.Club().train().kick()`, `away.Club.first.train()`: the class that the prefix of a whole
+    // module leads to. A path without a call has to go on through a member of the class.
+    if (!point && receiver.length >= 3 && !head.call && analysis.imports.some((i) => i.isNamespace && i.specifiers.includes(head.name))) {
       const cls = receiver[1]!.name;
       const ref = moduleQualifiedType(ctx, `${head.name}.${cls}`, cls, sourceFile);
-      if (ref) {
+      const goesOn = receiver.some((r) => r.call) || (ref && ctx.classAt.get(memberKey(ref.typeFile, ref.typeName))?.properties.some((p) => p.name === receiver[2]!.name));
+      if (ref && goesOn) {
         point = { ...ref, member: "", consumer, container: false };
-        rest = receiver.slice(depth > 0 && receiver[2]!.call && isConstructorCall(analysis.language, receiver[2]!.name) ? 3 : 2);
+        rest = receiver.slice(depth > 0 && !receiver[1]!.call && receiver[2]!.call && isConstructorCall(analysis.language, receiver[2]!.name) ? 3 : 2);
       }
     }
     // `Factory::getInstance()->run()` — a call on a project class itself; `PlayerService.instance.add()` — a
@@ -23188,13 +23190,17 @@ function implementsFor(ctx: LinkContext, analysis: FileAnalysis, name: string, m
 
 /**
  * The class `name` that the file, which declares a namesake, writes through a module: `away::Club`, `away.Club` where an
- * import binds `away`. Null where the module is a library's. Undefined for a path the file's own class may stand for.
+ * import binds `away`. Null where the module is a library's. Undefined for a path the file's own class may stand for, one the
+ * linker cannot follow among them.
  */
 function classThroughModule(ctx: LinkContext, analysis: FileAnalysis, written: string, name: string, member: string, line: number): { typeName: string; typeFile: string } | null | undefined {
   const file = analysis.filePath;
   if (!ctx.classAt.has(memberKey(file, name)) || implementsFor(ctx, analysis, name, member)) return undefined;
-  const found = written.includes("::") ? pathTypeRef(ctx, written, name, file, line) : throughImportedModule(ctx, written.split("."), file);
-  return found && found.typeFile === file ? undefined : found;
+  const scoped = written.includes("::");
+  const found = scoped ? pathTypeRef(ctx, written, name, file, line) : throughImportedModule(ctx, written.split("."), file);
+  if (found?.typeFile === file) return undefined;
+  // A path that leads to no declaration may be one the linker cannot follow (`#[path]`, a macro's `pub use`, a glob import).
+  return found || !scoped || pathOfLibrary(ctx, analysis, written, name) ? found : undefined;
 }
 
 /** The names in front of the owner path `path` in a type as written (`league` of `league.HomeTable.Entry`); "" where there are none. */
@@ -23556,16 +23562,7 @@ function pathTypeRef(ctx: LinkContext, written: string, typeName: string, file: 
   const paths = pathFromImports(analysis, receiverType.split(rule.separator), rule.separator);
   // `tempfile::TempDir`: a library's type, of which the project declares parts at most. With the hidden namesakes gone the
   // bare name would settle for the one they leave.
-  const library = (paths.length > 0 ? paths : [head]).every((source) => {
-    const imp = { source, specifiers: [typeName] } as ImportInfo;
-    if (ctx.nameScope.libraryImport(analysis, imp, typeName)) return true;
-    // A module of the project that hands a library's type on (`pub use tempfile::TempDir;`).
-    return importFiles(ctx, imp, file).some((module) => {
-      const from = ctx.analysisAt.get(module)!;
-      const binding = from.imports.filter((i) => i.specifiers.includes(typeName));
-      return binding.length > 0 && binding.every((i) => ctx.nameScope.libraryImport(from, i, ownValue(i.aliases, typeName) ?? typeName));
-    });
-  });
+  const library = (paths.length > 0 ? paths : [head]).every((source) => handsLibraryType(ctx, analysis, source, typeName));
   const open = declarationCandidates(ctx.classAt, typeName, nameableClassFiles(ctx, typeName, file).filter((f) => !library || ctx.classAt.get(memberKey(f, typeName))?.extension === true), "declared");
   if (library) return open.length === 1 ? { typeName, typeFile: open[0]! } : open.length > 1 ? undefined : null;
   // `league::Club` of `league.rs`, or of `league/club.rs`: a module hands on what the files below it declare. A path that
@@ -23573,6 +23570,26 @@ function pathTypeRef(ctx: LinkContext, written: string, typeName: string, file: 
   const modules = (paths.length > 0 ? paths : [head]).map((path) => path.split(rule.separator).at(-1)!);
   const named = open.filter((f) => modules.includes(moduleNameOf(f, manifest.directoryIndexStems) ?? "") || f.split("/").slice(0, -1).some((dir) => modules.includes(dir)));
   return named.length === 1 ? { typeName, typeFile: named[0]! } : undefined;
+}
+
+/** Whether `source` leads to a library, or to a module of the project that hands a library's type on (`pub use tempfile::TempDir;`). */
+function handsLibraryType(ctx: LinkContext, analysis: FileAnalysis, source: string, typeName: string): boolean {
+  const imp = { source, specifiers: [typeName] } as ImportInfo;
+  if (ctx.nameScope.libraryImport(analysis, imp, typeName)) return true;
+  return importFiles(ctx, imp, analysis.filePath).some((module) => {
+    const from = ctx.analysisAt.get(module)!;
+    const binding = from.imports.filter((i) => i.specifiers.includes(typeName));
+    return binding.length > 0 && binding.every((i) => ctx.nameScope.libraryImport(from, i, ownValue(i.aliases, typeName) ?? typeName));
+  });
+}
+
+/** Whether the path a type is written with (`pathCallTypesNeedScope`: `kit::Club`) is a library's, by every import that binds its first name. */
+function pathOfLibrary(ctx: LinkContext, analysis: FileAnalysis, written: string, typeName: string): boolean {
+  const separator = factsFor(analysis.language as Language)?.pathCallTypesNeedScope?.separator;
+  const segs = separator ? writtenNameOf(written, typeName, separator)?.split(separator) : undefined;
+  if (!separator || !segs || segs.length < 2) return false;
+  const paths = pathFromImports(analysis, segs, separator);
+  return (paths.length > 0 ? paths : [segs.slice(0, -1).join(separator)]).every((source) => handsLibraryType(ctx, analysis, source, typeName));
 }
 
 /** The first name of type `typeName` in a type as written, with the path in front of it (`Result<spare::Store, Store>` → `spare::Store`). */

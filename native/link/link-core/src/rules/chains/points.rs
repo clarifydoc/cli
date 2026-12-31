@@ -76,7 +76,7 @@ impl<'m> Cx<'_, 'm> {
     /// What the receiver is. `depth` counts the calls that were followed to type a local. `awaited` says that the value is
     /// awaited: its last call gives what its task resolves to. `branches` takes the types that the branches of the head give
     /// it, where they differ.
-    // port: src/core/symbol-linker.ts#chainPoint@df8657a144aa
+    // port: src/core/symbol-linker.ts#chainPoint@e1ce0e43c8c8
     pub(crate) fn chain_point(
         self,
         place: Place,
@@ -305,19 +305,23 @@ impl<'m> Cx<'_, 'm> {
         (owner.k + 1 == names.len()).then(|| (Some(value_of(class, place.consumer)), owner.k + 1))
     }
 
-    /// The class that the prefix of a whole module leads to, with a call behind it (`away.Club.open().train()`).
+    /// The class that the prefix of a whole module leads to (`away.Club.open().train()`, `away.Club().train().kick()`,
+    /// `away.Club.first.train()`). A path without a call has to go on through a member of the class.
     fn class_behind_prefix(self, asked: Asked) -> Res<Option<Head>> {
         let Asked { place, receiver, depth, .. } = asked;
         let Place { file, consumer, .. } = place;
         let (run, [head, class, after, ..]) = (self.run, receiver) else { return Ok(None) };
-        if class.call
-            || !receiver.iter().any(|step| step.call)
-            || !run.imports_of(file).iter().any(|import| import.is_namespace && run.specifiers(import).has(head.name))
-        {
+        if head.call || !run.imports_of(file).iter().any(|import| import.is_namespace && run.specifiers(import).has(head.name)) {
             return Ok(None);
         }
         let Some(found) = self.module_qualified_type(&joined(self, &receiver[..2], "."), class.name, file)? else { return Ok(None) };
-        let constructs = depth > 0 && after.call && self.is_constructor_call(Some(run.language_of(file)), after.name);
+        if !receiver.iter().any(|step| step.call) {
+            let members = self.class_info(found).map(|class| class.properties.of(run.model()));
+            if !members.is_some_and(|members| members.iter().any(|member| Text::from(member.name) == after.name)) {
+                return Ok(None);
+            }
+        }
+        let constructs = depth > 0 && !class.call && after.call && self.is_constructor_call(Some(run.language_of(file)), after.name);
         Ok(Some((Some(value_of(found, consumer)), if constructs { 3 } else { 2 })))
     }
 
