@@ -60,4 +60,20 @@ final class Ball {
     expect(r.entities[0]!.markers).toContain("coredata");
     expect(r.entities[0]!.properties.map((p) => p.name)).toEqual(["body", "folder"]);
   });
+
+  it("reads a managed property whatever modifiers it has, in any order", () => {
+    const src = `open class Club: NSManagedObject {
+  @NSManaged open var name: String
+  @NSManaged public private(set) var number: Int
+  @NSManaged open var league: League
+  @NSManaged fileprivate(set) dynamic var founded: Date?
+  public @NSManaged var ground: String?
+  @objc open var visible: Bool { return number > 0 }
+  @NSManaged open static var shared: Club
+  open var cached: String
+}`;
+    const r = new SwiftEntityExtractor().extract({ analysis: { classes: [cls("Club", 1, 10, "NSManagedObject")] } as never, lines: src.split("\n"), sourceText: src } as never);
+    expect(r.entities[0]!.properties.map((p) => p.name)).toEqual(["name", "number", "league", "founded", "ground"]);
+    expect(r.relations.map((x) => `${x.fromField} ${x.cardinality} ${x.toEntity}`)).toEqual(["league many-to-one League"]);
+  });
 });

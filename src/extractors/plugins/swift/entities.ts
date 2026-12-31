@@ -11,7 +11,8 @@ import type { ClassInfo, EntityRelation, Language, PropertyInfo } from "../../..
  */
 
 const BUILTIN = new Set(["String", "Int", "Int8", "Int16", "Int32", "Int64", "UInt", "Double", "Float", "Bool", "Date", "UUID", "Data", "URL", "Decimal", "Character", "CGFloat", "NSNumber", "NSString", "NSDate", "NSData", "NSSet", "NSOrderedSet", "Any", "AnyObject"]);
-const STORED_RE = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:public\s+|private\s+|internal\s+|fileprivate\s+)?(?:@NSManaged\s+)?(?:public\s+|private\s+)?var\s+(\w+)\s*:\s*([^={]+?)\s*(?:=.*)?$/;
+/** A stored property: its attributes and modifiers in any order (`@NSManaged open private(set) var`), its name and its type. No `static` or `lazy` one. */
+const STORED_RE = /^\s*(?:(?:@\w+(?:\([^)]*\))?|(?:public|package|internal|fileprivate|private)(?:\(set\))?|open|final|dynamic|override|weak|unowned)\s+)*var\s+(\w+)\s*:\s*([^={]+?)\s*(?:=.*)?$/;
 
 export class SwiftEntityExtractor extends EntityExtractor {
   readonly languages: Language[] = ["swift"];
