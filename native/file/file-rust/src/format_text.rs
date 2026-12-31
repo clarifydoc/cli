@@ -1,7 +1,7 @@
 //! The text that `format!` makes.
 
 use js_regex::js_regex;
-use model::{is_space, trim, trim_start};
+use model::{trim, trim_start, without_space};
 
 use crate::syntax::arguments;
 
@@ -44,7 +44,7 @@ pub fn render_format(template: &str, list: &str) -> Option<String> {
                 has_text = true;
                 text.to_string()
             }
-            None => ["${", &argument.replace(is_space, ""), "}"].concat(),
+            None => ["${", &without_space(argument), "}"].concat(),
         }
     });
     (is_whole && has_text).then_some(out)

@@ -187,10 +187,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         let text = &self.text;
         facts.list("diBindings", &di_bindings::bindings(text));
         let code = code_lines(text);
-        let addressed = addressed(&code);
-        if !addressed.is_empty() {
-            facts.value("addressedTypes", |out| out.list(&addressed, |out, name| out.text(name)));
-        }
+        facts.texts("addressedTypes", &addressed(&code));
         if test_suites::may_run(text) {
             facts.list("testSuites", &test_suites::suites(text, &code));
         }

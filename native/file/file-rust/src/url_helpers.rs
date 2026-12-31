@@ -27,8 +27,7 @@ fn template(text: &str, function: &Function) -> Option<String> {
     }
     let body = &text[from + 1..to];
     let found = js_regex!(r#"^\s*(?:return\s+)?format!\s*\(\s*"((?:[^"\\]|\\.)*)"\s*,?([\s\S]*)\)\s*;?\s*$"#).exec(body, 0)?;
-    let params: Vec<&str> =
-        function.params.iter().map(|param| js_regex!(r"^mut\s+").exec(&*param.name, 0).map_or(&*param.name, |found| &param.name[found.end()..])).collect();
+    let params: Vec<&str> = function.params.iter().map(|param| js_regex!(r"^mut\s+").strip_start(&param.name)).collect();
     let arguments: Vec<&str> = arguments(found.get(2)?).into_iter().map(|argument| without_reference(trim(argument))).collect();
     let is_param = |name: &str| !name.is_empty() && name != "self" && params.contains(&name);
     placed(found.get(1)?, &arguments, is_param)
@@ -37,7 +36,7 @@ fn template(text: &str, function: &Function) -> Option<String> {
 /// An argument without the `&` before it.
 pub fn without_reference(argument: &str) -> &str {
     let Some(of) = argument.strip_prefix('&').map(trim_start) else { return argument };
-    js_regex!(r"^mut\s+").exec(of, 0).map_or(of, |found| &of[found.end()..])
+    js_regex!(r"^mut\s+").strip_start(of)
 }
 
 /// The template with what stands in its places. None: it is no address.

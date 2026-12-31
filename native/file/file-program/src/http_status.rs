@@ -12,7 +12,7 @@ pub fn status_code(text: &str) -> Option<u32> {
     if text.len() == 3 && text.bytes().all(|byte| byte.is_ascii_digit()) {
         return text.parse().ok();
     }
-    let name = js_regex!(r"^.*(?:\.|::)").exec(text, 0).map_or(text, |before| &text[before.end()..]);
+    let name = js_regex!(r"^.*(?:\.|::)").strip_start(text);
     let name = name.strip_prefix(':').unwrap_or(name);
     let name = name.strip_prefix("Status").or(name.strip_prefix("HTTP_")).unwrap_or(name);
     let name = name.replace(|char| char == '_' || is_space(char), "").to_lowercase();

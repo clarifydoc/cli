@@ -9,6 +9,7 @@ use model::type_text::strip_angle_groups;
 use model::{is_word, trim, turn_of_angle};
 
 use crate::params::split_list;
+use crate::syntax::without_reference_mark;
 
 /// How many lines a head has.
 const LONGEST: usize = 10;
@@ -310,8 +311,8 @@ impl Impl {
 ///
 // port: src/extractors/plugins/rust/classes.ts#selfTypeName@13d2d03b0c26
 fn own_type(text: &str) -> Option<&str> {
-    let text = js_regex!(r"^&\s*(?:'\w+\s+)?(?:mut\s+)?").exec(text, 0).map_or(text, |mark| &text[mark.end()..]);
-    let text = js_regex!(r"^dyn\s+").exec(text, 0).map_or(text, |mark| &text[mark.end()..]);
+    let text = without_reference_mark(text);
+    let text = js_regex!(r"^dyn\s+").strip_start(text);
     js_regex!(r"^((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*)").first_group(trim(text))?.rsplit("::").next()
 }
 

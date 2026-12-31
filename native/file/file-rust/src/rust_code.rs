@@ -7,7 +7,7 @@ use js_regex::js_regex;
 use model::{trim, turn_of_angle};
 
 use crate::params::{param, single_colon};
-use crate::syntax::closing_in_code;
+use crate::syntax::{closing_in_code, without_reference_mark};
 
 /// A function and where it stands in the text.
 pub struct Written<'t> {
@@ -39,6 +39,8 @@ pub struct Implemented<'t> {
 pub struct RustCode<'t> {
     pub forms: &'t Forms<'t>,
     pub functions: Vec<Written<'t>>,
+    /// The places of the functions in that list, by where their bodies begin.
+    by_body: Vec<usize>,
     pub types: Vec<Implemented<'t>>,
 }
 
@@ -75,7 +77,9 @@ impl<'t> RustCode<'t> {
                 types.push(Implemented { of, from, to });
             }
         }
-        RustCode { forms, functions, types }
+        let mut by_body: Vec<usize> = (0..functions.len()).collect();
+        by_body.sort_by_key(|index| functions[*index].from);
+        RustCode { forms, functions, by_body, types }
     }
 
     /// The innermost function whose body holds a place.
@@ -87,16 +91,14 @@ impl<'t> RustCode<'t> {
 
     /// The place of that function in the list.
     pub fn index_at(&self, at: usize) -> Option<usize> {
-        let around = (0..self.functions.len()).filter(|index| self.functions[*index].from < at && at < self.functions[*index].to);
-        around.reduce(|best, index| if self.functions[index].from > self.functions[best].from { index } else { best })
+        innermost(&self.by_body, |index| (self.functions[*index].from, self.functions[*index].to), at).copied()
     }
 
     /// The type that the innermost `impl` block around a place is for.
     ///
     // port: src/extractors/plugins/rust/request-wrappers.ts#implAt@f82bd529daad
     pub fn type_at(&self, at: usize) -> Option<&'t str> {
-        let around = self.types.iter().filter(|block| block.from < at && at < block.to);
-        around.reduce(|best, block| if block.from > best.from { block } else { best }).map(|block| block.of)
+        innermost(&self.types, |block| (block.from, block.to), at).map(|block| block.of)
     }
 
     /// The line of a place, from 1.
@@ -110,6 +112,13 @@ impl<'t> RustCode<'t> {
     pub fn arguments(&self, open: usize, close: usize) -> Vec<&'t str> {
         spans(self.forms, open, close, false).into_iter().map(trim).collect()
     }
+}
+
+/// The innermost of the blocks around a place, which are ordered by where they begin. Of several with one beginning the first.
+fn innermost<T>(blocks: &[T], span: impl Fn(&T) -> (usize, usize), at: usize) -> Option<&T> {
+    let above = blocks.partition_point(|block| span(block).0 < at);
+    let (from, _) = blocks[..above].iter().rev().map(&span).find(|(_, to)| at < *to)?;
+    blocks.get(blocks.partition_point(|block| span(block).0 < from))
 }
 
 /// What stands between the commas of two brackets, as it is written. `angles`: a comma in `<…>` divides nothing.
@@ -149,15 +158,15 @@ pub fn argument_spans<'t>(text: &'t str, code: &str, open: usize, close: usize, 
 // port: src/extractors/plugins/rust/request-wrappers.ts#WRAPPERS@d2e3b38177e0
 pub fn type_name(written: &str) -> Option<&str> {
     let of = trim(written);
-    let of = js_regex!(r"^&\s*(?:'\w+\s+)?(?:mut\s+)?").exec(of, 0).map_or(of, |found| &of[found.end()..]);
-    let mut of = trim(js_regex!(r"^(?:mut|dyn|impl)\s+").exec(of, 0).map_or(of, |found| &of[found.end()..]));
+    let of = without_reference_mark(of);
+    let mut of = trim(js_regex!(r"^(?:mut|dyn|impl)\s+").strip_start(of));
     for _ in 0..3 {
         let Some(found) = js_regex!(r"^((?:\w+::)*)(\w+)\s*<(.*)>$", "s").exec(of, 0) else { break };
         if !matches!(found.get(2), Some("Arc" | "Box" | "Rc" | "Cow")) {
             break;
         }
         let held = trim(found.get(3).unwrap_or_default());
-        of = js_regex!(r"^(?:dyn|impl)\s+").exec(held, 0).map_or(held, |found| &held[found.end()..]);
+        of = js_regex!(r"^(?:dyn|impl)\s+").strip_start(held);
     }
     js_regex!(r"^(?:\w+::)*([A-Z]\w*)\s*(?:<.*)?$", "s").first_group(of)
 }
@@ -183,6 +192,16 @@ mod tests {
             let open = at + "club.go".len();
             assert_eq!(code.arguments(open, closing_in_code(forms.code_text, open).unwrap()), ["\"}\"", "[1, 2]"]);
         });
+    }
+
+    #[test]
+    fn the_innermost_block_holds_a_place() {
+        let blocks = [(2, 30, "a"), (5, 9, "b"), (12, 20, "c"), (12, 20, "d"), (22, 24, "e")];
+        let at = |at| innermost(&blocks, |block| (block.0, block.1), at).map(|block| block.2);
+        assert_eq!(
+            [1, 2, 3, 7, 9, 12, 13, 21, 23, 29, 30].map(at),
+            [None, None, Some("a"), Some("b"), Some("a"), Some("a"), Some("c"), Some("a"), Some("e"), Some("a"), None]
+        );
     }
 
     #[test]

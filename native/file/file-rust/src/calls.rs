@@ -6,9 +6,9 @@ use std::ops::Range;
 
 use file_program::{blanked_text, CallLine, FoundCall, Receiver, CHAIN_END, CHAIN_STEP};
 use js_regex::{built, js_regex, JsRegex};
-use model::{is_space, trim_start};
+use model::{is_space, trim_start, without_space};
 
-use crate::qualified_self::{call_at, is_library_path, without_blanks};
+use crate::qualified_self::{call_at, is_library_path};
 
 type Add<'a, 't> = dyn FnMut(Range<usize>, FoundCall<'t>) + 'a;
 
@@ -24,7 +24,7 @@ pub fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut Add<'_, 't>) {
     for found in through_type.match_all(code) {
         let part = |group| found.span(group).map_or("", |span| &text[span]);
         let (of, leaf) = (part(2), part(3));
-        let path = match without_blanks(part(1)) {
+        let path = match without_space(part(1)) {
             Cow::Borrowed("") => Cow::Borrowed(of),
             before => [&*before, of].concat().into(),
         };
@@ -48,12 +48,12 @@ pub fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut Add<'_, 't>) {
     for found in js_regex!(r"(?<![\w:.])((?:[a-z_]\w*\s*::\s*)+)([a-z_]\w*)\s*\(", "g").match_all(code) {
         let (Some(before), Some(leaf)) = (found.span(1), found.span(2)) else { continue };
         let whole = &text[before.start..leaf.end];
-        let (before, leaf) = (without_blanks(&text[before]), &text[leaf]);
+        let (before, leaf) = (without_space(&text[before]), &text[leaf]);
         let call = if before == "self::" {
             FoundCall { name: leaf.into(), leaf: leaf.into(), ..FoundCall::default() }
         } else {
             let keeps_noise = !["std::", "core::", "alloc::"].iter().any(|library| before.starts_with(library));
-            FoundCall { name: without_blanks(whole), leaf: leaf.into(), keeps_noise, ..FoundCall::default() }
+            FoundCall { name: without_space(whole), leaf: leaf.into(), keeps_noise, ..FoundCall::default() }
         };
         add(found.range(), call);
     }

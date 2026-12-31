@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use js_regex::js_regex;
 use model::is_word_byte;
 
+use crate::source::{raw_open, string_end};
+
 /// The text with each raw string (`r#"…"#`) and each string of several lines as one string `"…"` for each of its lines. A quote
 /// in a comment or in a character opens nothing.
 ///
@@ -52,11 +54,7 @@ fn character(text: &str) -> Option<usize> {
 
 /// Where the string at a place ends, and how it is written if that changes.
 fn string(text: &str, at: usize) -> (usize, Option<String>) {
-    let bytes = text.as_bytes();
-    let mut close = at + 1;
-    while close < bytes.len() && bytes[close] != b'"' {
-        close += if bytes[close] == b'\\' { 2 } else { 1 };
-    }
+    let close = string_end(text.as_bytes(), at + 1);
     let body = &text[at + 1..close.min(text.len())];
     let end = (close + 1).min(text.len());
     if !body.contains('\n') && close < text.len() {
@@ -67,15 +65,9 @@ fn string(text: &str, at: usize) -> (usize, Option<String>) {
 
 /// The same of a raw string. None: there is none at that place.
 fn raw_string(text: &str, at: usize) -> Option<(usize, Option<String>)> {
-    let of = text[at..].strip_prefix('b').unwrap_or(&text[at..]).strip_prefix('r')?;
-    let hashes = of.bytes().take_while(|byte| *byte == b'#').count();
-    let body = of[hashes..].strip_prefix('"')?;
-    let from = text.len() - body.len();
-    // The TypeScript looks for its beginning in so many characters.
-    if from - at > 40 {
-        return None;
-    }
-    let close = ["\"", &of[..hashes]].concat();
+    let (from, hashes) = raw_open(text, at)?;
+    let body = &text[from..];
+    let close = format!("\"{}", "#".repeat(hashes));
     let stop = body.find(&close).unwrap_or(body.len());
     let mut out = String::with_capacity(stop + 2);
     out.push('"');

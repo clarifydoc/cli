@@ -1,24 +1,15 @@
 //! What the right side of an assignment says: the type that it states, or the one call that it is.
 
 use std::borrow::Cow;
-use std::ops::Range;
 
 use js_regex::js_regex;
 use lookup::LookupMap;
-use model::{split_top_level, trim, trim_start, Split};
+use model::{cut, split_top_level, trim, trim_start, Split};
 
 use crate::syntax::{closing, is_type_keyword, without_space};
 
 /// The functions of the file and the types of what they give. None for a type parameter: each call has its own.
 pub type Constructors<'t> = LookupMap<Cow<'t, str>, Vec<Option<Cow<'t, str>>>>;
-
-/// A part of a text, which is borrowed where the text is.
-pub fn cut<'t>(text: &Cow<'t, str>, part: Range<usize>) -> Cow<'t, str> {
-    match text {
-        Cow::Borrowed(text) => Cow::Borrowed(&text[part]),
-        Cow::Owned(text) => Cow::Owned(text[part].to_string()),
-    }
-}
 
 /// A type without any blank.
 pub fn spaceless<'t>(of: &Cow<'t, str>) -> Cow<'t, str> {

@@ -60,7 +60,7 @@ fn named(text: &str) -> Option<(&str, &str, &str)> {
     }
     let colon = single_colon(text)?;
     let pattern = trim(&text[..colon]);
-    let pattern = js_regex!(r"^mut\s+").exec(pattern, 0).map_or(pattern, |found| &pattern[found.end()..]);
+    let pattern = js_regex!(r"^mut\s+").strip_start(pattern);
     let of = trim(&text[colon + 1..]);
     let name = if js_regex!(r"^[a-zA-Z_]\w*$").test(pattern) {
         pattern

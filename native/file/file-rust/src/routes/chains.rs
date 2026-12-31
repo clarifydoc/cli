@@ -5,7 +5,7 @@ use std::rc::Rc;
 use file_core::{joined_path, Guard};
 use file_program::{Forms, Route};
 use js_regex::js_regex;
-use lookup::LookupMap;
+use lookup::{LookupMap, LookupSet};
 use model::trim;
 
 use super::attributes::declared;
@@ -14,6 +14,7 @@ use super::scopes::Scopes;
 use super::told::Routers;
 use super::{goes_on, Balanced, Found};
 use crate::nest_spans::{enclosing_prefix, nest_spans, NestSpan};
+use crate::syntax::leaf;
 
 /// What is known of the routers of a file behind the lines that were read.
 pub struct Reading<'t> {
@@ -32,6 +33,8 @@ pub struct Reading<'t> {
     chain: Option<Chain<'t>>,
     /// The function that each line declares.
     declares: Vec<Option<&'t str>>,
+    /// The modules that are written in the file, once one was asked for.
+    modules: Option<LookupSet<&'t str>>,
     spans: Vec<NestSpan<'t>>,
     /// The spans that began on the lines above.
     passed: usize,
@@ -76,6 +79,7 @@ impl<'t> Reading<'t> {
             variables: LookupMap::new(),
             chain: None,
             declares: forms.kept_from(0).map(declares).collect(),
+            modules: None,
             spans: nest_spans(forms.kept_text),
             passed: 0,
         }
@@ -209,7 +213,7 @@ impl<'t> Reading<'t> {
                 self.chain().nested.push(router);
                 continue;
             }
-            let (head, name) = (path.split("::").next().unwrap_or(path), path.split("::").last().unwrap_or(path));
+            let (head, name) = (path.split("::").next().unwrap_or(path), leaf(path));
             let is_elsewhere = path.contains("::") && !matches!(head, "self" | "Self") && !self.has_module(head);
             if !is_elsewhere {
                 self.routers.nest(name, &prefix, owner);
@@ -225,8 +229,10 @@ impl<'t> Reading<'t> {
     }
 
     /// Whether a module of the name is written in the file.
-    fn has_module(&self, name: &str) -> bool {
-        js_regex!(r"\bmod\s+(\w+)\s*\{", "g").match_all(self.forms.kept_text).any(|found| found.get(1) == Some(name))
+    fn has_module(&mut self, name: &str) -> bool {
+        let text = self.forms.kept_text;
+        let read = || js_regex!(r"\bmod\s+(\w+)\s*\{", "g").match_all(text).filter_map(|found| found.get(1)).collect();
+        self.modules.get_or_insert_with(read).contains(name)
     }
 
     // port: src/extractors/plugins/rust/routes.ts#definesFn@612bfa47908a
@@ -357,7 +363,7 @@ fn handlers(arguments: &str) -> Vec<(&str, Option<&str>)> {
     }
     // port: src/extractors/plugins/rust/routes.ts#AXUM_VERB_RE@6fd9cbff0886
     let axum = js_regex!(r"\b(get|post|put|patch|delete|head|options)\s*\(\s*([\w:]+)?", "g").match_all(arguments);
-    axum.filter_map(|found| Some((found.get(1)?, found.get(2).map(|path| path.trim_start_matches(':').split("::").last().unwrap_or_default())))).collect()
+    axum.filter_map(|found| Some((found.get(1)?, found.get(2).map(|path| leaf(path.trim_start_matches(':')))))).collect()
 }
 
 /// Whether what begins at a place is what its block gives: no `;` ends it, or it is a `return`.

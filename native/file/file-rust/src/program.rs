@@ -124,7 +124,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
     }
 
     fn lists(&self, _draft: &Draft<'t>, facts: &mut Facts) {
-        tell(facts, "pathReferences", &module_refs::files(self.texts.forms));
+        facts.texts("pathReferences", &module_refs::files(self.texts.forms));
         let forms = self.texts.forms;
         facts.list("typeAliases", &type_aliases::aliases(&self.once));
         facts.list("messageHandlers", &event_dispatch::registrations(forms));
@@ -143,14 +143,7 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         module_calls::follow(self.texts.forms, self.is_root, draft, imports, facts);
         facts.list("routes", &draft.routes);
         url_helpers::add(self.texts.written, &mut draft.functions);
-        tell(facts, "packageReferences", &path_heads::crates(self.texts.text, imports));
+        facts.texts("packageReferences", &path_heads::crates(self.texts.text, imports));
         facts.list("filePathReads", &embedded_files::files(self.source, self.texts.written));
-    }
-}
-
-/// Gives a list of texts, if there is something in it.
-fn tell<S: AsRef<str>>(facts: &mut Facts, key: &'static str, texts: &[S]) {
-    if !texts.is_empty() {
-        facts.value(key, |out| out.list(texts, |out, text| out.text(text.as_ref())));
     }
 }

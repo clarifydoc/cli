@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use file_program::{Call, Function};
 use js_regex::{column, js_regex, Match};
 use lookup::{LookupMap, LookupSet};
-use model::{split_top_level, trim, trim_start, Split, Tail};
+use model::{cut, split_top_level, trim, trim_start, Split, Tail};
 
 use crate::initializer::{without_end, Constructors};
 use crate::syntax::{closing, is_type_keyword};
@@ -195,7 +195,7 @@ pub fn named_type<'t>(of: &Cow<'t, str>) -> Option<Cow<'t, str>> {
         let from = start + usize::from(name.starts_with('*'));
         names_type(&of[from..start + name.len()]).then_some(from..start + name.len())
     };
-    bare(of).map(|part| crate::initializer::cut(of, part))
+    bare(of).map(|part| cut(of, part))
 }
 
 /// The type of what a value is taken from: `clubs[0]` or `<-feed`, where that is one with a name.

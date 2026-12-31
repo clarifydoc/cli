@@ -43,8 +43,6 @@ impl<'t> Guard<'t> {
     }
 
     /// Whether it asks for anything.
-    ///
-    // port: src/extractors/shared/route-metadata.ts#isAuthGuard@70df04f5473a
     fn is_auth(&self) -> bool {
         self.asks != Asks::Nothing
     }

@@ -10,23 +10,18 @@ const NO_CHECK: Mark = Mark::own(0);
 const WEAK: Mark = Mark::own(1);
 const SHELL: Mark = Mark::own(2);
 
-/// A word that every match of a rule holds.
-const fn word(text: &'static str, mark: Mark) -> Word {
-    Word { text, mark, counts: |_, _| true }
-}
-
 /// The rules of every text with those of Go.
 ///
 // port: src/extractors/plugins/go/security-rules.ts#GO_SECURITY_RULES@65267861be7f
 pub fn search() -> &'static Search {
     static SEARCH: LazyLock<Search> = LazyLock::new(|| Search::new(&WORDS, &RULES));
     const WORDS: [Word; 6] = [
-        word("des.new", WEAK),
-        word("exec.command", SHELL),
-        word("insecureskipverify", NO_CHECK),
-        word("md5.", WEAK),
-        word("rc4.new", WEAK),
-        word("sha1.", WEAK),
+        Word::of("des.new", WEAK),
+        Word::of("exec.command", SHELL),
+        Word::of("insecureskipverify", NO_CHECK),
+        Word::of("md5.", WEAK),
+        Word::of("rc4.new", WEAK),
+        Word::of("sha1.", WEAK),
     ];
     static RULES: [Rule; 3] = [
         Rule {

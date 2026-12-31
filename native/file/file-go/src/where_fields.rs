@@ -26,7 +26,7 @@ pub fn add<'t>(text: &Text<'t>, functions: &[GoFunction<'t>], sources: &mut [Dat
             Some(scope) if scope.function.start == function.start => last.insert(scope),
             _ => last.insert(Scope::new(text, function)),
         };
-        let verb = js_regex!(r"^[^:]*:\s*").exec(&*source.name, 0).map_or(&*source.name, |label| &source.name[label.end()..]);
+        let verb = js_regex!(r"^[^:]*:\s*").strip_start(&source.name);
         let statement = Statement { text: statement_at(text, row, function), verb, scope, row, is_xorm };
         let mut fields: Vec<WhereField> = Vec::new();
         for Pair { field, value, owner } in statement.pairs() {

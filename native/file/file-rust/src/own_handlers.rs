@@ -2,11 +2,11 @@
 
 use file_program::{code_of, Language};
 use js_regex::{dynamic, js_regex};
-use model::{trim, trim_end};
+use model::{last_units, trim, trim_end};
 
 use crate::bindings::path_before;
 use crate::own_servers::{OwnServers, MOST_STEPS};
-use crate::text::last_units;
+use crate::syntax::leaf;
 use crate::Rust;
 
 /// A crate whose functions a prepared answer can call.
@@ -152,7 +152,7 @@ impl OwnServers<'_> {
         match code.as_bytes()[open] {
             b'{' => (if path == "move" { path_before(code, at).0 } else { path }) == "async",
             b'(' => {
-                let name = path.split("::").last().unwrap_or_default();
+                let name = leaf(path);
                 if let Some(of) = trim_end(&code[..at]).strip_suffix('.') {
                     return is_waited_for(name) || name == "run" && path_before(code, of.len()).0 == "next";
                 }

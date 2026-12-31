@@ -18,7 +18,7 @@ use std::rc::Rc;
 use file_program::{BaseRef, DataSource, PathCall};
 use js_regex::{built, dynamic, js_regex, JsRegex};
 use lookup::LookupMap;
-use model::{trim, trim_end, trim_start};
+use model::{first_units, last_units, trim, trim_end, trim_start};
 
 use crate::bindings::{Binding, Names};
 use crate::format_text::render_format;
@@ -27,7 +27,6 @@ use crate::once::Once;
 use crate::rust_code::RustCode;
 use crate::syntax::{arguments, closing, closing_in_code};
 use crate::test_modules::is_for_tests;
-use crate::text::{first_units, last_units};
 
 /// How many names there can be between an address and its server, and how many functions deep a handler is read.
 ///

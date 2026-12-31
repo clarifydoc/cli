@@ -119,13 +119,17 @@ fn quoted_code(text: &str, at: usize) -> Option<(usize, usize)> {
 }
 
 /// `r"`, `br##"`: where the text of the string begins, and how many `#` end it.
-fn raw_open(text: &str, at: usize) -> Option<(usize, usize)> {
-    let head = js_regex!(r#"^(b?r)(#*)""#).exec(cut_text(&text[at..], 40), 0)?;
-    Some((at + head.end(), head.get(2).map_or(0, str::len)))
+pub fn raw_open(text: &str, at: usize) -> Option<(usize, usize)> {
+    // The TypeScript looks for its beginning in so many characters.
+    const LONGEST: usize = 40;
+    let of = text[at..].strip_prefix('b').unwrap_or(&text[at..]).strip_prefix('r')?;
+    let hashes = of.bytes().take_while(|byte| *byte == b'#').count();
+    let open = text.len() - of[hashes..].strip_prefix('"')?.len();
+    (open - at <= LONGEST).then_some((open, hashes))
 }
 
 /// Where the quote stands that ends a string whose text begins at `open`; past the end of the text where none does.
-fn string_end(bytes: &[u8], open: usize) -> usize {
+pub fn string_end(bytes: &[u8], open: usize) -> usize {
     let mut at = open;
     while at < bytes.len() && bytes[at] != b'"' {
         // No byte of a longer character is a quote or a backslash.
@@ -203,7 +207,8 @@ fn comment_end(text: &str, mut at: usize) -> usize {
     text.len()
 }
 
-/// Where the raw string ends that begins at a place, for the forms of the lines.
+/// Where the raw string ends that begins at a place, for the forms of the lines. They take one of C as well (`cr"…"`), and a
+/// beginning of any length: `raw_open` does not.
 ///
 // port: src/extractors/plugins/rust/lexicon.ts#RUST_LEXICON@f2db47ae8af2
 // port: src/extractors/plugins/rust/lexicon.ts#RAW_STRING@d71a1adade75

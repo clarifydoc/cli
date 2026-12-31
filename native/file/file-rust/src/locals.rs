@@ -1,15 +1,16 @@
 //! What a body says of the types of its names: `let club: Arc<Club> = …`, `let club = Club::new()`, `let club = load(id)?`.
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
 
+use file_core::docs::one_spaced;
 use file_core::one_space_a_unit;
 use file_program::{add_once, AliasFlow, Body, Flowed, Forms, Local, Param};
 use js_regex::{js_regex, JsRegex};
-use lookup::LookupSet;
+use lookup::{LookupMap, LookupSet};
 use model::{trim, Ordered};
 
 use crate::initializer::{initializer_call, initializer_type, SourceCall};
-use crate::text::one_spaced;
 
 /// What the lines of a body bind each name to.
 #[derive(Default)]
@@ -167,9 +168,10 @@ fn told<'t>(bindings: &Bindings<'t>, body: &Body<'t>, params: &[Param<'t>]) -> V
             out.push(Local { name: (*name).into(), from: Some(call.from.clone().into()), awaited: call.is_awaited, ..Local::default() });
         }
     }
+    let assigned = LazyCell::new(|| times_assigned(body.text));
     for (name, (heads, count)) in bindings.heads.rows() {
         let &[head] = &heads[..] else { continue };
-        if bindings.is_known(name) || bindings.calls.contains(name) || param(name).is_some() || times_assigned(body.text, name) != *count {
+        if bindings.is_known(name) || bindings.calls.contains(name) || param(name).is_some() || assigned.get(name) != Some(count) {
             continue;
         }
         let local = Local { name: (*name).into(), ..Local::default() };
@@ -190,10 +192,13 @@ fn told<'t>(bindings: &Bindings<'t>, body: &Body<'t>, params: &[Param<'t>]) -> V
     out
 }
 
-/// How many times a body assigns to a name.
-fn times_assigned(text: &str, name: &str) -> usize {
-    let assignment = js_regex::dynamic(&[r"(?<![\w.>!<=])", name, r"\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)"].concat(), "g").expect("the pattern is one");
-    assignment.match_all(text).count()
+/// How many times a body assigns to each name.
+fn times_assigned(text: &str) -> LookupMap<&str, usize> {
+    let mut out = LookupMap::new();
+    for found in js_regex!(r"(?<![\w.>!<=])(\w+)\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)", "g").match_all(text) {
+        *out.entry(found.get(1).unwrap_or_default()).or_default() += 1;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -249,5 +254,11 @@ mod tests {
     fn a_name_of_two_types_has_none() {
         assert_eq!(read("let a = Club::new(); let a = Kit::new();\nlet b = Kit;\nlet b = load(b);", &[]), "");
         assert_eq!(read("let a = Club::new();", &[param("a", "Kit")]), "");
+    }
+
+    #[test]
+    fn a_name_is_counted_where_it_is_assigned() {
+        let read = times_assigned("a = b; a += 1; a == b; b<<=2; self.b = 1; a2 = a >= b; x=y=1");
+        assert_eq!(["a", "b", "a2", "x", "y"].map(|name| read.get(name).copied()), [Some(2), Some(1), Some(1), Some(1), None]);
     }
 }

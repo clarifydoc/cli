@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use file_program::{CallList, Hole, Route, RouteFact};
 use js_regex::{js_regex, JsRegex};
 use lookup::LookupMap;
-use model::{is_name, outside, split_top_level, trim, trim_start, Hidden, Split, Writer, BRACKETS};
+use model::{is_name, last_units, outside, split_top_level, trim, trim_start, Hidden, Split, Writer, BRACKETS};
 
 use crate::member_effects::BINARY_OP;
 use crate::routes::closure_calls;
@@ -69,7 +69,7 @@ impl<'t> Reading<'t, '_> {
         // port: src/extractors/plugins/go/huma.ts#OPERATION_RE@d4e48c9abb0e
         for literal in js_regex!(r"&?huma\.Operation\s*\{", "g").match_all(source) {
             // What stands less than 200 signs before it: the call, with one more around the operation at most.
-            let from = back(source, literal.start(), 200);
+            let from = literal.start() - last_units(&source[..literal.start()], 200).len();
             // port: src/extractors/plugins/go/huma.ts#CALL_HEAD_RE@7d7e172378b6
             let head = js_regex!(r"([\w.]+)\s*(?:\[[^\]\n]*\]\s*)?\(\s*[\w.]+\s*,\s*(?:[\w.]+\s*\(\s*)?$");
             let Some(head) = head.exec(&source[from..literal.start()], 0) else { continue };
@@ -238,17 +238,6 @@ impl<'t> Reading<'t, '_> {
             });
         })
     }
-}
-
-/// The place `count` UTF-16 units before another one. One inside of a character is behind that.
-fn back(text: &str, at: usize, count: usize) -> usize {
-    let mut left = count;
-    let mut from = at;
-    for (place, c) in text[..at].char_indices().rev() {
-        let Some(rest) = left.checked_sub(c.len_utf16()) else { break };
-        (left, from) = (rest, place);
-    }
-    from
 }
 
 /// The functions of a file in their order.
@@ -420,10 +409,5 @@ mod tests {
             "huma-autopatch 5 null",
         ];
         assert_eq!(read(text).1, facts);
-    }
-
-    #[test]
-    fn units_are_counted_back() {
-        assert_eq!((back("abc", 2, 1), back("a😀b", 5, 1), back("a😀b", 5, 2), back("é", 2, 9)), (1, 5, 1, 0));
     }
 }

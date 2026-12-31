@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::cell::LazyCell;
 
 use file_core::is_http_verb;
-use file_program::{DataSource, PathCall};
+use file_program::{begins_as_address, names_an_address, DataSource, PathCall};
 use js_regex::{column, dynamic, js_regex, Match};
 use lookup::{LookupMap, LookupSet};
 
@@ -31,13 +31,6 @@ const KEYWORDS: [&str; 27] = [
     "if", "for", "switch", "func", "return", "go", "defer", "select", "case", "make", "new", "len", "cap", "append", "panic", "recover", "copy",
     "delete", "string", "int", "int64", "byte", "rune", "float64", "error", "bool", "any",
 ];
-
-/// The name of a parameter that is given an address.
-///
-// port: src/extractors/plugins/go/path-arg-calls.ts#URL_PARAM@b3e1451abb84
-fn names_an_address(name: &str) -> bool {
-    js_regex!(r"url|uri|path|endpoint|link", "i").test(name)
-}
 
 /// The method that an argument says: `"GET"`, `http.MethodGet`.
 ///
@@ -123,11 +116,10 @@ fn address<'t>(value: &'t str, locals: &LookupMap<&'t str, Cow<'t, str>>) -> Opt
 
 /// Whether a text is a path or an address: `/clubs`, `api/clubs`, `${base}/clubs`.
 ///
-// port: src/extractors/plugins/go/path-arg-calls.ts#URLISH@c43d12b28a7f
 // port: src/extractors/plugins/go/path-arg-calls.ts#MIME@b1b7da1b6246
 fn is_address(text: &str) -> bool {
     text.contains('/')
-        && js_regex!(r"^(?:\/|\$\{|https?:\/\/|[\w.-]+\/)\S*$").test(text)
+        && begins_as_address(text)
         && !js_regex!(r"^[a-z]+\/[a-z0-9.+-]+$", "i").test(text)
         && js_regex!(r"\$\{[^}]*\}", "g").replace(text, "").contains('/')
 }

@@ -6,7 +6,7 @@ use js_regex::js_regex;
 use lookup::LookupMap;
 use model::{split_top_level, trim, trim_start, Split};
 
-use crate::syntax::closing_in_code;
+use crate::syntax::{closing_in_code, is_type_path, leaf};
 
 /// `& 'a mut Vec<Club>` is a `Vec<Club>`.
 ///
@@ -16,8 +16,7 @@ pub fn bare(of: &str) -> &str {
     if !of.starts_with(['&', '*', 'm', 'd']) {
         return of;
     }
-    let marks = js_regex!(r"^(?:&\s*(?:'\w+\s+)?(?:mut\s+)?|\*(?:const|mut)\s+|mut\s+|dyn\s+)+").exec(of, 0);
-    marks.map_or(of, |marks| trim(&of[marks.end()..]))
+    trim(js_regex!(r"^(?:&\s*(?:'\w+\s+)?(?:mut\s+)?|\*(?:const|mut)\s+|mut\s+|dyn\s+)+").strip_start(of))
 }
 
 /// A type with arguments: the last part of its name, and them. `[Club]` and `[Club; 3]` are a `Slice` of `Club`.
@@ -69,12 +68,7 @@ const NOT_CLASSES: [&str; 38] = [
 pub fn class_of(of: &str) -> Option<&str> {
     let of = deref(of);
     let head = if generic(of).is_some() { trim(&of[..of.find('<').unwrap_or(of.len())]) } else { of };
-    let is_name = js_regex!(r"^(?:[A-Za-z_]\w*::)*[A-Z]\w*$").test(head);
-    (is_name && !NOT_CLASSES.contains(&leaf(head))).then_some(of)
-}
-
-fn leaf(path: &str) -> &str {
-    path.split("::").last().unwrap_or(path)
+    (is_type_path(head) && !NOT_CLASSES.contains(&leaf(head))).then_some(of)
 }
 
 /// What a loop over a value hands out.
@@ -192,7 +186,7 @@ impl<'t> Stated<'t> {
     // port: src/extractors/plugins/rust/element-types.ts#matching@82be91927224
     pub fn of(&self, expression: &str, own: Option<&'t str>, of_name: impl FnOnce(&str) -> Option<Cow<'t, str>>) -> Option<Cow<'t, str>> {
         let text = trim(expression);
-        let text = js_regex!(r"^(?:&\s*(?:mut\s+)?|\*)+").exec(text, 0).map_or(text, |marks| trim(&text[marks.end()..]));
+        let text = trim(js_regex!(r"^(?:&\s*(?:mut\s+)?|\*)+").strip_start(text));
         let close = |open: usize| closing_in_code(text, open);
         let head = js_regex!(r"^[A-Za-z_]\w*").exec(text, 0)?;
         let mut at = head.end();

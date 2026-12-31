@@ -3,6 +3,8 @@
 use js_regex::js_regex;
 use model::{split_top_level, trim, Split, Tail};
 
+use crate::syntax::{leaf, without_reference_mark};
+
 /// What a parameter gets, and through which type.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Extracted<'t> {
@@ -24,11 +26,11 @@ pub fn extracted(of: &str) -> Extracted<'_> {
     let mut of = without_references(of);
     let mut generic = Generic::of(of);
     for _ in 0..3 {
-        let Some(first) = generic.arguments.first().filter(|_| matches!(leaf(generic.name), "Option" | "Result")) else { break };
+        let Some(first) = generic.arguments.first().filter(|_| matches!(trim(leaf(generic.name)), "Option" | "Result")) else { break };
         of = without_references(first);
         generic = Generic::of(of);
     }
-    let name = leaf(generic.name);
+    let name = trim(leaf(generic.name));
     let of_type = |binding, guard| Extracted { binding, inner: of, guard };
     // `web::Data` is what the application holds. Rocket has a `Data<'_>` too, the body.
     // port: src/extractors/plugins/rust/request-schema.ts#ACTIX_DATA_RE@08585765b819
@@ -95,24 +97,14 @@ impl<'t> Generic<'t> {
     }
 }
 
-/// `Json` of `web::Json`.
-///
-// port: src/extractors/plugins/rust/request-schema.ts#leaf@46d5a82b6380
-fn leaf(name: &str) -> &str {
-    trim(name.split("::").last().unwrap_or(name))
-}
-
 /// `Club` of `&'a mut Club` and of `impl Club`.
 ///
 // port: src/extractors/plugins/rust/request-schema.ts#stripRefs@af04a6f8ca20
 fn without_references(of: &str) -> &str {
     let mut of = trim(of);
     loop {
-        let mut less = of;
-        for sign in [js_regex!(r"^&\s*(?:'\w+\s+)?(?:mut\s+)?"), js_regex!(r"^mut\s+"), js_regex!(r"^(?:dyn|impl)\s+")] {
-            less = sign.exec(less, 0).map_or(less, |found| &less[found.end()..]);
-        }
-        less = trim(less);
+        let less = js_regex!(r"^mut\s+").strip_start(without_reference_mark(of));
+        let less = trim(js_regex!(r"^(?:dyn|impl)\s+").strip_start(less));
         if less == of {
             return of;
         }

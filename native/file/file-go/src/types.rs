@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use file_core::undecorated;
 use file_program::{Class, ClassKind, Function, Layout};
 use js_regex::js_regex;
-use model::trim;
+use model::{cut, trim};
 
 use crate::fields::{fields, owned_fields, starts_exported};
 use crate::generics::{declared_return, type_parameter_names};
@@ -184,7 +184,7 @@ fn add_members<'t>(all: &mut Vec<Segment<'t>>, members: Cow<'t, str>, line: usiz
 ///
 // port: src/extractors/plugins/go/classes.ts#methodSpec@959fd4295667
 fn method<'t>(name_end: usize, segment: &Segment<'t>, list: &str) -> Function<'t> {
-    let name = crate::initializer::cut(&segment.text, 0..name_end);
+    let name = cut(&segment.text, 0..name_end);
     let (params, results) = method_lists(&segment.text);
     let declared = declared_return(&results, list);
     Function {

@@ -1,10 +1,10 @@
 //! A call through a type in angle brackets: `<Club as Ranked>::rank(x)` is the trait's member, `<Club>::rank(x)` the type's.
 
-use std::borrow::Cow;
-
 use file_program::{FoundCall, Receiver};
 use js_regex::{built, js_regex, JsRegex};
 use model::{is_space, turn_of_angle};
+
+use crate::syntax::is_type_path;
 
 /// The path without its type arguments and blanks, and without the `::` that it begins with.
 ///
@@ -41,13 +41,6 @@ pub fn is_library_path(path: &str) -> bool {
 // port: src/extractors/plugins/rust/qualified-self.ts#LIBRARY_ROOTS@80599e16308c
 pub fn is_library_root(name: &str) -> bool {
     matches!(name, "std" | "core" | "alloc")
-}
-
-/// Whether a path names a type at its end.
-///
-// port: src/extractors/plugins/rust/qualified-self.ts#OWNER_PATH@c97a935e771b
-fn is_type_path(path: &str) -> bool {
-    js_regex!(r"^(?:[A-Za-z_]\w*::)*[A-Z]\w*$").test(path)
 }
 
 fn owner(path: &str) -> &str {
@@ -131,15 +124,6 @@ pub fn is_leaf(line: &str, at: usize) -> bool {
 pub fn call_at<'t>(line: &str, close: usize, leaf: &'t str) -> Option<FoundCall<'t>> {
     let (of, as_trait) = parts(&line[opening(line, close)? + 1..close]);
     call(of, as_trait, leaf)
-}
-
-/// A name with blanks around its `::`, without them.
-pub fn without_blanks(path: &str) -> Cow<'_, str> {
-    if path.contains(is_space) {
-        path.replace(is_space, "").into()
-    } else {
-        path.into()
-    }
 }
 
 #[cfg(test)]

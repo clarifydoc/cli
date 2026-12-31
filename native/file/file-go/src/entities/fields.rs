@@ -110,7 +110,7 @@ fn held_type(of: &str) -> &str {
     loop {
         let before = of;
         for holder in [js_regex!(r"^\*"), js_regex!(r"^\[\s*\d*\s*\]"), js_regex!(r"^\.\.\.")] {
-            of = holder.exec(of, 0).map_or(of, |holder| &of[holder.end()..]);
+            of = holder.strip_start(of);
         }
         of = trim(of);
         if of == before {

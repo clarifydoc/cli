@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use file_core::Record;
+use js_regex::js_regex;
 use model::Writer;
 
 use crate::call::{flag, names, text};
@@ -55,6 +56,22 @@ impl Record for ClientBase<'_> {
         });
         out.key("line").whole(self.line.into());
     }
+}
+
+/// Whether a text is written as a path or an address is: `/clubs`, `api/clubs`, `${base}/clubs`.
+///
+// port: src/extractors/plugins/go/path-arg-calls.ts#URLISH@c43d12b28a7f
+// port: src/extractors/plugins/rust/request-wrappers.ts#URLISH@c43d12b28a7f
+pub fn begins_as_address(text: &str) -> bool {
+    js_regex!(r"^(?:\/|\$\{|https?:\/\/|[\w.-]+\/)\S*$").test(text)
+}
+
+/// Whether the name of a parameter says that it is given an address.
+///
+// port: src/extractors/plugins/go/path-arg-calls.ts#URL_PARAM@b3e1451abb84
+// port: src/extractors/plugins/rust/request-wrappers.ts#URL_PARAM@b3e1451abb84
+pub fn names_an_address(name: &str) -> bool {
+    js_regex!(r"url|uri|path|endpoint|link", "i").test(name)
 }
 
 /// A call that is given a path (`PathArgCall`).

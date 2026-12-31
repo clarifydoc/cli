@@ -184,6 +184,12 @@ fn a_choice_can_have_very_many_arms() {
 }
 
 #[test]
+fn a_beginning_is_taken_away() {
+    let mark = js_regex::js_regex!(r"^(?:\*|\s)+");
+    assert_eq!(["** Club *", "Club *", "**", ""].map(|text| mark.strip_start(text)), ["Club *", "Club *", "", ""]);
+}
+
+#[test]
 fn the_first_group_that_took_part_is_given() {
     let re = JsRegex::new(r#""([^"]*)"|'([^']*)'|(\w+)"#, "").unwrap();
     let first = |text| re.exec(text, 0).map(|found| (found.first_of(1..=3), found.first_of(1..=2)));

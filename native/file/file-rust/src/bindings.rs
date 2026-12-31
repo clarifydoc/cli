@@ -2,10 +2,9 @@
 
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
-use model::{is_word_byte, trim, trim_end, trim_start};
+use model::{first_units, is_word_byte, last_units, trim, trim_end, trim_start};
 
 use crate::rust_code::RustCode;
-use crate::text::{first_units, last_units};
 
 /// A name that a `let` gives a value.
 pub struct Binding<'t> {

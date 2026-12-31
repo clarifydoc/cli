@@ -159,7 +159,7 @@ pub fn value_end(text: &str, from: usize, by: Hidden) -> usize {
 // port: src/extractors/plugins/go/syntax.ts#goSimpleTypeName@60207b69b1de
 pub fn simple_type_name(written: &str) -> Option<&str> {
     let of = trim(written);
-    let of = js_regex!(r"^\*+\s*").exec(of, 0).map_or(of, |stars| &of[stars.end()..]);
+    let of = js_regex!(r"^\*+\s*").strip_start(of);
     let of = trim(js_regex!(r"\[.*\]$", "s").exec(of, 0).map_or(of, |arguments| &of[..arguments.start()]));
     if !js_regex!(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?$").test(of) {
         return None;

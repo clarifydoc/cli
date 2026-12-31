@@ -55,6 +55,13 @@ pub struct Word {
     pub counts: fn(&str, Range<usize>) -> bool,
 }
 
+impl Word {
+    /// A word that every match of its mark's pattern holds.
+    pub const fn of(text: &'static str, mark: Mark) -> Word {
+        Word { text, mark, counts: |_, _| true }
+    }
+}
+
 /// The words of every text, in small letters: each is found in any case, and `counts` asks for the case where a pattern
 /// does. The number is its group in the search: the words of one share letters at the same of their first four places, so
 /// that few other texts pass for one of them. A wrong group costs time, never a word.

@@ -15,14 +15,13 @@
 use std::borrow::Cow;
 
 use file_core::is_http_verb;
-use file_program::{code_of, DataSource, Language, PathCall};
+use file_program::{begins_as_address, code_of, names_an_address, DataSource, Language, PathCall};
 use js_regex::{column, js_regex};
-use model::{is_space, trim, trim_end};
+use model::{last_units, trim, trim_end, without_space};
 
 use crate::once::Once;
 use crate::rust_code::{argument_spans, type_name, RustCode, Written};
 use crate::syntax::closing_in_code;
-use crate::text::last_units;
 use crate::Rust;
 
 /// A word before a bracket that is no function.
@@ -201,7 +200,7 @@ pub fn path_calls<'t>(once: &Once<'t>) -> Vec<PathCall<'t>> {
         };
         let Some((of, called)) = of.zip(found.span(3)) else { continue };
         let Some(call) = given_a_path(code, called.start, &forms.kept_text[called], found.end() - 1) else { continue };
-        let fields = found.get(2).unwrap_or_default().split('.').map(without_spaces).filter(|field| !field.is_empty());
+        let fields = found.get(2).unwrap_or_default().split('.').map(without_space).filter(|field| !field.is_empty());
         all.push(PathCall { receiver_type: Some(Cow::Borrowed(of)), receiver_fields: fields.collect(), ..call });
     }
     for found in js_regex!(r"(?<![\w.:!])([a-z_]\w*)\s*\(", "g").match_all(forms.code_text) {
@@ -215,25 +214,13 @@ pub fn path_calls<'t>(once: &Once<'t>) -> Vec<PathCall<'t>> {
     all
 }
 
-fn without_spaces(text: &str) -> Cow<'_, str> {
-    if text.contains(is_space) {
-        Cow::Owned(text.replace(is_space, ""))
-    } else {
-        Cow::Borrowed(text)
-    }
-}
-
 /// A call whose bracket is at `open`, where an argument of it is a path.
-///
-// port: src/extractors/plugins/rust/request-wrappers.ts#URLISH@c43d12b28a7f
-// port: src/extractors/plugins/rust/request-wrappers.ts#URL_PARAM@b3e1451abb84
 fn given_a_path<'t>(code: &RustCode<'t>, at: usize, callee: &'t str, open: usize) -> Option<PathCall<'t>> {
     let close = closing_in_code(code.forms.code_text, open)?;
     let function = code.function_at(at)?;
     let arguments = code.arguments(open, close);
-    let is_path = |text: &Cow<str>| js_regex!(r"^(?:\/|\$\{|https?:\/\/|[\w.-]+\/)\S*$").test(&**text);
-    let texts: Vec<_> = arguments.iter().map(|argument| text_of(argument).filter(is_path)).collect();
-    let is_handed_on = |name: &&str| function.param(name).is_some() && js_regex!(r"url|uri|path|endpoint|link", "i").test(*name);
+    let texts: Vec<_> = arguments.iter().map(|argument| text_of(argument).filter(|text| begins_as_address(text))).collect();
+    let is_handed_on = |name: &&str| function.param(name).is_some() && names_an_address(name);
     let names: Vec<_> = arguments.iter().map(|argument| bare_name(argument).filter(is_handed_on).map(Cow::Borrowed)).collect();
     if !texts.iter().chain(&names).any(Option::is_some) {
         return None;

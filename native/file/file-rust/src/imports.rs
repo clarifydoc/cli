@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use file_program::{add_once, Forms, Import};
 use js_regex::js_regex;
-use model::{closing, split_top_level, Hidden, Split, Tail};
+use model::{closing, cut, split_top_level, without_space, Hidden, Split, Tail};
 
 /// The imports of a file, of its whole text: a declaration can have several forms.
 ///
@@ -53,12 +53,12 @@ fn uses<'t>(written: &'t str, line: u32, all: &mut Vec<Import<'t>>) {
     expand(collapsed(written), &mut leaves);
     for leaf in leaves {
         let (path, alias) = match leaf.rfind("@as@").filter(|at| js_regex!(r"^\w+$").test(&leaf[at + 4..])) {
-            Some(at) => (cut(&leaf, 0, at), Some(cut(&leaf, at + 4, leaf.len()))),
+            Some(at) => (cut(&leaf, 0..at), Some(cut(&leaf, at + 4..leaf.len()))),
             None => (leaf, None),
         };
-        let path = if path.ends_with("::") { cut(&path, 0, path.len() - 2) } else { path };
+        let path = if path.ends_with("::") { cut(&path, 0..path.len() - 2) } else { path };
         if path.ends_with('*') {
-            let source = if path.ends_with("::*") { cut(&path, 0, path.len() - 3) } else { path };
+            let source = if path.ends_with("::*") { cut(&path, 0..path.len() - 3) } else { path };
             // The names of the module around are no ones that this one lets others see.
             let is_glob = !js_regex!(r"^(?:self|super(?:::super)*)$").test(&*source);
             import_of(all, first, source, line).is_glob |= is_glob;
@@ -69,8 +69,8 @@ fn uses<'t>(written: &'t str, line: u32, all: &mut Vec<Import<'t>>) {
             import_of(all, first, path, line);
             continue;
         };
-        let original = cut(&path, at + 2, path.len());
-        let import = import_of(all, first, cut(&path, 0, at), line);
+        let original = cut(&path, at + 2..path.len());
+        let import = import_of(all, first, cut(&path, 0..at), line);
         if let Some(alias) = alias.as_ref().filter(|alias| *alias != "_" && **alias != original) {
             match import.aliases.iter_mut().find(|(name, _)| name == alias) {
                 Some(known) => known.1 = original.clone(),
@@ -98,15 +98,7 @@ fn collapsed(written: &str) -> Cow<'_, str> {
     }
     let text = js_regex!(r"\/\/[^\n]*", "g").replace(written, "");
     let text = js_regex!(r"\s+as\s+", "g").replace(&*text, "@as@");
-    Cow::Owned(text.replace(model::is_space, ""))
-}
-
-/// A part of a text, which it borrows as the whole does.
-fn cut<'t>(text: &Cow<'t, str>, from: usize, to: usize) -> Cow<'t, str> {
-    match text {
-        Cow::Borrowed(text) => Cow::Borrowed(&text[from..to]),
-        Cow::Owned(text) => Cow::Owned(text[from..to].to_owned()),
-    }
+    Cow::Owned(without_space(&text).into_owned())
 }
 
 /// The paths of `a::{b::{c, d}, e}`: `a::b::c`, `a::b::d` and `a::e`.

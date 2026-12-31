@@ -315,6 +315,13 @@ impl<'a> Facts<'a> {
         self.lists.push((key, out.finish()));
     }
 
+    /// Gives `key` its list of texts, if there is something in it.
+    pub fn texts<S: AsRef<str>>(&mut self, key: &'static str, texts: &[S]) {
+        if !texts.is_empty() {
+            self.value(key, |out| out.list(texts, |out, text| out.text(text.as_ref())));
+        }
+    }
+
     fn put<R: Record>(&mut self, key: &'static str, records: &[R]) {
         assert!(self.is_after || key == "classes" || LISTS.contains(&key) || FURTHER_LISTS.contains(&key), "{key} is no list of an analysis");
         if records.is_empty() || (self.in_test && key == "routes") {

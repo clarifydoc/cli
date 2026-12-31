@@ -6,14 +6,14 @@ use std::cell::OnceCell;
 use file_program::{is_called, uses, Body, Class, ClassKind, Function, Local};
 use js_regex::js_regex;
 use lookup::LookupMap;
-use model::{is_name, Ordered};
+use model::{cut, is_name, Ordered};
 
 use crate::element_types::{add_expression_calls, Env};
 use crate::fields::starts_exported;
 use crate::func_vars::{body_column, func_var_params};
 use crate::generics::{generic, library_results, names_in, type_parameter};
 use crate::head_paths::name_paths;
-use crate::initializer::{cut, Constructors};
+use crate::initializer::Constructors;
 use crate::literals::Literals;
 use crate::locals::{Given, Receiver, Scope};
 use crate::member_effects::{add_effects, Known};

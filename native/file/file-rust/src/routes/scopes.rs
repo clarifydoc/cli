@@ -10,6 +10,8 @@ use model::{is_word_byte, BRACKETS};
 use super::guards::guard;
 use super::Balanced;
 
+use crate::source::string_end;
+
 /// `App::new()` or `web::scope("/league")`, while it is open.
 struct Scope<'t> {
     /// Its own part of the path.
@@ -63,7 +65,7 @@ impl<'t> Scopes<'t> {
         while at < bytes.len() {
             let byte = bytes[at];
             match byte {
-                b'"' => at = string_end(bytes, at),
+                b'"' => at = string_end(bytes, at + 1) + 1,
                 b'/' if bytes.get(at + 1) == Some(&b'/') => break,
                 b'.' => at = self.call(line, at, &mut configured).unwrap_or(at + 1),
                 _ if is_word_byte(byte) => at = self.scope(line, at).unwrap_or(at + 1),
@@ -123,13 +125,4 @@ impl<'t> Scopes<'t> {
             None => {}
         }
     }
-}
-
-/// The place behind the string that begins at a place.
-fn string_end(bytes: &[u8], open: usize) -> usize {
-    let mut at = open + 1;
-    while at < bytes.len() && bytes[at] != b'"' {
-        at += 1 + usize::from(bytes[at] == b'\\');
-    }
-    at + 1
 }

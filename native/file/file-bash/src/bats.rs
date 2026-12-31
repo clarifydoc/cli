@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use file_core::docs::in_one_line;
+use file_core::docs::one_spaced;
 use file_core::{File, Import, Runs, TestCase};
 use file_syntax::{Found, Prepared};
 use js_regex::{js_regex, units};
@@ -106,7 +106,7 @@ fn runs(source: String, line: u32) -> Import<'static> {
 }
 
 fn title(written: &str) -> String {
-    in_one_line(&js_regex!(r"\\(.)", "g").replace(written, "$1"))
+    one_spaced(&js_regex!(r"\\(.)", "g").replace(written, "$1")).into_owned()
 }
 
 /// A path as the imports of a script have it: `./` is the folder of the test, and one without is from where the test runs.

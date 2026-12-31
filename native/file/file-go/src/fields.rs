@@ -2,18 +2,10 @@
 
 use std::borrow::Cow;
 
+use file_core::docs::one_spaced;
 use file_program::Field;
 use js_regex::js_regex;
-use model::{is_space, trim};
-
-/// The type of a field, with one space for each run of blanks.
-fn one_spaced(of: &str) -> Cow<'_, str> {
-    if of.contains(is_space) {
-        js_regex!(r"\s+", "g").replace(of, " ").into()
-    } else {
-        of.into()
-    }
-}
+use model::{cut, trim};
 
 /// The tags behind a member, each as `key:"value"`, and where they begin.
 ///
@@ -31,7 +23,7 @@ pub fn bound_from<'x>(tags: &[Cow<'x, str>]) -> Option<(&'static str, Cow<'x, st
     tags.iter().find_map(|tag| {
         let found = js_regex!(r#"^(param|uri|params|path|query):"([\w-]+)"#).exec(&**tag, 0)?;
         let name = found.span(2).filter(|name| &tag[name.clone()] != "-")?;
-        Some((if found.get(1) == Some("query") { "query-param" } else { "route-param" }, crate::initializer::cut(tag, name)))
+        Some((if found.get(1) == Some("query") { "query-param" } else { "route-param" }, cut(tag, name)))
     })
 }
 
@@ -62,7 +54,7 @@ pub fn fields<'x>(member: &'x str) -> Vec<Field<'x>> {
         }];
     }
     let Some(named) = js_regex!(r"^([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s+(\S.*)$").exec(text, 0) else { return Vec::new() };
-    let of = one_spaced(trim(named.get(2).unwrap_or_default()));
+    let of = one_spaced(named.get(2).unwrap_or_default());
     if js_regex!(r"[{(]").test(&js_regex!(r"interface\s?\{\}|struct\s?\{\}", "g").replace(&*of, "")[..]) {
         return Vec::new();
     }

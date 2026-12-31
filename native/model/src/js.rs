@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::ops::Range;
 
 /// A text that need not be there, as a template literal writes it: a key made from the first item of an empty list spells
 /// `undefined`.
@@ -61,23 +62,49 @@ pub fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// The first `max` characters of a text, without the first half of a character that needs two, and without a joiner that is left
-/// hanging behind the first part of a joined emoji.
+/// The beginning of a text, of so many UTF-16 units at most: `slice(0, count)`. A character of two units that would be cut in the
+/// middle is not in it.
 // port: src/core/cut-text.ts#insideCharacter@37b4b4050a53
-// port: src/core/cut-text.ts#cutText@1f9a9535f005
-pub fn cut_text(text: &str, max: usize) -> &str {
-    if text.len() <= max {
+pub fn first_units(text: &str, count: usize) -> &str {
+    if text.len() <= count {
         return text;
     }
-    let mut room = max;
-    let end = text.char_indices().find(|(_, char)| {
-        let left = room.checked_sub(char.len_utf16());
+    let mut room = count;
+    let end = text.char_indices().find(|(_, c)| {
+        let left = room.checked_sub(c.len_utf16());
         room = left.unwrap_or(0);
         left.is_none()
     });
-    match end {
-        Some((end, _)) => text[..end].strip_suffix('\u{200d}').unwrap_or(&text[..end]),
-        None => text,
+    end.map_or(text, |(end, _)| &text[..end])
+}
+
+/// The same of its end: `slice(-count)`.
+pub fn last_units(text: &str, count: usize) -> &str {
+    let mut room = count;
+    let kept = text.chars().rev().take_while(|c| {
+        let left = room.checked_sub(c.len_utf16());
+        room = left.unwrap_or(0);
+        left.is_some()
+    });
+    &text[text.len() - kept.map(char::len_utf8).sum::<usize>()..]
+}
+
+/// The first `max` characters of a text, without the first half of a character that needs two, and without a joiner that is left
+/// hanging behind the first part of a joined emoji.
+// port: src/core/cut-text.ts#cutText@1f9a9535f005
+pub fn cut_text(text: &str, max: usize) -> &str {
+    let cut = first_units(text, max);
+    match cut.strip_suffix('\u{200d}') {
+        Some(less) if cut.len() < text.len() => less,
+        _ => cut,
+    }
+}
+
+/// A part of a text, which is borrowed where the text is.
+pub fn cut<'t>(text: &Cow<'t, str>, part: Range<usize>) -> Cow<'t, str> {
+    match text {
+        Cow::Borrowed(text) => Cow::Borrowed(&text[part]),
+        Cow::Owned(text) => Cow::Owned(text[part].to_string()),
     }
 }
 
@@ -143,6 +170,12 @@ pub fn number(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_of_a_text_is_counted_as_javascript_counts() {
+        assert_eq!([0, 1, 2, 3, 4, 5, 9].map(|count| first_units("aé\u{1f3c6}b", count)), ["", "a", "aé", "aé", "aé\u{1f3c6}", "aé\u{1f3c6}b", "aé\u{1f3c6}b"]);
+        assert_eq!([0, 1, 2, 3, 4, 9].map(|count| last_units("aé\u{1f3c6}b", count)), ["", "b", "b", "\u{1f3c6}b", "é\u{1f3c6}b", "aé\u{1f3c6}b"]);
+    }
 
     #[test]
     fn trim_removes_what_javascript_calls_white_space() {

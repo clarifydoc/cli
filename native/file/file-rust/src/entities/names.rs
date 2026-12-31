@@ -4,6 +4,8 @@ use file_program::underscore;
 use js_regex::js_regex;
 use model::trim;
 
+use crate::syntax::leaf;
+
 /// The entity of a table: `clubs` is `Club`, `press` is `Press`.
 ///
 // port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.entityName@e8f8184f8b24
@@ -50,7 +52,7 @@ pub fn last_segment(path: &str) -> Option<&str> {
 ///
 // port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.columnPathToSnake@1e5924454520
 pub fn column_of_path(path: &str) -> String {
-    snake(trim(path).split("::").last().unwrap_or_default())
+    snake(leaf(trim(path)))
 }
 
 // port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.snake@498884960c0f

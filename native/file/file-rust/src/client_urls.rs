@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use file_program::Forms;
 use js_regex::{dynamic, js_regex};
-use model::{is_space, trim, trim_end, Hidden};
+use model::{trim, trim_end, without_space, Hidden};
 
 use crate::format_text::render_format;
 use crate::syntax::{arguments, closing};
@@ -166,7 +166,7 @@ fn made_by(text: &str, from: usize, given: &[&str], is_all: bool) -> Option<Stri
     let open = params_end + js_regex!(r"^[^{;]*\{").exec(&text[params_end + 1..], 0)?.end();
     let params = arguments(&text[from..params_end]).into_iter().map(|param| {
         let name = trim(trim(param).split(':').next().unwrap_or_default());
-        js_regex!(r"^mut\s+").exec(name, 0).map_or(name, |found| &name[found.end()..])
+        js_regex!(r"^mut\s+").strip_start(name)
     });
     let params: Vec<&str> = params.filter(|name| !name.is_empty() && *name != "self" && !js_regex!(r"^&?\s*(?:mut\s+)?self$").test(*name)).collect();
     if params.len() != given.len() {
@@ -214,7 +214,7 @@ fn value_of(argument: &str) -> Cow<'_, str> {
     if !argument.is_empty() && argument.bytes().all(|byte| byte.is_ascii_digit()) {
         return Cow::Borrowed(argument);
     }
-    Cow::Owned(["${", &argument.replace(is_space, ""), "}"].concat())
+    Cow::Owned(["${", &without_space(argument), "}"].concat())
 }
 
 /// A body `Ok(…)` as what stands in it.

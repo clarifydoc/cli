@@ -360,6 +360,14 @@ impl JsRegex {
         self.exec(text, 0)?.get(1)
     }
 
+    /// `text.replace(re, "")` of a pattern that begins with `^`: the text without what it takes there.
+    pub fn strip_start<'t>(&self, text: &'t str) -> &'t str {
+        self.exec(text, 0).map_or(text, |found| {
+            debug_assert_eq!(found.start(), 0, "the pattern begins with `^`");
+            &text[found.end()..]
+        })
+    }
+
     /// The match that begins at `at`, as a pattern with the `y` flag finds it. A try that fails reads no further than
     /// the pattern does from there.
     pub fn exec_at<'t>(&self, text: impl Into<Text<'t>>, at: usize) -> Option<Match<'t>> {

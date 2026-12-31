@@ -325,7 +325,7 @@ fn add_locals<'t>(function: &mut Function<'t>, names: &Names<'t, '_>) {
 fn loop_source(expression: &str) -> Option<String> {
     let text = trim(expression);
     let text = text.find('{').map_or(text, |block| trim_end(&text[..block]));
-    let text = js_regex!(r"^(?:&\s*(?:mut\s+)?)+").exec(text, 0).map_or(text, |marks| &text[marks.end()..]);
+    let text = js_regex!(r"^(?:&\s*(?:mut\s+)?)+").strip_start(text);
     let text = trim([".iter()", ".iter_mut()", ".into_iter()"].iter().find_map(|end| text.strip_suffix(end)).unwrap_or(text));
     let head = js_regex!(r"^[A-Za-z_]\w*").exec(text, 0)?.end();
     if matches!(&text[..head], "vec" | "Vec" | "String" | "Some" | "None") || head == text.len() {

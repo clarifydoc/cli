@@ -3,6 +3,8 @@
 use file_program::{Forms, MessageHandler};
 use js_regex::js_regex;
 
+use crate::syntax::leaf;
+
 /// The functions that the file gives to the events of a type, over the ends of lines too.
 ///
 // port: src/extractors/plugins/rust/event-dispatch.ts#extractEventRegistrations@d3a71630c1a3
@@ -15,7 +17,7 @@ pub fn registrations<'t>(forms: &Forms<'t>) -> Vec<MessageHandler<'t>> {
     let group = |found: &js_regex::Match<'t>, group| found.get(group).unwrap_or_default();
     all.map(|found| MessageHandler {
         message: [group(&found, 1), "::", group(&found, 2)].concat().into(),
-        handler: group(&found, 3).split("::").last().unwrap_or_default().into(),
+        handler: leaf(group(&found, 3)).into(),
         line: forms.row_of(found.start()) as u32 + 1,
     })
     .collect()

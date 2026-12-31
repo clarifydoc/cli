@@ -3,8 +3,10 @@
 //! What a language needs of it is here as far as one has asked: comments of whole lines, and blocks of them. A docstring and
 //! what else `DocCommentSpec` has in TypeScript is not there yet.
 
+use std::borrow::Cow;
+
 use js_regex::{js_regex, units};
-use model::{cut_text, depth_of, trim};
+use model::{cut_text, depth_of, is_space, trim};
 
 /// The shape of the comments that document something.
 pub struct DocComments {
@@ -115,7 +117,7 @@ fn block_above(rows: &[&str], (open, close): (&str, &str)) -> Option<Option<Stri
         body.push_str(trim(row));
     }
     body.truncate(body.rfind(close).unwrap_or(body.len()));
-    Some(first_sentence(body.split('\n').map(|line| js_regex!(r"^\s*\*(?!\))\s?").exec(line, 0).map_or(line, |found| &line[found.end()..]))))
+    Some(first_sentence(body.split('\n').map(|line| js_regex!(r"^\s*\*(?!\))\s?").strip_start(line))))
 }
 
 /// How many more brackets a row opens than it closes, without those in quotes.
@@ -156,7 +158,7 @@ fn first_sentence<'r>(rows: impl Iterator<Item = &'r str>) -> Option<String> {
         }
         said.push_str(text);
     }
-    let mut text = in_one_line(&said);
+    let mut text = one_spaced(&said).into_owned();
     if units(&text) < 3
         || js_regex!(r"\b(?:copyright|licen[cs]ed?|spdx-license|all rights reserved)\b", "i").test(&*text)
         || js_regex!(r"^(?:frozen_string_literal|typed:|(?:en)?coding[:=]|@generated|auto-?generated|do not edit|go:\w|\+build|eslint|prettier|istanbul|tslint|@ts-|ts-|noqa|type:\s*ignore|pylint|rubocop|region\b|endregion\b|#region|nolint|nosec|todo\b|fixme\b|hack\b|xxx\b|-\*-|<reference\b)", "i").test(&*text)
@@ -172,7 +174,7 @@ fn first_sentence<'r>(rows: impl Iterator<Item = &'r str>) -> Option<String> {
         }
         text = without;
     }
-    let text = in_one_line(&text);
+    let text = one_spaced(&text);
     if !js_regex!(r"[A-Za-z]{2}").test(&*text) {
         return None;
     }
@@ -185,14 +187,24 @@ fn first_sentence<'r>(rows: impl Iterator<Item = &'r str>) -> Option<String> {
     Some([cut_text(cut, end), "\u{2026}"].concat())
 }
 
-/// The text with one space for each run of white space, and none around it.
-pub fn in_one_line(text: &str) -> String {
-    trim(&js_regex!(r"\s+", "g").replace(text, " ")).to_string()
+/// A text with one blank for each run of white space, and none around it.
+pub fn one_spaced(text: &str) -> Cow<'_, str> {
+    let text = trim(text);
+    if !text.contains("  ") && text.chars().all(|c| c == ' ' || !is_space(c)) {
+        text.into()
+    } else {
+        js_regex!(r"\s+", "g").replace(text, " ").into()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn white_space_is_one_blank() {
+        assert_eq!(["Vec<Club>", " a \n\t b ", "a\u{a0}b", ""].map(one_spaced), ["Vec<Club>", "a b", "a b", ""]);
+    }
 
     /// What is said above the last line of a text.
     fn said(text: &str) -> Option<String> {

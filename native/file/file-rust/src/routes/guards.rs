@@ -1,10 +1,9 @@
 //! What stands before a handler, and what its text says of who may pass.
 
+use file_core::docs::one_spaced;
 use file_core::Guard;
 use js_regex::js_regex;
 use model::trim;
-
-use crate::text::one_spaced;
 
 /// Whether a name is one of a check of the caller.
 ///
@@ -33,7 +32,7 @@ fn asks(text: &str) -> (Vec<String>, Vec<String>) {
     // `middleware::from_fn_with_state(state, require_coach)`: the function is the check.
     if let Some(arguments) = js_regex!(r"\bfrom_fn(?:_with_state)?\s*\(([^)]*)\)").first_group(text) {
         let last = arguments.split(',').map(trim).rfind(|argument| !argument.is_empty()).unwrap_or_default();
-        let name = js_regex!(r"^(?:\w+::)*").exec(last, 0).map_or(last, |path| &last[path.end()..]);
+        let name = js_regex!(r"^(?:\w+::)*").strip_start(last);
         return (if is_check(name) { vec![name.to_string()] } else { NONE }, NONE);
     }
     // `permission_required!(Backend, "coach")`

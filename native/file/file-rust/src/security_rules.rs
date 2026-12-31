@@ -10,17 +10,12 @@ const NO_CHECK: Mark = Mark::own(0);
 const WEAK: Mark = Mark::own(1);
 const SHELL: Mark = Mark::own(2);
 
-/// A word that every match of a rule holds.
-const fn word(text: &'static str, mark: Mark) -> Word {
-    Word { text, mark, counts: |_, _| true }
-}
-
 /// The rules of every text with those of Rust.
 ///
 // port: src/extractors/plugins/rust/security-rules.ts#RUST_SECURITY_RULES@c04654ec5a05
 pub fn search() -> &'static Search {
     static SEARCH: LazyLock<Search> = LazyLock::new(|| Search::new(&WORDS, &RULES));
-    const WORDS: [Word; 4] = [word("command::new", SHELL), word("danger_accept_invalid_", NO_CHECK), word("md5::", WEAK), word("sha1::", WEAK)];
+    const WORDS: [Word; 4] = [Word::of("command::new", SHELL), Word::of("danger_accept_invalid_", NO_CHECK), Word::of("md5::", WEAK), Word::of("sha1::", WEAK)];
     static RULES: [Rule; 3] = [
         Rule {
             cwe: Some("CWE-295"),

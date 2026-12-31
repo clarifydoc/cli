@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 
+use file_core::docs::one_spaced;
 use file_program::{by_place, tell, tell_made, Class, ClassKind, Code, Forms, Function, Layout};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
@@ -450,7 +451,7 @@ fn given_to_macros<'t>(forms: &Forms<'t>, functions: &[Function], in_order: &[us
 fn condition(decorators: &[Cow<str>]) -> Option<String> {
     let attribute = decorators.iter().find(|attribute| js_regex!(r"^cfg\b").test(&***attribute))?;
     let written = js_regex!(r"^cfg\s*\((.*)\)\s*$", "s").first_group(&**attribute);
-    let written = text::one_spaced(written.unwrap_or_else(|| trim(&attribute["cfg".len()..]))).into_owned();
+    let written = one_spaced(written.unwrap_or_else(|| trim(&attribute["cfg".len()..]))).into_owned();
     (!written.is_empty()).then_some(written)
 }
 
