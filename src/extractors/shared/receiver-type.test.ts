@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { scanFiles } from "../../core/scan-testkit.js";
-import { receiverTypeName, registerTransparentTypeWrappers } from "./type-parser.js";
+import { receiverTypeName } from "./type-parser.js";
 
 describe("receiverTypeName — the class a declared type dispatches member calls to", () => {
   it("strips nullability, pointers, references, qualifiers and quotes", () => {
@@ -14,10 +14,8 @@ describe("receiverTypeName — the class a declared type dispatches member calls
     expect(receiverTypeName("IRepository<Player>", "csharp")).toBe("IRepository");
     // Java's Optional is a real container (calls go through `.get()`): never unwrapped.
     expect(receiverTypeName("Optional<Repo>", "java")).not.toBe("Repo");
-    registerTransparentTypeWrappers("rust", ["Arc", "Box", "Rc"]);
     expect(receiverTypeName("Arc<dyn Repo + Send + Sync>", "rust")).toBe("Repo");
     expect(receiverTypeName("std::sync::Arc<dyn Repo>", "rust")).toBe("Repo");
-    registerTransparentTypeWrappers("python", ["Annotated"]);
     expect(receiverTypeName("Annotated[Repo, Depends(get_repo)]", "python")).toBe("Repo");
   });
 

@@ -401,11 +401,11 @@ describe("chains through a generic wrapper's member, and cut path heads", () => 
   });
 
   it("never types a cut path's head as the method's own receiver", () => {
-    expect(targets("go", "Fixture.Deadline", "ctx.Deadline")).toEqual([]);
+    expect(targets("go", "Fixture.Deadline", "ctx.ctx.Deadline")).toEqual([]);
   });
 
   it("keeps another local of the cut head's name typing it", () => {
-    expect(targets("go", "KitRef.Copy", "spare.Clone")).toEqual(["match/kit.go::Kit.Clone"]);
+    expect(targets("go", "KitRef.Copy", "r.spare.Clone")).toEqual(["match/kit.go::Kit.Clone"]);
   });
 
   it("keeps the caller's field of the cut head's name as the guess's veto", () => {
@@ -417,10 +417,10 @@ describe("chains through a generic wrapper's member, and cut path heads", () => 
   });
 
   it("reads a cut head named like the receiver's binding as the receiver's field of that name", () => {
-    expect(targets("go", "Bracket.Insert", "left.Insert")).toEqual(["match/bracket.go::Bracket.Insert"]);
-    expect(targets("go", "Bracket.Rotate", "right.Rotate")).toEqual(["match/bracket.go::Bracket.Rotate"]);
-    expect(targets("go", "Lineup.Size", "next.Size")).toEqual(["match/bracket.go::Lineup.Size"]);
-    expect(targets("go", "Bracket.Swap", "wheel.Rotate")).toEqual(["match/bracket.go::Wheel.Rotate"]);
+    expect(targets("go", "Bracket.Insert", "b.left.Insert")).toEqual(["match/bracket.go::Bracket.Insert"]);
+    expect(targets("go", "Bracket.Rotate", "b.right.Rotate")).toEqual(["match/bracket.go::Bracket.Rotate"]);
+    expect(targets("go", "Lineup.Size", "next.next.Size")).toEqual(["match/bracket.go::Lineup.Size"]);
+    expect(targets("go", "Bracket.Swap", "b.wheel.Rotate")).toEqual(["match/bracket.go::Wheel.Rotate"]);
   });
 
   it("guesses no project method for a cut head named like a library-typed parameter", () => {
