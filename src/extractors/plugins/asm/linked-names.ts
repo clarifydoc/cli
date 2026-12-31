@@ -3,6 +3,7 @@ import type { CallInfo, FileAnalysis, FunctionInfo, SymbolLink } from "../../../
 import type { ProjectPass } from "../../../types/language-plugin.js";
 import { folderOf, sharedFolders } from "../shared/path-utils.js";
 import { resolveAsmInclude } from "./includes.js";
+import { macroCallLookup } from "./macro-uses.js";
 import { programLookup, type Program } from "./module-definitions.js";
 import { NEAR_MARKER, SERVICE_MARKER } from "./read.js";
 
@@ -18,6 +19,8 @@ import { NEAR_MARKER, SERVICE_MARKER } from "./read.js";
  *  - The spelling written wins over one in another letter case (`PUBLIC` names are folded by default, C's `pascal` too).
  *  - Of several, the one sharing the most folders with the caller: a tree often holds the same routine per product or
  *    build. Two equally near decide nothing.
+ *  - What a use of a macro calls is known here first, since the macro stands in an included file: such a call is linked by
+ *    this pass also where its own file or an included one answers it, always `INFERRED` or weaker, and names the macro.
  *  - A call from C to C is never touched, also where an assembler procedure of the name lies further away.
  */
 
@@ -111,18 +114,34 @@ export const asmLinkedNamesPass: ProjectPass = {
     const published = publicFunctions(files);
     const byPath = new Map(files.map((f) => [f.analysis.filePath, f.analysis]));
     const paths = new Set(byPath.keys());
+    const macroCallsOf = macroCallLookup(ctx.projectRoot, byPath);
     const links: SymbolLink[] = [];
     for (const file of files) {
       const caller = file.analysis;
       const fold = (name: string): string => (isAsm(caller) ? name.toLowerCase() : name);
       // The names in scope: the file's own and, for an assembler file, those of the files it pastes in.
       const scope = new Set([...caller.functions.map((f) => f.name), ...caller.classes.map((c) => c.name)].map(fold));
+      const included = new Map<string, Definition[]>();
       if (isAsm(caller)) {
         for (const i of caller.imports) {
-          const included = resolveAsmInclude(caller.filePath, i.source, paths);
-          for (const f of (included && byPath.get(included)?.functions) || []) scope.add(fold(f.name));
+          const path = resolveAsmInclude(caller.filePath, i.source, paths);
+          const analysis = path ? byPath.get(path) : undefined;
+          for (const fn of analysis?.functions ?? []) {
+            scope.add(fold(fn.name));
+            included.set(fold(fn.name), [...(included.get(fold(fn.name)) ?? []), { ...file, analysis: analysis!, fn }]);
+          }
         }
       }
+      /** What a call a macro makes means outside the caller's file: the one procedure an included file defines, else what the object linker binds. */
+      const outside = (call: CallInfo): ReturnType<typeof definitionFor> => {
+        const names = call.fallbackName ? [call.name, call.fallbackName] : [call.name];
+        for (const name of names) {
+          const pasted = included.get(fold(name));
+          if (pasted) return pasted.length === 1 ? { definition: pasted[0]!, sure: true } : null;
+        }
+        if (names.some((n) => scope.has(fold(n)))) return null;
+        return definitionFor(names[0]!, file, published) ?? (names[1] ? definitionFor(names[1], file, published) : null);
+      };
       const read = (fn: FunctionInfo, symbol: string, members?: ReadonlySet<string>): void => {
         const seen = new Set<string>();
         for (const call of fn.calls) {
@@ -152,6 +171,30 @@ export const asmLinkedNamesPass: ProjectPass = {
         }
       };
       for (const fn of caller.functions) read(fn, fn.name);
+      if (isAsm(caller)) {
+        const seen = new Set<string>();
+        for (const { symbol, macro, call, target } of await macroCallsOf(caller)) {
+          const found = target ? { definition: { ...file, fn: target }, sure: true } : outside(call);
+          if (!found) continue;
+          const { analysis, fn } = found.definition;
+          const key = `${symbol}\0${analysis.filePath}\0${fn.name}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          links.push({
+            sourceFile: caller.filePath,
+            sourceSymbol: symbol,
+            sourceLine: call.line,
+            callName: call.name,
+            targetFile: analysis.filePath,
+            targetSymbol: fn.name,
+            targetLine: fn.line,
+            viaMacro: macro,
+            confidence: found.sure ? "INFERRED" : "AMBIGUOUS",
+            strategy: "unique-global",
+            relation: "calls",
+          });
+        }
+      }
       for (const cls of caller.classes) {
         const members = new Set(cls.methods.map((m) => m.name));
         for (const m of cls.methods) read(m, `${cls.name}.${m.name}`, members);

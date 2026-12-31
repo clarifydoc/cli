@@ -25,7 +25,7 @@ describe("test-fixtures/sample-asm-league", () => {
     await analyzeProject({ projectRoot: root, outputDir: join(dir, "out"), lsp: false, gitHistory: false });
     const summary = await loadReportSummary(join(dir, "out"));
     files = summary.files as unknown as string[];
-    rows = summary.symbolLinks.map((l) => `${l.sourceFile}#${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol} ${l.confidence}${l.relation === "passes" ? " passes" : ""}`).sort();
+    rows = summary.symbolLinks.map((l) => `${l.sourceFile}#${l.sourceSymbol} -${l.callName}-> ${l.targetFile}#${l.targetSymbol} ${l.confidence}${l.relation === "passes" ? " passes" : ""}${l.viaMacro ? ` via ${l.viaMacro}` : ""}`).sort();
   }, 60_000);
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
@@ -51,6 +51,22 @@ describe("test-fixtures/sample-asm-league", () => {
     ]);
   });
 
+  it("links a call through a table and one a macro makes, and nothing a decoy names", () => {
+    expect(from("match/tactics.asm")).toEqual([
+      "match/tactics.asm#openGame -_shoutLoud-> match/match.c#shoutLoud INFERRED via cheer",
+      "match/tactics.asm#openGame -captain-> match/tactics.asm#captain INFERRED via markPlayer",
+      "match/tactics.asm#openGame -defenceOrders-> match/tactics.asm#defenceOrders INFERRED via markPlayer",
+      "match/tactics.asm#playTactics -halfTime-> match/tactics.asm#halfTime INFERRED",
+      "match/tactics.asm#playTactics -openGame-> match/tactics.asm#openGame INFERRED",
+      "match/tactics.asm#playTactics -passLong-> match/passing.asm#passLong INFERRED",
+    ]);
+  });
+
+  it("names the system service an interrupt calls, where one value reaches it", async () => {
+    const { functions } = JSON.parse(await readFile(join(dir, "out", "match/tactics.asm.json"), "utf8"));
+    expect(functions.find((f: { name: string }) => f.name === "readLineUp").calls.map((c: { name: string; line: number }) => [c.name, c.line])).toEqual([["int 21h/3Dh open file", 56]]);
+  });
+
   it("leaves a name two equally near folders define unlinked", () => {
     expect(from("training/drill.asm")).toEqual(["training/drill.asm#drillTeam -stretch-> training/drill.asm#stretch EXTRACTED"]);
   });
@@ -65,6 +81,6 @@ describe("test-fixtures/sample-asm-league", () => {
   it("reads an .inc in the language of the file that includes it, and none that nothing includes", async () => {
     const incs = files.filter((f) => f.endsWith(".inc")).sort();
     const languages = await Promise.all(incs.map(async (f) => JSON.parse(await readFile(join(dir, "out", `${f}.json`), "utf8")).language));
-    expect(incs.map((f, i) => `${f} ${languages[i]}`)).toEqual(["inc/ball.inc asm", "web/squad.inc php"]);
+    expect(incs.map((f, i) => `${f} ${languages[i]}`)).toEqual(["inc/ball.inc asm", "inc/moves.inc asm", "web/squad.inc php"]);
   });
 });
