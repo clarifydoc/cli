@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use file_program::{blanked_text, CallLine, FoundCall, Receiver};
-use js_regex::{js_regex, JsRegex};
+use file_program::{blanked_text, CallLine, FoundCall, Receiver, CHAIN_END, CHAIN_STEP};
+use js_regex::{built, js_regex, JsRegex};
 use model::{is_space, trim_start};
 
 use crate::qualified_self::{call_at, is_library_path, without_blanks};
@@ -60,20 +60,13 @@ pub fn own_calls<'t>(line: CallLine<'t, '_>, add: &mut Add<'_, 't>) {
 }
 
 /// A chain begins with a function, or with one of a type.
-///
-// port: src/extractors/plugins/rust/index.ts#RUST_CHAIN_HEAD@701fcab79e99
-// port: src/extractors/plugins/shared/call-chains.ts#callChainPatterns@7414d9762ced
 pub fn chains() -> [&'static JsRegex; 3] {
+    // port: src/extractors/plugins/rust/index.ts#RUST_CHAIN_HEAD@701fcab79e99
+    const HEAD: &str = r"(?<![\w.:])((?:[A-Z]\w*\s*::\s*)?[A-Za-z_]\w*)";
     [
-        js_regex!(r"(?<![\w.:])((?:[A-Z]\w*\s*::\s*)?[A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\(", "g"),
-        js_regex!(
-            r"(?<![\w.:])((?:[A-Z]\w*\s*::\s*)?[A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\(",
-            "g"
-        ),
-        js_regex!(
-            r"(?<![\w.:])((?:[A-Z]\w*\s*::\s*)?[A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\(",
-            "g"
-        ),
+        built!(JsRegex::new(&[HEAD, CHAIN_STEP, CHAIN_END].concat(), "g")),
+        built!(JsRegex::new(&[HEAD, CHAIN_STEP, CHAIN_STEP, CHAIN_END].concat(), "g")),
+        built!(JsRegex::new(&[HEAD, CHAIN_STEP, CHAIN_STEP, CHAIN_STEP, CHAIN_END].concat(), "g")),
     ]
 }
 

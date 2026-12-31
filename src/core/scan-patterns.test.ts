@@ -22,6 +22,14 @@ const rust = readdirSync(new URL(RUST, import.meta.url), { recursive: true, enco
 const patterns: Pattern[] = rust.flatMap(({ file, text }) =>
   [...text.matchAll(/js_regex!\(\s*r(#*)"([\s\S]*?)"\1\s*(?:,\s*"(\w*)"\s*)?\)(\.exec_at\()?/g)].map(([, , pattern, flags = "", at]) => ({ file, pattern: `/${at ? "^" : ""}${plain(pattern!)}/`, flags: which(flags) })),
 );
+/** The patterns that a file puts together of pieces with names (`JsRegex::new(&[HEAD, r"\("].concat(), "g")`), which are constants of its own or public ones. What the TypeScript has is looked for among these too; that each of them is one of its patterns is not seen here. */
+const pieced: Pattern[] = rust.flatMap(({ file, text }) => {
+  const constant = (name: string) => [text, ...rust.map((other) => other.text)].flatMap((from, at) => new RegExp(`${at ? "pub " : ""}const ${name}: &str = r(#*)"([\\s\\S]*?)"\\1;`).exec(from)?.[2] ?? [])[0];
+  return [...text.matchAll(/JsRegex::new\(\s*&\[([^;]*?)\]\s*\.concat\(\),\s*"(\w*)",?\s*\)/g)].flatMap(([, list, flags]) => {
+    const parts: (string | undefined)[] = [...list!.matchAll(/r(#*)"([\s\S]*?)"\1|\w+/g)].map(([name, , piece]) => piece ?? constant(name));
+    return parts.includes(undefined) ? [] : [{ file, pattern: `/${plain(parts.join(""))}/`, flags: which(flags!) }];
+  });
+});
 /** The TypeScript files that something in Rust is said to be the port of. */
 const ported = [...new Set(rust.flatMap(({ text }) => [...text.matchAll(/^\s*\/\/ port: (src\/[^#\s]+)#/gm)].map(([, path]) => `../../${path}`)))].sort();
 
@@ -78,7 +86,7 @@ describe("the patterns and words of what Rust reads of a file", () => {
     expect(strangers().map(({ pattern }) => pattern).sort()).toEqual(made.sort());
   });
 
-  const known = ({ source, flags }: RegExp) => patterns.some((p) => p.pattern === `/${plain(source)}/` && p.flags === which(flags));
+  const known = ({ source, flags }: RegExp) => [...patterns, ...pieced].some((p) => p.pattern === `/${plain(source)}/` && p.flags === which(flags));
 
   it.each(readInRust.filter((language) => regexSpecFor(language)))("have every pattern of %s", (language) => {
     const spec = regexSpecFor(language)!;

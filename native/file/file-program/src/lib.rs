@@ -70,7 +70,7 @@ pub use names::{add_once, is_called, member_calls, pair, uses};
 pub use parsed::{decode, Span, Tree};
 pub use program::{Declared, Draft, Head, Language, Program, Texts};
 pub use receivers::receiver_type_name;
-pub use recorder::{calls_in, calls_of_lines, record, CallLine, FoundCall, Nearest, Receiver, Recorder};
+pub use recorder::{calls_in, calls_of_lines, record, CallLine, FoundCall, Nearest, Receiver, Recorder, CHAIN_END, CHAIN_STEP};
 pub use registrations::{Binding, ClientBase, EmbeddedFile, Job, MessageHandler, PathCall};
 pub use route::{Hole, Place, Route, RouteFact};
 pub use statements::{matching_bracket, statements, without_comments, Statement};

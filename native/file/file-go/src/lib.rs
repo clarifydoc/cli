@@ -65,8 +65,8 @@ mod reader;
 use file_core::docs::{DocComments, C_STYLE_DOCS};
 use file_core::{Claim, File, Spec};
 use file_module::{Language as Reads, Open};
-use file_program::{blank_group_word, blank_word, BlockStatement, Blocks, Kind, Language, Lexicon, Quoted, Tail, Taint};
-use js_regex::{js_regex, JsRegex};
+use file_program::{blank_group_word, blank_word, BlockStatement, Blocks, Kind, Language, Lexicon, Quoted, Tail, Taint, CHAIN_END, CHAIN_STEP};
+use js_regex::{built, js_regex, JsRegex};
 
 pub const LANGUAGES: [Reads; 1] = [("go", &GO)];
 
@@ -130,20 +130,13 @@ impl Language for Go {
     }
 
     /// Such a chain begins with a function, or with a member of a package or a variable.
-    ///
-    // port: src/extractors/plugins/go/index.ts#GO_CHAIN_HEAD@fcbbd64550ee
-    // port: src/extractors/plugins/shared/call-chains.ts#callChainPatterns@7414d9762ced
     fn chains() -> [&'static JsRegex; 3] {
+        // port: src/extractors/plugins/go/index.ts#GO_CHAIN_HEAD@fcbbd64550ee
+        const HEAD: &str = r"(?<![\w.])((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*)";
         [
-            js_regex!(r"(?<![\w.])((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\(", "g"),
-            js_regex!(
-                r"(?<![\w.])((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\(",
-                "g"
-            ),
-            js_regex!(
-                r"(?<![\w.])((?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)\s*\(",
-                "g"
-            ),
+            built!(JsRegex::new(&[HEAD, CHAIN_STEP, CHAIN_END].concat(), "g")),
+            built!(JsRegex::new(&[HEAD, CHAIN_STEP, CHAIN_STEP, CHAIN_END].concat(), "g")),
+            built!(JsRegex::new(&[HEAD, CHAIN_STEP, CHAIN_STEP, CHAIN_STEP, CHAIN_END].concat(), "g")),
         ]
     }
 

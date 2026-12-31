@@ -65,7 +65,8 @@ pub trait Language {
     fn call_code(line: &mut [u8]);
 
     /// The patterns of a member of what one, two and three calls give. The groups are the names of the chain from its head on:
-    /// one more than it has calls.
+    /// one more than it has calls. A language writes them of its head, [`CHAIN_STEP`](crate::CHAIN_STEP) and
+    /// [`CHAIN_END`](crate::CHAIN_END).
     fn chains() -> [&'static JsRegex; 3];
 
     /// The head of such a chain by the name that the calls of it have.

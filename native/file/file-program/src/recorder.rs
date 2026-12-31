@@ -11,6 +11,14 @@ use crate::call::{Call, CallList, ReceiverSource};
 use crate::forms::Forms;
 use crate::program::Language;
 
+/// A call and the point with the member behind it, in the pattern of a chain ([`Language::chains`]): it stands behind the head as
+/// often as the chain has calls, and [`CHAIN_END`] behind the last one.
+///
+// port: src/extractors/plugins/shared/call-chains.ts#callChainPatterns@7414d9762ced
+// port: src/extractors/plugins/shared/call-chains.ts#ARGS@82ab32040418
+pub const CHAIN_STEP: &str = r"\s*\((?:[^()]|\([^()]*\))*\)\.([A-Za-z_]\w*)";
+pub const CHAIN_END: &str = r"\s*\(";
+
 /// A call that a reader of the text found.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct FoundCall<'t> {
