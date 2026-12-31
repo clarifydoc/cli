@@ -3875,6 +3875,8 @@ export interface ForeignBindingRule {
   single?: boolean;
   /** How importers spell `output` by package (`package:club/src/rust/api`), besides a relative path. */
   importPrefix?: string;
+  /** An import that begins with no dot is a path from its file too, as in Dart (`src/rust/api/clubs.dart`). Elsewhere it is a package. */
+  barePaths?: true;
   /** The name a binding gives a function: lowerCamelCase (`renew_contract` → `renewContract`) or the same. */
   rename: "camel" | "same";
   /**

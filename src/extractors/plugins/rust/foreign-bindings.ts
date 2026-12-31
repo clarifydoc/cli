@@ -152,6 +152,7 @@ function flutterRustBridge(root: string, read: (path: string) => string | undefi
       output: join(root, dartOutput, rel),
       outputExtension: ".dart",
       ...(importPrefix ? { importPrefix } : {}),
+      barePaths: true,
       rename: "camel",
       decorator: { name: "frb", required: false, renameArgument: "name", skipArgument: "ignore" },
     };

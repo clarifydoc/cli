@@ -147,6 +147,7 @@ crate::records! { [S: HasModel] S;
             index_files: List<Str> = "indexFiles",
             single: bool = "single",
             import_prefix: Str = "importPrefix",
+            bare_paths: True = "barePaths",
             decorator: Id<ForeignBindingRuleDecorator> = "decorator",
             import_module: Str = "importModule",
             importer_extensions: List<Str> = "importerExtensions",

@@ -82,7 +82,7 @@ const WASM: ForeignBindingRule = {
 };
 const FRB: ForeignBindingRule = {
   tool: "flutter_rust_bridge", source: "bridge/src/api", sourceExtension: ".rs", indexFiles: ["mod.rs", "lib.rs"], output: "app/lib/src/rust/api", outputExtension: ".dart",
-  importPrefix: "package:app/src/rust/api", rename: "camel", decorator: { name: "frb", required: false, renameArgument: "name", skipArgument: "ignore" },
+  importPrefix: "package:app/src/rust/api", barePaths: true, rename: "camel", decorator: { name: "frb", required: false, renameArgument: "name", skipArgument: "ignore" },
 };
 
 const WASM_FILES: Record<string, string> = {
@@ -170,6 +170,10 @@ import "./pkg/squad";
 function sell_club() { return 2; }
 export function go() { list(); sell_club(); const index = new SquadIndex(); index.search(); }
 `,
+  // A package whose name is spelled as the folder of the module is.
+  "web/package.ts": `import { sell_club } from "pkg/squad";
+export function away() { sell_club(); }
+`,
   "web/own.ts": `export function listClubs() { return 1; }
 export class SquadIndex { search() { return 1; } }
 `,
@@ -219,6 +223,7 @@ void hidden() {
   listPlayers();
 }
 `,
+  "app/lib/bare.dart": "import 'src/rust/api/players.dart';\n\nvoid bare() {\n  listPlayers();\n}\n",
   "app/lib/away.dart": "bool renewContract(int id) => true;\n\nvoid away() {\n  renewContract(1);\n}\n",
 };
 
@@ -333,7 +338,7 @@ describe("the calls through generated bindings", () => {
       "9 index.search → squad/src/lib.rs::Index.search",
     ]);
     expect(said(ran.links, "web/later.ts")).toEqual(["1 listClubs → squad/src/lib.rs::list_clubs_js"]);
-    expect(said(ran.links, "web/decoy.ts")).toEqual([]);
+    for (const decoy of ["web/decoy.ts", "web/package.ts"]) expect(said(ran.links, decoy)).toEqual([]);
     expect(ran.said[0]).toMatch(/^bridged \d+$/);
     expect(edges(ran, "web/later.ts")).toEqual(["squad/src/lib.rs"]);
     // The same declaration bound once more, by a second rule for the module, is the same.
@@ -358,6 +363,7 @@ describe("the calls through generated bindings", () => {
       "9 contracts.signAll → bridge/src/api/contracts.rs::sign_everyone",
     ]);
     expect(said(links, "app/lib/both.dart")).toEqual(["6 listPlayers → bridge/src/api/players.rs::list_players"]);
+    expect(said(links, "app/lib/bare.dart")).toEqual(["4 listPlayers → bridge/src/api/players.rs::list_players"]);
     expect(said(links, "app/lib/away.dart")).toEqual([]);
     // An import that leaves a name out leaves it to the other.
     expect(said(links, "app/lib/hidden.dart")).toEqual(["6 listClubs → bridge/src/api/players.rs::list_clubs"]);

@@ -56,6 +56,11 @@ impl<'a> Rule<'a> {
         self.said(self.of.import_prefix)
     }
 
+    /// Whether an import that begins with no dot is a path too, and no package.
+    pub fn has_bare_paths(self) -> bool {
+        self.of.bare_paths.is_some()
+    }
+
     /// The names of the module as a package.
     pub fn package_names(self) -> impl Iterator<Item = &'a str> {
         let name = self.said(self.of.import_module);

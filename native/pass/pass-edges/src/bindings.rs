@@ -132,15 +132,14 @@ impl<'a> Modules<'a> {
         if let Some(spelled) = self.with_path(self.spelled.get(source).copied()) {
             return Some(spelled);
         }
-        if !source.starts_with('.') {
-            return None;
-        }
+        let is_relative = source.starts_with('.');
+        let named = |path: &str| self.by_path.get(path).copied().filter(|at| is_relative || self.all[*at].rule.has_bare_paths());
         let path = normalize_join(dir_of(importer), source);
-        if let Some(at) = self.by_path.get(&path) {
-            return self.with_path(Some(*at));
+        if let Some(at) = named(&path) {
+            return self.with_path(Some(at));
         }
         let dot = path.rfind('.').filter(|dot| !path[*dot..].contains('/'))?;
-        self.with_path(self.by_path.get(&path[..dot]).copied()).filter(|at| self.all[*at].rule.output_extension() == &path[dot..])
+        self.with_path(named(&path[..dot])).filter(|at| self.all[*at].rule.output_extension() == &path[dot..])
     }
 
     fn name(&self, module: ModuleId, name: Text) -> Option<Bound> {
@@ -405,7 +404,7 @@ impl<'x, 'r, 'm> Importer<'x, 'r, 'm> {
 
 /// The links from each call through a generated module to the function that it runs. A name that two files bind in one module
 /// means neither.
-// port: src/core/foreign-bindings.ts#foreignBindingLinks@109db16af9c0
+// port: src/core/foreign-bindings.ts#foreignBindingLinks@1dad091662e5
 pub(crate) fn foreign_binding_links(cx: Cx, rules: &Rules) -> Vec<Link> {
     let mut links = Vec::new();
     let modules = Modules::new(cx, rules);

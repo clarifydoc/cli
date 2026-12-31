@@ -298,13 +298,17 @@ export function foreignBindingLinks(analyses: readonly FileAnalysis[], rules: re
   const moduleNamed = (importer: string, source: string): string | null => {
     const bySpelling = spelled.get(source);
     if (bySpelling) return bySpelling;
-    if (!source.startsWith(".")) return null;
+    const isRelative = source.startsWith(".");
     const dir = importer.includes("/") ? importer.slice(0, importer.lastIndexOf("/")) : "";
     const path = normalize(`${dir}/${source}`);
-    if (modules.has(path)) return path;
+    const named = (mod: string): BoundModule | undefined => {
+      const module = modules.get(mod);
+      return module && (isRelative || module.rule.barePaths) ? module : undefined;
+    };
+    if (named(path)) return path;
     const dot = path.lastIndexOf(".");
     const stem = dot > path.lastIndexOf("/") ? path.slice(0, dot) : null;
-    return stem !== null && modules.has(stem) && path.slice(dot) === modules.get(stem)!.rule.outputExtension ? stem : null;
+    return stem !== null && path.slice(dot) === named(stem)?.rule.outputExtension ? stem : null;
   };
 
   const links: SymbolLink[] = [];

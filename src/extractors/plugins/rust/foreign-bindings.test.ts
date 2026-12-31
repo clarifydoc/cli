@@ -12,9 +12,9 @@ describe("Rust generated bindings", () => {
       "rust/Cargo.toml": '[workspace]\nmembers = ["kit", "bridge"]\n\n[workspace.dependencies]\nclub-kit = { path = "kit" }\n',
     };
     const rules = rustForeignBindings("mobile/club", reader(files), new Set(["rust/kit/src/lib.rs", "rust/bridge/src/lib.rs"]));
-    expect(rules.map((r) => [r.source, r.output, r.importPrefix, r.rename])).toEqual([
-      ["rust/bridge/src/api", "mobile/club/lib/src/rust/api", "package:club_app/src/rust/api", "camel"],
-      ["rust/kit/src", "mobile/club/lib/src/rust/third_party/club_kit", "package:club_app/src/rust/third_party/club_kit", "camel"],
+    expect(rules.map((r) => [r.source, r.output, r.importPrefix, r.barePaths, r.rename])).toEqual([
+      ["rust/bridge/src/api", "mobile/club/lib/src/rust/api", "package:club_app/src/rust/api", true, "camel"],
+      ["rust/kit/src", "mobile/club/lib/src/rust/third_party/club_kit", "package:club_app/src/rust/third_party/club_kit", true, "camel"],
     ]);
   });
 
