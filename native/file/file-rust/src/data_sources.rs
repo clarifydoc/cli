@@ -15,7 +15,7 @@ use crate::request_wrappers;
 /// The places where a file reads and writes data: its statements, the requests whose method is an argument, and then line by
 /// line what a line has first of a table, a request, a variable of the environment and a message.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#extractRustDataSources@a804bfe436ba
+// port: src/extractors/plugins/rust/data-sources.ts#extractRustDataSources@e367831a8d32
 pub fn sources<'t>(once: &Once<'t>) -> Vec<DataSource<'t>> {
     let forms = once.forms;
     let mut all: Vec<DataSource<'t>> = sql_strings::sources(on_their_lines(forms.text).split('\n'));
@@ -92,7 +92,7 @@ pub fn sources<'t>(once: &Once<'t>) -> Vec<DataSource<'t>> {
 /// `context.client().get(url)`. True: a chain whose client ends the line above.
 ///
 // port: src/extractors/plugins/rust/data-sources.ts#REQWEST_RE@4689b9c7b4e0
-// port: src/extractors/plugins/rust/data-sources.ts#chainedClientCall@c51b567e95d2
+// port: src/extractors/plugins/rust/data-sources.ts#chainedClientCall@8070dfc2c444
 fn client_call<'t>(forms: &Forms<'t>, row: usize) -> Option<(Match<'t>, bool)> {
     let text = forms.code[row].text;
     let direct = js_regex!(r"\b(?:\w*client(?:\s*\(\s*\))?|reqwest|ureq|surf)(?:::|\.)\s*(get|post|put|patch|delete|head)\s*\(", "i");

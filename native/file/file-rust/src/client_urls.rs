@@ -30,7 +30,7 @@ impl From<Option<String>> for Address {
 /// The address in a variable, from its `let` above the call: a text, or a `format!` with its arguments in their places.
 /// `in_function`: a `let` of another function is not looked at.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#urlOfLocal@5299ea825668
+// port: src/extractors/plugins/rust/data-sources.ts#urlOfLocal@ef45493f48b9
 // port: src/extractors/plugins/rust/data-sources.ts#FN_HEAD_RE@a9bf270e3492
 pub fn of_variable<'t>(forms: &Forms<'t>, row: usize, name: &str, in_function: bool) -> Option<Cow<'t, str>> {
     let mut pattern = None;
@@ -89,7 +89,7 @@ fn formatted(value: &str) -> Option<String> {
 
 /// The address `${base}/clubs` with what the variable `base` holds, where that is an address too.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#withLocalBase@595c93cec274
+// port: src/extractors/plugins/rust/data-sources.ts#withLocalBase@3275229165e7
 fn with_its_base(forms: &Forms, row: usize, address: String) -> String {
     let Some(hole) = js_regex!(r"^\$\{([A-Za-z_]\w*)\}(?=\/)").exec(&*address, 0) else { return address };
     let base = hole.get(1).and_then(|name| of_variable(forms, row, name, true));
@@ -102,7 +102,7 @@ fn with_its_base(forms: &Forms, row: usize, address: String) -> String {
 /// The address of `client.get(format!("{}/v1/clubs", self.club_url))`. The arguments can stand on the eight lines below.
 /// `open`: the place of the call's bracket in the line.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#urlOfInlineFormat@fa8bd659c0c3
+// port: src/extractors/plugins/rust/data-sources.ts#urlOfInlineFormat@8fab71fb1b28
 // port: src/extractors/plugins/rust/data-sources.ts#FORMAT_ARGUMENT_LINES@7b26186749dc
 pub fn of_format(forms: &Forms, row: usize, open: usize) -> Address {
     let text = &forms.rows(forms.text, row, row + 9)[open + 1..];
@@ -122,7 +122,7 @@ pub fn of_format(forms: &Forms, row: usize, open: usize) -> Address {
 /// The address that a function of the file makes of its arguments: `client.get(club_url(&self.base, id))`,
 /// `self.club_url("/v2")?`. One that the file has from elsewhere is a hole that says the call: `${urls.club_url(id)}`.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#urlOfHelperCall@d5abe925eff4
+// port: src/extractors/plugins/rust/data-sources.ts#urlOfHelperCall@225dda38119f
 // port: src/extractors/plugins/rust/data-sources.ts#joinedText@4b2e3bb189e0
 pub fn of_helper(text: &str, line: &str, open: usize) -> Address {
     let given = &line[open + 1..];

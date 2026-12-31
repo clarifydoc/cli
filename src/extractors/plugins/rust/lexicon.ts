@@ -1,5 +1,5 @@
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
-import type { BraceLexicon } from "../shared/brace-code.js";
+import { braceCodeHooks, type BraceLexicon } from "../shared/brace-code.js";
 
 const RAW_STRING = /(?:b|c)?r(#*)"/y;
 
@@ -19,6 +19,23 @@ export const RUST_LEXICON: BraceLexicon = {
   },
   charLiterals: true,
 };
+
+/** A turbofish `::<T, Vec<u8>>`, blanked so `x.parse::<T>(` reads as the call `x.parse(`. */
+const TURBOFISH = /::<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>/g;
+/** Keywords and closure-trait types that read like a call: `let (a, b)`, `match (x, y)`, `impl Fn(u8)`. */
+const KEYWORD_PAREN = /\b(?:let|match|in|as|mut|ref|move|unsafe|loop|where|else|dyn|impl|Fn|FnMut|FnOnce)(?=\s*\()/g;
+
+/**
+ * Block ends counted over code only; the call scan reads code with raw and
+ * multi-line strings, comments, attribute lines (`#[cfg(test)]`), keyword
+ * parentheses and turbofish generics blanked.
+ */
+export const RUST_CODE = braceCodeHooks(RUST_LEXICON, (line) => {
+  if (/^\s*#!?\[/.test(line)) return " ".repeat(line.length);
+  let out = line.includes("::<") ? line.replace(TURBOFISH, (t) => " ".repeat(t.length)) : line;
+  out = out.replace(KEYWORD_PAREN, (k) => " ".repeat(k.length));
+  return out;
+});
 
 /** Split on commas outside brackets, strings and characters: the `'` of a lifetime (`&'a Club, kit: Kit`) opens nothing. */
 export function splitRustList(text: string): string[] {

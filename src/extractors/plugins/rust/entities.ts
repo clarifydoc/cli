@@ -1,6 +1,5 @@
 import { EntityExtractor, type EntityExtractContext, type EntityExtractResult } from "../../entities/base.js";
-import { blankedText } from "../shared/brace-code.js";
-import { RUST_LEXICON } from "./lexicon.js";
+import { RUST_CODE } from "./lexicon.js";
 import { underscore } from "../shared/inflection.js";
 import type { FileAnalysis, ClassInfo, EntityRelation, Language, PropertyInfo } from "../../../types/analysis.js";
 
@@ -138,8 +137,9 @@ export class RustEntityExtractor extends EntityExtractor {
    * predicates on their own lines).
    */
   private extractDieselTables(lines: string[], out: ClassInfo[]): void {
+    if (!lines.some((l) => l.includes("table!"))) return;
     // One in a comment (the example of a doc comment) is no table, and has no block of its own.
-    const code = blankedText(lines, RUST_LEXICON).split("\n");
+    const code = RUST_CODE.codeLines(lines);
     for (let i = 0; i < lines.length; i++) {
       // Note: no trailing `\b` — `table!` is followed by `!` then whitespace,
       // and there is no word boundary between `!` and a space.

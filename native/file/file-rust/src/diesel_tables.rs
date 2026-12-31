@@ -22,9 +22,9 @@ type Names<'t> = Vec<(Cow<'t, str>, Cow<'t, str>)>;
 type Pattern = Option<std::rc::Rc<js_regex::JsRegex>>;
 
 impl<'t> Tables<'t> {
-    // port: src/extractors/plugins/rust/data-sources.ts#dieselDslTables@97b02a6c4bf7
+    // port: src/extractors/plugins/rust/data-sources.ts#dieselDslTables@f461a3d625ea
     // port: src/extractors/plugins/rust/data-sources.ts#DIESEL_DSL_RE@1ccce2cb3876
-    // port: src/extractors/plugins/rust/data-sources.ts#dieselSchemaModules@66ecdc12e16b
+    // port: src/extractors/plugins/rust/data-sources.ts#dieselSchemaModules@dc94592fa6ef
     /// `code`: the text of the file without comments and strings.
     pub fn of(code: &'t str) -> Self {
         let text = code;
@@ -163,7 +163,7 @@ fn first_of(path: &str) -> &str {
 /// The call that writes the table at a place of a line: `diesel::update(` of `diesel::update(club)`, or at the end of the line
 /// before it.
 ///
-// port: src/extractors/plugins/rust/data-sources.ts#dieselWrite@12c80dd4c41a
+// port: src/extractors/plugins/rust/data-sources.ts#dieselWrite@a39d3eac4a68
 // port: src/extractors/plugins/rust/data-sources.ts#DIESEL_WRITE_RE@81746c6e07d6
 pub fn written_by<'t>(forms: &Forms<'t>, row: usize, at: usize) -> Option<&'t str> {
     let write = js_regex!(r"\b(insert_into|replace_into|update|delete)\s*\(\s*$");

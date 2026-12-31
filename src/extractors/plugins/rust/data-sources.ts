@@ -1,8 +1,7 @@
 import type { DataSourceInfo } from "../../../types/analysis.js";
 import { extractSqlStringDataSources } from "../shared/sql-string-sources.js";
 import { fnAt, readRustCode, rustClientRequests, type RustCode } from "./request-wrappers.js";
-import { blankedText } from "../shared/brace-code.js";
-import { RUST_LEXICON } from "./lexicon.js";
+import { RUST_CODE } from "./lexicon.js";
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 import { escapeRegex } from "../shared/path-utils.js";
 
@@ -69,7 +68,7 @@ const DIESEL_WRITE_RE = /\b(insert_into|replace_into|update|delete)\s*\(\s*$/;
  * module: `use schema::match_report::dsl::{id, match_report}` binds
  * `match_report`; `dsl::*` binds the table's own name. Columns are not tables.
  */
-function dieselDslTables(lines: string[]): { tables: Map<string, string>; modules: Set<string> } {
+function dieselDslTables(lines: readonly string[]): { tables: Map<string, string>; modules: Set<string> } {
   const out = new Map<string, string>();
   const modules = new Set<string>();
   const text = lines.join("\n");
@@ -92,7 +91,7 @@ function dieselDslTables(lines: string[]): { tables: Map<string, string>; module
  * `use crate::schema::{club, match_report};`, `use db::schema::club;` — each a
  * table whose column paths (`club::name.eq(x)`) the file's queries use.
  */
-function dieselSchemaModules(lines: string[]): Map<string, string> {
+function dieselSchemaModules(lines: readonly string[]): Map<string, string> {
   // The name each module is used by → the table it is: `club` → club, `community::dsl as c` → community.
   const out = new Map<string, string>();
   const text = lines.join("\n");
@@ -129,7 +128,7 @@ function dieselTableOn(line: string, dsl: { tables: Map<string, string>; modules
 }
 
 /** Whether the table named at `at` on line `i` is what an `insert_into(`/`update(`/`delete(` writes. */
-function dieselWrite(lines: string[], i: number, at: number): string | undefined {
+function dieselWrite(lines: readonly string[], i: number, at: number): string | undefined {
   const before = lines[i]!.slice(0, at);
   const own = DIESEL_WRITE_RE.exec(before);
   if (own) return own[1];
@@ -149,7 +148,7 @@ const AMQP_CON_RE = /\.\s*basic_consume\s*\(/;
 const firstText = (line: string, call: RegExpMatchArray): string | undefined => /^\s*"([^"]*)"/.exec(line.slice(call.index! + call[0].length))?.[1] || undefined;
 
 /** `client` on one line, `.post(url)` on the next: the verb a client's chain starts with. */
-function chainedClientCall(lines: string[], i: number): RegExpMatchArray | null {
+function chainedClientCall(lines: readonly string[], i: number): RegExpMatchArray | null {
   const m = /^\s*\.\s*(get|post|put|patch|delete|head)\s*\(/.exec(lines[i]!);
   if (!m) return null;
   let j = i - 1;
@@ -162,7 +161,7 @@ function chainedClientCall(lines: string[], i: number): RegExpMatchArray | null 
  * `format!` rendered with its literal arguments in place and every other one
  * a `${…}` hole (`format!("{}{}", base, "/getquote")` → `${base}/getquote`).
  */
-function urlOfLocal(lines: string[], i: number, name: string | undefined, withinFn = false): string | null {
+function urlOfLocal(lines: readonly string[], i: number, name: string | undefined, withinFn = false): string | null {
   if (!name) return null;
   for (let j = i; j >= Math.max(0, i - 80); j--) {
     const m = new RegExp(`\\blet\\s+(?:mut\\s+)?${escapeRegex(name)}\\s*(?::[^=]+)?=\\s*(.*)$`).exec(lines[j]!);
@@ -190,7 +189,7 @@ const FN_HEAD_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:un
  * `format!` that opens with a scheme or a slash (`let base = format!("http://localhost:{}/api/clubs", port)`): that URL in
  * front of the rest. A local holding anything else, a parameter and another fn's local of the name leave the hole.
  */
-function withLocalBase(lines: string[], i: number, url: string): string {
+function withLocalBase(lines: readonly string[], i: number, url: string): string {
   const hole = /^\$\{([A-Za-z_]\w*)\}(?=\/)/.exec(url);
   if (!hole) return url;
   const base = urlOfLocal(lines, i, hole[1], true);
@@ -208,7 +207,7 @@ const FORMAT_ARGUMENT_LINES = 8;
  * field holds, the path a literal): its template with the literal arguments in place and every other one a `${…}` hole,
  * the arguments possibly on following lines. `open`: the verb's bracket. `undefined` when the argument is no `format!`, null when it renders no path.
  */
-function urlOfInlineFormat(lines: string[], i: number, open: number): string | null | undefined {
+function urlOfInlineFormat(lines: readonly string[], i: number, open: number): string | null | undefined {
   const text = [lines[i]!.slice(open + 1), ...lines.slice(i + 1, i + 1 + FORMAT_ARGUMENT_LINES)].join("\n");
   const head = /^\s*&?\s*format!\s*\(/.exec(text);
   if (!head) return undefined;
@@ -223,7 +222,7 @@ function urlOfInlineFormat(lines: string[], i: number, open: number): string | n
 }
 
 /** A file's lines joined once, for the helper lookups of all its request calls. */
-const joinedText = new WeakMap<string[], string>();
+const joinedText = new WeakMap<readonly string[], string>();
 
 /**
  * `club_url(&self.base, id)` handed to a client verb, the helper `fn club_url(base: &str, id: u32) -> String`
@@ -237,7 +236,7 @@ const joinedText = new WeakMap<string[], string>();
  * call fills only from literal arguments — a literal or a `format!` of literals and variables — so `self.fmt_url(path)`
  * reads as it always did.
  */
-function urlOfHelperCall(lines: string[], line: string, open: number): string | null | undefined {
+function urlOfHelperCall(lines: readonly string[], line: string, open: number): string | null | undefined {
   const call = /^\s*&?\s*(?:(self)\.)?((?:[A-Za-z_]\w*::)*)([A-Za-z_]\w*)\s*\(/.exec(line.slice(open + 1));
   if (!call) return undefined;
   // `Self::fmt_url(self, …)` and `self.fmt_url(…)` call a method of this file's types.
@@ -369,11 +368,11 @@ export function splitRustArgs(text: string): string[] {
   return splitTopLevelWith(text, { quotes: "\"" });
 }
 
-export function extractRustDataSources(lines: string[]): DataSourceInfo[] {
+export function extractRustDataSources(lines: readonly string[]): DataSourceInfo[] {
   const normLines = normalizeRawStrings(lines.join("\n")).split("\n");
   const sources: DataSourceInfo[] = extractSqlStringDataSources(normLines);
   // Names and calls are read of the code alone: a table or a request in a comment or a text is none.
-  const code = blankedText(lines, RUST_LEXICON).split("\n");
+  const code = RUST_CODE.codeLines(lines);
   const dsl = dieselDslTables(code);
   const dslRe = dsl.tables.size
     ? new RegExp(`(?<![\\w:.])(${[...dsl.tables.keys()].join("|")})\\b(?!\\s*(?:::|:[^:]|=[^=>]|!))`)

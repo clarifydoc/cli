@@ -14,7 +14,7 @@ const NEAR: usize = 8;
 
 /// The entities of the `table!` blocks. `code`: the lines without comments and strings, as one in a comment is no table.
 ///
-// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselTables@9f263538e03c
+// port: src/extractors/plugins/rust/entities.ts#RustEntityExtractor.extractDieselTables@3fca3419c22e
 pub fn tables<'t>(lines: &[&str], code: &[&str]) -> Vec<Class<'t>> {
     let mut all = Vec::new();
     let mut row = 0;
