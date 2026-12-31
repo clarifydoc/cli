@@ -94,7 +94,7 @@ mod tests {
     #[test]
     fn a_word_ends_where_the_pattern_ends_it() {
         const PIECES: [&str; 15] = ["club", "\"", "\"", "\"\"\"", "\\", "#", "\n", " ", ",", "-", "9", ".", "é", "{", "\r"];
-        let pattern = js_regex!(r##"[A-Za-z_]\w*|-?\d[\w.+-]*|"""(?:[\s\S]*?(?<!\\)"""|[\s\S]*)|"(?:[^"\\\n]|\\[^\n]?)*"?|#[^\n]*|[^\s,]"##, "g");
+        let pattern = js_regex!(r##"[A-Za-z_]\w*|-?\d[\w.+-]*|"""(?:[\s\S]*?(?<!\\)"""|[\s\S]*)|"(?:[^"\\\n]|\\[^\n]?)*"?|#[^\n]*|[^\s,]"##, "gu");
         each_text(&PIECES, 9, |text| {
             let line = |at: usize| 1 + text[..at].matches('\n').count() as u32;
             let plain: Vec<_> = pattern.match_all(text).filter(|m| !m.as_str().starts_with('#')).map(|m| (m.as_str(), m.start(), line(m.start()))).collect();
