@@ -54,7 +54,7 @@ pub use data::{BaseRef, DataSource, WhereField, WhereObject};
 pub use declared::{Named, Variable};
 pub use entities::{Entities, Relation, Said};
 pub use forms::{blank_group_word, blank_range, blanked_text, character_literal, code_of, cover, cover_word, spans_of, Blankings, Forms, Lexicon, Quoted};
-pub use functions::{adopt_made, by_place, of_line, place_of_name, tell, tell_made};
+pub use functions::{move_methods, of_line, place_of_name};
 pub use http_status::status_code;
 pub use inflection::underscore;
 pub use made::{LiteralRules, Made};

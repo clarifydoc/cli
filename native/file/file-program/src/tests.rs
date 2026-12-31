@@ -11,8 +11,8 @@ use js_regex::{built, JsRegex};
 use model::Writer;
 
 use crate::{
-    adopt_made, read, Blocks, Call, CallLine, Class, Declared, Draft, Forms, FoundCall, Function, Head, Import, Labels, Language, Lexicon, Param, Program,
-    Quoted, Receiver, Texts,
+    read, Blocks, CallLine, Class, Declared, Draft, Forms, FoundCall, Function, Head, Import, Labels, Language, Lexicon, Param, Program, Quoted, Receiver,
+    Texts,
 };
 
 pub(crate) struct Pitch;
@@ -134,12 +134,12 @@ impl<'t> Program<'t> for Reading<'t> {
         name.starts_with(|c: char| c.is_ascii_uppercase())
     }
 
-    fn classes(&self, _: &mut Vec<Function<'t>>, _: bool) -> Vec<Class<'t>> {
+    fn classes(&self, _: &mut [Function<'t>]) -> (Vec<Class<'t>>, Vec<(usize, usize)>) {
         let class = |row: usize| {
             let name = self.line(row).strip_prefix("squad ")?.split(' ').next()?;
             Some(Class { name: name.into(), is_exported: true, line: row as u32 + 1, end_line: self.forms.block_end(row) as u32, ..Class::default() })
         };
-        (0..self.forms.count()).filter_map(class).collect()
+        ((0..self.forms.count()).filter_map(class).collect(), Vec::new())
     }
 
     fn imports(&self) -> Vec<Import<'t>> {
@@ -233,22 +233,6 @@ fn a_name_that_is_imported_is_called_in_the_file_it_comes_from() {
     assert_eq!(told(&json), ["Pass Pass:6 shoot:6 kit.close:6"]);
     assert!(json.contains(r#""name":"kick","kind":"cross-file","target":"cup","line":6,"column":2,"confidence":"EXTRACTED""#), "{json}");
     assert!(json.contains(r#""isAsync":true"#), "{json}");
-}
-
-#[test]
-fn a_method_of_the_lines_has_what_the_tree_says() {
-    let call = |name: &'static str| Call::new(name, 1, 0);
-    let mut functions: Vec<Function> = ["kick", "goal", "kick"].map(|name| Function::new(name, 3, 9)).into();
-    functions[0].calls.push(call("first"));
-    functions[2].calls.push(call("last"));
-    let method = |name| Function { calls: vec![call("own")].into(), returns_text: Some("own".into()), ..Function::new(name, 3, 4) };
-    let mut classes = [Class { methods: vec![method("kick"), method("pass")], ..Class::default() }];
-    adopt_made(&mut classes, &mut functions);
-    let told = |function: &Function| (function.name.to_string(), function.end_line, function.calls.first().map(|call| call.name.to_string()));
-    assert_eq!(classes[0].methods.iter().map(told).collect::<Vec<_>>(), [("kick".into(), 9, Some("last".into())), ("pass".into(), 4, Some("own".into()))]);
-    assert!(classes[0].methods.iter().all(|method| method.returns_text.is_some()));
-    // The first of the two is still there.
-    assert_eq!(functions.iter().map(told).collect::<Vec<_>>(), [("kick".into(), 9, Some("first".into())), ("goal".into(), 9, None)]);
 }
 
 #[test]

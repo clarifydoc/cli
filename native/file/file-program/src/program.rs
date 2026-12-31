@@ -149,9 +149,9 @@ pub trait Program<'t>: Sized {
     /// Reads what a handler answers with and what it takes of a request.
     fn handler(&self, _function: &mut Function<'t>) {}
 
-    /// The types of the file. A function that is a method goes from the list into its type. `is_parsed`: a tree gives the
-    /// functions, and what it says of one is so of a method that is made of the lines of a type (`adopt_made`).
-    fn classes(&self, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>>;
+    /// The types of the file, and which function is a method of which of them: both by their places. The functions stay
+    /// where they are. A method that is made of the lines of a type stands in it already.
+    fn classes(&self, functions: &mut [Function<'t>]) -> (Vec<Class<'t>>, Vec<(usize, usize)>);
 
     fn imports(&self) -> Vec<Import<'t>>;
 

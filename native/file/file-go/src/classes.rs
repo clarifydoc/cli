@@ -32,11 +32,11 @@ struct Around<'e, 't> {
     tables: Tables<'t>,
 }
 
-/// The types of a file in the order of their lines, each with its methods, which leave the functions. A type that another
-/// file declares has a class for the methods of this one.
+/// The types of a file, and which function is a method of which of them. A type that another file declares has a class for
+/// the methods of this one.
 ///
 // port: src/extractors/plugins/go/classes.ts#extractGoClasses@f36e87bc9bf2
-pub fn classes<'t>(text: &Text<'t>, functions: &mut Vec<Function<'t>>) -> Vec<Class<'t>> {
+pub fn classes<'t>(text: &Text<'t>, functions: &mut [Function<'t>]) -> (Vec<Class<'t>>, Vec<(usize, usize)>) {
     let mut classes = types::types(text);
     let own = classes.len();
     let around = Around::of(text, &classes, functions);
@@ -45,24 +45,21 @@ pub fn classes<'t>(text: &Text<'t>, functions: &mut Vec<Function<'t>>) -> Vec<Cl
     for (place, class) in classes.iter().enumerate().filter(|(_, class)| class.kind != Some(ClassKind::Interface)) {
         by_name.entry(class.name.to_string()).or_insert(place);
     }
-    for mut function in std::mem::take(functions) {
-        let Some(receiver) = around.read(&mut function) else {
-            functions.push(function);
-            continue;
-        };
+    let mut moves = Vec::new();
+    for (at, function) in functions.iter_mut().enumerate() {
+        let Some(receiver) = around.read(function) else { continue };
         let place = *places.entry(receiver.of).or_insert_with(|| {
             by_name.get(receiver.of).copied().unwrap_or_else(|| {
-                classes.push(stub(receiver.of, &function));
+                classes.push(stub(receiver.of, function));
                 classes.len() - 1
             })
         });
         if place >= own {
             classes[place].end_line = classes[place].end_line.max(function.end_line);
         }
-        classes[place].methods.push(function);
+        moves.push((at, place));
     }
-    classes.sort_by_key(|class| class.line);
-    classes
+    (classes, moves)
 }
 
 // port: src/extractors/plugins/go/classes.ts#newStub@62f423eb9c6a
@@ -246,7 +243,7 @@ impl<'e, 't> Around<'e, 't> {
 mod tests {
     use super::*;
     use crate::testkit::{record, with_text};
-    use file_program::Call;
+    use file_program::{move_methods, Call, Draft};
 
     /// The classes and the functions of a source, whose functions are given with the lines of their ends.
     fn read(source: &str, functions: &[(&'static str, u32, u32)], calls: &[(&'static str, u32)]) -> (Vec<String>, Vec<String>) {
@@ -258,9 +255,11 @@ mod tests {
                 calls.iter().filter(|(_, at)| (*line..=*end_line).contains(at)).for_each(|(name, line)| function.calls.push(Call::new(*name, *line, 0)));
                 function
             };
-            let mut functions = functions.iter().map(of).collect();
-            let classes = classes(text, &mut functions);
-            (classes.iter().map(record).collect(), functions.iter().map(record).collect())
+            let mut functions: Vec<_> = functions.iter().map(of).collect();
+            let (classes, moves) = classes(text, &mut functions);
+            let mut draft = Draft { functions, classes, ..Draft::default() };
+            move_methods(&mut draft, &moves);
+            (draft.classes.iter().map(record).collect(), draft.functions.iter().map(record).collect())
         })
     }
 

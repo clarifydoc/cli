@@ -181,7 +181,9 @@ fn item_end(code: &[Line], row: usize, at: usize) -> Option<(usize, usize)> {
 pub fn structure<'t, P: Program<'t>>(program: &P, draft: &mut Draft<'t>) {
     let before: Vec<(u32, Cow<str>)> = draft.functions.iter().map(|function| (function.line, function.name.clone())).collect();
     let extents: Vec<(u32, u32)> = draft.functions.iter().map(|function| (function.line, function.end_line)).collect();
-    draft.classes = program.classes(&mut draft.functions, draft.is_parsed);
+    let (classes, moves) = program.classes(&mut draft.functions);
+    draft.classes = classes;
+    move_methods(draft, &moves);
     if draft.classes.is_empty() {
         return;
     }
@@ -224,39 +226,44 @@ fn adopt<'t>(draft: &mut Draft<'t>, extents: &[(u32, u32)]) {
     }
 }
 
-/// The methods that are made of the lines of types, with what a tree says of the functions that they are. Those functions
-/// go. Of several with one name on a line the last one counts.
+/// Moves each function into its class. What a tree says of a function is so of the method that was made of its lines as well,
+/// and that function goes. Of several with one name on a line the last one counts for all.
 ///
 // port: src/core/regex-extractor.ts#adoptParsedMembers@f69e0ffd5885
-pub fn adopt_made<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t>>) {
-    let mut taken = tell_made(classes, functions, &by_place(functions)).into_iter();
-    functions.retain(|_| !taken.next().unwrap_or_default());
-}
-
-/// Where the function of a line and a name stands: the last one of several.
-pub type ByPlace<'t> = LookupMap<(u32, Cow<'t, str>), usize>;
-
-/// What `adopt_made` does, and the functions stay. Gives for each whether a method is made of it.
-pub fn tell_made<'t>(classes: &mut [Class<'t>], functions: &[Function<'t>], by_place: &ByPlace<'t>) -> Vec<bool> {
-    let mut taken = vec![false; functions.len()];
+pub fn move_methods(draft: &mut Draft, moves: &[(usize, usize)]) {
+    let Draft { functions, classes, is_parsed, .. } = draft;
+    let mut last: LookupMap<(u32, Cow<str>), usize> = LookupMap::new();
+    for (at, function) in functions.iter().enumerate().filter(|_| *is_parsed) {
+        last.insert((function.line, function.name.clone()), at);
+    }
+    let counting = |function: &Function| last.get(&(function.line, function.name.clone())).copied();
+    let mut goes = vec![false; functions.len()];
     for method in classes.iter_mut().flat_map(|class| &mut class.methods) {
-        let Some(at) = by_place.get(&(method.line, method.name.clone())) else { continue };
-        taken[*at] = true;
-        tell(method, &functions[*at]);
+        if let Some(counts) = counting(method) {
+            goes[counts] = true;
+            tell(method, &functions[counts]);
+        }
     }
-    taken
-}
-
-pub fn by_place<'t>(functions: &[Function<'t>]) -> ByPlace<'t> {
-    let mut out = LookupMap::new();
-    for (at, function) in functions.iter().enumerate() {
-        out.insert((function.line, function.name.clone()), at);
+    // One that does not count is a function as well.
+    let mut stays = vec![false; functions.len()];
+    for (at, _) in moves {
+        if let Some(counts) = counting(&functions[*at]).filter(|counts| counts != at) {
+            (goes[counts], stays[*at]) = (true, true);
+            let function = functions[counts].clone();
+            tell(&mut functions[*at], &function);
+        }
     }
-    out
+    let mut all: Vec<Option<Function>> = std::mem::take(functions).into_iter().map(Some).collect();
+    for (at, owner) in moves {
+        classes[*owner].methods.extend(if stays[*at] { all[*at].clone() } else { all[*at].take() });
+    }
+    functions.extend(all.into_iter().zip(goes).filter_map(|(function, goes)| function.filter(|_| !goes)));
+    classes.iter_mut().for_each(|class| class.methods.sort_by_key(|method| method.line));
+    classes.sort_by_key(|class| class.line);
 }
 
 /// A method takes over what a tree says of the function that it is. A part that it had none of stands at its end.
-pub fn tell<'t>(method: &mut Function<'t>, function: &Function<'t>) {
+fn tell<'t>(method: &mut Function<'t>, function: &Function<'t>) {
     method.calls = function.calls.clone();
     method.end_line = function.end_line;
     for (key, has_none) in [("valueFlow", method.flow.is_empty()), ("localTypes", method.locals.is_empty())] {
@@ -286,4 +293,44 @@ pub fn setup<'t, L: Language>(forms: &Forms<'t>, draft: &Draft<'t>, outside: Opt
     let calls = outside.map_or_else(|| calls_of_lines::<L>(&lines), record::<L>);
     let runs = !calls.is_empty() || data.iter().any(|line| lines.get(*line as usize - 1).is_some_and(|line| !line.is_blank()));
     runs.then(|| Function::setup(calls))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A function on line 3, by its name and where it ends.
+    fn function(name: &'static str, end_line: u32) -> Function<'static> {
+        Function { calls: vec![Call::new(name, end_line, 0)].into(), ..Function::new(name, 3, end_line) }
+    }
+
+    fn told(functions: &[Function]) -> Vec<(String, u32, Option<u32>)> {
+        functions.iter().map(|function| (function.name.to_string(), function.end_line, function.calls.first().map(|call| call.line))).collect()
+    }
+
+    #[test]
+    fn a_method_of_the_lines_has_what_the_tree_says() {
+        let method = |name| Function { returns_text: Some("own".into()), ..function(name, 4) };
+        let classes = vec![Class { methods: vec![method("kick"), method("pass")], ..Class::default() }];
+        let mut draft = Draft { functions: vec![function("kick", 7), function("goal", 8), function("kick", 9)], classes, is_parsed: true, ..Draft::default() };
+        move_methods(&mut draft, &[]);
+        assert_eq!(told(&draft.classes[0].methods), [("kick".into(), 9, Some(9)), ("pass".into(), 4, Some(4))]);
+        assert!(draft.classes[0].methods.iter().all(|method| method.returns_text.is_some()));
+        // The first of the two is still there.
+        assert_eq!(told(&draft.functions), [("kick".into(), 7, Some(7)), ("goal".into(), 8, Some(8))]);
+    }
+
+    #[test]
+    fn of_two_with_one_name_on_a_line_the_last_one_counts() {
+        let read = |is_parsed: bool| {
+            let functions = vec![function("sign", 5), function("sign", 6), function("rest", 7)];
+            let mut draft = Draft { functions, classes: vec![Class::default()], is_parsed, ..Draft::default() };
+            move_methods(&mut draft, &[(0, 0), (2, 0)]);
+            (told(&draft.classes[0].methods), told(&draft.functions))
+        };
+        let (last, rest) = (("sign".to_owned(), 6, Some(6)), ("rest".to_owned(), 7, Some(7)));
+        assert_eq!(read(true), (vec![last.clone(), rest.clone()], vec![last.clone()]));
+        // The lines give each its own calls.
+        assert_eq!(read(false), (vec![("sign".into(), 5, Some(5)), rest], vec![last]));
+    }
 }

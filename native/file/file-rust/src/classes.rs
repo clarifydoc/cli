@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use file_core::docs::one_spaced;
-use file_program::{by_place, tell, tell_made, Class, ClassKind, Code, Forms, Function};
+use file_program::{Class, ClassKind, Code, Forms, Function};
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{trim, trim_start};
@@ -453,10 +453,10 @@ fn condition(decorators: &[Cow<str>]) -> Option<String> {
     (!written.is_empty()).then_some(written)
 }
 
-/// The types of a file. The functions that are methods of them move into them.
+/// The types of a file, and which function is a method of which of them.
 ///
 // port: src/extractors/plugins/rust/classes.ts#extractRustClasses@332528cbea06
-pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
+pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>, functions: &mut [Function<'t>]) -> (Vec<Class<'t>>, Vec<(usize, usize)>) {
     let mut reader = Reader { forms, plain, privacy: Privacy::new(forms), stated: Stated::default(), used: program.once.used() };
     let mut classes = declared(forms, program);
     classes.iter_mut().for_each(|class| reader.read_declaration(class));
@@ -479,36 +479,7 @@ pub fn classes<'t>(forms: &'t Forms<'t>, plain: &Code<'t>, program: &Program<'t>
     for class in &mut classes {
         class.open_members = class.kind != Some(ClassKind::Interface) && (forwards(class) || given.contains(&*class.name));
     }
-    move_methods(&mut classes, functions, &moves, is_parsed);
-    classes.sort_by_key(|class| class.line);
-    classes
-}
-
-/// Moves each function into its class. What a tree says of a function is so of the method that was made of its lines.
-fn move_methods<'t>(classes: &mut [Class<'t>], functions: &mut Vec<Function<'t>>, moves: &[(usize, usize)], is_parsed: bool) {
-    let last = if is_parsed { by_place(functions) } else { LookupMap::new() };
-    let mut taken = tell_made(classes, functions, &last);
-    if is_parsed && last.len() < functions.len() {
-        // Of two with one name on a line the last one counts for both, and the first one is a function as well.
-        for (at, owner) in moves {
-            let counts = last.get(&(functions[*at].line, functions[*at].name.clone())).copied().unwrap_or(*at);
-            taken[counts] = true;
-            if counts != *at {
-                let function = functions[counts].clone();
-                tell(&mut functions[*at], &function);
-            }
-            classes[*owner].methods.push(functions[*at].clone());
-        }
-        let mut taken = taken.into_iter();
-        functions.retain(|_| !taken.next().unwrap_or_default());
-    } else {
-        let mut all: Vec<Option<Function>> = std::mem::take(functions).into_iter().map(Some).collect();
-        for (at, owner) in moves {
-            classes[*owner].methods.extend(all[*at].take());
-        }
-        functions.extend(all.into_iter().zip(taken).filter_map(|(function, taken)| function.filter(|_| !taken)));
-    }
-    classes.iter_mut().for_each(|class| class.methods.sort_by_key(|method| method.line));
+    (classes, moves)
 }
 
 #[cfg(test)]
@@ -538,18 +509,6 @@ mod tests {
             let fields = |class: &Class| class.fields.iter().map(|field| field.name.to_string()).collect::<Vec<_>>();
             assert_eq!(classes.iter().map(fields).collect::<Vec<_>>(), [vec![], vec!["size".to_owned()]]);
         });
-    }
-
-    #[test]
-    fn of_two_with_one_name_on_a_line_the_last_one_counts() {
-        let function = |name: &'static str, end_line| Function { name: name.into(), line: 1, end_line, ..Function::default() };
-        let mut functions = vec![function("sign", 2), function("sign", 3), function("rest", 4)];
-        let mut classes = [Class::default()];
-        move_methods(&mut classes, &mut functions, &[(0, 0), (2, 0)], true);
-        let read =
-            |functions: &[Function]| functions.iter().map(|function| (function.name.to_string(), function.end_line, function.order.len())).collect::<Vec<_>>();
-        assert_eq!(read(&classes[0].methods), [("sign".into(), 3, 2), ("rest".into(), 4, 0)]);
-        assert_eq!(read(&functions), [("sign".into(), 3, 2)]);
     }
 
     #[test]

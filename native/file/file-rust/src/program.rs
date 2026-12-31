@@ -87,8 +87,8 @@ impl<'t> file_program::Program<'t> for Program<'t> {
         }
     }
 
-    fn classes(&self, functions: &mut Vec<Function<'t>>, is_parsed: bool) -> Vec<Class<'t>> {
-        classes::classes(self.texts.forms, &self.plain, self, functions, is_parsed)
+    fn classes(&self, functions: &mut [Function<'t>]) -> (Vec<Class<'t>>, Vec<(usize, usize)>) {
+        classes::classes(self.texts.forms, &self.plain, self, functions)
     }
 
     fn imports(&self) -> Vec<Import<'t>> {
