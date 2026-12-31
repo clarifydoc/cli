@@ -1442,7 +1442,8 @@ export function blankStringLiterals(line: string, commentPrefixes: readonly stri
   return out + line.slice(from);
 }
 
-function keepInterpolations(body: string, braceHoles = false): string {
+/** The text of a string with all but what it computes as spaces: the holes that {@link blankStringLiterals} keeps. */
+export function keepInterpolations(body: string, braceHoles = false): string {
   // Runs of blanked characters are written at once, and a hole is told by its
   // two characters without slicing them out.
   let out = "";

@@ -758,6 +758,8 @@ export interface LanguageRegexControlFlowSpec {
   blockComment?: readonly [string, string];
   /** String delimiters, blanked so a brace inside one cannot move the nesting. */
   quotes?: readonly string[];
+  /** A character stands between apostrophes (`'"'`, `'{'`) and no string does; a lone apostrophe is something else (a Rust lifetime). */
+  characterLiterals?: boolean;
   /** Whether a string may span lines (Python, Ruby heredocs, Go backticks). */
   multilineStrings?: boolean;
   /** `else if` / `elsif` / `elif`, capturing the condition. */

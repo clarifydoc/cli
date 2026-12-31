@@ -47,7 +47,7 @@ impl Language for Pitch {
     const CONDITIONALS: bool = false;
     const WRAPPERS: &'static [&'static str] = &["Kit"];
     const FOLLOWS_IMPORTS: bool = true;
-    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", multiline_strings: false };
+    const BLOCKS: Blocks = Blocks { statements: &[], quotes: b"\"", character_literals: false, multiline_strings: false };
     const ATTRIBUTE: Option<fn(&str) -> Option<&str>> = Some(attribute);
     type Reading<'t> = Reading<'t>;
 

@@ -64,7 +64,7 @@ export const goMeta: LanguagePluginMeta = {
   // and `panic` as the throw.
   regexControlFlow: extendRegexControlFlow(
     [{ match: /^select\s*\{?\s*$/, type: "switch_statement" }],
-    { quotes: ['"', "`"], multilineStrings: true },
+    { quotes: ['"', "`"], characterLiterals: true, multilineStrings: true },
   ),
   ...goManifest,
   regexSpec: goSpec,

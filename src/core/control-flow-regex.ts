@@ -10,6 +10,7 @@ import {
   DEFAULT_CONTROL_FLOW,
   DEFAULT_CONTROL_FLOW_FIELDS,
 } from "../extractors/shared/control-flow-defaults.js";
+import { keepInterpolations } from "../extractors/plugins/shared/regex-base.js";
 import { buildFromBody, type FunctionRef } from "./control-flow.js";
 
 /**
@@ -100,8 +101,10 @@ class SynthNode implements FlowNode {
   readonly isNamed = true;
   readonly startIndex: number;
   readonly children: SynthNode[] = [];
-  /** The first line's comment- and string-blanked text, for counting operators. */
+  /** The first line's comment- and string-blanked text, for counting conditional expressions. */
   code = "";
+  /** What the node's text says in code, an interpolation's too (`ScanLine.counted`), for counting operators. */
+  counted = "";
   private readonly fields = new Map<string, SynthNode>();
 
   constructor(
@@ -161,12 +164,15 @@ export function blankNonCode(source: string, spec: LanguageRegexControlFlowSpec,
   return keepStrings ? views.shown : views.code;
 }
 
+/** A character: `'"'`, `'{'`, `'\''`, `'\u{7b}'`, and no lifetime (`'a`). */
+const CHARACTER = /'(?:[^\\'\n]|\\[^\n][^'\n]*)'/uy;
+
 /**
- * Both views of `blankNonCode` from one scan: `code` (comments and strings blanked) and `shown` (comments
- * blanked, strings kept). The scan decides what is a comment or a string without looking at what it blanks,
- * so one pass marks both.
+ * The views of a source from one scan: `code` (comments and strings blanked), `shown` (comments blanked, strings
+ * kept) and `counted` (`code` with what a string on one line computes: `${…}`, `#{…}`, `\(…)`). The scan decides
+ * what is a comment or a string without looking at what it blanks, so one pass marks all.
  */
-function blankViews(source: string, spec: LanguageRegexControlFlowSpec): { code: string; shown: string } {
+function blankViews(source: string, spec: LanguageRegexControlFlowSpec): { code: string; shown: string; counted: string } {
   // One byte a character says which ones become spaces; an array of the
   // characters cost eight, and a long function's went to the large-object space.
   const blanked = new Uint8Array(source.length);
@@ -181,6 +187,8 @@ function blankViews(source: string, spec: LanguageRegexControlFlowSpec): { code:
   const starts = tokens.every((t) => t.length > 0) ? new Set(tokens.map((t) => t[0]!)) : undefined;
   const blockOpen = blockComment[0];
   const blockFirst = blockOpen ? blockOpen.charCodeAt(0) : -1;
+  /** What strings compute; most sources have none. */
+  let computed: Uint8Array | undefined;
 
   let i = 0;
   while (i < source.length) {
@@ -214,8 +222,17 @@ function blankViews(source: string, spec: LanguageRegexControlFlowSpec): { code:
       }
     }
 
+    if (spec.characterLiterals && source[i] === "'") {
+      CHARACTER.lastIndex = i;
+      const end = CHARACTER.exec(source) ? CHARACTER.lastIndex : i + 1;
+      for (; end > i + 1 && i < end; i++) blanked[i] = 1;
+      i = end;
+      continue;
+    }
+
     const quote = opens ? quotes.find((q) => source.startsWith(q, i)) : undefined;
     if (quote) {
+      const open = i;
       blanked[i] = 1;
       i += quote.length;
       while (i < source.length) {
@@ -227,6 +244,11 @@ function blankViews(source: string, spec: LanguageRegexControlFlowSpec): { code:
         }
         if (source.startsWith(quote, i)) {
           for (let k = 0; k < quote.length; k++) blanked[i + k] = 1;
+          const kept = quote === '"' || quote === "'" ? computedInString(source, open, i) : null;
+          if (kept) {
+            computed ??= new Uint8Array(source.length);
+            for (let k = 0; k < kept.length; k++) if (kept[k] !== " ") computed[open + 1 + k] = 1;
+          }
           i += quote.length;
           break;
         }
@@ -242,7 +264,15 @@ function blankViews(source: string, spec: LanguageRegexControlFlowSpec): { code:
 
     i++;
   }
-  return { code: renderBlanked(source, blanked), shown: renderBlanked(source, comments) };
+  const code = renderBlanked(source, blanked);
+  return { code, shown: renderBlanked(source, comments), counted: computed ? renderBlanked(source, blanked.map((b, at) => b & ~computed![at]!)) : code };
+}
+
+/** What the string from its quote at `open` to the one at `close` computes, the rest as spaces; null for a string that computes nothing or spans lines. */
+function computedInString(source: string, open: number, close: number): string | null {
+  const body = source.slice(open + 1, close);
+  const braceHoles = /\$@?$|@\$$/.test(source.slice(Math.max(0, open - 2), open));
+  return (braceHoles || /[$#]\{|\\\(/.test(body)) && !body.includes("\n") ? keepInterpolations(body, braceHoles) : null;
 }
 
 /** Kept runs as slices, blanked runs as spaces. */
@@ -303,6 +333,8 @@ interface ScanLine {
   code: string;
   /** Comment-blanked text with its strings kept, for the labels a pattern captures. */
   shown: string;
+  /** `code` with what its strings compute (`"#{a && b}"`): the text whose operators count, as the cyclomatic count reads it. */
+  counted: string;
   /** Nesting depth before this line runs. */
   depth: number;
   /** Depth change this line causes. */
@@ -327,8 +359,9 @@ function scanLines(
   const raws = source.split("\n");
   const codes = views.code.split("\n");
   const shown = views.shown.split("\n");
+  const counted = views.counted === views.code ? codes : views.counted.split("\n");
 
-  if (spec.blockDelta) return scanKeywordLines(raws, codes, shown, firstRow, spec);
+  if (spec.blockDelta) return scanKeywordLines(raws, codes, shown, counted, firstRow, spec);
 
   const openers = spec.blockOpen ?? /\{/g;
   const closers = spec.blockClose ?? /\}/g;
@@ -348,6 +381,7 @@ function scanLines(
       raw: raws[i] ?? "",
       code,
       shown: shown[i] ?? "",
+      counted: counted[i] ?? "",
       depth: depth - leadingCloses,
       delta: opens - closes,
     });
@@ -366,6 +400,7 @@ function scanKeywordLines(
   raws: readonly string[],
   codes: readonly string[],
   shown: readonly string[],
+  counted: readonly string[],
   firstRow: number,
   spec: LanguageRegexControlFlowSpec,
 ): ScanLine[] {
@@ -383,7 +418,7 @@ function scanKeywordLines(
     const recorded = delta.middle && !asArm ? Math.max(0, depth - 1) : Math.max(0, depth - leadingClose);
     for (let k = 0; k < close && stack.length > 0; k++) stack.pop();
     for (const name of delta.open) if (stack.length < MAX_DEPTH * 2) stack.push(name);
-    lines.push({ row: firstRow + i, raw: raws[i] ?? "", code, shown: shown[i] ?? "", depth: recorded, delta: stack.length - depth });
+    lines.push({ row: firstRow + i, raw: raws[i] ?? "", code, shown: shown[i] ?? "", counted: counted[i] ?? "", depth: recorded, delta: stack.length - depth });
   }
   return lines;
 }
@@ -400,6 +435,8 @@ interface Matched {
   type: string;
   /** The controlling expression, when the pattern captured one. */
   head?: string;
+  /** Where that expression stands in the trimmed blanked line. */
+  headAt?: readonly [number, number];
   /** The construct runs its body when `head` is false (`unless`, `until`). */
   negated?: boolean;
 }
@@ -437,8 +474,8 @@ function bodyRange(
 }
 
 /** One statement written inline on `line` (`if x then return`, `when 1 then go`), classified by its blanked `code`, labelled by its `shown` text. */
-function inlineStatement(code: string, shown: string, line: ScanLine, spec: LanguageRegexControlFlowSpec): SynthNode {
-  const as = { ...line, code, raw: shown, shown, delta: 0 };
+function inlineStatement(code: string, shown: string, counted: string, line: ScanLine, spec: LanguageRegexControlFlowSpec): SynthNode {
+  const as = { ...line, code, raw: shown, shown, counted, delta: 0 };
   return node(classify(code, spec)?.type ?? "expression_statement", as, as);
 }
 
@@ -458,6 +495,12 @@ function shownSpan(code: string, shown: string, start: number, length: number): 
   while (from > 0 && /\s/.test(code[from - 1]!)) from--;
   while (to < code.length && /\s/.test(code[to]!)) to++;
   return shown.slice(from, to).trim();
+}
+
+/** The part of `line.counted` at a span of its trimmed blanked line. */
+function countedSpan(line: ScanLine, at: readonly [number, number]): string {
+  const lead = line.code.length - line.code.trimStart().length;
+  return line.counted.slice(lead + at[0], lead + at[1]);
 }
 
 /** `shownSpan` for a capture `text` known only by its value: its first place in the trimmed blanked line. */
@@ -538,11 +581,11 @@ function classify(code: string, spec: LanguageRegexControlFlowSpec, shown = code
     const keyword = plain ? headTailRule(rule.match) : null;
     if (keyword) {
       const at = headSpan(trimmed, keyword);
-      if (at) return { type: rule.type, head: shownSpan(code, shown, at[0], at[1] - at[0]), negated: rule.negated };
+      if (at) return { type: rule.type, head: shownSpan(code, shown, at[0], at[1] - at[0]), headAt: at, negated: rule.negated };
       continue;
     }
     const hit = withIndices(rule.match).exec(trimmed);
-    if (hit) return { type: rule.type, head: shownCapture(hit, 1, code, shown), negated: rule.negated };
+    if (hit) return { type: rule.type, head: shownCapture(hit, 1, code, shown), headAt: hit.indices?.[1], negated: rule.negated };
   }
   return null;
 }
@@ -718,6 +761,14 @@ function node(type: string, start: ScanLine, end: ScanLine, text?: string): Synt
     { row: end.row, column: (end.raw || "").length },
   );
   n.code = start.code;
+  n.counted = start.counted;
+  return n;
+}
+
+/** The condition of a construct on `line`, labelled `text`; its operators are those of its own span, where one is known. */
+function condition(line: ScanLine, text: string, at: readonly [number, number] | undefined): SynthNode {
+  const n = node("condition", line, line, text);
+  n.counted = at ? countedSpan(line, at) : text;
   return n;
 }
 
@@ -746,7 +797,8 @@ function emit(
     const head = written !== undefined && (inline ? inline.negated : matched.negated) ? negation(written) : written;
     const owner = node(type, line, last, head ?? line.raw.trim());
     if (head !== undefined) {
-      owner.add(node("condition", line, line, head), "condition");
+      const at = inline ? line.code.trim().indexOf(inline.head) : -1;
+      owner.add(condition(line, head, inline ? (at === -1 ? undefined : [at, at + inline.head.length]) : matched.headAt), "condition");
     }
     const block = node("statement_block", line, last, "");
     if (inline) {
@@ -759,7 +811,7 @@ function emit(
         const text = part.trim();
         if (text !== "") {
           const shown = at === -1 ? text : shownSpan(line.code, line.shown, at, part.length);
-          block.add(inlineStatement(text, shown, line, spec));
+          block.add(inlineStatement(text, shown, at === -1 ? text : countedSpan(line, [at, at + part.length]), line, spec));
         }
         if (at !== -1) at += part.length + 1;
       }
@@ -785,7 +837,7 @@ function emit(
       const owner = withBody("do_statement", "body");
       const closing = lines[bodyEnd - 1];
       const tail = closing ? /\bwhile\s*\(([^)]*)\)/.exec(closing.code) : null;
-      if (tail) owner.add(node("condition", closing!, closing!, tail[1]!.trim()), "condition");
+      if (tail) owner.add(condition(closing!, tail[1]!.trim(), undefined), "condition");
       into.add(owner);
       return bodyEnd;
     }
@@ -815,6 +867,35 @@ function emit(
   }
 }
 
+const ELSE_IF = /^\}?\s*(?:else\s+if|elif|elsif)\b\s*/;
+
+/** Where the condition of an `else if` stands in a trimmed blanked line, or null for another line. */
+function elseIfHead(code: string, spec: LanguageRegexControlFlowSpec): readonly [number, number] | null {
+  if (spec.elseIf) return withIndices(spec.elseIf).exec(code)?.indices?.[1] ?? null;
+  const keyword = ELSE_IF.exec(code);
+  return keyword && conditionSpan(code, keyword[0].length);
+}
+
+/** What goes on behind a bracket that closes (`(a) && b`), and is no statement of its own. */
+const GOES_ON = /^\s*(?:&&|\|\||[=!]=|[<>.]|(?:and|or)\b|[-+*/%]\s)/;
+
+/**
+ * Where the condition from `from` on ends: at the bracket that closes the one it begins with, unless the expression
+ * goes on behind it, else at the brace that opens the block. A brace inside brackets opens none (`f(T{}) && b {`).
+ */
+function conditionSpan(code: string, from: number): readonly [number, number] {
+  let depth = 0;
+  for (let i = from; i < code.length; i++) {
+    const c = code[i];
+    if (c === "(" || c === "[") depth++;
+    else if (c === ")" || c === "]") {
+      depth--;
+      if (depth === 0 && c === ")" && code[from] === "(" && !GOES_ON.test(code.slice(i + 1))) return [from + 1, i];
+    } else if (c === "{" && depth <= 0) return [from, i];
+  }
+  return [depth > 0 && code[from] === "(" ? from + 1 : from, code.length];
+}
+
 /** Attach `else if` / `else` arms that follow an `if`'s closing line. */
 function chainElse(
   lines: readonly ScanLine[],
@@ -829,18 +910,16 @@ function chainElse(
   for (const index of [at - 1, at]) {
     if (index < 0 || index >= to) continue;
     const line = lines[index]!;
-    const elseIf = withIndices(spec.elseIf ?? /^\}?\s*(?:else\s+if|elif|elsif)\b\s*\(?([^){]*)/).exec(
-      line.code.trim(),
-    );
+    const elseIf = elseIfHead(line.code.trim(), spec);
     const plainElse = (spec.else ?? /^\}?\s*else\s*\{?\s*$/).test(line.code.trim());
 
     if (elseIf) {
       const start = index;
       const { from, end } = bodyRange(lines, start, to, spec);
       if (end <= at && start < at) return at; // no progress: stop rather than loop
-      const head = shownCapture(elseIf, 1, line.code, line.shown) ?? "";
+      const head = shownSpan(line.code, line.shown, elseIf[0], elseIf[1] - elseIf[0]);
       const inner = node("if_statement", line, lines[Math.max(start, end - 1)]!, head);
-      inner.add(node("condition", line, line, head), "condition");
+      inner.add(condition(line, head, elseIf), "condition");
       const block = node("statement_block", line, lines[Math.max(start, end - 1)]!, "");
       parseRange(lines, from, end, spec, depth + 1, block);
       inner.add(block, "consequence");
@@ -916,7 +995,7 @@ function switchBody(
   );
   const label = withIndices(spec.case ?? /^(?:case\s+([^:]*)|default)\s*:?/);
 
-  const starts: { index: number; text: string | undefined; inline?: { code: string; shown: string } }[] = [];
+  const starts: { index: number; text: string | undefined; inline?: { code: string; shown: string; counted: string } }[] = [];
   for (let i = from; i < to; i++) {
     const line = lines[i]!;
     if (line.depth > (lines[from]?.depth ?? 0)) continue;
@@ -925,7 +1004,7 @@ function switchBody(
     // A label that is only a string literal (`when 'Contact'`) was blanked to spaces: read it from the raw line.
     // A second capture is the arm's statement on the label's own line (`{:error, e} -> raise e`, `when 1 then x`).
     const text = hit[1] === undefined ? undefined : shownCapture(hit, 1, line.code, line.shown) || line.raw.trim();
-    const inline = hit[2]?.trim() ? { code: hit[2].trim(), shown: shownCapture(hit, 2, line.code, line.shown)! } : undefined;
+    const inline = hit[2]?.trim() ? { code: hit[2].trim(), shown: shownCapture(hit, 2, line.code, line.shown)!, counted: countedSpan(line, hit.indices![2]!) } : undefined;
     starts.push({ index: i, text, inline });
   }
 
@@ -936,7 +1015,7 @@ function switchBody(
     const isDefault = start.text === undefined;
     const arm = node(isDefault ? "switch_default" : "switch_case", line, lastLine, start.text ?? "default");
     if (!isDefault) arm.add(node("value", line, line, start.text!), "value");
-    if (start.inline) arm.add(inlineStatement(start.inline.code, start.inline.shown, line, spec));
+    if (start.inline) arm.add(inlineStatement(start.inline.code, start.inline.shown, start.inline.counted, line, spec));
     parseRange(lines, start.index + 1, end, spec, depth + 1, arm);
     body.add(arm);
   });
@@ -1018,7 +1097,7 @@ export function regexStructureMetrics(
   let deepest = 0;
   const ternary = countsTernaries(language);
   const count = (n: SynthNode | null): void => {
-    if (n && logical) cognitive += (n.text.match(globalOf(logical)) ?? []).length;
+    if (n && logical) cognitive += (n.counted.match(globalOf(logical)) ?? []).length;
   };
   /** `a ? b : c`, spaced as written in code (not Rust's `x?`, TS's `x?:` or `?.`): a branch at the statement's nesting. */
   const ternaries = (n: SynthNode, nesting: number): void => {
@@ -1122,7 +1201,7 @@ function buildRegexBody(all: readonly string[], spec: ScanSpec, fn: FunctionRef)
     let at = open + 1 - (code.length - code.trimStart().length);
     for (const part of inner.split(";")) {
       const text = part.trim();
-      if (text !== "") root.add(inlineStatement(text, shownSpan(code, lines[0]!.shown, at, part.length), lines[0]!, spec));
+      if (text !== "") root.add(inlineStatement(text, shownSpan(code, lines[0]!.shown, at, part.length), countedSpan(lines[0]!, [at, at + part.length]), lines[0]!, spec));
       at += part.length + 1;
     }
     return root;

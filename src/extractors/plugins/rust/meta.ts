@@ -36,7 +36,7 @@ const RUST_BUILTINS: ReadonlySet<string> = new Set<string>([
 export const rustMeta: LanguagePluginMeta = {
   // Rust: `loop`/`match`/`if let` are covered by the brace defaults; what it
   // adds is `?` as an exit and the lifetime tick, which is not a string quote.
-  regexControlFlow: extendRegexControlFlow([], { quotes: ['"'] }),
+  regexControlFlow: extendRegexControlFlow([], { quotes: ['"'], characterLiterals: true }),
   ...rustManifest,
   regexSpec: rustSpec,
   securityRules: RUST_SECURITY_RULES,

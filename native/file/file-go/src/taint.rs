@@ -14,7 +14,7 @@ use crate::syntax::without_space;
 ///
 // port: src/extractors/plugins/go/taint.ts#goTaint@8cd11643c1f6
 pub fn taint(text: &str) -> Option<Taint<'_>> {
-    // port: src/extractors/plugins/go/meta.ts#goMeta@c649a7926108
+    // port: src/extractors/plugins/go/meta.ts#goMeta@1040c1c51ddb
     if !js_regex!(r"\b(?:gin\.Context|echo\.Context|fiber\.Ctx|buffalo\.Context|http\.Request)\b").test(text) {
         return None;
     }

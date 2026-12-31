@@ -99,8 +99,10 @@ fn close_of(text: &[u8], mut from: usize, quote: u8) -> Option<usize> {
     None
 }
 
+/// The text of a string with all but what it computes as spaces.
+///
 // port: src/extractors/plugins/shared/regex-base.ts#keepInterpolations@75b5eb1159d0
-fn keep_interpolations(body: &mut [u8], brace_holes: bool) {
+pub fn keep_interpolations(body: &mut [u8], brace_holes: bool) {
     let mut at = 0;
     while at < body.len() {
         let next = body.get(at + 1).copied();

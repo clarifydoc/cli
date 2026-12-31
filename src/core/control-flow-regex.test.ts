@@ -5,6 +5,7 @@ import { resolve } from "path";
 import type { Language } from "../types/analysis.js";
 import type { Cfg } from "../types/control-flow.js";
 import { ensureLanguagesLoaded } from "../extractors/registry.js";
+import { REGEX_COMPLEXITY_DEFAULT } from "../extractors/shared/complexity-defaults.js";
 import { extractClasses, extractFunctions } from "../extractors/functions-classes/index.js";
 import { parseSource, type TreeSitterLanguage } from "../parsers/parser-manager.js";
 import { parseText } from "../parsers/parse-text.js";
@@ -506,5 +507,44 @@ describe("regex tier — conditional expressions", () => {
       "}",
     ];
     expect(regexStructureMetrics(lines, "typescript" as Language, { name: "grade", line: 1, endLine: 8 })).toEqual({ cognitive: 4, nestingDepth: 2 });
+  });
+});
+
+describe("regex tier — operators are counted in code", () => {
+  const cognitive = (language: string, lines: string[]) => regexStructureMetrics(lines, language as Language, { name: "f", line: 1, endLine: lines.length }, REGEX_COMPLEXITY_DEFAULT.logicalOps)?.cognitive;
+
+  it("counts none of a comment or a string", () => {
+    expect(cognitive("go", ["func Goals(a, b bool) int {", "\treturn 0 // a && b || a", "}"])).toBe(0);
+    expect(cognitive("go", ["func Label() string {", '\treturn "a && b || c"', "}"])).toBe(0);
+    expect(cognitive("go", ["func Kick(s string) {", '\tif s == "a || b" { // home && away', "\t\tpass(s) /* a || b */", "\t}", "}"])).toBe(1);
+    expect(cognitive("rust", ["fn label() -> &'static str {", '    "a && b || c" // a && b', "}"])).toBe(0);
+    expect(cognitive("c", ["int goals(int a, int b) {", "  if (a) return b; /* a && b */", '  puts("a || b");', "  return a || b;", "}"])).toBe(2);
+    expect(cognitive("ruby", ["def label(a, b)", '  puts "home and away" # a && b', "  a && b", "end"])).toBe(1);
+    expect(cognitive("perl", ["sub label {", '  if ($a) { print "home or away"; } # a && b', "  return 1;", "}"])).toBe(1);
+  });
+
+  it("counts what a string computes", () => {
+    expect(cognitive("ruby", ["def label(a, b)", '  puts "club #{a || b} or none"', "end"])).toBe(1);
+    expect(cognitive("swift", ["func label() -> String {", '  return "club \\(a || b) || none"', "}"])).toBe(1);
+    expect(cognitive("dart", ["String label() {", "  return 'club ${a || b} || none';", "}"])).toBe(1);
+  });
+
+  it("reads the whole condition of an else-if, brackets and all", () => {
+    const go = (condition: string) => cognitive("go", ["func Kick(a, b bool) {", "\tif a {", "\t\tpass()", `\t} else if ${condition} {`, "\t\tshoot()", "\t}", "}"]);
+    expect(go("a && b")).toBe(3);
+    expect(go("(a) && b")).toBe(3);
+    expect(go("ready(a) && b")).toBe(3);
+    expect(go("same(a, Club{Name: x}) && b")).toBe(3);
+    expect(go("(a && b)")).toBe(3);
+    // What it guards on the line is none of it.
+    const lines = ["void kick(int a, int b) {", "  if (a) {", "    pass();", "  } else if (ready(b)) shoot(a && b);", "}"];
+    const cfg = buildRegexControlFlow(lines.join("\n"), "c", { name: "kick", line: 1, endLine: lines.length }, "kick.c");
+    expect(cfg!.nodes.map((n) => n.label)).toContain("ready(b)");
+  });
+
+  it("takes a character for no string and no brace, and a lifetime for no character", () => {
+    const go = (character: string) => cognitive("go", ["func Kick(s string) {", `\tif s[0] == ${character} {`, "\t\tpass()", "\t}", "\tif s == x {", "\t\tshoot()", "\t}", "}"]);
+    for (const character of [`'"'`, "'{'", "'}'", "'`'", `'\\''`, "'\\\\'", "'🏆'"]) expect(go(character), character).toBe(2);
+    expect(cognitive("rust", ["fn kick<'a, 'b>(s: &'a str, c: char) {", `    if c == '"' {`, "        pass();", "    }", "    if c == '{' {", "        shoot::<'a, 'b>();", "    }", "}"])).toBe(2);
   });
 });

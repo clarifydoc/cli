@@ -1,5 +1,6 @@
 //! What a line of a body says first: which statement it begins, and what decides there.
 
+use js_regex::js_regex;
 use model::{is_space, is_word_byte, trim_start, LINE_ENDS};
 
 /// What a statement does to the way through a body.
@@ -52,7 +53,7 @@ pub type Span = (usize, usize);
 
 /// The statement that a line without white space around it begins, and its head. Those of the language come first.
 ///
-// port: src/core/control-flow-regex.ts#classify@0858a47f9e1f
+// port: src/core/control-flow-regex.ts#classify@5ff72e90f1eb
 pub fn statement(line: &str, own: &[BlockStatement]) -> Option<(Kind, Option<Span>)> {
     let begins = |word: &str| line.starts_with(word) && !line.as_bytes().get(word.len()).is_some_and(|byte| is_word_byte(*byte));
     let ours = own.iter().filter(|statement| begins(statement.word)).map(|statement| (statement.kind, statement.tail, statement.word.len()));
@@ -132,7 +133,9 @@ pub enum Other {
     Else,
 }
 
-// port: src/core/control-flow-regex.ts#chainElse@57ed4adeafa4
+// port: src/core/control-flow-regex.ts#chainElse@644922c8b350
+// port: src/core/control-flow-regex.ts#elseIfHead@592c906d7ef4
+// port: src/core/control-flow-regex.ts#ELSE_IF@db9c25b7a939
 pub fn other(line: &str) -> Option<Other> {
     let rest = without_close(line);
     let Some(behind) = else_if(line).or_else(|| {
@@ -141,10 +144,32 @@ pub fn other(line: &str) -> Option<Other> {
     }) else {
         return rest.strip_prefix("else").and_then(|rest| fits(rest, 0, Tail::Open)).map(|_| Other::Else);
     };
-    let head = trim_start(&line[behind..]);
-    let head = head.strip_prefix('(').unwrap_or(head);
-    let from = line.len() - head.len();
-    Some(Other::If((from, from + head.find([')', '{']).unwrap_or(head.len()))))
+    Some(Other::If(condition(line, line.len() - trim_start(&line[behind..]).len())))
+}
+
+/// The condition from a place on: to the bracket that closes the one it begins with, unless the expression goes on behind
+/// that (`(a) && b`), else to the brace that opens the block. A brace in brackets opens none (`f(T{}) && b {`).
+///
+// port: src/core/control-flow-regex.ts#conditionSpan@69f690594cae
+fn condition(line: &str, from: usize) -> Span {
+    let begins = line[from..].starts_with('(');
+    let mut depth = 0;
+    for (at, byte) in line.bytes().enumerate().skip(from) {
+        match byte {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => {
+                depth -= 1;
+                // port: src/core/control-flow-regex.ts#GOES_ON@88a24ce71c94
+                let goes_on = || js_regex!(r"^\s*(?:&&|\|\||[=!]=|[<>.]|(?:and|or)\b|[-+*/%]\s)").test(&line[at + 1..]);
+                if depth == 0 && byte == b')' && begins && !goes_on() {
+                    return (from + 1, at);
+                }
+            }
+            b'{' if depth <= 0 => return (from, at),
+            _ => {}
+        }
+    }
+    (from + usize::from(depth > 0 && begins), line.len())
 }
 
 /// What a line handles of what is tried before it.
@@ -167,7 +192,7 @@ pub fn handler(line: &str) -> Option<Handler> {
 
 /// Whether a line is the label of an arm.
 ///
-// port: src/core/control-flow-regex.ts#switchBody@3d53a60c085c
+// port: src/core/control-flow-regex.ts#switchBody@a1cee518eaaf
 pub fn is_label(line: &str) -> bool {
     line.starts_with("default") || line.strip_prefix("case").is_some_and(|rest| rest.starts_with(is_space))
 }
@@ -193,7 +218,7 @@ pub fn guarded(line: &str) -> Option<(&str, &str)> {
 mod tests {
     use super::*;
     use file_core::pieces::each_text;
-    use js_regex::{js_regex, JsRegex};
+    use js_regex::JsRegex;
 
     const PIECES: [&str; 44] = [
         "return", "throw", "raise", "panic", "!", "break", "continue", "else", "else ", "if", "if ", "while", "until", "for", "foreach", "loop", "do",
@@ -249,18 +274,18 @@ mod tests {
 
     #[test]
     fn a_line_goes_on_with_an_if_as_the_patterns_say() {
-        let (if_else, plain_else) = (js_regex!(r"^\}?\s*(?:else\s+if|elif|elsif)\b\s*\(?([^){]*)"), js_regex!(r"^\}?\s*else\s*\{?\s*$"));
+        let (if_else, plain_else) = (js_regex!(r"^\}?\s*(?:else\s+if|elif|elsif)\b\s*"), js_regex!(r"^\}?\s*else\s*\{?\s*$"));
         let (catch, finally) = (js_regex!(r"^\}?\s*(?:catch|rescue|except)\b"), js_regex!(r"^\}?\s*(?:finally|ensure)\b"));
         let label = js_regex!(r"^(?:case\s+([^:]*)|default)\s*:?");
         for len in [2, 4, 6] {
             each_text(&PIECES, len, |text| {
                 let line = model::trim(text);
-                let expected = match if_else.exec(line, 0).and_then(|found| found.get(1)) {
-                    Some(head) => Some(head.to_string()),
+                let expected = match if_else.exec(line, 0) {
+                    Some(found) => Some(at(line, condition(line, found.end()))),
                     None => plain_else.test(line).then(|| "else".to_string()),
                 };
                 let read = other(line).map(|other| match other {
-                    Other::If((from, to)) => line[from..to].to_string(),
+                    Other::If(head) => at(line, head),
                     Other::Else => "else".to_string(),
                 });
                 assert_eq!(read, expected, "{line:?}");
@@ -268,6 +293,29 @@ mod tests {
                 assert_eq!(handler(line), expected, "{line:?}");
                 assert_eq!(is_label(line), label.test(line), "{line:?}");
             });
+        }
+    }
+
+    fn at(line: &str, (from, to): Span) -> String {
+        line[from..to].to_string()
+    }
+
+    #[test]
+    fn a_condition_ends_where_its_block_begins() {
+        for (line, head) in [
+            ("(a) {", "a"),
+            ("(a(b) || c)", "a(b) || c"),
+            ("(a) && b {", "(a) && b "),
+            ("(a).b == c {", "(a).b == c "),
+            ("(a) kick(b && c);", "a"),
+            ("(a) *b = c;", "a"),
+            ("(a) * b > c {", "(a) * b > c "),
+            ("a(b) && c[d] {", "a(b) && c[d] "),
+            ("f(T{}) && b {", "f(T{}) && b "),
+            ("(a &&", "a &&"),
+            ("a) {", "a) "),
+        ] {
+            assert_eq!(at(line, condition(line, 0)), head, "{line}");
         }
     }
 

@@ -29,6 +29,8 @@ pub struct Blocks {
     pub statements: &'static [BlockStatement],
     /// What a string begins and ends with. A backslash passes over the character behind it in each.
     pub quotes: &'static [u8],
+    /// A character stands between apostrophes, and no string does.
+    pub character_literals: bool,
     /// A string may have several lines.
     pub multiline_strings: bool,
 }
@@ -49,8 +51,8 @@ const LONGEST_HEAD: usize = 12;
 
 /// The measures of the function on these lines, from 1. None: it has no lines.
 ///
-// port: src/core/control-flow-regex.ts#regexStructureMetrics@0396476a18c1
-// port: src/core/control-flow-regex.ts#buildRegexBody@57082de73d86
+// port: src/core/control-flow-regex.ts#regexStructureMetrics@658d622a105b
+// port: src/core/control-flow-regex.ts#buildRegexBody@12078c7ddda6
 pub fn of<L: Language>(forms: &Forms, line: u32, end_line: u32) -> Option<Metrics> {
     let first = (line as usize).saturating_sub(1);
     let last = forms.count().min(end_line as usize);
@@ -63,7 +65,7 @@ pub fn of<L: Language>(forms: &Forms, line: u32, end_line: u32) -> Option<Metric
 /// The measures of a function with this text.
 fn measured(text: &str, lexicon: &Lexicon, blocks: &Blocks, conditionals: bool) -> Metrics {
     let views = Views::of(text, lexicon, blocks);
-    let lines: Vec<_> = views.lines(text).take(MAX_LINES).collect();
+    let lines: Vec<_> = views.lines().take(MAX_LINES).collect();
     let mut body = Body { lines: &lines, own: blocks.statements, conditionals, cognitive: 0, deepest: 0 };
     // The last place where a block opens at the level of the function: its head can open some itself.
     let start = (1..lines.len().min(LONGEST_HEAD + 1)).rev().find(|at| lines[at - 1].depth == 0 && lines[*at].depth > 0);
@@ -102,11 +104,11 @@ impl<'v> Body<'_, 'v> {
         self.deepest = self.deepest.max(nesting + 1);
     }
 
-    /// A statement without a block, as it is written and as code.
-    fn plain(&mut self, kind: Option<Kind>, written: &str, code: &str, nesting: u32) {
+    /// A statement without a block, as the text whose operators count and as code.
+    fn plain(&mut self, kind: Option<Kind>, counted: &str, code: &str, nesting: u32) {
         match kind {
             None | Some(Kind::Leave) => {
-                self.cognitive += operators(written);
+                self.cognitive += operators(counted);
                 if self.conditionals {
                     (0..conditionals(code)).for_each(|_| self.enter(nesting));
                 }
@@ -118,13 +120,13 @@ impl<'v> Body<'_, 'v> {
 
     /// Statements that stand on one line with what holds them. `at` is the place of `text` in the line's code.
     ///
-    // port: src/core/control-flow-regex.ts#inlineStatement@ece0ccb93cdd
+    // port: src/core/control-flow-regex.ts#inlineStatement@af76c86a6a86
     fn written_beside(&mut self, line: &BodyLine<'v>, mut at: usize, text: &str, nesting: u32) {
         for part in text.split(';') {
             let code = trim(part);
             if !code.is_empty() {
                 let kind = statement(code, self.own).map(|(kind, _)| kind);
-                self.plain(kind, line.shown(at, at + part.len()), code, nesting);
+                self.plain(kind, &line.counted[at..at + part.len()], code, nesting);
             }
             at += part.len() + 1;
         }
@@ -152,9 +154,9 @@ impl<'v> Body<'_, 'v> {
             let is_jump = kind.is_some_and(Kind::is_jump);
             if block.end > at + 1 && opens_function(line.code) {
                 if is_jump {
-                    self.plain(kind, line.raw, line.code, nesting);
+                    self.plain(kind, line.counted, line.code, nesting);
                 }
-                self.cognitive += operators(line.raw);
+                self.cognitive += operators(line.counted);
                 self.statements(block.from, block.end, depth + 1, nesting + 1);
                 at = block.end;
                 continue;
@@ -163,7 +165,7 @@ impl<'v> Body<'_, 'v> {
                 Some((kind, head)) if !kind.is_jump() => self.construct(at, to, kind, head, block, depth, nesting),
                 // What stands in the block of any other line is not read.
                 _ => {
-                    self.plain(kind, line.raw, line.code, nesting);
+                    self.plain(kind, line.counted, line.code, nesting);
                     block.end
                 }
             };
@@ -172,7 +174,7 @@ impl<'v> Body<'_, 'v> {
 
     /// Reads a statement with its block and what belongs to it, and gives the line to go on from.
     ///
-    // port: src/core/control-flow-regex.ts#emit@0b60fbc0eeb2
+    // port: src/core/control-flow-regex.ts#emit@27971153d70c
     #[expect(clippy::too_many_arguments, reason = "the statement, its block and where both stand")]
     fn construct(&mut self, at: usize, to: usize, kind: Kind, head: Option<statements::Span>, block: Block, depth: u32, nesting: u32) -> usize {
         match kind {
@@ -212,14 +214,13 @@ impl<'v> Body<'_, 'v> {
         let code = trim(line.code);
         let beside = if block.end == at + 1 { guarded(code) } else { None };
         // Of a part that is only known by its text the first place is taken.
-        // port: src/core/control-flow-regex.ts#shownOf@1c00e183d1ad
         let place = |part: &str| line.lead() + code.find(part).unwrap_or(0);
         if counts {
             let head = match beside {
                 Some((condition, _)) => Some((place(condition), place(condition) + condition.len())),
                 None => head.map(|(from, to)| (line.lead() + from, line.lead() + to)),
             };
-            self.cognitive += head.map_or(0, |(from, to)| operators(line.shown(from, to)));
+            self.cognitive += head.map_or(0, |(from, to)| operators(&line.counted[from..to]));
         }
         match beside {
             Some((_, guarded)) => self.written_beside(line, place(guarded), guarded, nesting),
@@ -229,7 +230,7 @@ impl<'v> Body<'_, 'v> {
 
     /// The other ways of an `if`, from the line of its last brace on: each adds one, however deep it stands.
     ///
-    // port: src/core/control-flow-regex.ts#chainElse@57ed4adeafa4
+    // port: src/core/control-flow-regex.ts#chainElse@644922c8b350
     fn others(&mut self, mut at: usize, to: usize, depth: u32, nesting: u32) -> usize {
         loop {
             let near = (at - 1..to.min(at + 1)).find_map(|row| Some((row, other(trim(self.lines[row].code))?)));
@@ -241,7 +242,7 @@ impl<'v> Body<'_, 'v> {
             self.cognitive += 1;
             if let Other::If((from, to)) = way {
                 let line = &self.lines[row];
-                self.cognitive += operators(line.shown(line.lead() + from, line.lead() + to));
+                self.cognitive += operators(&line.counted[line.lead() + from..line.lead() + to]);
             }
             self.statements(block.from, block.end, depth + 1, nesting + 1);
             at = block.end;
@@ -276,7 +277,7 @@ impl<'v> Body<'_, 'v> {
 
     /// The arms of a switch. What stands on the line of a label is not read.
     ///
-    // port: src/core/control-flow-regex.ts#switchBody@3d53a60c085c
+    // port: src/core/control-flow-regex.ts#switchBody@a1cee518eaaf
     fn arms(&mut self, block: Block, depth: u32, nesting: u32) {
         let lines = self.lines;
         let Some(level) = lines.get(block.from).map(|line| line.depth) else { return };
@@ -360,11 +361,19 @@ mod tests {
         strings: &[Quoted { quote: b'"', escapes: true, multiline: false }],
         raw_string: None,
     };
-    const PLAIN: Blocks = Blocks { statements: &[], quotes: b"\"'`", multiline_strings: false };
-    const LONG_STRINGS: Blocks =
-        Blocks { statements: &[BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch }], quotes: b"\"`", multiline_strings: true };
-    const REPEATS: Blocks =
-        Blocks { statements: &[BlockStatement { word: "repeat", tail: Tail::Open, kind: Kind::LoopBefore }], quotes: b"\"", multiline_strings: false };
+    const PLAIN: Blocks = Blocks { statements: &[], quotes: b"\"'`", character_literals: false, multiline_strings: false };
+    const LONG_STRINGS: Blocks = Blocks {
+        statements: &[BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch }],
+        quotes: b"\"`",
+        character_literals: true,
+        multiline_strings: true,
+    };
+    const REPEATS: Blocks = Blocks {
+        statements: &[BlockStatement { word: "repeat", tail: Tail::Open, kind: Kind::LoopBefore }],
+        quotes: b"\"",
+        character_literals: false,
+        multiline_strings: false,
+    };
 
     fn measures(text: &str, blocks: &Blocks) -> (u32, u32) {
         let found = measured(text, &LEXICON, blocks, true);
@@ -399,8 +408,8 @@ mod tests {
     fn statements_on_one_line_are_read() {
         assert_eq!(measures("void kick() { if (a) return b; c = d || e; }", &PLAIN), (2, 1));
         assert_eq!(of_body(&["if (a && b) return c && d;", "while (a) { b; c ? 1 : 2; }"]), (6, 2));
-        // The operators are those of the line as it is written.
-        assert_eq!(of_body(&["return a ? b : c && d; // and so"]), (3, 1));
+        // A comment and a string have none.
+        assert_eq!(of_body(&["return a ? b : c && d; // and so", "puts(\"a || b\"); /* a || b */", "return \"${a || b} || c\";"]), (3, 1));
     }
 
     #[test]
@@ -414,6 +423,8 @@ mod tests {
         assert_eq!((measures(repeated, &REPEATS), measures(repeated, &PLAIN)), ((5, 2), (1, 0)));
         let selected = "func Kick() {\n\tquery := `one {\ntwo`\n\tselect {\n\tcase <-done:\n\t\tif a && b {\n\t\t\tpass()\n\t\t}\n\t}\n}";
         assert_eq!(measures(selected, &LONG_STRINGS), (4, 2));
+        let said = "func Kick() {\n\tquery := `one && two\nthree && {`\n\tif c == '\"' {\n\t\tpass()\n\t} else if (a) && b {\n\t\tpass(a || b)\n\t}\n}";
+        assert_eq!(measures(said, &LONG_STRINGS), (4, 1));
     }
 
     #[test]

@@ -108,9 +108,13 @@ impl Language for Go {
     const VALUE_PATHS: bool = true;
     const IMPORTS_BIND_NAMES: bool = false;
     const CONDITIONALS: bool = false;
-    // port: src/extractors/plugins/go/meta.ts#goMeta@c649a7926108
-    const BLOCKS: Blocks =
-        Blocks { statements: &[BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch }], quotes: b"\"`", multiline_strings: true };
+    // port: src/extractors/plugins/go/meta.ts#goMeta@1040c1c51ddb
+    const BLOCKS: Blocks = Blocks {
+        statements: &[BlockStatement { word: "select", tail: Tail::Open, kind: Kind::Switch }],
+        quotes: b"\"`",
+        character_literals: true,
+        multiline_strings: true,
+    };
     type Reading<'t> = program::Program<'t>;
 
     fn parse(text: &str) -> Option<String> {

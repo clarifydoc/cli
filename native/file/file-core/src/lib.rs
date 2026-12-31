@@ -37,7 +37,7 @@ pub use arguments::arguments_at;
 pub use blanked_text::{line_without_comments_and_strings, one_space_a_unit, without_comments_and_strings};
 pub use blocks::{brace_end, indent_end, inline_body};
 pub use calls::{is_keyword, is_keyword_as_written, is_noise, is_type_shaped, Calls, LineCalls};
-pub use code::Blanked;
+pub use code::{keep_interpolations, Blanked};
 pub use document::{Document, Node, TooDeep};
 pub use facts::{Call, Function, Import, Param, Reaches, Runs, TestCase, SETUP};
 pub use flags::head;
