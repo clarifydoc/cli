@@ -172,7 +172,29 @@ function balanced(line: string, open: number): { inner: string; end: number; clo
   return { inner: line.slice(open + 1), end: line.length, closed: false };
 }
 
-/** The text with what stands in braces left out: the code of a handler written in the call (`client.get(url)`) names no route. */
+/**
+ * The methods and handlers of a `.route(…)`, out of what follows its path. The code of a handler written in the call
+ * (`get(|| async { client.get(url) })`) names no route; a block given as the argument chooses one by feature (`{ #[cfg(…)]
+ * { get(home) } #[cfg(…)] { get(|| async { NOT_FOUND }) } }`), and the handler with a name is told.
+ */
+function methodHandlers(args: string): Array<{ verb: string; handler: string | null }> {
+  let text = "";
+  let from = 0;
+  for (let at = args.search(/[({]/); at >= 0; ) {
+    let next = at + 1;
+    if (args[at] === "(") {
+      next = balanced(args, at).end;
+      text += args.slice(from, at) + withoutBlocks(args.slice(at, next));
+      from = next;
+    }
+    const found = args.slice(next).search(/[({]/);
+    at = found < 0 ? -1 : next + found;
+  }
+  const told = [...(text + args.slice(from)).matchAll(AXUM_VERB_RE)].map((m) => ({ verb: m[1]!, handler: m[2] ? m[2].replace(/^:+/, "").split("::").pop()!.replace(/^r#/, "") : null }));
+  return told.filter((t) => t.handler !== null || !told.some((other) => other.verb === t.verb && other.handler !== null));
+}
+
+/** The text with what stands in braces left out. */
 function withoutBlocks(text: string): string {
   if (!text.includes("{")) return text;
   let out = "";
@@ -518,12 +540,7 @@ export function extractRustRoutes(lines: string[], facts?: RouteFact[]): RouteIn
         let actixHit = false;
         while ((to = ACTIX_TO_RE.exec(call.args)) !== null) { actixHit = true; emit(to[1]!, to[2]!); }
         if (!actixHit) {
-          AXUM_VERB_RE.lastIndex = 0;
-          let m: RegExpExecArray | null;
-          const args = withoutBlocks(call.args);
-          while ((m = AXUM_VERB_RE.exec(args)) !== null) {
-            emit(m[1]!, m[2] ? m[2].replace(/^:+/, "").split("::").pop()!.replace(/^r#/, "") : null);
-          }
+          for (const { verb, handler } of methodHandlers(call.args)) emit(verb, handler);
         }
       }
     }

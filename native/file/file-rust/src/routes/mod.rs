@@ -18,7 +18,7 @@ use chains::Reading;
 
 /// The routes that a file registers, read of its lines without comments. What only the project can follow goes to `facts`.
 ///
-// port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@3d01dfee3406
+// port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@5a3b537d8351
 pub fn routes<'t>(forms: &'t Forms<'t>, facts: &mut Vec<RouteFact<'t>>) -> Vec<Route<'t>> {
     let mut reading = Reading::new(forms);
     (0..forms.count()).for_each(|row| reading.read_line(row));
@@ -147,6 +147,12 @@ mod tests {
         // Of a call that nothing closes the lines near to it are read.
         let text = format!("fn app() {{\n    Router::new().route(\"/kits\", get(kits)\n{body}    .post(add)");
         assert_eq!(told(&text), ["GET /kits kits"]);
+    }
+
+    #[test]
+    fn a_block_chooses_a_handler() {
+        let text = "fn app() {\n    Router::new()\n        .route(\n            \"/kits\",\n            {\n                #[cfg(feature = \"kits\")]\n                {\n                    get(shop::kits)\n                }\n                #[cfg(not(feature = \"kits\"))]\n                {\n                    get(|| async { client.delete(url) })\n                }\n            },\n        )\n        .route(\"/bays\", { head(|| async {}).fallback(bays) })\n}";
+        assert_eq!(told(text), ["GET /kits kits", "HEAD /bays -"]);
     }
 
     #[test]

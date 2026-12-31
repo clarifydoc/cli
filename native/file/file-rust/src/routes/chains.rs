@@ -85,7 +85,7 @@ impl<'t> Reading<'t> {
         }
     }
 
-    // port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@3d01dfee3406
+    // port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@5a3b537d8351
     pub fn read_line(&mut self, row: usize) {
         let line = self.forms.kept(row);
         let from = self.passed;
@@ -352,7 +352,10 @@ impl<'t> Reading<'t> {
     }
 }
 
-/// The method and the handler of each route that the arguments of a call make.
+/// The method and the handler of each route that the arguments of a call make. A block that is given as the argument chooses one
+/// by feature (`{ #[cfg(…)] { get(home) } #[cfg(…)] { get(|| async { NOT_FOUND }) } }`): the handler with a name is told.
+///
+// port: src/extractors/plugins/rust/routes.ts#methodHandlers@d9f7c2560f46
 fn handlers<'t>(arguments: &'t str) -> Vec<(&'t str, Option<&'t str>)> {
     // port: src/extractors/plugins/rust/routes.ts#ACTIX_TO_RE@e17e94099a8c
     let to = js_regex!(r"\b(?:web::)?(get|post|put|patch|delete|head)\s*\(\s*\)\s*\.\s*to\s*\(\s*(?:\w+::)*(\w+)", "g");
@@ -364,18 +367,29 @@ fn handlers<'t>(arguments: &'t str) -> Vec<(&'t str, Option<&'t str>)> {
     let axum = js_regex!(r"\b(get|post|put|patch|delete|head|options)\s*\(\s*(?:(?:move|async)\b|([\w:#]+))?", "g");
     let name = |path: &'t str| js_regex!(r"^r#").strip_start(leaf(path.trim_start_matches(':')));
     let of = |text: &'t str| axum.match_all(text).filter_map(|found| Some((found.get(1)?, found.get(2).map(name)))).collect::<Vec<_>>();
-    outside_blocks(arguments).into_iter().flat_map(of).collect()
+    let told: Vec<_> = outside_blocks(arguments).into_iter().flat_map(of).collect();
+    let is_named = |method: &str| told.iter().any(|(other, handler)| *other == method && handler.is_some());
+    told.iter().filter(|(method, handler)| handler.is_some() || !is_named(method)).copied().collect()
 }
 
-/// The parts of a text that stand in no braces: the code of a handler that is written in a call (`client.get(url)`) names no
-/// route.
+/// The parts of a text that stand in no braces of a call: the code of a handler that is written in a call (`client.get(url)`)
+/// names no route.
 ///
 // port: src/extractors/plugins/rust/routes.ts#withoutBlocks@629f7309236d
 fn outside_blocks(text: &str) -> Vec<&str> {
     let (mut parts, mut from) = (Vec::new(), 0);
-    while let Some(open) = text[from..].find('{').map(|at| from + at) {
-        parts.push(&text[from..open]);
-        from = Balanced::of(text, open).end;
+    let mut at = 0;
+    while let Some(open) = text[at..].find(['(', '{']).map(|found| at + found) {
+        at = open + 1;
+        if text.as_bytes()[open] == b'(' {
+            let end = Balanced::of(text, open).end;
+            while let Some(block) = text[at..end].find('{').map(|found| at + found) {
+                parts.push(&text[from..block]);
+                at = Balanced::of(&text[..end], block).end;
+                from = at;
+            }
+            at = end;
+        }
     }
     parts.push(&text[from..]);
     parts

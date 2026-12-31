@@ -78,6 +78,29 @@ describe("Rust routes: axum method routers", () => {
     expect(told(["fn app() {", '    Router::new().route("/kits", get(kits)', ...body, "    .post(add)"])).toEqual(["GET /kits -> kits"]);
   });
 
+  it("reads the handlers that a block given to .route( chooses between", () => {
+    const told = (src: string) => extractRustRoutes(lines(src)).map((r) => `${r.httpMethod} ${r.path} -> ${r.handler}`);
+    expect(told(`
+fn app() -> Router {
+    Router::new()
+        .route(
+            "/kits",
+            {
+                #[cfg(feature = "kits")]
+                {
+                    get(shop::kits)
+                }
+                #[cfg(not(feature = "kits"))]
+                {
+                    get(|| async { client.delete(url) })
+                }
+            },
+        )
+        .route("/bays", { head(|| async {}).fallback(bays) })
+}
+`)).toEqual(["GET /kits -> kits", "HEAD /bays -> null"]);
+  });
+
   it("tells the nest resolver what a use with lists in lists imports", () => {
     const facts: RouteFact[] = [];
     extractRustRoutes(lines('use crate::{league::{self, clubs::{routes as club_routes, Club}}, kits};\nfn app() -> Router { Router::new().route("/", get(home)) }'), facts);

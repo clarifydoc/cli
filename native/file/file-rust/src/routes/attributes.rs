@@ -20,7 +20,7 @@ pub struct Declared<'t> {
 
 /// The routes that the attribute on a line declares. None where there is no such attribute.
 ///
-// port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@3d01dfee3406
+// port: src/extractors/plugins/rust/routes.ts#extractRustRoutes@5a3b537d8351
 pub fn declared<'t>(forms: &'t Forms<'t>, row: usize) -> Option<Declared<'t>> {
     let line = forms.kept(row);
     // port: src/extractors/plugins/rust/routes.ts#ATTR_VERB_RE@a8c19d9b5bdb
