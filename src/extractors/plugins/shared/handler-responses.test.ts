@@ -22,6 +22,12 @@ describe("handler responses outside JS", () => {
     expect(gin).toEqual([{ status: 400, keys: ["error"] }, { status: 201, type: "CarDTO" }, { status: 200, keys: ["id", "items"] }, { status: 204 }]);
     expect(extractGoResponses(["  return c.Status(201).JSON(&Car{ID: 1})"], { name: "f", params: [p("c", "*fiber.Ctx")] })).toEqual([{ status: 201, type: "Car" }]);
     expect(extractGoResponses(["  w.WriteHeader(http.StatusAccepted)", "  json.NewEncoder(w).Encode(map[string]any{\"queued\": true})"], { name: "h", params: [p("w", "http.ResponseWriter"), p("r", "*http.Request")] })).toEqual([{ status: 202, keys: ["queued"] }]);
+    // A list only where the literal is one, whatever its fields hold.
+    const types = (body: string) => extractGoResponses([body], { name: "Show", params: [p("c", "*gin.Context")] }).map((r) => r.type);
+    expect(types(`c.JSON(200, Club{Colors: []string{"red"}})`)).toEqual(["Club"]);
+    expect(types(`c.JSON(200, &Club{Colors: []string{"red"}})`)).toEqual(["Club"]);
+    expect(types(`c.JSON(200, []Club{home, away})`)).toEqual(["[]Club"]);
+    expect(types(`c.JSON(200, []*Club{home, away})`)).toEqual(["[]Club"]);
     expect(extractGoResponses(["  c.JSON(200, x)"], { name: "helper", params: [p("x", "int")] })).toEqual([]);
   });
 

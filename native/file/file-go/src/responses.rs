@@ -14,7 +14,7 @@ use crate::text::Text;
 /// The answers of a function that is given the context of a framework or a writer, each once. `rows` are the lines behind the
 /// one of its declaration.
 ///
-// port: src/extractors/plugins/go/responses.ts#extractGoResponses@8839459a4778
+// port: src/extractors/plugins/go/responses.ts#extractGoResponses@9ca7f9d2ed9c
 // port: src/extractors/plugins/go/responses.ts#splitArgs@92b78d35743d
 pub fn responses<'t>(text: &Text<'t>, rows: Range<usize>, params: &[Param<'t>]) -> Vec<Response<'t>> {
     let param = |is: fn(&str) -> bool| {
@@ -90,10 +90,10 @@ fn shape<'t>(value: &'t str, locals: &LookupMap<&'t str, &'t str>) -> Shape<'t> 
     if let Some(keys) = keys(value) {
         return (None, Some(keys));
     }
-    let one = js_regex!(r"^&?([A-Z]\w*(?:\.[A-Z]\w*)?)\s*\{").first_group(value);
-    let of = match one.or_else(|| js_regex!(r"^&?\[\]([A-Z]\w*(?:\.[A-Z]\w*)?)\s*\{").first_group(value)) {
-        Some(of) if value.contains("[]") => Some(["[]", of].concat().into()),
-        Some(of) => Some(of.into()),
+    let written = js_regex!(r"^&?(\[\]\*?)?([A-Z]\w*(?:\.[A-Z]\w*)?)\s*\{").exec(value, 0);
+    let of = match written.and_then(|written| Some((written.get(1).is_some(), written.get(2)?))) {
+        Some((true, of)) => Some(["[]", of].concat().into()),
+        Some((false, of)) => Some(of.into()),
         None => locals.get(value.strip_prefix('&').unwrap_or(value)).map(|of| Cow::Borrowed(*of)),
     };
     (of, None)
@@ -154,6 +154,8 @@ mod tests {
             ("c.Status(204)\nc.NoContent(204)\nc.Status(201).Send(x)", r#"{"status":204}"#),
             ("var club *models.Club\nclub := Club{}\nc.JSON(club)\nc.XML(code, &club)", r#"{"status":null,"type":"Club"}"#),
             ("c.JSON(200, []Club{a})\nc.JSON(200, \"a)\")\nd.JSON(1)", r#"{"status":200,"type":"[]Club"} {"status":200}"#),
+            ("c.JSON(200, Club{Colors: []string{a}})\nc.JSON(201, &Club{Colors: []string{a}})", r#"{"status":200,"type":"Club"} {"status":201,"type":"Club"}"#),
+            ("c.JSON(200, []*Club{a})", r#"{"status":200,"type":"[]Club"}"#),
             ("c.String(404", r#"{"status":null}"#),
         ] {
             assert_eq!(read("*gin.Context", body), told, "{body}");

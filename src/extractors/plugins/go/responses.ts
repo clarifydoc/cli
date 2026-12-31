@@ -64,8 +64,9 @@ export function extractGoResponses(bodyLines: string[], fn: { name: string; para
     if (!expr) return {};
     const keys = literalKeys(expr);
     if (keys) return { keys };
-    const lit = /^&?([A-Z]\w*(?:\.[A-Z]\w*)?)\s*\{/.exec(expr.trim()) ?? /^&?\[\]([A-Z]\w*(?:\.[A-Z]\w*)?)\s*\{/.exec(expr.trim());
-    if (lit) return { type: expr.trim().includes("[]") ? `[]${lit[1]}` : lit[1]! };
+    // `Club{…}`, `&Club{…}`, `[]Club{…}`, `[]*Club{…}`: a list only where the literal itself is one, not a field of it.
+    const lit = /^&?(\[\]\*?)?([A-Z]\w*(?:\.[A-Z]\w*)?)\s*\{/.exec(expr.trim());
+    if (lit) return { type: lit[1] ? `[]${lit[2]}` : lit[2]! };
     const t = localType.get(expr.trim().replace(/^&/, ""));
     return t ? { type: t } : {};
   };
