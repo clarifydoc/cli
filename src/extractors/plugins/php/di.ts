@@ -440,6 +440,8 @@ export interface DocTypes {
   varType?: string;
   /** `@return T` — `$this` kept as written (the method returns its own instance). */
   returnType?: string;
+  /** The full path (`\League\Model\Club`) the `@return` type is written with (`writtenTypePath`). */
+  returnPath?: string;
   /** `$name` → T from `@param` / named `@var`. */
   named: Map<string, string>;
   /** The full path (`\League\Model\Club`) a type of `named` (by name) or `varType` (under "") is written with (`writtenTypePath`). */
@@ -460,8 +462,12 @@ export function parseDocblock(text: string): DocTypes {
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const [, tag, rawType, name] = m;
+    // Docblocks often leave out the leading `\`: only a path that has it says which namespace is meant.
+    const path = /^\??\\/.test(rawType!) ? writtenTypePath(rawType!) : null;
     if (tag === "return") {
-      out.returnType ??= rawType === "$this" ? rawType : normalizeDocType(rawType!) || undefined;
+      if (out.returnType) continue;
+      out.returnType = rawType === "$this" ? rawType : normalizeDocType(rawType!) || undefined;
+      if (path) out.returnPath = path;
       continue;
     }
     const type = normalizeDocType(rawType!);
@@ -470,8 +476,6 @@ export function parseDocblock(text: string): DocTypes {
       if (name) out.properties.set(name, type);
       continue;
     }
-    // Docblocks often leave out the leading `\`: only a path that has it says which namespace is meant.
-    const path = /^\??\\/.test(rawType!) ? writtenTypePath(rawType!) : null;
     if (path) out.paths.set(name ?? "", path);
     else out.paths.delete(name ?? "");
     if (name) {

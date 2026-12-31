@@ -227,7 +227,16 @@ impl<'r, 'm> Typed<'_, 'r, 'm> {
         if let Some(written) = read.written {
             match making.cx.package_qualified_file(written, name, &|name| Ok(making.files_named(name, file)), importer.file_path)? {
                 Told::Is(named) => point.type_file = Some(named),
-                Told::Nothing if !packaged => point.type_file = None,
+                Told::Nothing if !packaged => {
+                    // Written through a module of the project (`away.Club` after `import "away/club" as away`): what the module
+                    // declares, or passes on where the file has no namesake.
+                    let module = making.module_of(written, name, importer)?;
+                    if module.is_some_and(|module| making.declared(module, name).is_some()) {
+                        point.type_file = module;
+                    } else if module.is_none() || point.type_file == Some(importer.file_path) {
+                        point.type_file = None;
+                    }
+                }
                 _ => {}
             }
         }

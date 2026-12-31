@@ -1141,7 +1141,8 @@ export interface ImportInfo {
   /**
    * The import binds only the names in `specifiers` (PHP `use function League\Utils\format`, `use App\Models\Player`),
    * in a language whose other imports put the imported file's names in scope (`importsShareScope`: PHP `require`): a
-   * bare call never reaches the file `source` leads to through it. Absent for every other import.
+   * bare call never reaches the file `source` leads to through it. An import of a whole module (`isNamespace`) states it where
+   * the module's own names are reached through its prefix alone (Dart `import 'club.dart' as club`). Absent for every other import.
    */
   namesOnly?: true;
   /**
@@ -2370,6 +2371,8 @@ export interface FunctionInfo {
    * of that name whatever `returnType` reads as. Absent when `returnType` already says it all.
    */
   declaredReturnType?: string;
+  /** The return type as written when it names a class through a namespace path (see `ParamInfo.typePath`). Omitted for a bare name. */
+  returnTypePath?: string;
   /**
    * Builds its class: reached through the type (`Club(…)`, `Club.fromJson(…)`), never through a value of it or by
    * its bare name. Set where the name alone does not say so — a Dart named constructor is named `fromJson`.

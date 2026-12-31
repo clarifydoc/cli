@@ -182,7 +182,7 @@ impl<'m> Cx<'_, 'm> {
     /// A type that is written through a module which an import binds (`m.Club` after `import league.models as m`): the class
     /// that the file of the module declares. `None` where it is not written so, where no import of the file binds the
     /// qualifier, where the module is no file of the project and where that declares no such class.
-    // port: src/core/symbol-linker.ts#moduleQualifiedType@2c470da39910
+    // port: src/core/symbol-linker.ts#moduleQualifiedType@55c390a2a48b
     pub(crate) fn module_qualified_type(self, written: &str, name: Text, file: FileId) -> Res<Option<TypeRef>> {
         let Some(qualifier) = qualifier_of(written, self.run.texts.get(name)) else { return Ok(None) };
         let model = self.run.model();
@@ -192,7 +192,11 @@ impl<'m> Cx<'_, 'm> {
         let bound = self.run.texts.find(qualifier);
         for import in self.run.imports_of(file) {
             let source = self.run.text(import.source);
-            let Some(bound) = bound.filter(|bound| !import.is_type && !source.contains('/') && self.run.specifiers(import).has(*bound)) else { continue };
+            let Some(bound) =
+                bound.filter(|bound| !import.is_type && (import.is_namespace || !source.contains('/')) && self.run.specifiers(import).has(*bound))
+            else {
+                continue;
+            };
             let module = if import.is_namespace {
                 resolve(import.source.into())?
             } else {

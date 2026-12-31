@@ -41,6 +41,8 @@ interface Walk {
   callRefs: CallRefs;
   file: FileScope;
   root: TSNode;
+  /** The prefixes the file's imports give their libraries (`import '…' as away`). */
+  prefixes: ReadonlySet<string>;
   /** The names a getter of the file is declared under: a bare read of one is a call of it. */
   getters: ReadonlySet<string>;
   /** Each function's local names (parameters, variables, loop and catch variables, its enclosing functions' too), which hide a getter. */
@@ -81,7 +83,7 @@ const TEST_CALLS: ReadonlyMap<string, "case" | "suite" | "hook"> = new Map([
 export function readDartTree(root: TSNode, text: string): ParsedStructure {
   const topLevel: PatternCallName[] = [];
   const tests = TEST_IMPORT.test(text);
-  const walk: Walk = { text, topLevel, functions: [], callRefs: new Map(), file: fileScopeOf(root, text), root, getters: /\bget\s/.test(text) ? getterNames(root) : new Set(), locals: new Map(), tests, testPath: [], testNames: new Set(), wrappers: tests ? registrationWrappers(root) : new Set() };
+  const walk: Walk = { text, topLevel, functions: [], callRefs: new Map(), file: fileScopeOf(root, text), root, prefixes: importPrefixes(text), getters: /\bget\s/.test(text) ? getterNames(root) : new Set(), locals: new Map(), tests, testPath: [], testNames: new Set(), wrappers: tests ? registrationWrappers(root) : new Set() };
   visit(root, topLevel, walk, null);
   walk.functions.sort((a, b) => a.span.line - b.span.line);
   const classNodes = new Map<string, TSNode>();
@@ -194,7 +196,7 @@ function visit(node: TSNode, owner: PatternCallName[] | null, walk: Walk, cls: C
     if (owner && child.type === "cascade_section") cascadeCall(child, owner);
     if (child.type === "identifier" && isReadPosition(node, child)) getterRead(child, owner, walk, cls);
     if (owner && (child.type === "const_object_expression" || child.type === "new_expression")) {
-      const named = constructionName(child);
+      const named = constructionName(child, walk.prefixes)?.call;
       if (named) owner.push(named);
       const args = namedChildren(child).find((c) => c.type === "arguments");
       if (named && args) registerCall(walk, owner, args, named);
@@ -339,12 +341,12 @@ function readRun(children: TSNode[], start: number, owner: PatternCallName[] | n
   let steps: CalleeStep[] = primarySteps(primary);
   if (primary.type === "const_object_expression" || primary.type === "new_expression") {
     // `const Pipeline().addMiddleware(…)`: a method on the construction is the type's.
-    const named = constructionName(primary);
+    const built = constructionName(primary, walk.prefixes);
+    const named = built?.call;
     if (named && owner) owner.push(named);
     const ctorArgs = namedChildren(primary).find((c) => c.type === "arguments");
     if (named && ctorArgs) registerCall(walk, owner, ctorArgs, named);
-    const type = named?.name.split(".")[0];
-    if (type) steps = [idStep(type, primary), { kind: "call", constructs: type }];
+    if (built) steps = [idStep(built.bare, primary), { kind: "call", constructs: built.bare, through: built.type }];
   }
   if (steps[0]!.kind === "other" || steps.length > 1) visit(primary, owner, walk, cls);
   // `squadSize.toString()`: the name is read before the member, as a bare `squadSize` is.
@@ -360,7 +362,7 @@ function readRun(children: TSNode[], start: number, owner: PatternCallName[] | n
         const source = `${codeOfSpan(primary, walk.text.slice(primary.startIndex, args?.startIndex ?? part.startIndex), primary.startIndex)}(`;
         const at = primary.startPosition;
         const byPattern = patternNamedCall(source, dartDiCallPatterns, at.row + 1, at.column);
-        let named = byPattern === undefined ? nameCall(steps, CHAIN_DEPTH, { paths: true }) : byPattern;
+        let named = byPattern === undefined ? withPrefix(nameCall(steps, CHAIN_DEPTH, { paths: true }), steps, walk.prefixes) : byPattern;
         // `handlers['save']!(…)`, `hs[0](…)`: a call of a collection's element, named for the collection.
         if (!named && steps.length === 2 && steps[0]!.kind === "id" && steps[1]!.kind === "other" && !steps[1]!.bare && primary.type === "identifier" && indexRun(children, start + 1, i)) {
           named = { name: `${primary.text}[]`, leafName: `${primary.text}[]`, line: primary.startPosition.row + 1, column: primary.startPosition.column };
@@ -393,14 +395,27 @@ function cascadeCall(section: TSNode, owner: PatternCallName[]): void {
   owner.push({ name: name.text, leafName: name.text, line: name.startPosition.row + 1, column: name.startPosition.column });
 }
 
-/** `const Club(…)`, `new Club.named(…)`: the type, and the named constructor after it. */
-function constructionName(node: TSNode): PatternCallName | null {
-  const parts = namedChildren(node);
-  const type = parts.find((p) => p.type === "type_identifier");
-  if (!type) return null;
-  const ctor = parts.find((p) => p.type === "identifier");
-  const name = ctor ? `${type.text}.${ctor.text}` : type.text;
-  return { name, leafName: ctor?.text ?? type.text, line: type.startPosition.row + 1, column: type.startPosition.column };
+/** A call through a class an import prefix names (`away.Club.open(`, `away.Club().train(`): its name leaves the prefix off, its receiver's type keeps it. */
+function withPrefix(named: PatternCallName | null, steps: readonly CalleeStep[], prefixes: ReadonlySet<string>): PatternCallName | null {
+  const [head, type] = steps;
+  if (!named || named.receiverType || head?.kind !== "id" || !prefixes.has(head.name) || type?.kind !== "id" || !/^_?[A-Z]/.test(type.name)) return named;
+  const rest = named.name.slice(type.name.length);
+  return named.name.startsWith(type.name) && /^(?:\(\))?\.\w+$/.test(rest) ? { ...named, receiverType: `${head.name}.${type.name}` } : named;
+}
+
+/** `const Club(…)`, `new Club.named(…)`, `new away.Club(…)`: the class with its import prefix and without, and the call. */
+function constructionName(node: TSNode, prefixes: ReadonlySet<string>): { call: PatternCallName; type: string; bare: string } | null {
+  // The grammar reads the first of the names as a type, and the last one after it as the constructor's.
+  const parts = namedChildren(node).filter((p) => p.type === "type_identifier" || p.type === "identifier");
+  const first = parts[0];
+  if (first?.type !== "type_identifier") return null;
+  const names = parts.map((p) => p.text);
+  const length = names.length > 1 && prefixes.has(first.text) ? 2 : 1;
+  const type = names.slice(0, length).join(".");
+  // A construction is named as written, a named constructor as any other call through the class.
+  const at = parts[names.length > length ? length - 1 : 0]!.startPosition;
+  const call = { name: names.length > length ? names.slice(length - 1).join(".") : type, leafName: names.at(-1)!, line: at.row + 1, column: at.column, ...(length === 2 && names.length > 2 ? { receiverType: type } : {}) };
+  return { call, type, bare: names[length - 1]! };
 }
 
 /** Whether the selectors from `from` up to the call at `at` are one index (and null assertions): `[key]!`. */
@@ -423,6 +438,11 @@ function indexRun(children: TSNode[], from: number, at: number): boolean {
 function registerCall(walk: Walk, owner: PatternCallName[] | null, args: TSNode, named: PatternCallName): void {
   const first = owner?.find((c) => c.name === named.name);
   walk.callRefs.set(args.id, { name: named.name, line: first?.line ?? named.line });
+}
+
+/** The names `import '…' as name` binds, over the lines of a directive. */
+function importPrefixes(text: string): ReadonlySet<string> {
+  return new Set([...text.matchAll(/^import\b[^;]*?\bas\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]!));
 }
 
 /** The names the file's getters (top-level, class, mixin and extension ones) are declared under. */

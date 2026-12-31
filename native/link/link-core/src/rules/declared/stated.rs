@@ -139,7 +139,11 @@ impl<'m> Cx<'_, 'm> {
             None => match self.path_type_ref(stated, name, at.file, at.line)? {
                 Told::Is(file) => Some((name, Some(file))),
                 Told::Nothing => return Ok(None),
-                Told::Unsaid => self.imported_type_ref(name, at.file, at.project)?,
+                Told::Unsaid => match self.through_imported_module(stated, at.file)? {
+                    Told::Is(class) => Some((class.name, Some(class.file))),
+                    Told::Nothing => return Ok(None),
+                    Told::Unsaid => self.imported_type_ref(name, at.file, at.project)?,
+                },
             },
         };
         if let Some((name, file)) = imported {

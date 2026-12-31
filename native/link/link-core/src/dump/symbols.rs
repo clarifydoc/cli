@@ -58,7 +58,11 @@ pub(super) fn definition_with(run: &Run, line: &mut Writer, def: &SymbolDef, res
         record = record.flag(key, def.has(flag));
     }
     record = record.flag("reexport", def.reexport()).flag("traitAmbiguous", def.trait_ambiguous()).flag("uncallable", def.uncallable());
-    record = record.text("declaredReturn", rest.declared_return).text("restrictedTo", rest.restricted_to).text("returnsModule", rest.returns_module);
+    record = record
+        .text("declaredReturn", rest.declared_return)
+        .text("restrictedTo", rest.restricted_to)
+        .text("returnPath", rest.return_path)
+        .text("returnsModule", rest.returns_module);
     record = record.number("passesElement", rest.passes_element).number("passesThrough", rest.passes_through);
     record = generic(run, record, rest.generic);
     if let Some(first) = &rest.first {

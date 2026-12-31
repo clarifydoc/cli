@@ -102,7 +102,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let mut all = own.to_vec();
         for (place, other) in others.iter().enumerate() {
             let part = self.overload(*other);
-            let Ok(line) = u32::try_from(part.line.spelled()) else { outside!(4388) };
+            let Ok(line) = u32::try_from(part.line.spelled()) else { outside!(4392) };
             let defined = Some(Body { file: part.file, line, symbol: None });
             all.push(self.groups.arena.add(Overload { line: line_elsewhere(place), defined, ..part.clone() }));
         }

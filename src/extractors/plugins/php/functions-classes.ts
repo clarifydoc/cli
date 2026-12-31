@@ -186,6 +186,7 @@ export class PhpExtractor extends FunctionClassExtractor {
       calls: extractCalls(body, "php"),
       localTypes: extractLocalTypes(body, this.fileAliases, params, doc),
       ...docCollectionReturn(this.parseReturnType(node), doc),
+      ...this.returnPath(node, doc),
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
     };
@@ -335,6 +336,7 @@ export class PhpExtractor extends FunctionClassExtractor {
       calls: extractCalls(body, "php"),
       localTypes: extractLocalTypes(body, this.fileAliases, params, doc),
       ...docCollectionReturn(this.parseReturnType(node), doc),
+      ...this.returnPath(node, doc),
       line: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
     };
@@ -420,6 +422,18 @@ export class PhpExtractor extends FunctionClassExtractor {
   }
 
   private parseReturnType(node: Node): string | null {
+    const type = this.returnTypeNode(node);
+    return type ? this.normalizeType(type) : null;
+  }
+
+  /** The namespace path the result's class is written with, in the declaration or else in its docblock. */
+  private returnPath(node: Node, doc: DocTypes | undefined): { returnTypePath?: string } {
+    const type = this.returnTypeNode(node);
+    const path = type ? typePathOf(type) : doc?.returnPath;
+    return path ? { returnTypePath: path } : {};
+  }
+
+  private returnTypeNode(node: Node): Node | null {
     // The return-type node sits between the closing `)` of formal_parameters
     // and the opening `{` of the body. We scan after `formal_parameters`.
     let sawParams = false;
@@ -427,7 +441,7 @@ export class PhpExtractor extends FunctionClassExtractor {
       if (c.type === "formal_parameters") { sawParams = true; continue; }
       if (!sawParams) continue;
       if (c.type === "compound_statement" || c.type === ";") break;
-      if (this.isTypeNode(c)) return this.normalizeType(c);
+      if (this.isTypeNode(c)) return c;
     }
     return null;
   }

@@ -164,3 +164,24 @@ describe("Dart: tree-sitter and the patterns agree on the fixtures", () => {
     });
   }
 });
+
+describe("a class written through an import's prefix", () => {
+  it("keeps the prefix in the type of the receiver and in the base, and a lower-case receiver of another name is no prefix", () => {
+    const source = `import 'away/club.dart' as away;
+class Side extends away.Club {
+  void go() {
+    away.Club.open();
+    away.Club().train();
+    new away.Club.named();
+    home.Club.shut();
+  }
+}
+`;
+    const { functions, classes } = extractWithRegex(source, "match.dart", "dart", undefined, readDart(source));
+    expect(classes[0]!.extends).toBe("away.Club");
+    const calls = [...functions, ...classes.flatMap((c) => c.methods)].find((f) => f.name === "go")!.calls;
+    expect(calls.filter((c) => c.name.includes("Club")).map((c) => [c.name, c.receiverType])).toEqual([
+      ["Club.open", "away.Club"], ["Club().train", "away.Club"], ["away.Club", undefined], ["Club.named", "away.Club"], ["Club.shut", undefined],
+    ]);
+  });
+});

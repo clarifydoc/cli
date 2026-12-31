@@ -221,7 +221,7 @@ impl<'m> Picking<'_, '_, 'm> {
         let class = head_of(texts.keep(owner))?;
         if !(maybe && cx.may_pass_own_class(site.call.of(model))) {
             let read = self.arguments_of(site, link, list[0], language)?;
-            let Some(kind) = read.kinds.first().map(|kind| texts.get(*kind)) else { outside!(3743) };
+            let Some(kind) = read.kinds.first().map(|kind| texts.get(*kind)) else { outside!(3747) };
             let args = kind.find('<').filter(|_| kind.ends_with('>'));
             if args.map_or(kind, |args| &kind[..args]) != class {
                 return Ok(false);

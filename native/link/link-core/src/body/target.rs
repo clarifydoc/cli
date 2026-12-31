@@ -7,20 +7,21 @@ use crate::classes::Hit;
 use crate::languages::namespaced_owner_path;
 use crate::lookup::pick::path_to;
 use crate::shape::{before, HAS_COLONS, NEW_WORD};
-use crate::tables::{class_key, classes_open_at, names_module, Point, TwinSide, TypeRef};
+use crate::tables::{bare_supertype_name, class_key, classes_open_at, names_module, Point, TwinSide, TypeRef};
 use crate::visible::project_of;
 use crate::{Cx, Fit, Link, MemberSide, Res, Site, SymbolDef, Told};
 use link_api::{is_said, Text};
-use model::{Confidence, ExportInfoKind, FileId, FunctionInfo, Id, ImportInfo, ManifestFactsHas, SymbolLinkStrategy};
+use model::{is_word, Confidence, ExportInfoKind, FileId, FunctionInfo, Id, ImportInfo, ManifestFactsHas, SymbolLinkStrategy};
 use std::ops::ControlFlow::{Break, Continue};
 
-/// Where the class of a receiver stands whose type is written through its owner (`HomeTable.Entry`).
+/// Where the class of a receiver stands whose type is written through its owner (`HomeTable.Entry`) or its module
+/// (`away::Club`).
 enum Elsewhere {
     /// The path may mean the class of the file itself.
     Unsaid,
-    /// The owner is imported and no file of the project declares it: a class of a library.
+    /// The owner is imported and no file of the project declares it, or the module is a library's: a class of a library.
     Outside,
-    /// In another file, inside the owner that the path names.
+    /// In another file, inside the owner or the module that the path names.
     In(TypeRef),
 }
 
@@ -282,10 +283,11 @@ impl<'r, 'm> Cx<'r, 'm> {
         {
             def = None;
         }
-        let through_owner = site.receiver_type.filter(|receiver| of_two && run.texts.get(*receiver).contains('.'));
-        if let Some(written) = through_owner {
+        let through = |sign: &str| site.receiver_type.filter(|receiver| of_two && run.texts.get(*receiver).contains(sign));
+        let through_owner = through(".");
+        if let Some(written) = through_owner.or_else(|| through("::")) {
             let (head, leaf) = self.ends_of(site, asked);
-            match self.class_elsewhere(file, written, head)? {
+            match self.class_elsewhere((file, site.line), written, (head, leaf))? {
                 Elsewhere::Outside => return Ok(Break(None)),
                 Elsewhere::In(class) if own_file && self.tables.class_at.has(file, head) => {
                     let caller = run.texts.get(site.symbol);
@@ -353,15 +355,15 @@ impl<'r, 'm> Cx<'r, 'm> {
         false
     }
 
-    // port: src/core/symbol-linker.ts#classElsewhere@6a799cc3fe3c
-    fn class_elsewhere(self, file: FileId, written: Text, name: Text) -> Res<Elsewhere> {
+    // port: src/core/symbol-linker.ts#classElsewhere@b889a3b699a3
+    fn class_elsewhere(self, at: (FileId, u32), written: Text, (name, member): (Text, Text)) -> Res<Elsewhere> {
+        let file = at.0;
         let (run, model, texts) = (self.run, self.run.model(), &self.run.texts);
         let analysis = run.analysis(file);
         let language = analysis.language;
-        let Some(path) = self.receiver_type_name(Some(texts.get(written)), language, true).map(|path| texts.get(path)) else { return Ok(Elsewhere::Unsaid) };
-        if before(path, ".", texts.get(name)).is_none() || !self.written_through_owner(language, path) {
-            return Ok(Elsewhere::Unsaid);
-        }
+        let path = self.receiver_type_name(Some(texts.get(written)), language, true).map(|path| texts.get(path));
+        let of_owner = |path: &&str| before(path, ".", texts.get(name)).is_some() && self.written_through_owner(language, path);
+        let Some(path) = path.filter(of_owner) else { return self.class_through_module(at, texts.get(written), (name, member)) };
         if let Some(found) = self.owner_path_type(path, file, Some(analysis.project_id.into()), Some(texts.get(written)))? {
             return Ok(if found.file == file { Elsewhere::Unsaid } else { Elsewhere::In(found) });
         }
@@ -373,6 +375,43 @@ impl<'r, 'm> Cx<'r, 'm> {
         let brings = |import: &ImportInfo| run.specifiers(import).has(head) || self.own_value(import.aliases(model), head).is_some();
         let imported = !analysis.classes.of(model).iter().any(|class| run.class_name(class) == head) && run.imports_of(file).iter().any(brings);
         Ok(if imported { Elsewhere::Outside } else { Elsewhere::Unsaid })
+    }
+
+    /// Whether the `member` that the file states for `name` may be another class's of that name: an implementation of a trait
+    /// names its type by the last name alone (`impl From<Club> for away::Club`). Only one that the file may write for the type
+    /// of another module: of a trait of the project, or with type arguments, none of which is that other type.
+    // port: src/core/symbol-linker.ts#implementsFor@11a09fdb4857
+    fn implements_for(self, file: FileId, name: Text, member: Text) -> bool {
+        let (run, model) = (self.run, self.run.model());
+        let class_name = run.texts.get(name);
+        let other = |of: &str| match of.contains('<') {
+            true => !of.split(|sign: char| !is_word(sign) && sign != ':').any(|part| part.strip_suffix(class_name).is_some_and(|path| path.ends_with("::"))),
+            false => run.texts.find(bare_supertype_name(of)).is_some_and(|of| !self.tables.class_files.of(of).is_empty()),
+        };
+        let mut classes = run.analysis(file).classes.of(model).iter().filter(|class| run.class_name(class) == name);
+        classes.any(|class| {
+            let methods = class.methods.of(model);
+            methods.iter().any(|method| method.name == member && method.trait_impl(model).is_some_and(|of| other(run.text(of))))
+        })
+    }
+
+    /// The class `name` that the file, which declares a namesake, writes through a module: `away::Club`, `away.Club` where an
+    /// import binds `away`.
+    // port: src/core/symbol-linker.ts#classThroughModule@b23475e9ed85
+    fn class_through_module(self, (file, line): (FileId, u32), written: &str, (name, member): (Text, Text)) -> Res<Elsewhere> {
+        if !self.tables.class_at.has(file, name) || self.implements_for(file, name, member) {
+            return Ok(Elsewhere::Unsaid);
+        }
+        let found = if written.contains("::") {
+            self.path_type_ref(written, name, file, Some(line))?.map(|file| TypeRef { name, file })
+        } else {
+            self.through_imported_module(written, file)?
+        };
+        Ok(match found {
+            Told::Is(class) if class.file != file => Elsewhere::In(class),
+            Told::Nothing => Elsewhere::Outside,
+            _ => Elsewhere::Unsaid,
+        })
     }
 
     /// The key of the one of several classes of the file that the head means: the class that the type of the receiver says

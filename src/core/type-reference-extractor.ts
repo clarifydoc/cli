@@ -158,7 +158,11 @@ function emitFunctionRefs(
     emitTypeRefs(param.type, "parameter", ctx, refs);
     keepWrittenPath(refs, at, param.typePath);
   }
-  if (fn.returnType) emitTypeRefs(fn.returnType, "return", ctx, refs);
+  if (fn.returnType) {
+    const at = refs.length;
+    emitTypeRefs(fn.returnType, "return", ctx, refs);
+    keepWrittenPath(refs, at, fn.returnTypePath);
+  }
   // `pick<Player>(p: Player): Player`: the name is the function's placeholder, whatever class of that name the project has.
   // A member the reader says never sees its class's type parameters (`class Squad<Player> { static make(p: Player) }`).
   const outer = fn.seesOuterTypeParameters === false ? undefined : classShadow;

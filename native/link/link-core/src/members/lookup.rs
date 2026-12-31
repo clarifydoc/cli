@@ -6,7 +6,7 @@ use crate::classes::declaration::{may_hold, namespace_text};
 use crate::imports::MAX_REEXPORT_DEPTH;
 use crate::languages::{imports_bind_names, imports_share_scope, namespaced_owner_path, of_type_space, types_span_files};
 use crate::lookup::evidence::package_at;
-use crate::lookup::pick::Keep;
+use crate::lookup::pick::{path_to, Keep};
 use crate::markers::has_marker;
 use crate::packages::from_import_root;
 use crate::tables::{bare_class_name, declares_types, type_decls, FileSet, TypeRef};
@@ -142,6 +142,17 @@ impl<'r, 'm> Making<'r, 'm> {
 
     fn target(&self, import: &ImportInfo, from: FileId) -> Res<Option<FileId>> {
         Ok(self.paths.as_ref().unwrap_or(self.cx.paths).resolve_target(self.run().text(import.source), from)?)
+    }
+
+    /// The file of the module that a type is written through (`away.Club`), where an import binds that name to a whole module of
+    /// the project (the local `moduleOf`).
+    pub(super) fn module_of(&self, written: &str, name: Text, importer: &FileAnalysis) -> Res<Option<FileId>> {
+        let run = self.run();
+        let path = path_to(Some(written), run.texts.get(name));
+        let [module, _] = path[..] else { return Ok(None) };
+        let Some(module) = run.texts.find(module) else { return Ok(None) };
+        let import = run.imports_of(importer.file_path).iter().find(|import| import.is_namespace && run.specifiers(import).has(module));
+        import.map_or(Ok(None), |import| self.target(import, importer.file_path))
     }
 
     fn confines_imports(&self, file: FileId) -> bool {

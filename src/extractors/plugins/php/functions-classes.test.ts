@@ -297,3 +297,24 @@ class MailNotifier extends Notifier { protected function send($c) {} }`);
     expect(classes.find((c) => c.name === "MailNotifier")!.abstract).toBeUndefined();
   });
 });
+
+describe("the written path of a result's type", () => {
+  it("is kept from the declaration, else from a docblock that starts at the root", async () => {
+    const [cls] = await classesOf(`<?php
+namespace League;
+class Season {
+  public function bare(): Club {}
+  public function pathed(): \\League\\Away\\Club {}
+  public function maybe(): ?Away\\Club {}
+  /** @return \\League\\Away\\Club */
+  public function told() {}
+  /** @return League\\Away\\Club */
+  public function unsure() {}
+  /** @return \\League\\Away\\Club */
+  public function declared(): Club {}
+}`);
+    expect(Object.fromEntries(cls!.methods.map((m) => [m.name, m.returnTypePath]))).toEqual({
+      bare: undefined, pathed: "\\League\\Away\\Club", maybe: "Away\\Club", told: "\\League\\Away\\Club", unsure: undefined, declared: undefined,
+    });
+  });
+});

@@ -8,15 +8,13 @@ use link_api::Text;
 use model::{said, trim, ClassInfo, FileId};
 
 impl Cx<'_, '_> {
-    /// Whether the definition is a member of a class that is neither the caller's, or one around the call, nor in the family of
-    /// either. Asked only where the facts of a class hold every base, and never of a family with a class that answers more
-    /// than they say.
-    // port: src/core/symbol-linker.ts#unrelatedMember@285406ec405b
+    /// Whether the definition is a member of a class that the caller's instance cannot be: the caller's class, or one around the
+    /// call, extends another class of that name, or neither is it nor has it in its family. The second is asked only where the
+    /// facts of a class hold every base, and never of a family with a class that answers more than they say.
+    // port: src/core/symbol-linker.ts#unrelatedMember@304e7916f2d3
     pub(crate) fn unrelated_member(self, file: FileId, class: Text, line: u32, def: SymbolDef) -> Res<bool> {
         let run = self.run;
-        if !run.states(run.language_of(file), |facts| facts.bases_stated_on_class) {
-            return Ok(false);
-        }
+        let stated = run.states(run.language_of(file), |facts| facts.bases_stated_on_class);
         let Some(owner) = self.member_class_of(file, &def) else { return Ok(false) };
         if class == Text::EMPTY || !self.tables.class_at.has(file, class) {
             return Ok(false);
@@ -26,6 +24,9 @@ impl Cx<'_, '_> {
         for class in [class].into_iter().chain(around) {
             if self.only_namesake_base(file, class, target)? {
                 continue;
+            }
+            if !stated {
+                return Ok(false);
             }
             let family = self.class_family(class);
             if family.contains(target) || family.iter().any(|name| self.supertype_names().open.contains(name)) {

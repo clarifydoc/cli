@@ -192,7 +192,7 @@ fn types_of(cx: Cx, function: &FunctionInfo) -> String {
 /// sign of a pattern in it is read as one. So is one with a letter beyond ASCII, which can end one name and begin the next.
 fn names_class(text: &str, class: &str) -> Res<bool> {
     if !class.chars().all(is_word) {
-        let Ok(pattern) = js_regex::dynamic(&format!(r"(?:^|[^\w]){class}(?![\w])"), "") else { outside!(1300) };
+        let Ok(pattern) = js_regex::dynamic(&format!(r"(?:^|[^\w]){class}(?![\w])"), "") else { outside!(1302) };
         return Ok(pattern.test(text));
     }
     Ok(text.match_indices(class).any(|(at, _)| !text[..at].ends_with(is_word) && !text[at + class.len()..].starts_with(is_word)))
@@ -252,7 +252,7 @@ mod tests {
         assert_eq!(["ÖÖ", "aÖÖ", "aÖÖÖ"].map(|text| named(text, "ÖÖ")), [true, false, true], "each place of the name is looked at");
         // The name is read as a pattern.
         assert!(named("League-Cup", "League.Cup") && !named("Cup$", "Cup$") && named("Cup", "Cup$"));
-        assert_eq!(names_class("Cup", "Cup("), stop(1300));
+        assert_eq!(names_class("Cup", "Cup("), stop(1302));
     }
 
     /// `IMatch` with two implementations in `cup.ts`, `create` and `store` that take one in `store.ts`, and a caller in `club.ts`.

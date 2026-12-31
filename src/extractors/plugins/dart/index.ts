@@ -554,12 +554,12 @@ function extractDartRoutes(lines: string[], facts?: RouteFact[]): RouteInfo[] {
 
 // ─── Classes (with `with`/`implements` edges) ───────────────────────────────
 
-/** Split a comma list of (possibly generic) type names into bare identifiers. */
+/** Split a comma list of (possibly generic) type names into names, an import prefix kept (`away.Club`). */
 function splitTypeList(raw: string): string[] {
   return raw
     .split(",")
     .map((s) => s.trim().replace(/<.*$/, "").trim())
-    .filter((s) => /^[A-Za-z_$]\w*$/.test(s));
+    .filter((s) => /^(?:[A-Za-z_$]\w*\.)?[A-Za-z_$]\w*$/.test(s));
 }
 
 /** Core value types — never a dependency, often a model field. */
@@ -1395,14 +1395,14 @@ export const dartSpec: RegexLangSpec = {
       pattern:
         /^\s*(?:@[\w.]+\s*)*(?:abstract\s+|sealed\s+|base\s+|interface\s+|final\s+|mixin\s+)*class\s+([A-Za-z_$][\w$]*)/,
       getExtends: (line) => {
-        const m = line.match(/\bextends\s+([A-Za-z_$][\w$]*)/);
+        const m = line.match(/\bextends\s+((?:[A-Za-z_$][\w$]*\.)?[A-Za-z_$][\w$]*)/);
         return m ? m[1]! : null;
       },
     },
     {
       pattern: /^\s*mixin\s+([A-Za-z_$][\w$]*)/,
       getExtends: (line) => {
-        const m = line.match(/\bon\s+([A-Za-z_$][\w$]*)/);
+        const m = line.match(/\bon\s+((?:[A-Za-z_$][\w$]*\.)?[A-Za-z_$][\w$]*)/);
         return m ? m[1]! : null;
       },
     },

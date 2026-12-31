@@ -110,6 +110,8 @@ pub struct Rest {
     pub return_type: Option<Option<Text>>,
     pub declared_return: Option<Text>,
     pub returns_module: Option<Text>,
+    /// The namespace path that the class of the result is written with (`FunctionInfo.returnTypePath`).
+    pub return_path: Option<Text>,
     pub generic: Option<Id<FunctionInfoGeneric>>,
     pub restricted_to: Option<Text>,
     pub type_parameter_names: Box<[Text]>,
@@ -464,7 +466,7 @@ impl<'r, 'm> Builder<'r, 'm> {
     /// its name goes to `prefix.self.method`, an explicit interface implementation never displaces the class's own member, a
     /// function is what the name means before a property no call takes, and overloads fold their return types. The number of the
     /// definition that it stored under `key`.
-    // port: src/core/symbol-linker.ts#registerMethod@d0cbd3d9c8ac
+    // port: src/core/symbol-linker.ts#registerMethod@0763b5d64ee8
     fn register_method(&mut self, held: Held, prefix: &str, key: Text, of: Registered, method: &FunctionInfo, name: Text) -> Option<u32> {
         let (run, model) = (self.run, self.run.model());
         let explicit = says(method.explicit_interface(model));
@@ -586,7 +588,7 @@ impl<'r, 'm> Builder<'r, 'm> {
 }
 
 /// The definition of a free function; `before` is that of an earlier declaration of the name (overloads).
-// port: src/core/symbol-linker.ts#functionDef@0ba978a36eeb
+// port: src/core/symbol-linker.ts#functionDef@eac6058ccdad
 pub(crate) fn function_def(run: &Run, element_of: Option<CollectionElementOf>, function: &FunctionInfo, before: Option<&Rest>) -> (SymbolDef, Rest) {
     let model = run.model();
     let mut rest = Rest { end_line: function.end_line, ..rest_of(run, before, function) };
@@ -621,6 +623,7 @@ fn rest_of(run: &Run, before: Option<&Rest>, function: &FunctionInfo) -> Rest {
     Rest {
         return_type: overload_return(run, before, function.return_type.map(Text::from)),
         declared_return: said(function.declared_return_type(model)).map(Text::from).filter(|_| first),
+        return_path: said(function.return_type_path(model)).map(Text::from).filter(|_| first),
         generic: function.generic(model).filter(|_| first),
         restricted_to: restricted_to.filter(|_| before.is_none_or(|before| before.restricted_to == restricted_to)),
         type_parameter_names: own_type_parameters(run, before, function),

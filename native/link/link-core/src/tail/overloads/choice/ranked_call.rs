@@ -191,7 +191,7 @@ impl<'s, 'c, 'a, 'r, 'm> RankedCall<'s, 'c, 'a, 'r, 'm> {
     fn tail(&self, overload: OverloadId, at: usize) -> Res<VariadicTail> {
         let (picking, texts) = (self.call.picking, &self.call.picking.cx.run.texts);
         for kind in self.read.kinds.iter().skip(at).map(|kind| texts.get(*kind)).filter(|kind| is_closure(kind)) {
-            let Some(written) = picking.overload(overload).params[at].written() else { outside!(3925) };
+            let Some(written) = picking.overload(overload).params[at].written() else { outside!(3929) };
             if picking.refuses_closure(overload, kind, variadic_element(texts.get(written)), true)? == Some(true) {
                 let never = texts.keep(NOT_A_LAMBDA_TARGET);
                 return Ok(VariadicTail::Of { element: never, array: Some(never) });

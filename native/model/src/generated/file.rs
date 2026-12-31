@@ -394,6 +394,7 @@ crate::records! { [S: HasModel] S;
             generic: Id<FunctionInfoGeneric> = "generic",
             type_parameter_names: List<Str> = "typeParameterNames",
             declared_return_type: Str = "declaredReturnType",
+            return_type_path: Str = "returnTypePath",
             is_constructor: True = "isConstructor",
             convenience: True = "convenience",
             overrides: True = "overrides",

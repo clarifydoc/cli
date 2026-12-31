@@ -77,7 +77,7 @@ impl References<'_, '_> {
         }
     }
 
-    // port: src/core/type-reference-extractor.ts#emitFunctionRefs@786bd8bc2fa8
+    // port: src/core/type-reference-extractor.ts#emitFunctionRefs@e326cce7718f
     fn signature(&mut self, function: &Function, symbol: &str, class: Option<&str>, outer: &[&[Cow<str>]]) {
         let mut unknown = outer.to_vec();
         unknown.push(&function.type_parameters);

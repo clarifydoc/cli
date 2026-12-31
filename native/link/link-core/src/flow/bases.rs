@@ -45,7 +45,7 @@ impl Cx<'_, '_> {
         self.caches.flow.parents.get_or_try(class, || self.stated_parent(class))
     }
 
-    // port: src/core/symbol-linker.ts#parentClassOf@3041a0a13250
+    // port: src/core/symbol-linker.ts#parentClassOf@b60e6c2af3ae
     fn stated_parent(self, class: TypeRef) -> Res<Option<TypeRef>> {
         let Told::Is(written) = self.stated_base(class.name, class.file)? else { return Ok(None) };
         let written = self.run.texts.get(written);
@@ -53,7 +53,7 @@ impl Cx<'_, '_> {
             return Ok(None);
         }
         match self.class_by_path(written, class.file, Some(class.name))? {
-            Told::Is(nested) => return Ok(Some(nested)),
+            Told::Is(nested) => return self.base_in_module(written, class.file, nested),
             Told::Nothing => return Ok(None),
             Told::Unsaid => {}
         }
@@ -80,6 +80,21 @@ impl Cx<'_, '_> {
         let Some(base) = base else { return Ok(None) };
         let header = declared.and_then(|declared| declared.extends).map(|base| self.run.text(base));
         self.base_as_written(class.file, class.name, header, base).map(Some)
+    }
+
+    /// The class `base` that the path `written` leads to from `file`. Through a whole module (`league.Ground`) it is the one
+    /// that no function holds, and none where functions hold them all. A language whose nested classes are members of their
+    /// owner has that read by the path already.
+    // port: src/core/symbol-linker.ts#baseInModule@55be8a7480ce
+    fn base_in_module(self, written: &str, file: FileId, base: TypeRef) -> Res<Option<TypeRef>> {
+        if base.file == file || self.nested_are_members(file) {
+            return Ok(Some(base));
+        }
+        let (Some(qualifier), _) = qualifier_of(model::trim(before_brackets(written))) else { return Ok(Some(base)) };
+        if self.module_declaring(file, self.run.texts.keep(qualifier), base.name)? != Told::Is(base.file) {
+            return Ok(Some(base));
+        }
+        Ok(self.twins(base.file).module_member_key(self.run, base.name).map(|name| TypeRef { name, file: base.file }))
     }
 
     /// The base where the file declares its name in several places (`home() { class Ground … }` and `away() { class Ground … }`):

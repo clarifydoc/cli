@@ -5,11 +5,14 @@ const DIRECTIVE = /^\s*(import|export|part)\s+(?=['"])/;
 /** A conditional import's other branch: `if (dart.library.html) 'io_web.dart'`. */
 const BRANCH = /\bif\s*\([^)]*\)\s*['"]([^'"]+)['"]/g;
 
-/** Split a `show`/`hide`/`as` tail into its specifier identifiers. */
+/** The prefix an import gives its library's names (`as away`, `deferred as away`). */
+const PREFIX = /\bas\s+([A-Za-z_$]\w*)/;
+
+/** The name an `as` tail binds, else the names after `show` and `hide`. */
 function importSpecifiers(tail: string): string[] {
+  const prefix = PREFIX.exec(tail);
+  if (prefix) return [prefix[1]!];
   const specs: string[] = [];
-  const asM = tail.match(/\bas\s+([A-Za-z_$]\w*)/);
-  if (asM) specs.push(asM[1]!);
   for (const c of tail.matchAll(/\b(?:show|hide)\s+([A-Za-z_$][\w$,\s]*)/g)) {
     for (const id of c[1]!.split(",")) {
       const t = id.trim().split(/\s+/)[0];
@@ -22,7 +25,8 @@ function importSpecifiers(tail: string): string[] {
 /**
  * Dart's `import` / `export` / `part` directives, each over as many lines as it
  * takes. An import without a prefix (`as p`) puts the library's top-level names
- * in scope (`inScope`: those `show` names, else all). Each branch of a
+ * in scope (`inScope`: those `show` names, else all), one with a prefix the prefix
+ * alone (`isNamespace`, `namesOnly`). Each branch of a
  * conditional import (`import 'io_stub.dart' if (dart.library.html)
  * 'io_web.dart'`) is an import; names resolve against the first, as the
  * analyzer reads them. A `part` shares one scope with its library
@@ -60,10 +64,11 @@ function readDirectives(lines: string[]): { imports: ImportInfo[]; exports: Expo
     const tail = statement.slice(statement.lastIndexOf(lastUri) + lastUri.length + 1);
     const specifiers = kind === "part" ? [] : importSpecifiers(tail);
     const show = /\bshow\s+([A-Za-z_$][\w$,\s]*)/.exec(tail)?.[1]?.split(",").map((s) => s.trim()).filter(Boolean);
-    const base = { specifiers, isDefault: false, isNamespace: false, isType: false, line: i + 1 };
+    const prefixed = kind === "import" && PREFIX.test(tail);
+    const base = { specifiers, isDefault: false, isNamespace: prefixed, isType: false, line: i + 1, ...(prefixed ? { namesOnly: true as const } : {}) };
     const scope: ImportInfo["inScope"] =
       kind === "part" ? { module: first[2]!, shared: true }
-        : kind === "import" && !/\bas\s+[A-Za-z_$]/.test(tail) ? { module: first[2]!, ...(show?.length ? { names: show } : {}) }
+        : kind === "import" && !prefixed ? { module: first[2]!, ...(show?.length ? { names: show } : {}) }
           : undefined;
     out.push({ source: first[2]!, ...base, ...(scope ? { inScope: scope } : {}) });
     if (kind === "export") {

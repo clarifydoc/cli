@@ -15,10 +15,12 @@ impl Run<'_> {
 
     /// Whether the names that the import lists are all others than this one, though it may give it another name or its path ends
     /// in it (`import { Club as Side }`, `using Side = League.Club;`, `import { lap } from "./Club"`): the name as the file
-    /// writes it is not what this import brings. An import of everything, or of a module under its own name, says nothing here.
-    // port: src/core/import-scope.ts#bindsOtherNames@a5b0f6228599
+    /// writes it is not what this import brings. An import of everything, or of a module under its own name, says nothing here,
+    /// unless it states that it brings no other name.
+    // port: src/core/import-scope.ts#bindsOtherNames@1ea451cd39d8
     pub fn binds_other_names(&self, import: &ImportInfo, name: Text) -> bool {
-        let names_only = !self.specifiers(import).is_empty() && !import.is_namespace && import.glob(self.model()).is_none();
+        let whole = import.is_namespace && import.names_only.is_none();
+        let names_only = !self.specifiers(import).is_empty() && !whole && import.glob(self.model()).is_none();
         names_only && !self.is_alias(import, name) && !self.binds_listed(import, name)
     }
 

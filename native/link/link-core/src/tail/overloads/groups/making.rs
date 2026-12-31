@@ -189,7 +189,7 @@ impl<'m> Making<'_, '_, 'm> {
     fn declaring_class(&self, function: &FunctionInfo, member: &str) -> Res<Option<&'m ClassInfo>> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let Some(pair) = function.paired_with(model) else { return Ok(None) };
-        let Some(file) = run.file(run.text(pair.of(model).file)) else { outside!(2656) };
+        let Some(file) = run.file(run.text(pair.of(model).file)) else { outside!(2660) };
         let parts = self.cx.class_parts_named(file).of_text(&run.texts, before_last_point(member));
         Ok(parts.map(|class| class.of(model)).find(|class| class.extension.is_none()))
     }
@@ -320,7 +320,7 @@ impl<'m> Making<'_, '_, 'm> {
     fn add_declared(&mut self, rules: &Rules<'m>, name: Text, defined: Defined<'_, 'm>) -> Res<Option<FileId>> {
         let (run, model) = (self.cx.run, self.cx.run.model());
         let Some(pair) = defined.function.paired_with(model).map(|pair| pair.of(model)) else { return Ok(None) };
-        let Some(file) = run.file(run.text(pair.file)) else { outside!(2591) };
+        let Some(file) = run.file(run.text(pair.file)) else { outside!(2595) };
         if file == rules.file {
             return Ok(None);
         }

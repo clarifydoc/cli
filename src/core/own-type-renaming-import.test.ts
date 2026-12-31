@@ -32,9 +32,11 @@ export class AwayField { private c: AwayClub; go() { this.c.train(); } }
 export class KitField { private c: KitClub; go() { this.c.train(); } }
 export class OwnBase extends Club { go() { this.train(); } }
 export class AwayBase extends AwayClub { go() { this.train(); } }
+export class KitBase extends KitClub { go() { this.train(); } }
+export function kitHeir(c: KitBase) { c.train(); }
 `,
     },
-    callers: ["ownParam", "ownLocal", "ownStatic", "ownReturn", "awayParam", "awayLocal", "awayStatic", "kitParam", "kitStatic", "OwnField", "AwayField", "KitField", "OwnBase", "AwayBase"],
+    callers: ["ownParam", "ownLocal", "ownStatic", "ownReturn", "awayParam", "awayLocal", "awayStatic", "kitParam", "kitStatic", "OwnField", "AwayField", "KitField", "OwnBase", "AwayBase", "KitBase", "kitHeir"],
   },
   {
     language: "Python", own: "match.py", away: "away/club.py",
@@ -42,6 +44,7 @@ export class AwayBase extends AwayClub { go() { this.train(); } }
       "away/__init__.py": "",
       "away/club.py": "class Club:\n    def train(self):\n        return 1\n",
       "match.py": `from away.club import Club as AwayClub
+from football_kit import Club as KitClub
 
 class Club:
     def train(self):
@@ -72,9 +75,17 @@ class AwayField:
         self.c = c
     def go(self):
         self.c.train()
+
+class AwayBase(AwayClub):
+    def go(self):
+        self.train()
+
+class KitBase(KitClub):
+    def go(self):
+        self.train()
 `,
     },
-    callers: ["ownParam", "ownLocal", "awayParam", "awayLocal", "OwnField", "AwayField"],
+    callers: ["ownParam", "ownLocal", "awayParam", "awayLocal", "OwnField", "AwayField", "AwayBase", "KitBase"],
   },
   {
     language: "PHP", own: "src/Match.php", away: "src/Away/Club.php",
@@ -84,18 +95,35 @@ class AwayField:
       "src/Match.php": `<?php
 namespace League;
 use League\\Away\\Club as AwayClub;
+use League\\Away;
+use Football\\Kit\\Club as KitClub;
 class Club { public function train() { return 3; } }
 class Season {
   public function ownParam(Club $c) { $c->train(); }
   public function ownLocal() { $c = new Club(); $c->train(); }
   public function awayParam(AwayClub $c) { $c->train(); }
   public function awayLocal() { $c = new AwayClub(); $c->train(); }
+  public function makeOwn(): Club { return new Club(); }
+  public function ownReturn() { $c = $this->makeOwn(); $c->train(); }
+  public function makeOwnPath(): \\League\\Club { return new Club(); }
+  public function ownPathReturn() { $c = $this->makeOwnPath(); $c->train(); }
+  public function makeAwayPath(): \\League\\Away\\Club { return new AwayClub(); }
+  public function awayPathReturn() { $c = $this->makeAwayPath(); $c->train(); }
+  public function awayPathChain() { $this->makeAwayPath()->train(); }
+  public function makeAwayPart(): ?Away\\Club { return null; }
+  public function awayPartReturn() { $c = $this->makeAwayPart(); $c->train(); }
+  /** @return \\League\\Away\\Club */
+  public function makeAwayDoc() { return new AwayClub(); }
+  public function awayDocReturn() { $c = $this->makeAwayDoc(); $c->train(); }
+  public function makeKitPath(): \\Football\\Kit\\Club { return new KitClub(); }
+  public function kitPathReturn() { $c = $this->makeKitPath(); $c->train(); }
 }
 class OwnField { private Club $c; public function go() { $this->c->train(); } }
 class AwayField { private AwayClub $c; public function go() { $this->c->train(); } }
+class KitBase extends KitClub { public function go() { $this->train(); } }
 `,
     },
-    callers: ["ownParam", "ownLocal", "awayParam", "awayLocal", "OwnField", "AwayField"],
+    callers: ["ownParam", "ownLocal", "awayParam", "awayLocal", "ownReturn", "ownPathReturn", "awayPathReturn", "awayPathChain", "awayPartReturn", "awayDocReturn", "kitPathReturn", "OwnField", "AwayField", "KitBase"],
   },
   {
     language: "Kotlin", own: "Match.kt", away: "Club.kt",
@@ -131,6 +159,7 @@ class AwayField(private val c: AwayClub) { fun go() { c.train() } }
       "Club.scala": "package league.away\nclass Club { def train(): Unit = {} }\n",
       "Match.scala": `package league.home
 import league.away.{Club => AwayClub}
+import football.kit.{Club => KitClub}
 class Club { def train(): Unit = {} }
 class Season {
   def ownParam(c: Club): Unit = { c.train() }
@@ -138,9 +167,10 @@ class Season {
 }
 class OwnField(c: Club) { def go(): Unit = { c.train() } }
 class AwayField(c: AwayClub) { def go(): Unit = { c.train() } }
+class KitBase extends KitClub { def go(): Unit = { this.train() } }
 `,
     },
-    callers: ["ownParam", "awayParam", "OwnField", "AwayField"],
+    callers: ["ownParam", "awayParam", "OwnField", "AwayField", "KitBase"],
   },
   {
     language: "Rust", own: "src/lineup.rs", away: "src/away.rs",
@@ -148,7 +178,8 @@ class AwayField(c: AwayClub) { def go(): Unit = { c.train() } }
       "Cargo.toml": `[package]\nname = "league"\nversion = "0.1.0"\n[dependencies]\nfootball_kit = "1"\n`,
       "src/lib.rs": "mod away;\nmod lineup;\n",
       "src/away.rs": "pub struct Club;\nimpl Club {\n  pub fn train(&self) {}\n  pub fn open() {}\n}\n",
-      "src/lineup.rs": `use crate::away::Club as AwayClub;
+      "src/lineup.rs": `use crate::away;
+use crate::away::Club as AwayClub;
 use football_kit::Club as KitClub;
 pub struct Club;
 impl Club {
@@ -159,6 +190,12 @@ pub fn ownParam(c: &Club) { c.train(); }
 pub fn ownStatic() { Club::open(); }
 pub fn awayParam(c: &AwayClub) { c.train(); }
 pub fn awayStatic() { AwayClub::open(); }
+pub fn awayPathStatic() { crate::away::Club::open(); }
+pub fn awayModuleStatic() { away::Club::open(); }
+impl From<i32> for football_kit::Club { fn from(size: i32) -> Self { football_kit::Club::new(size) } }
+impl Default for Club { fn default() -> Self { Club } }
+pub fn ownImplement() { football_kit::Club::from(1); }
+pub fn kitDefault() { football_kit::Club::default(); }
 pub fn kitParam(c: &KitClub) { c.train(); }
 pub fn kitStatic() { KitClub::open(); }
 pub struct OwnField { c: Club }
@@ -171,7 +208,79 @@ mod tests {
 }
 `,
     },
-    callers: ["ownParam", "ownStatic", "awayParam", "awayStatic", "kitParam", "kitStatic", "OwnField", "AwayField", "ownRenamed"],
+    callers: ["ownParam", "ownStatic", "awayParam", "awayStatic", "awayPathStatic", "awayModuleStatic", "ownImplement", "kitDefault", "kitParam", "kitStatic", "OwnField", "AwayField", "ownRenamed"],
+  },
+  {
+    language: "Dart", own: "lib/match.dart", away: "lib/away/club.dart",
+    files: {
+      "pubspec.yaml": "name: league\ndependencies:\n  football_kit: ^1.0.0\n",
+      "lib/away/club.dart": "class Club {\n  Club();\n  Club.founded(int year);\n  void train() {}\n  static void open() {}\n}\n",
+      "lib/match.dart": `import 'away/club.dart' as away;
+import 'package:football_kit/football_kit.dart' as kit;
+class Club {
+  Club();
+  Club.founded(int year);
+  void train() {}
+  static void open() {}
+}
+void ownNew() { final c = new Club(); c.train(); }
+void ownStatic() { Club.open(); }
+void ownParam(Club c) { c.train(); }
+void awayNew() { final c = new away.Club(); c.train(); }
+void awayBare() { final c = away.Club(); c.train(); }
+void awayStatic() { away.Club.open(); }
+void awayParam(away.Club c) { c.train(); }
+void awayNamed() { final c = away.Club.founded(1); c.train(); }
+void ownNamed() { final c = Club.founded(1); c.train(); }
+void kitNew() { final c = new kit.Club(); c.train(); }
+void kitStatic() { kit.Club.open(); }
+class OwnBase extends Club {
+  void go() { this.train(); }
+}
+class AwayBase extends away.Club {
+  void go() { this.train(); }
+}
+class KitBase extends kit.Club {
+  void go() { this.train(); }
+}
+class AwayField {
+  final away.Club c;
+  AwayField(this.c);
+  void go() { c.train(); }
+}
+`,
+    },
+    callers: ["ownNew", "ownStatic", "ownParam", "ownNamed", "awayNew", "awayBare", "awayStatic", "awayParam", "awayNamed", "kitNew", "kitStatic", "OwnBase", "AwayBase", "KitBase", "AwayField"],
+  },
+  {
+    language: "Go", own: "stadium/pitch/club.go", away: "turf/go-pitch/club.go",
+    files: {
+      "go.mod": "module example.com/league\n\ngo 1.22\n\nrequire example.org/vendor/pitch v1.0.0\n",
+      "turf/go-pitch/club.go": "package pitch\n\ntype Club struct{}\n\nfunc (c *Club) Train(name string) error { return nil }\n",
+      "stadium/pitch/away.go": `package pitch
+
+import "example.com/league/turf/go-pitch"
+
+func (c *Club) away() *pitch.Club { return nil }
+func (c *Club) awayReturn() error { club := c.away(); return club.Train("a") }
+func awayParam(c *pitch.Club) error { return c.Train("a") }
+`,
+      "stadium/pitch/club.go": `package pitch
+
+import "example.org/vendor/pitch"
+
+type Club struct{}
+
+func (c *Club) Train(name string) error { return nil }
+func (c *Club) kit() (*pitch.Club, error) { return nil, nil }
+func (c *Club) kitReturn() error { club, _ := c.kit(); return club.Train("a") }
+func (c *Club) own() *Club { return c }
+func (c *Club) ownReturn() error { club := c.own(); return club.Train("a") }
+func kitParam(c *pitch.Club) error { return c.Train("a") }
+func ownParam(c *Club) error { return c.Train("a") }
+`,
+    },
+    callers: ["kitReturn", "kitParam", "ownReturn", "ownParam", "awayReturn", "awayParam"],
   },
   {
     language: "C#", own: "Match.cs", away: "Club.cs",
@@ -234,7 +343,7 @@ describe.each(CASES)("a file's own class beside an import of its namesake under 
 
   it.each(callers)("%s", (caller) => {
     const targets = (scan.summary.symbolLinks ?? [])
-      .filter((l) => l.sourceFile === own && l.sourceSymbol.split(/\.|::/).includes(caller) && /\b(train|open)$/i.test(l.targetSymbol))
+      .filter((l) => l.sourceFile !== away && l.sourceSymbol.split(/\.|::/).includes(caller) && /\b(train|open|from|default)$/i.test(l.targetSymbol))
       .map((l) => l.targetFile);
     expect(targets).toEqual(/^own/i.test(caller) ? [own] : /^away/i.test(caller) ? [away] : []);
   });
@@ -259,6 +368,51 @@ pub fn part(c: &Club) { c.train(); }
 
   it("and a part that only adds to the imported class is no class of the file's own", () => {
     expect((scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === "part").map((l) => l.targetFile)).toEqual(["src/home.rs"]);
+  });
+});
+
+/** A type that one file declares is found by its name, with the name of its module or without. */
+describe("a type of one file written through its module", () => {
+  let scan: Scan;
+  beforeAll(async () => {
+    scan = await scanFiles({
+      "pubspec.yaml": "name: league\n",
+      "lib/away/club.dart": "class Club {\n  void train() {}\n}\n",
+      "lib/away.dart": "export 'away/club.dart';\n",
+      "lib/match.dart": `import 'away/club.dart' as away;
+void written() { final c = new away.Club(); c.train(); }
+class Heir extends away.Club {
+  void go() { this.train(); }
+}
+`,
+      "lib/season.dart": `import 'package:league/away.dart' as league;
+void passedOn() { final c = new league.Club(); c.train(); }
+`,
+      "src/Away/Coach.php": "<?php\nnamespace League\\Away;\nclass Coach { public function rest() {} }\n",
+      "src/Season.php": `<?php
+namespace League;
+class Season {
+  public function hired(): \\League\\Away\\Coach { return null; }
+  public function pathed() { $c = $this->hired(); $c->rest(); }
+}
+`,
+      "go.mod": "module example.com/league\n\ngo 1.22\n",
+      "turf/go-pitch/pitch.go": "package pitch\n\ntype Pitch struct{}\n\nfunc (p *Pitch) Mow() {}\n",
+      "cup/cup.go": `package cup
+
+import "example.com/league/turf/go-pitch"
+
+func mown(p *pitch.Pitch) { p.Mow() }
+`,
+    });
+  }, 60_000);
+  afterAll(async () => { await scan.done(); });
+
+  it.each([
+    ["written", /\btrain$/, "lib/away/club.dart"], ["Heir.go", /\btrain$/, "lib/away/club.dart"], ["passedOn", /\btrain$/, "lib/away/club.dart"],
+    ["Season.pathed", /\brest$/, "src/Away/Coach.php"], ["mown", /\bMow$/, "turf/go-pitch/pitch.go"],
+  ])("%s", (caller, member, file) => {
+    expect((scan.summary.symbolLinks ?? []).filter((l) => l.sourceSymbol === caller && member.test(l.targetSymbol)).map((l) => l.targetFile)).toEqual([file]);
   });
 });
 

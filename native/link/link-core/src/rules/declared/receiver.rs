@@ -15,7 +15,7 @@ impl<'r, 'm> Cx<'r, 'm> {
     ///
     /// The method is always the whole last name. A receiver that cannot be typed to its end has no link here, rather than one
     /// to a type in its middle.
-    // port: src/core/symbol-linker.ts#resolveThroughDeclaredType@c0d5d9096436
+    // port: src/core/symbol-linker.ts#resolveThroughDeclaredType@2e9257e4d01c
     pub(crate) fn resolve_through_declared_type(self, site: Site<'m>, parts: &[Text], leaf: Text) -> Res<Option<Link>> {
         let run = self.run;
         let place = Place::of(self.run, site);

@@ -5,7 +5,7 @@ use crate::basics::names::awaited_type;
 use crate::calls::{guards, Receiver, ResultOf, Written};
 use crate::languages::same_family;
 use crate::lookup::pick::path_to;
-use crate::shape::{is_plain_name, SETUP};
+use crate::shape::{before, is_plain_name, SETUP};
 use crate::tables::class_key;
 use crate::visible::packages::project_of;
 use crate::{CallAt, Cx, Literals, Place, Point, Res, Segment, SymbolDef, Told, TypeRef};
@@ -52,7 +52,7 @@ impl<'m> Cx<'_, 'm> {
 
     /// What a function gives that is declared with the type. `by` is the function: its lines say which of two classes of one
     /// name in its file the type means. An awaited type loses the task or promise around it first.
-    // port: src/core/symbol-linker.ts#returnedPoint@bbe939c2cad8
+    // port: src/core/symbol-linker.ts#returnedPoint@9da2766105f7
     pub(crate) fn returned_point(
         self,
         return_type: Option<Text>,
@@ -81,6 +81,12 @@ impl<'m> Cx<'_, 'm> {
             return Ok(receiver.class().map(value));
         }
         let Some(name) = self.receiver_type_name(Some(text), language, false).and_then(Text::said) else { return Ok(None) };
+        let library = || Point { container: Some(false), library: true, ..Point::of_type(name, None, Text::EMPTY, receiver.consumer) };
+        match by.map_or(Ok(Told::Unsaid), |by| self.returned_at_path(by, name, declared_in))? {
+            Told::Is(at) => return Ok(Some(value(at))),
+            Told::Nothing => return Ok(Some(library())),
+            Told::Unsaid => {}
+        }
         let line = by.map(|by| by.line);
         if let Some(by) = by.filter(|_| !text.contains(['.', ':'])) {
             if let Some(local) = self.twins(declared_in).function_twin(run, by.line, name, !by.has(SymbolDef::RETURNS_OWN_CLASS)) {
@@ -104,8 +110,7 @@ impl<'m> Cx<'_, 'm> {
             // A path into a library. With type arguments it may stand for what it holds.
             Told::Nothing => {
                 let of_library = !holds_types(text, texts.get(name)) && self.has_hidden_namesake(name, declared_in)?;
-                let library = Point { container: Some(false), library: true, ..Point::of_type(name, None, Text::EMPTY, receiver.consumer) };
-                return Ok(of_library.then_some(library));
+                return Ok(of_library.then(library));
             }
             Told::Unsaid => {}
         }
@@ -140,6 +145,28 @@ impl<'m> Cx<'_, 'm> {
             Some(twin) => value(twin),
             None => Point { by_owner, ..value(class) },
         }))
+    }
+
+    /// The class that a result is declared as through its namespace path: the one declaration at that path.
+    /// [`Told::Nothing`] where the project has none, [`Told::Unsaid`] where several files declare it.
+    // port: src/core/symbol-linker.ts#returnedAtPath@af3953c9d962
+    fn returned_at_path(self, by: SymbolDef, name: Text, declared_in: FileId) -> Res<Told<TypeRef>> {
+        let run = self.run;
+        let evidence = run.facts_for(run.language_of(declared_in)).and_then(|stated| stated.class_names_by_evidence);
+        let Some(separator) = evidence.map(|evidence| run.text(evidence.of(run.model()).separator)).filter(|separator| !separator.is_empty()) else {
+            return Ok(Told::Unsaid);
+        };
+        // A definition that only one question knows (`SymbolDef::new`) says no more than its line.
+        let path = Some(by).filter(|by| by.number != u32::MAX).and_then(|by| self.rest_of(by).return_path);
+        let Some(path) = path.map(|path| run.texts.get(path)).filter(|path| before(path, separator, run.texts.get(name)).is_some()) else {
+            return Ok(Told::Unsaid);
+        };
+        let candidates = self.nameable_class_files(name, declared_in)?;
+        Ok(match self.files_by_type_path(declared_in, separator, path, &candidates, by.line)[..] {
+            [] => Told::Nothing,
+            [file] => Told::Is(TypeRef { name, file }),
+            _ => Told::Unsaid,
+        })
     }
 
     /// What a call of the definition is declared to give.

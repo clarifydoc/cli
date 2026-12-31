@@ -14,10 +14,11 @@ export const listsOriginal = (imp: ImportInfo, name: string): boolean =>
 /**
  * Whether the names `imp` lists are all others than `name`, though it may rename it or its path ends in it (`import { Club as Side }`,
  * `using Side = League.Club;`, `import { lap } from "./Club"`): `name`, as the file writes it, is not what this import brings.
- * An import of everything, or of a module under a name of its own, says nothing here.
+ * An import of everything, or of a module under a name of its own, says nothing here, unless it states that it brings no other
+ * name (`namesOnly`).
  */
 export const bindsOtherNames = (imp: ImportInfo, name: string): boolean =>
-  imp.specifiers.length > 0 && !imp.isNamespace && !imp.glob && ownValue(imp.aliases, name) === undefined && (!imp.specifiers.includes(name) || listsOriginal(imp, name));
+  imp.specifiers.length > 0 && (!imp.isNamespace || !!imp.namesOnly) && !imp.glob && ownValue(imp.aliases, name) === undefined && (!imp.specifiers.includes(name) || listsOriginal(imp, name));
 
 /**
  * The scoped rows of `imports`, as bindings. A row may list the exported name beside its local one

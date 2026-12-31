@@ -110,7 +110,7 @@ impl<'m> Picking<'_, '_, 'm> {
     /// empty.
     pub(super) fn choose_referenced(&self, list: &[OverloadId], site: &CallSite<'m>, link: LinkId, class_link: bool) -> Res<Option<Choice>> {
         let (cx, run, model) = (self.cx, self.cx.run, self.cx.run.model());
-        let Some(handed) = site.call.of(model).handed(model).map(|handed| handed.of(model)) else { outside!(4060) };
+        let Some(handed) = site.call.of(model).handed(model).map(|handed| handed.of(model)) else { outside!(4064) };
         let any = || {
             let mut lines: Vec<Line> = Vec::new();
             for overload in self.overloads_in(list) {

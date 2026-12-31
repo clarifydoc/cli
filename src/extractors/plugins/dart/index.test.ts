@@ -148,6 +148,15 @@ describe("dartSpec — imports", () => {
     ]);
   });
 
+  it("binds the prefix alone, whatever the import shows", () => {
+    const imp = imports(`
+      import 'src/garage.dart' as garage show Car;
+      import 'src/pitch.dart' deferred as pitch;
+      import 'src/club.dart' show Club;
+    `);
+    expect(imp.map((i) => [i.specifiers, i.isNamespace, i.namesOnly])).toEqual([[["garage"], true, true], [["pitch"], true, true], [["Club"], false, undefined]]);
+  });
+
   it("reads every branch of a conditional import over several lines, the first one in scope", () => {
     const imp = imports(`
       import 'src/io_stub.dart'

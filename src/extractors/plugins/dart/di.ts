@@ -79,19 +79,19 @@ const GENERIC = String.raw`<[^<>()]*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>[^<>()]*
 /**
  * `PgRepo(…)` / `const PgRepo()` / `Repo<User>(…)` / `http.Client()` /
  * `PgRepo.new(…)`, optionally followed by cascades, and nothing else — the
- * type as written (generic arguments kept) and its bare name. A named
+ * type as written (import prefix and generic arguments kept) and its bare name. A named
  * constructor `Foo.bar()` is not read: it cannot be told from a static method
  * returning something else.
  */
 export function constructionOf(text: string): { type: string; impl: string } | null {
   // A library-private class (`_SquadFixture()`) is constructed the same way.
-  const head = text.match(new RegExp(String.raw`^\s*(?:const\s+|new\s+)?(?:[a-z_]\w*\s*\.\s*)?(_?[A-Z]\w*)\s*(${GENERIC})?\s*(?:\.\s*new\s*)?\(`));
+  const head = text.match(new RegExp(String.raw`^\s*(?:const\s+|new\s+)?(?:([a-z_]\w*)\s*\.\s*)?(_?[A-Z]\w*)\s*(${GENERIC})?\s*(?:\.\s*new\s*)?\(`));
   if (!head) return null;
   const end = closeOf(text, head[0].length - 1);
   if (end < 0) return null;
   const rest = text.slice(end).replace(/;\s*$/, "").trim();
   if (rest !== "" && !rest.startsWith("..")) return null;
-  return { type: head[1]! + (head[2] ?? ""), impl: head[1]! };
+  return { type: (head[1] ? `${head[1]}.` : "") + head[2]! + (head[3] ?? ""), impl: head[2]! };
 }
 
 /**
@@ -533,8 +533,8 @@ function classLevelCall(rhs: string): { from: string; awaited?: boolean } | null
   const text = rhs.replace(/;\s*$/, "").replace(/!\s*$/, "").trim();
   const awaited = /^await\s+/.test(text);
   const body = text.replace(/^await\s+/, "").replace(/^(?:new|const)\s+/, "");
-  const m = /^(?:[a-z_]\w*\s*\.\s*)?([A-Z]\w*)\s*(?:<[^()]*>)?\s*\.\s*([a-z_$]\w*)\s*\(/.exec(body);
-  if (m && closeOf(body, m[0].length - 1) === body.length) return { from: `${m[1]}.${m[2]}()`, ...(awaited ? { awaited: true } : {}) };
+  const m = /^(?:([a-z_]\w*)\s*\.\s*)?([A-Z]\w*)\s*(?:<[^()]*>)?\s*\.\s*([a-z_$]\w*)\s*\(/.exec(body);
+  if (m && closeOf(body, m[0].length - 1) === body.length) return { from: `${m[1] ? `${m[1]}.` : ""}${m[2]}.${m[3]}()`, ...(awaited ? { awaited: true } : {}) };
   // `s.first()`, `this.repo.find(id)`, `widget.repo.load()`: a method of a typed receiver, typed by its declared return type.
   const chain = /^(?:this\s*\.\s*)?([a-z_$][\w$]*(?:\s*[?!]?\.\s*[a-z_$][\w$]*)+)\s*\(/.exec(body);
   if (!chain || closeOf(body, chain[0].length - 1) !== body.length) {

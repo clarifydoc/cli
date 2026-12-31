@@ -104,7 +104,7 @@ impl<'m> Cx<'_, 'm> {
     /// (`classByPath`). A bare name in a header is first a class that the class around `within` nests above it. A path through a
     /// package or a namespace is read before that, in any language. [`Told::Nothing`]: only the nested namesake of another class
     /// has the name. [`Told::Unsaid`]: the path says nothing, the name decides.
-    // port: src/core/symbol-linker.ts#classByPath@c92df4cbfca7
+    // port: src/core/symbol-linker.ts#classByPath@ac978cb6dc53
     pub(crate) fn class_by_path(self, written: &str, file: FileId, within: Option<Text>) -> Res<Told<TypeRef>> {
         let from = within.and_then(|name| self.class_of(TypeRef { name, file }));
         if self.run.gives(self.run.language_of(file), ManifestFactsHas::LexicalConstants) {
@@ -117,14 +117,14 @@ impl<'m> Cx<'_, 'm> {
                 return Ok(pinned);
             }
         }
-        if !self.nested_are_members(file) {
-            return Ok(Told::Unsaid);
-        }
         let whole = model::trim(before_brackets(written));
         let path: Vec<&str> = whole.split('.').collect();
-        let imported = self.through_imported_module(&path, whole, file)?;
+        let imported = self.through_imported_module(whole, file)?;
         if imported != Told::Unsaid {
             return Ok(imported);
+        }
+        if !self.nested_are_members(file) {
+            return Ok(Told::Unsaid);
         }
         if !self.nested_class_names().has_text(&self.run.texts, bare_class_name(written)) {
             return Ok(Told::Unsaid);
@@ -149,11 +149,14 @@ impl<'m> Cx<'_, 'm> {
         Ok(if self.name_reaches_nested(leaf, file)? { Told::Nothing } else { Told::Unsaid })
     }
 
-    /// The class of a base that is written through an imported module (`away.Base` after `import away`), in a file that declares
-    /// a class of the last name itself: never that one. [`Told::Nothing`] where the module is a library's or holds none.
-    // port: src/core/symbol-linker.ts#throughImportedModule@c85f51bc36ba
-    fn through_imported_module(self, path: &[&str], whole: &str, file: FileId) -> Res<Told<TypeRef>> {
-        let [module @ .., leaf] = path else { return Ok(Told::Unsaid) };
+    /// The class of a type that is written through an imported module (`away.Base` after `import away`), in a file that declares
+    /// a class of the last name itself: never that one. [`Told::Nothing`] where the module is a library's or holds none,
+    /// [`Told::Unsaid`] for any other path, and where a nested class is no member of its owner for one whose first name is not
+    /// bound to a whole module.
+    // port: src/core/symbol-linker.ts#throughImportedModule@b5b8c98a0a7c
+    pub(crate) fn through_imported_module(self, whole: &str, file: FileId) -> Res<Told<TypeRef>> {
+        let path: Vec<&str> = whole.split('.').collect();
+        let [module @ .., leaf] = &path[..] else { return Ok(Told::Unsaid) };
         let Some(leaf) = self.run.texts.find(leaf).filter(|leaf| !module.is_empty() && self.tables.class_at.has(file, *leaf)) else {
             return Ok(Told::Unsaid);
         };
@@ -161,7 +164,10 @@ impl<'m> Cx<'_, 'm> {
         if first.is_some_and(|first| self.tables.class_at.has(file, first) || self.module_assigns(file, first)) {
             return Ok(Told::Unsaid);
         }
-        let binds = |import: &ImportInfo| !import.is_type && [first, qualifier].into_iter().flatten().any(|name| self.run.specifiers(import).has(name));
+        let members = self.nested_are_members(file);
+        let binds = |import: &ImportInfo| {
+            !import.is_type && (members || import.is_namespace) && [first, qualifier].into_iter().flatten().any(|name| self.run.specifiers(import).has(name))
+        };
         if !self.run.imports_of(file).iter().any(binds) {
             return Ok(Told::Unsaid);
         }

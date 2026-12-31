@@ -98,7 +98,8 @@ impl<'r> Cx<'r, '_> {
     }
 
     /// Whether the classes that an object of the class may be made of write `name` as a base and none of them means the file's own
-    /// class of that name: the base is one of a library, or of another module. False where none writes it.
+    /// class of that name: the base is one of a library, or of another module, or one that an import renames. False where none
+    /// writes it.
     // port: src/core/symbol-linker.ts#onlyNamesakeBase@bc4e753cd13a
     pub(crate) fn only_namesake_base(self, file: FileId, class: Text, name: Text) -> Res<bool> {
         let Some(bases) = self.namesake_bases(file)? else { return Ok(false) };
@@ -109,7 +110,7 @@ impl<'r> Cx<'r, '_> {
 
     /// The bases of the classes of the file. None for the usual file, where no class writes a base that bears the name of another
     /// class of the file and is not that one.
-    // port: src/core/symbol-linker.ts#namesakeBases@624f6b9f94e7
+    // port: src/core/symbol-linker.ts#namesakeBases@9160f4215e63
     fn namesake_bases(self, file: FileId) -> Res<Option<&'r NamesakeBases>> {
         let (run, model) = (self.run, self.run.model());
         let bases = self.caches.rules.owners.namesake_bases.of_or_try(run, file, || {
@@ -119,6 +120,11 @@ impl<'r> Cx<'r, '_> {
                 for written in bases_of(class, run) {
                     let Some(name) = run.texts.find(bare_class_name(written)).and_then(Text::said) else { continue };
                     if !self.tables.class_at.has(file, name) {
+                        // `extends KitClub` where an import calls another file's or a library's `Club` so.
+                        let renamed = self.imported_type_ref(name, file, run.analysis(file).project_id.into())?;
+                        if let Some((renamed, _)) = renamed.filter(|(name, at)| *at != Some(file) && self.tables.class_at.has(file, *name)) {
+                            foreign.push((own, renamed));
+                        }
                         continue;
                     }
                     match self.class_by_path(written, file, Some(own))? {

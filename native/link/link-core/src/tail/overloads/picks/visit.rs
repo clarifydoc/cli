@@ -109,7 +109,7 @@ impl<'m> Picking<'_, '_, 'm> {
             let mut methods = run.analysis(of.target_file).classes.of(model).iter().flat_map(|class| class.methods.of(model));
             match methods.find(|method| Line::of(method.line) == first.line).and_then(|method| method.paired_with(model)) {
                 Some(pair) => {
-                    let Some(file) = run.file(run.text(pair.of(model).file)) else { outside!(4878) };
+                    let Some(file) = run.file(run.text(pair.of(model).file)) else { outside!(4882) };
                     Some(file)
                 }
                 None => None,
@@ -388,7 +388,7 @@ impl<'m> Picking<'_, '_, 'm> {
         if let Some(holder) = self.converting_holder(link, &lines, list)? {
             lines.retain(|line| *line != holder);
         }
-        let Some(first) = lines.first().copied() else { outside!(5024) };
+        let Some(first) = lines.first().copied() else { outside!(5028) };
         let held: Vec<Line> = lines.iter().copied().filter(|line| !is(line, &|overload| overload.bodyless)).collect();
         if held.is_empty() {
             // Only overloads without a body: the class is all that the call reaches here.
