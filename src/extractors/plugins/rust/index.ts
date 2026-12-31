@@ -38,9 +38,13 @@ function parseRustReturnType(line: string, nameColumn?: number): string | null {
   return stripRustTypeModifiers(m[1].trim());
 }
 
+/** A line whose last brace opens the block of a `match`, an `if`, a `while` or a `for`: no literal stands there without parentheses. */
+const BLOCK_HEAD_RE = /\b(?:match|if|while|in)\b(?:(?!=>)[^{(])*\{\s*$/;
+
 /**
  * A method called on a struct literal written over lines (`ReportQuery { … }⏎.list(pool)`) among the tokens of a macro:
  * the parser's reading sees a bare `list`; it is the struct type's method (`ReportQuery.list`, receiver typed).
+ * The block of `match KIND {`, `if club == HOME {` or `for player in SQUAD {` is no literal of the name before it.
  */
 function structLiteralReceivers(lines: string[], fns: FunctionInfo[]): FunctionInfo[] {
   for (const fn of fns) {
@@ -54,7 +58,8 @@ function structLiteralReceivers(lines: string[], fns: FunctionInfo[]): FunctionI
         for (const ch of [...lines[j]!].reverse()) depth += ch === "}" ? 1 : ch === "{" ? -1 : 0;
         if (depth <= 0) break;
       }
-      const type = j >= 0 ? /\b([A-Z]\w*)\s*\{\s*$/.exec(lines[j]!)?.[1] : undefined;
+      const head = j >= 0 ? lines[j]! : "";
+      const type = BLOCK_HEAD_RE.test(head) ? undefined : /\b([A-Z]\w*)\s*\{\s*$/.exec(head)?.[1];
       if (!type) continue;
       call.name = `${type}.${call.name}`;
       call.receiverType = type;

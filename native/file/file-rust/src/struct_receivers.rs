@@ -8,7 +8,7 @@ use model::{trim, trim_start};
 
 /// Names such a call by the type of the value, which its own line does not have.
 ///
-// port: src/extractors/plugins/rust/index.ts#structLiteralReceivers@cbc1c0e1fb54
+// port: src/extractors/plugins/rust/index.ts#structLiteralReceivers@2b57280098b3
 pub fn name_receivers<'t>(forms: &'t Forms<'t>, functions: &mut [Function<'t>]) {
     for call in functions.iter_mut().flat_map(|function| function.calls.iter_mut()) {
         let row = (call.line as usize).saturating_sub(1);
@@ -35,7 +35,12 @@ fn made_type<'t>(forms: &'t Forms<'t>, end: usize) -> Option<&'t str> {
         depth += bytes.map(|byte| i32::from(byte == b'}') - i32::from(byte == b'{')).sum::<i32>();
         depth <= 0
     })?;
-    js_regex!(r"\b([A-Z]\w*)\s*\{\s*$").first_group(forms.raw[first].text)
+    let head = forms.raw[first].text;
+    // port: src/extractors/plugins/rust/index.ts#BLOCK_HEAD_RE@2ec9adf38516
+    if js_regex!(r"\b(?:match|if|while|in)\b(?:(?!=>)[^{(])*\{\s*$").test(head) {
+        return None;
+    }
+    js_regex!(r"\b([A-Z]\w*)\s*\{\s*$").first_group(head)
 }
 
 #[cfg(test)]
@@ -53,5 +58,25 @@ mod tests {
             name_receivers(forms, &mut functions);
             assert_eq!(functions[0].calls.iter().map(|call| &*call.name).collect::<Vec<_>>(), ["Report.list", "play", "stop"]);
         });
+    }
+
+    #[test]
+    fn a_block_is_no_literal_of_the_name_before_it() {
+        for (head, name) in [
+            ("match KIND", "wash"),
+            ("if club == HOME", "wash"),
+            ("for player in SQUAD", "wash"),
+            ("Kind::Home if open => Kit", "Kit.wash"),
+            ("match clean(Kit", "Kit.wash"),
+            ("let kit = Kit", "Kit.wash"),
+        ] {
+            with_forms(&format!("{head} {{\n  a,\n}}\n.wash()"), |forms| {
+                let mut function = Function::new("go", 1, 4);
+                function.calls = vec![Call::new("wash", 4, 0)].into();
+                let mut functions = [function];
+                name_receivers(forms, &mut functions);
+                assert_eq!(functions[0].calls.iter().next().map(|call| &*call.name), Some(name), "{head}");
+            });
+        }
     }
 }

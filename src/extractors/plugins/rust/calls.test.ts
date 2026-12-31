@@ -44,6 +44,14 @@ describe("Rust methods on a struct literal written over lines", () => {
     expect(call).toMatchObject({ name: "MatchReportQuery.list", receiverType: "MatchReportQuery" });
   });
 
+  it("reads no struct out of the block of a `match`, an `if` or a `for`", async () => {
+    const { extractWithRegex } = await import("../../../core/regex-extractor.js");
+    const calls = (head: string) =>
+      extractWithRegex(`fn wash_all(club: Club) {\n  ${head} {\n    a,\n  }\n  .wash();\n}`, "src/wash.rs", "rust").functions[0]!.calls.filter((c) => c.name.endsWith("wash")).map((c) => [c.name, c.receiverType]);
+    for (const head of ["match KIND", "if club == HOME", "for player in SQUAD"]) expect(calls(head), head).not.toContainEqual([expect.stringMatching(/^(?:KIND|HOME|SQUAD)\./), expect.anything()]);
+    for (const head of ["let kit = Kit", "match clean(Kit"]) expect(calls(head), head).toEqual([["Kit.wash", "Kit"]]);
+  });
+
   it("names it among the tokens of a macro too", async () => {
     const { extractWithRegex } = await import("../../../core/regex-extractor.js");
     const src = `async fn my_club(pool: &mut DbPool<'_>) -> LeagueResult<Club> {
