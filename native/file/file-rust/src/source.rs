@@ -138,9 +138,11 @@ fn line_end(text: &str, at: usize) -> usize {
     text[at..].find('\n').map_or(text.len(), |end| at + end)
 }
 
-/// The length of the character in quotes that a text begins with. None: the `'` begins a lifetime.
+/// The length of the character in quotes that a text begins with. None: the `'` begins a lifetime, or the character is one that
+/// JavaScript counts as two.
 fn character(text: &str) -> Option<usize> {
-    js_regex!(r"^'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'").exec(cut_text(text, 12), 0).map(|found| found.end())
+    let found = js_regex!(r"^'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'").exec(cut_text(text, 12), 0)?;
+    found.as_str().chars().all(|c| c.len_utf16() == 1).then_some(found.end())
 }
 
 /// The place behind the bracket that closes the one at `open`.
@@ -243,7 +245,8 @@ mod tests {
         assert_eq!(blanked("'\"' \"a\nb\""), "'\"'_\"_\n_\"");
         assert_eq!(blanked("'\\u{1F600}' '\\x41' '\\'' \"\n\""), "'\\u{1F600}'_'\\x41'_'\\''_\"\n\"");
         assert_eq!(blanked("fn a<'a>(b: &'a str) { /* \" /* \" */ \" */ \"\nx\" }"), "fn_a<'a>(b:_&'a_str)_{_/*_\"_/*_\"_*/_\"_*/_\"\n_\"_}");
-        assert_eq!(blanked("'😀','\"' \"\nx\""), "'😀','\"'_\"\n_\"");
+        // The character of two units is none, so its last quote begins the next one.
+        assert_eq!(blanked("'😀','\"' \"\nx\""), "'😀','\"'_\"\nx\"");
         assert_eq!(blanked("club\"a\nb\" xbr\"\nc\""), "club\"_\n_\"_xbr\"\n_\"");
     }
 
