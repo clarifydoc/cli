@@ -861,8 +861,7 @@ export class GoEntityExtractor extends EntityExtractor {
     const text = body.replace(/\r?\n/g, " ");
     const starts: number[] = [];
     // A string is passed over: what it holds calls nothing.
-    const re = new RegExp(`"(?:[^"\\\\]|\\\\.)*"|\`[^\`]*\`|\\b${prefix}\\.`, "g");
-    for (const m of text.matchAll(re)) if (m[0].startsWith(prefix)) starts.push(m.index);
+    for (const m of text.matchAll(/"(?:[^"\\]|\\.)*"|`[^`]*`|\b(field|edge)\./g)) if (m[1] === prefix) starts.push(m.index);
     const segs: string[] = [];
     for (let i = 0; i < starts.length; i++) {
       const end = i + 1 < starts.length ? starts[i + 1]! : text.length;

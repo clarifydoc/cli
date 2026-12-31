@@ -36,7 +36,7 @@ fn relation(of: &str, tag: &str) -> String {
 fn a_struct_with_tags_of_a_mapper_is_an_entity() {
     let text = "type Club struct {\n\tgorm.Model\n\tName, City string\n\tOpened sql.NullTime `json:\"x\" gorm:\"index\"` // {}\n\tScores map[string]*int; Kick func(int)\n\tOwner interface{} `gorm:\"polymorphic:Owner\"`\n\tBays [3]*kit.Bay[int]\n}\n\ntype Plain struct { ID int }\n";
     let (entities, relations) = told(text);
-    // A line with two fields is one member of the text that is behind the first name.
+    // Two names of one type come from the fields of the class, and what is a function is no column.
     assert_eq!(entities, ["gorm Club 1-8 -: Opened sql.NullTime, Scores int, Bays kit.Bay[int] -> Owner"]);
     assert_eq!(
         relations,
