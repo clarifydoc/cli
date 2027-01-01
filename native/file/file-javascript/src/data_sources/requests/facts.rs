@@ -1,5 +1,6 @@
 //! What is asked of a whole file by its requests, each answered when it is first asked for.
 
+use crate::shared::node_helpers::given;
 use std::cell::{OnceCell, RefCell};
 
 use file_tree::Node;
@@ -83,7 +84,7 @@ impl<'t> RequestFacts<'t> {
         let handed = self.handed.get_or_init(|| {
             let mut handed: LookupMap<&'t str, Vec<Node<'t>>> = LookupMap::new();
             for call in index.of(kinds().call_expression) {
-                let arguments = call.child(fields().arguments).into_iter().flat_map(Node::named_children);
+                let arguments = given(call);
                 for argument in arguments.filter(|argument| argument.is(kinds().identifier)) {
                     handed.entry(argument.text()).or_default().push(call);
                 }

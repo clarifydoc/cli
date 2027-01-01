@@ -6,11 +6,11 @@ use js_regex::js_regex;
 
 use crate::index::{Index, Skip};
 use crate::records::{Function, TestCase, Text};
-use crate::shared::node_helpers::{given, unquoted};
+use crate::shared::node_helpers::{given, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Makes the function of a case: its name, its node, and what is none of its own.
-pub type BuildCase<'b, 't> = &'b dyn Fn(Text<'t>, Node<'t>, Skip<'_, 't>) -> Function<'t>;
+type BuildCase<'b, 't> = &'b dyn Fn(Text<'t>, Node<'t>, Skip<'_, 't>) -> Function<'t>;
 
 /// The functions by which a test states its groups and its cases.
 ///
@@ -45,7 +45,7 @@ pub fn test_case_functions<'t>(index: &Index<'t>, build: BuildCase<'_, 't>) -> V
     }
     // The body of a callback is read once: what is registered in it has a function of its own.
     let is_own_function = |node: Node<'t>| {
-        let call = node.parent().filter(|parent| is_function(node) && parent.is(kinds().arguments)).and_then(Node::parent);
+        let call = node.parent().filter(|parent| is_function_expression(node) && parent.is(kinds().arguments)).and_then(Node::parent);
         call.and_then(registered).is_some_and(|registration| registration.callback == node)
     };
     // The calls around the one that is looked at, the outermost first.
@@ -76,7 +76,7 @@ fn registered(call: Node<'_>) -> Option<Registration<'_>> {
     let f = fields();
     let name = registration_name(call.child(f.function)?)?;
     let arguments = || given(call).filter(|node| !node.is(kinds().comment));
-    let callback = arguments().find(|node| is_function(*node))?;
+    let callback = arguments().find(|node| is_function_expression(*node))?;
     let kind = match name {
         // port: src/extractors/plugins/javascript/test-cases.ts#SUITES@afc043fe7f0a
         "describe" | "suite" | "context" | "fdescribe" | "xdescribe" => "suite",
@@ -112,11 +112,6 @@ fn title_of(argument: Node<'_>) -> Option<Text<'_>> {
         return Some(one_spaced(unquoted(argument.text()))).filter(|title| !title.is_empty());
     }
     argument.is_one_of(&[k.identifier, k.member_expression]).then(|| argument.text().into())
-}
-
-// port: src/extractors/plugins/javascript/test-cases.ts#isFunction@791ac3538f96
-fn is_function(node: Node) -> bool {
-    node.is_one_of(&[kinds().arrow_function, kinds().function_expression])
 }
 
 #[cfg(test)]

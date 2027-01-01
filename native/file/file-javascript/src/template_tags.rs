@@ -8,7 +8,7 @@ use js_regex::{built, js_regex, JsRegex};
 use lookup::{LookupMap, LookupSet};
 use model::{is_space, last_units, trim_end};
 
-use crate::literal_spans::{read_templates, Part, TemplateSpans};
+use crate::literal_spans::{read_templates, stands_in, Part, TemplateSpans};
 use crate::mentions::is_name_sign;
 use crate::own_names::{read_own_names, NameRead, OwnNames, ValueKind};
 
@@ -19,8 +19,7 @@ pub struct BoundTemplates(pub Vec<Range<usize>>);
 impl BoundTemplates {
     /// Whether the byte at `at` is in one.
     pub fn holds(&self, at: usize) -> bool {
-        let behind = self.0.partition_point(|part| part.end <= at);
-        self.0.get(behind).is_some_and(|part| part.start <= at)
+        stands_in(&self.0, at)
     }
 }
 

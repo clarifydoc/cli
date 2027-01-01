@@ -2,16 +2,15 @@
 
 use file_tree::Node;
 use js_regex::js_regex;
-use lookup::LookupSet;
 use model::{is_space, trim, without_space};
 
 use super::names::{address_of, declared_param_in_scope, declares_param, function_with_param, is_address, is_const, url_object_path, value_of, written_before};
 use super::templates::{filled, with_values_spliced};
 use super::{literal_string, object_prop_value, ResolvedUrl, EXTRACTED, INFERRED};
 use crate::index::Index;
-use crate::node_utils::awaited_call;
+use crate::node_utils::{awaited_call, each_once, is_member_path};
 use crate::records::Text;
-use crate::shared::node_helpers::{enclosing_function_node, is_function, strip_quotes};
+use crate::shared::node_helpers::{enclosing_function_node, first_given, given, is_function, strip_quotes, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 
 mod types {
@@ -67,12 +66,6 @@ pub fn is_hole(text: &str) -> bool {
 
 fn hole<'t>(name: &str) -> Text<'t> {
     format!("${{{name}}}").into()
-}
-
-/// The texts, each once, in their order.
-pub fn each_once<'t>(texts: impl IntoIterator<Item = Text<'t>>) -> Vec<Text<'t>> {
-    let mut seen = LookupSet::new();
-    texts.into_iter().filter(|text| seen.insert(text.clone())).collect()
 }
 
 /// One address, or the first of several with the others behind it.
@@ -139,7 +132,7 @@ impl<'a, 't> Urls<'a, 't> {
     // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.resolveUrlArg@a54e7cf97a77
     pub fn resolve(self, node: Node<'t>) -> Option<ResolvedUrl<'t>> {
         let k = kinds();
-        let node = node.under(&[k.parenthesized_expression])?;
+        let node = unwrap_parenthesized(node)?;
         if node.is(k.string) {
             return Some(ResolvedUrl::of(strip_quotes(node.text()), EXTRACTED));
         }
@@ -155,7 +148,7 @@ impl<'a, 't> Urls<'a, 't> {
     fn read(self, node: Node<'t>) -> Option<ResolvedUrl<'t>> {
         let (k, f) = (kinds(), fields());
         if node.is(k.await_expression) {
-            return self.resolve(awaited_call(self.index, Some(node))?);
+            return self.resolve(awaited_call(Some(node))?);
         }
         if is_address(node) {
             return self.of_address(node);
@@ -233,7 +226,7 @@ impl<'a, 't> Urls<'a, 't> {
                 break;
             }
             firsts.push(both[0]);
-            open = both[1].and_then(|arm| arm.under(&[k.parenthesized_expression]));
+            open = both[1].and_then(unwrap_parenthesized);
         }
         for first in firsts.into_iter().rev() {
             arms.put(first.and_then(|first| self.resolve(first)));
@@ -277,7 +270,7 @@ impl<'a, 't> Urls<'a, 't> {
             let is_open = declared_param_in_scope(name, node) || index.imported_databases().names.contains(name);
             return is_open.then(|| ResolvedUrl::of(hole(name), INFERRED));
         };
-        self.resolve(awaited_call(index, Some(value))?)
+        self.resolve(awaited_call(Some(value))?)
     }
 
     /// The call of a function that builds an address, as it is written, for the linker to put in what the function returns.
@@ -288,7 +281,7 @@ impl<'a, 't> Urls<'a, 't> {
             let rest = &call.text()[callee.end() - call.start()..];
             return ResolvedUrl::of(one_line(&format!("{head}{rest}")).into_owned(), INFERRED);
         }
-        let given = call.child(f.arguments).into_iter().flat_map(Node::named_children).filter(|given| given.is(k.identifier));
+        let given = given(call).filter(|given| given.is(k.identifier));
         let values = given.filter_map(|name| {
             let bound = address_of(self.index, name.text(), name);
             let bound = bound.filter(|bound| bound.confidence == EXTRACTED && !bound.url.contains("${") && !bound.url.contains(['\'', '"', '`', '\\']));
@@ -323,7 +316,7 @@ impl<'a, 't> Urls<'a, 't> {
         let reads = format!("this.{name}(");
         let calls = index.request_facts().signal_calls(index, name).iter();
         let calls = calls.filter(|call| call.text_of(f.function).is_some_and(|callee| without_space(callee) == set));
-        let values = calls.filter_map(|call| call.child(f.arguments)?.named_child(0)).filter(|value| !without_space(value.text()).contains(&reads));
+        let values = calls.filter_map(|call| first_given(*call)).filter(|value| !without_space(value.text()).contains(&reads));
         let urls = each_once(values.filter_map(|value| self.resolve(value)).flat_map(all_of));
         first_of(urls, false)
     }
@@ -334,7 +327,7 @@ impl<'a, 't> Urls<'a, 't> {
     fn held_object_key(self, member: Node<'t>) -> Option<Node<'t>> {
         let (value, property) = self.held_by_object(member)?;
         let object = Some(value).filter(|value| value.is(kinds().object))?;
-        enclosing_function_node(self.index, object)?;
+        enclosing_function_node(object)?;
         object_prop_value(object, property)
     }
 
@@ -361,8 +354,8 @@ impl<'a, 't> Urls<'a, 't> {
     fn held_template(self, name: Node<'t>) -> Option<String> {
         let value = value_of(self.index, name.text(), name).filter(|value| value.is(kinds().template_string))?;
         value.parent().filter(|declarator| is_const(*declarator))?;
-        let home = enclosing_function_node(self.index, value)?;
-        let is_own = enclosing_function_node(self.index, name).is_some_and(|function| function.index() == home.index());
+        let home = enclosing_function_node(value)?;
+        let is_own = enclosing_function_node(name).is_some_and(|function| function.index() == home.index());
         let template = is_own.then(|| super::templates::rebuilt(value)).flatten()?;
         Some(String::from_utf16_lossy(&template))
     }
@@ -387,7 +380,7 @@ impl<'a, 't> Urls<'a, 't> {
     // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.heldBuilderCall@c8a9f6b377b8
     fn held_builder_call(self, name: &str, at: Node<'t>) -> Option<Text<'t>> {
         let k = kinds();
-        let call = awaited_call(self.index, value_of(self.index, name, at))?;
+        let call = awaited_call(value_of(self.index, name, at))?;
         call.child(fields().function).filter(|callee| callee.is_one_of(&[k.identifier, k.member_expression]))?;
         Some(hole(&spaced(call.text())))
     }
@@ -399,7 +392,7 @@ impl<'a, 't> Urls<'a, 't> {
     // port: src/extractors/plugins/javascript/data-sources.ts#MEMBER_HOLE@a7ad9bdf3668
     fn local_urls(self, name: &str, at: Node<'t>) -> Option<Vec<Text<'t>>> {
         let (k, f, index) = (kinds(), fields(), self.index);
-        let function = enclosing_function_node(index, at)?;
+        let function = enclosing_function_node(at)?;
         let typed = |from: Node<'t>| {
             let mut functions = std::iter::once(from).chain(from.around()).filter(|around| is_function(*around));
             let function = functions.find(|function| declares_param(*function, name))?;
@@ -452,7 +445,7 @@ impl<'a, 't> Urls<'a, 't> {
     /// What `+` puts together. Nothing where no piece is a text or a call: that is a sum of numbers.
     ///
     // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.concatUrl@8fbe15cfa3c9
-    pub fn of_sum(self, sum: Node<'t>) -> Option<Text<'t>> {
+    fn of_sum(self, sum: Node<'t>) -> Option<Text<'t>> {
         let (k, f, index) = (kinds(), fields(), self.index);
         let mut pieces = Vec::new();
         let mut open = vec![sum];
@@ -504,7 +497,7 @@ impl<'a, 't> Urls<'a, 't> {
             let Some(node) = node.under(&[k.parenthesized_expression, k.as_expression, k.non_null_expression]) else { continue };
             if node.is(k.ternary_expression) {
                 open.extend([node.child(f.alternative), node.child(f.consequence)].into_iter().flatten());
-            } else if members && node.is(k.member_expression) && js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$").test(node.text()) {
+            } else if members && node.is(k.member_expression) && is_member_path(node.text()) {
                 urls.push(hole(node.text()));
             } else if node.is(k.template_string) {
                 urls.push(filled(node, &|name| self.lookup(name, node).map(|found| found.url)).into());
@@ -513,7 +506,7 @@ impl<'a, 't> Urls<'a, 't> {
             } else if node.is(k.binary_expression) {
                 urls.extend(self.of_sum(node).filter(|url| !url.is_empty()));
             } else {
-                urls.extend(literal_string(self.index, Some(node)));
+                urls.extend(literal_string(Some(node)));
             }
         }
         urls

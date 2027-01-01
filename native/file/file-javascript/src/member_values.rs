@@ -7,16 +7,15 @@ use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
-use crate::arg_origins::first_argument;
 use crate::block_scope::{bound_by_parameter_at, module_binding_at};
 use crate::dispatch_maps::{dispatch_map_entries, is_named_value};
 use crate::held_functions::{held_function, holds_no_callback, may_be_assigned};
 use crate::index::Index;
-use crate::node_utils::is_name;
+use crate::node_utils::{is_capital, is_name};
 use crate::records::Text;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{declarators, declared_by, declares_variables, first_argument, is_function_expression, unquoted, unwrap_expression};
 use crate::syntax::{fields, kinds, Steps};
-use crate::wrapped_functions::{is_function_expression, wrapped_function};
+use crate::wrapped_functions::wrapped_function;
 
 /// A function that a member holds.
 pub struct MemberValue<'t> {
@@ -38,14 +37,6 @@ pub struct ArrayMapEntry<'t> {
     pub key: Text<'t>,
 }
 
-/// What stands under parentheses, a cast and `!`.
-///
-// port: src/extractors/plugins/javascript/member-values.ts#WRAPPERS@271bc0736f60
-fn uncovered(value: Node<'_>) -> Option<Node<'_>> {
-    let k = kinds();
-    value.under(&[k.parenthesized_expression, k.as_expression, k.satisfies_expression, k.non_null_expression])
-}
-
 /// The functions that an assignment puts under a member of an object of the module: `dialog.callback = deleteClubs`. For a
 /// lookup in a table of the file (`dialog.callback = callbacks[mode]`) it is any of the table's.
 ///
@@ -53,7 +44,7 @@ fn uncovered(value: Node<'_>) -> Option<Node<'_>> {
 pub fn member_assignment<'t>(index: &Index<'t>, assignment: Node<'t>) -> Vec<MemberValue<'t>> {
     let (k, f) = (kinds(), fields());
     let left = assignment.child_of(f.left, k.member_expression);
-    let Some((left, right)) = left.zip(assignment.child(f.right).and_then(uncovered)) else { return Vec::new() };
+    let Some((left, right)) = left.zip(unwrap_expression(assignment.child(f.right))) else { return Vec::new() };
     let object = left.child(f.object).filter(|object| object.is_one_of(&[k.identifier, k.this]));
     let Some((object, member)) = object.zip(left.child_of(f.property, k.property_identifier)) else { return Vec::new() };
     let holds = |name: Text<'t>| MemberValue { name, node: right, holder: [object.text(), ".", member.text()].concat().into() };
@@ -61,20 +52,20 @@ pub fn member_assignment<'t>(index: &Index<'t>, assignment: Node<'t>) -> Vec<Mem
     let is_identifier = right.is(k.identifier);
     // A field that is assigned a class: the dialog that it opens.
     if object.is(k.this) {
-        let is_class = is_identifier && text.starts_with(|first: char| first.is_ascii_uppercase());
+        let is_class = is_identifier && is_capital(text);
         return is_class.then(|| holds(text.into())).into_iter().collect();
     }
     if !module_binding_at(index, assignment, object.text()) {
         return Vec::new();
     }
     if let Some(held) = held_function(index, right) {
-        return (!may_be_assigned(index, right)).then(|| holds(held)).into_iter().collect();
+        return (!may_be_assigned(right)).then(|| holds(held)).into_iter().collect();
     }
     if (is_identifier && names_function(index, assignment, text)) || (right.is(k.member_expression) && is_named_value(text)) {
         return vec![holds(text.into())];
     }
     let map = right.child_of(f.object, k.identifier).filter(|_| right.is(k.subscript_expression));
-    let map = map.and_then(|map| map_declarator(index, assignment, map.text())).and_then(|declarator| dispatch_map_entries(index, declarator));
+    let map = map.and_then(|map| map_declarator(index, assignment, map.text())).and_then(|declarator| dispatch_map_entries(declarator));
     map.into_iter().flat_map(|map| map.entries).map(|entry| holds(entry.value.text().into())).collect()
 }
 
@@ -88,8 +79,8 @@ pub fn names_function<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> bool
     }
     match map_declarator(index, site, name) {
         Some(declarator) => {
-            let value = declarator.child(fields().value).and_then(uncovered);
-            value.is_some_and(|value| is_function_expression(value) || wrapped_function(index, value).is_some())
+            let value = unwrap_expression(declarator.child(fields().value));
+            value.is_some_and(|value| is_function_expression(value) || wrapped_function(value).is_some())
         }
         None => !bound_by_parameter_at(index, site, name),
     }
@@ -111,10 +102,10 @@ pub fn block_declarations<'t>(index: &Index<'t>) -> BlockDeclarations<'t> {
     let (k, f) = (kinds(), fields());
     let mut declared = BlockDeclarations::default();
     for block in index.of_kinds(&[k.program, k.statement_block]) {
-        let declarations = block.named_children().filter_map(|part| if part.is(k.export_statement) { part.child(f.declaration) } else { Some(part) });
+        let declarations = block.named_children().filter_map(declared_by);
         for declaration in declarations {
-            if declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
-                for declarator in declaration.named_children().filter(|part| part.is(k.variable_declarator)) {
+            if declares_variables(declaration) {
+                for declarator in declarators(declaration) {
                     declarator.text_of(f.name).map(|name| declared.values.entry((block.index(), name)).or_insert(declarator));
                 }
             } else if declaration.is_one_of(&[k.function_declaration, k.generator_function_declaration]) {
@@ -154,7 +145,7 @@ pub fn array_map_entries<'t>(index: &Index<'t>, declarator: Node<'t>) -> Option<
     // `ref([…])`, `computed(() => […])`. A function by itself that gives the list is a function.
     let mut is_wrapped = false;
     for _ in 0..3 {
-        value = uncovered(value)?;
+        value = unwrap_expression(Some(value))?;
         if value.is(k.call_expression) && value.child_of(f.function, k.identifier).is_some() {
             value = first_argument(value)?;
             is_wrapped = true;
@@ -184,7 +175,7 @@ fn array_map_entry<'t>(index: &Index<'t>, member: Node<'t>) -> Option<ArrayMapEn
     }
     let key = member.child(f.key).filter(|key| member.is(k.pair) && key.is_one_of(&[k.property_identifier, k.string]))?;
     let key = if key.is(k.string) { unquoted(key.text()) } else { key.text() };
-    let node = member.child(f.value).and_then(uncovered).filter(|_| is_name(key) && !holds_no_callback(key))?;
+    let node = unwrap_expression(member.child(f.value)).filter(|_| is_name(key) && !holds_no_callback(key))?;
     let text = node.text();
     let is_function = || {
         let is_known = if node.is(k.identifier) { declares_function(index, node, text) } else { node.is(k.member_expression) && text.starts_with("this.") };

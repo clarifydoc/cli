@@ -20,17 +20,18 @@ pub use closures::EnclosingTypes;
 pub use signatures::type_behind;
 pub use steps::{add_other_classes, add_other_functions};
 
-use crate::functions_classes::bodies::{type_data_members, unwrap_value};
+use crate::functions_classes::bodies::type_data_members;
 use crate::functions_classes::origins::{action_key_name, is_vue_component_options, object_key_name, pinia_store_of, PiniaStore};
 use crate::functions_classes::reader::{extract_js_classes, extract_object_members, parse_js_arrow_or_expr, parse_js_function, standing, MAX_NAMESPACE_DEPTH};
 use crate::index::Index;
 use crate::reactive_cells::options_watchers;
 use crate::records::{Class, Function, Text};
 use crate::routes::convex::names_convex;
-use crate::shared::node_helpers::{extract_js_decorators, unwrap_parenthesized};
+use crate::shared::node_helpers::{
+    declarators, declares_variables, extract_js_decorators, given, is_function_expression, untyped, unwrap_expression, unwrap_parenthesized,
+};
 use crate::syntax::{fields, kinds, Steps};
 use crate::vue_macros::is_hook_name;
-use crate::wrapped_functions::is_function_expression;
 
 mod own_names {
     file_tree::kinds! {
@@ -149,7 +150,7 @@ pub fn extract_store_call_actions<'t>(index: &Index<'t>, call: Node<'t>, functio
     if makes_pinia_store(callee_text(call)) {
         return;
     }
-    let objects = call.child(f.arguments).into_iter().flat_map(Node::named_children).filter(|argument| argument.is(k.object));
+    let objects = given(call).filter(|argument| argument.is(k.object));
     for pair in objects.flat_map(Node::named_children).filter(|pair| pair.is(k.pair)) {
         let Some(section) = object_key_name(pair.child(f.key)).filter(|name| matches!(&**name, "actions" | "mutations")) else { continue };
         let actions = pair.child(f.value).and_then(|value| if value.is(k.object) { Some(value) } else { returned_object(value) });
@@ -196,8 +197,8 @@ pub fn extract_namespace_functions<'t>(index: &Index<'t>, namespace: Node<'t>, p
             let mut function = parse_js_function(index, declaration, is_exported);
             function.name = [&*path, ".", &*function.name].concat().into();
             functions.push(function);
-        } else if declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
-            for declarator in declaration.named_children().filter(|declarator| declarator.is(k.variable_declarator)) {
+        } else if declares_variables(declaration) {
+            for declarator in declarators(declaration) {
                 let value = declarator.child(f.value).filter(|value| is_function_expression(*value) || value.is(k.generator_function));
                 let (Some(name), Some(value)) = (declarator.child_of(f.name, k.identifier), value) else { continue };
                 functions.push(parse_js_arrow_or_expr(index, [&*path, ".", name.text()].concat().into(), value, is_exported, None));
@@ -219,7 +220,7 @@ pub fn namespace_of(node: Node<'_>) -> Option<Node<'_>> {
 pub fn extract_call_argument_members<'t>(index: &Index<'t>, call: Node<'t>, name: Option<&str>, functions: &mut Vec<Function<'t>>) {
     let k = kinds();
     let Some(name) = name.filter(|name| !name.is_empty()) else { return };
-    let arguments = call.child(fields().arguments).into_iter().flat_map(Node::named_children);
+    let arguments = given(call);
     let objects: Vec<Node> = arguments.filter_map(|argument| if argument.is(k.object) { Some(argument) } else { returned_object(argument) }).collect();
     if objects.is_empty() {
         return;
@@ -274,7 +275,7 @@ fn add_argument_members<'t>(index: &Index<'t>, object: Node<'t>, path: &str, dep
             }
             continue;
         }
-        let Some(value) = unwrap_value(member.child(f.value)) else { continue };
+        let Some(value) = unwrap_expression(member.child(f.value)) else { continue };
         let inner = if value.is(k.object) { Some(value) } else { returned_object(value) };
         if let Some(inner) = inner.filter(|_| depth < MAX_NAMESPACE_DEPTH) {
             add_argument_members(index, inner, &name, depth + 1, functions);
@@ -312,10 +313,10 @@ pub fn collect_js_class_like<'t>(index: &Index<'t>, node: Node<'t>, classes: &mu
         classes.extend(signatures::parse_ts_type_alias(index, node, is_exported));
     } else if node.is(k.enum_declaration) {
         classes.push(signatures::parse_ts_enum(index, node, is_exported));
-    } else if node.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
+    } else if declares_variables(node) {
         let has_store = index.text.contains("defineStore");
-        for declarator in node.named_children().filter(|declarator| declarator.is(k.variable_declarator)) {
-            if let Some(store) = has_store.then(|| pinia_store_of(index, declarator)).flatten() {
+        for declarator in declarators(node) {
+            if let Some(store) = has_store.then(|| pinia_store_of(declarator)).flatten() {
                 classes.push(stores::pinia_store_class(index, &store, declarator));
                 continue;
             }
@@ -329,8 +330,8 @@ pub fn collect_js_class_like<'t>(index: &Index<'t>, node: Node<'t>, classes: &mu
 }
 
 // port: src/extractors/plugins/javascript/functions-classes.ts#JavaScriptExtractor.extractDecorators@4a03e38652ce
-pub fn extract_decorators<'t>(index: &Index<'t>, node: Node<'t>) -> Vec<Text<'t>> {
-    extract_js_decorators(index, node)
+pub fn extract_decorators<'t>(node: Node<'t>) -> Vec<Text<'t>> {
+    extract_js_decorators(node)
 }
 
 /// The second argument of each `connect(…)` of React-Redux.
@@ -411,7 +412,7 @@ pub fn factory_object<'t>(function: Node<'t>) -> Option<Node<'t>> {
     returned_object(function).or_else(|| {
         let body = function.child_of(fields().body, k.statement_block)?;
         let last = body.named_children().filter(|statement| !statement.is(k.comment)).last()?;
-        type_only_unwrapped(last.named_child(0).filter(|_| last.is(k.return_statement))?).filter(|value| value.is(k.object))
+        untyped(last.named_child(0).filter(|_| last.is(k.return_statement))?).filter(|value| value.is(k.object))
     })
 }
 
@@ -429,7 +430,7 @@ pub fn component_factory_object<'t>(function: Node<'t>) -> Option<Node<'t>> {
 /// The arguments of `Object.assign(…)`, and none for another expression.
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#objectAssignArgs@f02d8dd2fae3
-pub fn object_assign_args<'t>(_: &Index<'t>, node: Option<Node<'t>>) -> Vec<Node<'t>> {
+pub fn object_assign_args<'t>(node: Option<Node<'t>>) -> Vec<Node<'t>> {
     let (k, f) = (kinds(), fields());
     let call = node.and_then(unwrap_parenthesized).filter(|call| call.is(k.call_expression) && call.text_of(f.function) == Some("Object.assign"));
     call.and_then(|call| call.child(f.arguments)).into_iter().flat_map(Node::named_children).filter(|argument| !argument.is(k.comment)).collect()
@@ -447,15 +448,7 @@ pub fn claimed_literals<'t>(index: &Index<'t>) -> LookupSet<usize> {
 // port: src/extractors/plugins/javascript/functions-classes.ts#returnedObject@515fb7259038
 pub fn returned_object<'t>(function: Node<'t>) -> Option<Node<'t>> {
     let body = function.child(fields().body).filter(|_| function.is(kinds().arrow_function))?;
-    type_only_unwrapped(body).filter(|body| body.is(kinds().object))
-}
-
-/// An expression without parentheses and what only types say: `({ … }) as const`, `{ … } satisfies Kit`.
-///
-// port: src/extractors/plugins/javascript/functions-classes.ts#typeOnlyUnwrapped@fe88ef9c7ed5
-pub fn type_only_unwrapped(node: Node<'_>) -> Option<Node<'_>> {
-    let k = kinds();
-    node.under(&[k.parenthesized_expression, k.as_expression, k.satisfies_expression])
+    untyped(body).filter(|body| body.is(kinds().object))
 }
 
 #[cfg(test)]
@@ -514,10 +507,10 @@ mod tests {
     fn an_object_is_put_together_of_its_arguments() {
         with_tree("const kit = (Object.assign({}, /* the old */ base, { wash() {} })); const club = merge(kit, base);", |index| {
             let given: Vec<&str> =
-                object_assign_args(index, Some(at(index, "Object.assign({}, /* the old */ base, { wash() {} })"))).into_iter().map(Node::text).collect();
+                object_assign_args(Some(at(index, "Object.assign({}, /* the old */ base, { wash() {} })"))).into_iter().map(Node::text).collect();
             assert_eq!(given, ["{}", "base", "{ wash() {} }"]);
-            assert!(object_assign_args(index, Some(at(index, "merge(kit, base)"))).is_empty());
-            assert!(object_assign_args(index, None).is_empty());
+            assert!(object_assign_args(Some(at(index, "merge(kit, base)"))).is_empty());
+            assert!(object_assign_args(None).is_empty());
         });
     }
 

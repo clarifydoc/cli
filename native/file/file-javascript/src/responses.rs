@@ -6,7 +6,7 @@ use lookup::LookupSet;
 
 use crate::index::Index;
 use crate::records::{Param, Response, Text};
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{first_given, given, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The answers that a handler gives in its body, each of them once:
@@ -61,17 +61,17 @@ fn answer_of<'t>(call: Node<'t>, answer: Option<&str>, context: Option<&str>) ->
     if is_named(object, answer) {
         // `res.status(201)` alone waits for what is called on it.
         return match method {
-            "json" | "send" => Some((None, given(call).next())),
-            "sendStatus" => Some((status_of(given(call).next()), None)),
+            "json" | "send" => Some((None, first_given(call))),
+            "sendStatus" => Some((status_of(first_given(call)), None)),
             _ => None,
         };
     }
     if answer.is_some() && object.is(k.call_expression) && matches!(method, "json" | "send" | "end") {
         let (of, setter) = method_of(object)?;
         let is_answer = Some(of.text()) == answer && matches!(setter, "status" | "code");
-        return is_answer.then(|| (status_of(given(object).next()), given(call).next().filter(|_| method != "end")));
+        return is_answer.then(|| (status_of(first_given(object)), first_given(call).filter(|_| method != "end")));
     }
-    (is_named(object, context) && method == "json").then(|| (status_of(given(call).nth(1)), given(call).next()))
+    (is_named(object, context) && method == "json").then(|| (status_of(given(call).nth(1)), first_given(call)))
 }
 
 /// The keys of an object as it is written, in the order of their letters. Nothing where not all of them are written.

@@ -1,14 +1,15 @@
 //! What only states members and runs nothing: interfaces, object types that have a name, and enumerations.
 
+use crate::di::bare_type_name;
 use file_tree::Node;
 use model::trim_start;
 
 use super::own;
-use crate::functions_classes::origins::{bare_type_name, function_type_of, has_optional_marker, interface_info, span_columns};
+use crate::functions_classes::origins::{function_type_of, has_optional_marker, interface_info, span_columns};
 use crate::functions_classes::reader::extract_js_params;
 use crate::index::Index;
 use crate::records::{Class, Function, Property, Text};
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{declared_by, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 use crate::type_aliases::MEMBER_PRESERVING_WRAPPERS;
 use crate::type_binders::function_type_names;
@@ -29,7 +30,7 @@ fn behind<'t>(text: &'t str, sign: &str) -> &'t str {
 pub fn parse_ts_interface<'t>(index: &Index<'t>, node: Node<'t>, is_exported: bool) -> Class<'t> {
     let f = fields();
     let clauses = node.children().filter(|child| child.is(own().extends_type_clause));
-    let bases = clauses.flat_map(Node::named_children).map(|base| bare_type_name(base.text())).filter(|base| !base.is_empty()).collect();
+    let bases = clauses.flat_map(Node::named_children).map(|base| bare_type_name(base.text())).filter(|base| !base.is_empty()).map(Text::Borrowed).collect();
     let mut members = Members::default();
     members.read(index, node.child(f.body), false);
     members.stated_by(index, node, node.text_of(f.name).unwrap_or("anonymous"), bases, is_exported)
@@ -85,7 +86,7 @@ impl<'t> Members<'t> {
             kind: Some("interface"),
             ..Class::default()
         };
-        interface_info(index, written, node)
+        interface_info(written, node)
     }
 }
 
@@ -102,7 +103,7 @@ fn signature<'t>(index: &Index<'t>, name: &'t str, params: Option<Node<'t>>, ret
         end_line: index.end_line(at),
         column: Some(column),
         end_column: Some(end_column),
-        type_parameter_names: function_type_names(index, at),
+        type_parameter_names: function_type_names(at),
         ..Function::default()
     };
     if !function.type_parameter_names.is_empty() {
@@ -133,7 +134,7 @@ pub fn parse_ts_type_alias<'t>(index: &Index<'t>, node: Node<'t>, is_exported: b
         } else if part.is(own().intersection_type) {
             open.extend(part.named_children().collect::<Vec<_>>().into_iter().rev());
         } else if part.is_one_of(&[k.type_identifier, k.generic_type]) {
-            bases.push(Some(bare_type_name(part.text())).filter(|base| !base.is_empty())?);
+            bases.push(Some(bare_type_name(part.text())).filter(|base| !base.is_empty())?.into());
         } else {
             return None;
         }
@@ -176,7 +177,7 @@ fn is_declared_beside(alias: Node, name: &str) -> bool {
     }
     let scope = alias.parent().and_then(|around| if around.is(k.export_statement) { around.parent() } else { Some(around) });
     let beside = scope.into_iter().flat_map(Node::named_children);
-    let mut declared = beside.filter_map(|node| if node.is(k.export_statement) { node.child(f.declaration) } else { Some(node) });
+    let mut declared = beside.filter_map(declared_by);
     declared.any(|node| node.is_one_of(&[k.type_alias_declaration, k.interface_declaration]) && is_named(node))
 }
 

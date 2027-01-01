@@ -1,5 +1,6 @@
 //! What a body calls and binds.
 
+use crate::node_utils::is_dotted;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
@@ -9,18 +10,19 @@ use crate::arg_origins::derived_locals_of;
 use crate::destructured_params::{destructured_param_types, inline_param_members};
 use crate::di::{initializer_type, names_receiver_type, restates_type};
 use crate::dispatch_maps::{record_index_origin, record_member_chain};
-use crate::functions_classes::members::type_only_unwrapped;
 use crate::functions_classes::origins::{object_key_name, type_parameter_bound};
 use crate::functions_classes::reader::jsdoc_of;
 use crate::index::{Index, Names, Skip};
 use crate::jsdoc::js_doc_type_tag;
-use crate::records::{Call, Calls, DerivedLocal, EntryOf, Flow, Function, Local, Param, Returned, Text};
+use crate::records::{Call, Calls, DerivedLocal, Flow, Function, Local, Param, Returned, Text};
 use crate::shared::call_graph::call_chain_text;
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{
+    declarators, declares_variables, first_argument, has_spread, is_function_expression, strip_quotes, untyped, unwrap_expression, unwrap_parenthesized,
+};
 use crate::syntax::{fields, kinds, Steps};
 use crate::type_aliases::top_declarations;
 use crate::value_flow::value_flow_of;
-use crate::wrapped_functions::{is_function_expression, wrapped_function};
+use crate::wrapped_functions::wrapped_function;
 
 mod elements;
 mod scan;
@@ -44,8 +46,6 @@ pub struct Body<'t> {
     pub returned_listed: Option<Vec<Returned<'t>>>,
     pub returned_from: Vec<Text<'t>>,
     pub value_flow: Vec<Flow<'t>>,
-    /// The type of what it returns, where the body says it.
-    pub returned_entry: Option<EntryOf<'t>>,
 }
 /// What one walk of a body gives.
 #[derive(Default)]
@@ -117,7 +117,7 @@ pub fn local_classes_of<'t>(index: &Index<'t>) -> LookupMap<&'t str, bool> {
 /// The names that a declaration binds, each with its declarator.
 fn bound_names<'t>(declaration: Node<'t>) -> impl Iterator<Item = (&'t str, Node<'t>)> {
     let k = kinds();
-    let declarators = declaration.named_children().filter(move |declarator| declarator.is(k.variable_declarator));
+    let declarators = declarators(declaration);
     declarators.filter_map(move |declarator| Some((declarator.child_of(fields().name, k.identifier)?.text(), declarator)))
 }
 
@@ -168,20 +168,15 @@ pub fn module_literal_collections<'t>(index: &Index<'t>) -> LookupMap<&'t str, L
     found
 }
 
-/// The names that the top of the file declares with a type of their own, or as a list.
+/// The names that the top of the file declares with a type of their own, or as a list, in its order and each once.
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#moduleTypedNames@034258b6b2dd
-pub fn module_typed_names<'t>(index: &Index<'t>) -> LookupSet<&'t str> {
-    index.module_typed_in_order().iter().copied().collect()
-}
-
-/// The same names in the order of the file, each once.
-pub fn module_typed_in_order<'t>(index: &Index<'t>) -> Vec<&'t str> {
+pub fn module_typed<'t>(index: &Index<'t>) -> Vec<&'t str> {
     let k = kinds();
     if !js_regex!(r"\bnew\s|\[\s*\{|:\s*[A-Z]").test(index.text) {
         return Vec::new();
     }
-    let declarations = top_declarations(index).filter(|statement| statement.is_one_of(&[k.lexical_declaration, k.variable_declaration]));
+    let declarations = top_declarations(index).filter(|statement| declares_variables(*statement));
     let is_typed =
         |declarator: Node<'t>| is_annotated(declarator) || declarator.child(fields().value).is_some_and(|value| value.is_one_of(&[k.new_expression, k.array]));
     let mut known = LookupSet::default();
@@ -250,7 +245,6 @@ pub fn finish_body<'t>(
         returned_listed: listed,
         returned_from: returned_from.unwrap_or_default(),
         value_flow: flow.facts,
-        returned_entry: None,
     }
 }
 
@@ -311,7 +305,7 @@ pub fn composable_getter_of<'t>(index: &Index<'t>, body: Option<Node<'t>>) -> Op
     let body = body.filter(|body| body.text().contains("computed"))?;
     let calls = || index.below(body, k.call_expression);
     let computed = calls().filter(|call| call.text_of(f.function) == Some("computed"));
-    let getters: Vec<Node> = computed.filter_map(|call| call.child(f.arguments)?.named_children().find(|argument| !argument.is(k.comment))).collect();
+    let getters: Vec<Node> = computed.filter_map(|call| first_argument(call)).collect();
     if getters.is_empty() {
         return None;
     }
@@ -335,15 +329,6 @@ pub fn composable_getter_of<'t>(index: &Index<'t>, body: Option<Node<'t>>) -> Op
         )
     };
     calls().all(|call| is_in_getter(call) || makes_cell(call)).then_some("computed")
-}
-
-/// A value under what leaves it as it is: brackets, `as T`, `satisfies T` and `x!`.
-///
-// port: src/extractors/plugins/javascript/functions-classes.ts#unwrapValue@b1b2be830818
-// port: src/extractors/plugins/javascript/functions-classes.ts#VALUE_WRAPPERS@84150f05f121
-pub fn unwrap_value<'t>(value: Option<Node<'t>>) -> Option<Node<'t>> {
-    let k = kinds();
-    value?.under(&[k.parenthesized_expression, k.as_expression, k.satisfies_expression, k.non_null_expression])
 }
 
 /// Whether a chain of calls begins with a name: `api.clubs.list()`, `useClubApi(slug).clubs`. What begins with an expression,
@@ -372,13 +357,13 @@ fn member_of_call<'t>(object: Text<'t>, member: Node<'t>) -> Option<Text<'t>> {
 // port: src/extractors/plugins/javascript/functions-classes.ts#resultChainText@231d892b0723
 fn result_chain_text<'t>(index: &Index<'t>, value: Option<Node<'t>>, with_names: bool) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
-    let value = unwrap_value(value)?;
+    let value = unwrap_expression(value)?;
     if value.is(k.call_expression) {
         return result_call(index, Some(value));
     }
     if value.is(k.new_expression) {
         let class = value.text_of(f.constructor)?;
-        return js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").test(class).then(|| format!("new {class}()").into());
+        return is_dotted(class).then(|| format!("new {class}()").into());
     }
     if value.is(k.member_expression) {
         let object = result_call(index, value.child(f.object))?;
@@ -434,10 +419,6 @@ struct ReturnedObject<'t> {
     is_open: bool,
 }
 
-fn has_spread(object: Node) -> bool {
-    object.named_children().any(|member| member.is(kinds().spread_element))
-}
-
 /// Reads the statements of a body: the declarations say what each name is, and the last `return` has the object.
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#returnedObjectOf@560c7d620a3b
@@ -451,12 +432,12 @@ fn returned_object_of<'t>(index: &Index<'t>, body: Node<'t>) -> Option<ReturnedO
                 if let Some(name) = statement.text_of(f.name).filter(|name| !name.is_empty()) {
                     held.insert(name, "function");
                 }
-            } else if statement.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
+            } else if declares_variables(statement) {
                 for (name, declarator) in bound_names(statement) {
-                    held.insert(name, kind_of_value(index, declarator.child(f.value).and_then(type_only_unwrapped)));
+                    held.insert(name, kind_of_value(declarator.child(f.value).and_then(untyped)));
                 }
             } else if statement.is(k.return_statement) {
-                let value = statement.named_child(0).and_then(type_only_unwrapped)?;
+                let value = statement.named_child(0).and_then(untyped)?;
                 // `return vm.proxy.$store`: another object has the value, and it is nothing of the project's.
                 if value.is(k.member_expression) {
                     return Some(ReturnedObject { members: Vec::new(), is_open: false });
@@ -466,16 +447,16 @@ fn returned_object_of<'t>(index: &Index<'t>, body: Node<'t>) -> Option<ReturnedO
             }
         }
     } else {
-        object = type_only_unwrapped(body).filter(|value| value.is(k.object));
+        object = untyped(body).filter(|value| value.is(k.object));
     }
     let object = object?;
     let members = object.named_children().filter_map(|member| returned_member(index, member, &held)).collect();
     Some(ReturnedObject { members, is_open: has_spread(object) })
 }
 
-fn kind_of_value<'t>(index: &Index<'t>, value: Option<Node<'t>>) -> &'static str {
+fn kind_of_value<'t>(value: Option<Node<'t>>) -> &'static str {
     match value {
-        Some(value) if is_function_expression(value) || wrapped_function(index, value).is_some() => "function",
+        Some(value) if is_function_expression(value) || wrapped_function(value).is_some() => "function",
         Some(value) if value.is(kinds().object) => {
             if has_spread(value) {
                 "open"
@@ -501,7 +482,7 @@ fn returned_member<'t>(index: &Index<'t>, member: Node<'t>, held: &LookupMap<&st
     if !member.is(k.pair) {
         return None;
     }
-    let (key, value) = (key_of(f.key)?, member.child(f.value).and_then(type_only_unwrapped)?);
+    let (key, value) = (key_of(f.key)?, member.child(f.value).and_then(untyped)?);
     if value.is(k.identifier) {
         Some(named(key, value.text()))
     } else if value.is(k.member_expression) {
@@ -653,7 +634,7 @@ fn wrapped_call<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Node<'t>> {
         }
         target = first.child(f.body)?;
     }
-    let call = target.under(&[k.parenthesized_expression]).filter(|target| target.is(k.call_expression))?;
+    let call = unwrap_parenthesized(target).filter(|target| target.is(k.call_expression))?;
     (!index.declared_names().contains(name)).then_some(call)
 }
 

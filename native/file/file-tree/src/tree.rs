@@ -221,13 +221,7 @@ impl<'t> Node<'t> {
         Children { next: self.at(next), end: self.parent().map_or(next, |parent| parent.entry().next) }
     }
 
-    /// The node behind it, as the runtime says it: one that the parser put where this one ends is passed over.
-    pub fn next_sibling(self) -> Option<Node<'t>> {
-        let end = self.end();
-        self.behind().find(|node| (node.start(), node.end()) != (end, end))
-    }
-
-    /// The next one of those that is named.
+    /// The next node behind it that is named. One that the parser put where this one ends is passed over, as the runtime does.
     pub fn next_named_sibling(self) -> Option<Node<'t>> {
         let end = self.end();
         self.behind().find(|node| node.is_named() && (node.start(), node.end()) != (end, end))

@@ -1,5 +1,6 @@
 //! What changes something that is held.
 
+use crate::shared::classify::last_of;
 use file_tree::Node;
 use js_regex::js_regex;
 
@@ -33,7 +34,7 @@ pub fn visit_node<'t>(index: &Index<'t>, node: Node<'t>, mutations: &mut Vec<Mut
         if js_regex!(r"^set[A-Z]").test(&*name) || name == "setState" {
             mutations.push(row("setState", name.clone(), first()));
         }
-        if DISPATCHES.contains(&&*last_part(&name).to_lowercase()) {
+        if DISPATCHES.contains(&&*last_of(&name).to_lowercase()) {
             mutations.push(row("dispatch", name, first()));
         }
     } else if node.is(k.assignment_expression) {
@@ -46,10 +47,6 @@ pub fn visit_node<'t>(index: &Index<'t>, node: Node<'t>, mutations: &mut Vec<Mut
             mutations.push(row("assignment", left.text().into(), value()));
         }
     }
-}
-
-fn last_part(name: &str) -> &str {
-    name.rsplit('.').next().unwrap_or_default()
 }
 
 /// Whether it can be one of the names: the text of a long chain is not read for each of its calls.

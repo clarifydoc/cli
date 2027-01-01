@@ -1,13 +1,14 @@
 //! The components that JSX uses, and those that a file registers for every template.
 
+use crate::node_utils::is_capital;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
 
 use crate::index::Index;
-use crate::jsx::{attribute_name, attributes, is_component, jsx_kinds, tag_name};
+use crate::jsx::{attribute_name, attributes, jsx_kinds, tag_name};
 use crate::records::{Import, NamespaceMember, SubComponent, Text};
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{first_given, first_parameter, given, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What stands for `{...rest}` among the names of attributes.
@@ -22,7 +23,7 @@ pub fn extract_sub_components<'t>(index: &Index<'t>, imports: &[Import<'t>]) -> 
     let sources = sources_of(imports);
     let namespaces = namespaces(imports);
     for tag in index.of_kinds(&[jsx_kinds().jsx_opening_element, jsx_kinds().jsx_self_closing_element]) {
-        let Some(name) = tag_name(tag).filter(|name| is_component(name)) else { continue };
+        let Some(name) = tag_name(tag).filter(|name| is_capital(name)) else { continue };
         let props = jsx_props(tag);
         let at = *known.entry(name).or_insert(components.len());
         if at == components.len() {
@@ -120,7 +121,7 @@ fn global_registrations<'t>(index: &Index<'t>, sources: &LookupMap<Text<'t>, Tex
         if call.child_of(f.function, k.member_expression).and_then(|callee| callee.text_of(f.property)) != Some("component") {
             continue;
         }
-        let mut arguments = call.child(f.arguments).into_iter().flat_map(Node::named_children);
+        let mut arguments = given(call);
         let (Some(name), value) = (arguments.next(), arguments.next()) else { continue };
         let line = index.line(call);
         let mut register = |name: Text<'t>, local: &str, registered_by_name: bool| {
@@ -154,14 +155,6 @@ fn receiver_of_each<'t>(function: Node<'t>) -> Option<Node<'t>> {
     callee.child(fields().object).filter(|_| callee.text_of(fields().property) == Some("forEach"))
 }
 
-fn first_parameter<'t>(function: Node<'t>) -> Option<Node<'t>> {
-    function.child(fields().parameters).and_then(|list| list.named_child(0)).or_else(|| function.child(fields().parameter))
-}
-
-fn is_expression_function(node: Node) -> bool {
-    node.is_one_of(&[kinds().arrow_function, kinds().function_expression])
-}
-
 /// The value of the one variable of this name.
 fn only_value<'t>(index: &Index<'t>, name: &str) -> Option<Node<'t>> {
     let mut variables = index.of(kinds().variable_declarator).filter(|variable| variable.text_of(fields().name) == Some(name));
@@ -182,7 +175,7 @@ fn registered_list<'t>(index: &Index<'t>, name: Node<'t>, value: Node<'t>) -> Op
             let binds = left.text() == item || index.below(left, k.identifier).any(|name| name.text() == item);
             return around.child(f.right).filter(|_| binds);
         }
-        let binds = is_expression_function(around) && first_parameter(around).is_some_and(|parameter| parameter.text() == item);
+        let binds = is_function_expression(around) && first_parameter(around).is_some_and(|parameter| parameter.text() == item);
         receiver_of_each(around).filter(|_| binds)
     });
     if let Some(name) = list.filter(|list| list.is(k.identifier)) {
@@ -220,7 +213,7 @@ fn registered_object<'t>(index: &Index<'t>, value: Node<'t>, key: &str) -> Optio
     let entries = value.around().find_map(|around| {
         let (pattern, entries) = if around.is(k.for_in_statement) {
             (around.child(f.left), around.child(f.right))
-        } else if is_expression_function(around) {
+        } else if is_function_expression(around) {
             (first_parameter(around), receiver_of_each(around))
         } else {
             return None;
@@ -230,7 +223,7 @@ fn registered_object<'t>(index: &Index<'t>, value: Node<'t>, key: &str) -> Optio
         (is_of(0, key) && is_of(1, value.text())).then_some(entries)
     })??;
     let entries = Some(entries).filter(|call| call.is(k.call_expression) && call.text_of(f.function) == Some("Object.entries"))?;
-    object_of(index, entries.child(f.arguments)?.named_child(0)?, value)
+    object_of(index, first_given(entries)?, value)
 }
 
 /// The object that `this` is in one of its methods, or that the one variable of a name holds.

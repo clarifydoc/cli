@@ -1,20 +1,14 @@
 //! The function that a binding runs when a call was handed it: a wrapper of the language's libraries, or one of the project.
 
+use crate::node_utils::is_capital;
+use crate::shared::node_helpers::{declared_by, declares_variables, first_given, is_function_expression};
 use file_tree::Node;
 use js_regex::js_regex;
 
 use crate::commonjs_exports::common_js_export;
-use crate::index::Index;
 use crate::mentions::mentions;
 use crate::records::Text;
 use crate::syntax::{fields, kinds, Steps};
-
-/// Whether a node is a function that stands where a value does. One without a name runs on behalf of the function around it.
-///
-// port: src/extractors/plugins/javascript/wrapped-functions.ts#FUNCTION_EXPRESSIONS@abc52f5e76ab
-pub fn is_function_expression(node: Node) -> bool {
-    node.is_one_of(&[kinds().arrow_function, kinds().function_expression])
-}
 
 /// Wrappers that give back the function they are given, remembered, delayed, watched or with a reference: `memo(Crest)`. One
 /// that is a member counts by its last name (`React.memo`).
@@ -36,21 +30,16 @@ fn runs_unchanged(wrapper: &str) -> bool {
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#BODY_LAST_WRAPPERS@e15c5d083442
 const BODY_LAST: &str = "createAsyncThunk";
 
-/// The first named child of the arguments of a call.
-fn first_argument(call: Node<'_>) -> Option<Node<'_>> {
-    call.child(fields().arguments)?.named_child(0)
-}
-
 /// The function that a wrapper is given by its name (`useDebounceFn(applySearch, 300)`): the binding is a function whose one
 /// call is that name.
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#wrappedCalleeName@b534687e2b4f
-pub fn wrapped_callee_name<'t>(_: &Index<'t>, value: Node<'t>) -> Option<Text<'t>> {
+pub fn wrapped_callee_name<'t>(value: Node<'t>) -> Option<Text<'t>> {
     let k = kinds();
     if !value.is(k.call_expression) || !wrapper_name(value).is_some_and(runs_unchanged) {
         return None;
     }
-    let first = first_argument(value)?;
+    let first = first_given(value)?;
     let is_path = || js_regex!(r"^[\w$]+(?:\.[\w$]+)+$").test(first.text());
     (first.is(k.identifier) || (first.is(k.member_expression) && is_path())).then(|| first.text().into())
 }
@@ -73,12 +62,12 @@ fn wrapper_name(call: Node<'_>) -> Option<&str> {
 /// in parentheses or typed (`(async () => …) satisfies PageLoad`).
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#wrappedFunction@4f2054210a51
-pub fn wrapped_function<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Node<'t>> {
+pub fn wrapped_function<'t>(value: Node<'t>) -> Option<Node<'t>> {
     /// So many wrappers stand in one another at most.
     const DEEPEST: usize = 3;
     let mut value = value;
     for depth in 0..=DEEPEST {
-        let inner = peel_types(index, value, None);
+        let inner = peel_types(value, None);
         if inner != value && is_function_expression(inner) {
             return Some(inner);
         }
@@ -118,7 +107,7 @@ fn wrapper_operand(call: Node<'_>) -> Option<Node<'_>> {
     let maker = call.child_of(fields().function, kinds().call_expression);
     let name = wrapper_name(maker.unwrap_or(call))?;
     let is_known = gives_it_back(name) || is_with(name) || (maker.is_some() && matches!(name, "connect" | "compose" | "inject"));
-    first_argument(call).filter(|_| is_known)
+    first_given(call).filter(|_| is_known)
 }
 
 /// What a value holds that is only in parentheses or typed: `(S)`, `S as T`, `S satisfies T`, `S!`, `<T>S`. `wrappers` are the
@@ -126,7 +115,7 @@ fn wrapper_operand(call: Node<'_>) -> Option<Node<'_>> {
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#peelTypes@c5f96874b498
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#TYPE_WRAPPERS@6b702743a6e8
-pub fn peel_types<'t>(_: &Index<'t>, value: Node<'t>, wrappers: Option<&[u16]>) -> Node<'t> {
+pub fn peel_types<'t>(value: Node<'t>, wrappers: Option<&[u16]>) -> Node<'t> {
     let k = kinds();
     let all = [k.parenthesized_expression, k.satisfies_expression, k.as_expression, k.type_assertion, k.non_null_expression];
     let wrappers = wrappers.unwrap_or(&all);
@@ -145,25 +134,25 @@ pub fn peel_types<'t>(_: &Index<'t>, value: Node<'t>, wrappers: Option<&[u16]>) 
 /// leads on. A wrapper that nobody knows makes something else.
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#wrappedDefaultName@50636f086faf
-pub fn wrapped_default_name<'t>(index: &Index<'t>, value: Node<'t>, alias_of: &dyn Fn(&str) -> Option<Node<'t>>) -> Option<&'t str> {
-    name_of_wrapped(index, value, alias_of, 0)
+pub fn wrapped_default_name<'t>(value: Node<'t>, alias_of: &dyn Fn(&str) -> Option<Node<'t>>) -> Option<&'t str> {
+    name_of_wrapped(value, alias_of, 0)
 }
 
-fn name_of_wrapped<'t>(index: &Index<'t>, value: Node<'t>, alias_of: &dyn Fn(&str) -> Option<Node<'t>>, depth: usize) -> Option<&'t str> {
+fn name_of_wrapped<'t>(value: Node<'t>, alias_of: &dyn Fn(&str) -> Option<Node<'t>>, depth: usize) -> Option<&'t str> {
     let k = kinds();
-    let call = Some(peel_types(index, value, None)).filter(|call| call.is(k.call_expression))?;
-    let operand = peel_types(index, wrapper_operand(call)?, None);
+    let call = Some(peel_types(value, None)).filter(|call| call.is(k.call_expression))?;
+    let operand = peel_types(wrapper_operand(call)?, None);
     if operand.is(k.identifier) {
         let held = if depth < 3 { alias_of(operand.text()) } else { None };
-        let through = held.and_then(|held| name_of_wrapped(index, held, alias_of, depth + 1));
+        let through = held.and_then(|held| name_of_wrapped(held, alias_of, depth + 1));
         // A name in small letters is a map, a style or an action, unless it led to a component.
-        return through.or_else(|| Some(operand.text()).filter(|name| name.starts_with(|c: char| c.is_ascii_uppercase())));
+        return through.or_else(|| Some(operand.text()).filter(|name| is_capital(name)));
     }
     if operand.is(k.function_expression) {
         return operand.text_of(fields().name);
     }
     if operand.is(k.call_expression) && depth < 3 {
-        name_of_wrapped(index, operand, alias_of, depth + 1)
+        name_of_wrapped(operand, alias_of, depth + 1)
     } else {
         None
     }
@@ -178,14 +167,14 @@ fn call_around(node: Node<'_>) -> Option<Node<'_>> {
 /// a function of its own then, and its calls are not the module's.
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#boundThroughWrapper@b628c2e06987
-pub fn bound_through_wrapper<'t>(index: &Index<'t>, function: Node<'t>) -> bool {
+pub fn bound_through_wrapper<'t>(function: Node<'t>) -> bool {
     let (k, f) = (kinds(), fields());
     let is_call = |node: &Node| node.is(k.call_expression);
     let Some(mut call) = call_around(function).filter(is_call) else { return false };
     while let Some(outer) = call_around(call).filter(is_call) {
         call = outer;
     }
-    if wrapped_function(index, call) != Some(function) {
+    if wrapped_function(call) != Some(function) {
         return false;
     }
     let Some(holder) = call.parent() else { return false };
@@ -200,10 +189,10 @@ pub fn bound_through_wrapper<'t>(index: &Index<'t>, function: Node<'t>) -> bool 
 /// exported and has a block. One that gives an object (`create((set) => ({…}))`) is none.
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#handlerOf@e9720ce9d052
-pub fn handler_of<'t>(_: &Index<'t>, value: Node<'t>, is_exported: bool) -> Option<Node<'t>> {
+pub fn handler_of<'t>(value: Node<'t>, is_exported: bool) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
     let is_named_call = value.is(k.call_expression) && value.child_of(f.function, k.identifier).is_some();
-    let first = first_argument(value).filter(|first| is_named_call && is_function_expression(*first))?;
+    let first = first_given(value).filter(|first| is_named_call && is_function_expression(*first))?;
     let is_handler = first.text().starts_with("async") || (is_exported && first.child_of(f.body, k.statement_block).is_some());
     is_handler.then_some(first)
 }
@@ -211,12 +200,12 @@ pub fn handler_of<'t>(_: &Index<'t>, value: Node<'t>, is_exported: bool) -> Opti
 /// The function that a CommonJS module runs as the value of an export: one written there, or one handed to a wrapper.
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#exportedFunction@bb8580c29186
-pub fn exported_function<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Node<'t>> {
+pub fn exported_function<'t>(value: Node<'t>) -> Option<Node<'t>> {
     if is_function_expression(value) {
         return Some(value);
     }
-    if value.is(kinds().call_expression) && wrapped_function(index, value).is_none() {
-        handler_of(index, value, true)
+    if value.is(kinds().call_expression) && wrapped_function(value).is_none() {
+        handler_of(value, true)
     } else {
         None
     }
@@ -225,14 +214,14 @@ pub fn exported_function<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Node<
 /// Whether a function is the handler that a binding of the module names through a wrapper: it is a function of its own then.
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#boundHandler@204c53befa69
-pub fn bound_handler<'t>(index: &Index<'t>, function: Node<'t>) -> bool {
+pub fn bound_handler<'t>(function: Node<'t>) -> bool {
     let (k, f) = (kinds(), fields());
     let Some(call) = call_around(function).filter(|call| call.is(k.call_expression)) else { return false };
     let Some(holder) = call.parent() else { return false };
     let stands_in_program = |node: Node| node.parent().is_some_and(|parent| parent.is(k.program));
     // `export default withAuth(async (request) => …)`: the module's own function.
     if holder.is(k.export_statement) && stands_in_program(holder) {
-        return wrapped_function(index, call).is_none() && handler_of(index, call, true) == Some(function);
+        return wrapped_function(call).is_none() && handler_of(call, true) == Some(function);
     }
     // `module.exports = withAuth(…)`, `exports.listClubs = withAuth(…)`.
     if holder.is(k.assignment_expression) {
@@ -241,21 +230,21 @@ pub fn bound_handler<'t>(index: &Index<'t>, function: Node<'t>) -> bool {
             assignment = outer;
         }
         if assignment.parent().is_some_and(|statement| statement.is(k.expression_statement) && stands_in_program(statement)) {
-            return common_js_export(index, Some(assignment)).is_some_and(|export| exported_function(index, export.value) == Some(function));
+            return common_js_export(Some(assignment)).is_some_and(|export| exported_function(export.value) == Some(function));
         }
     }
     let name = holder.child_of(f.name, k.identifier).filter(|_| holder.is(k.variable_declarator));
     let (Some(name), Some(declaration)) = (name, holder.parent()) else { return false };
-    if !declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
+    if !declares_variables(declaration) {
         return false;
     }
     let Some(around) = declaration.parent() else { return false };
     let is_exported = around.is(k.export_statement) && stands_in_program(around);
     if is_exported || around.is(k.program) {
-        return handler_of(index, call, is_exported) == Some(function);
+        return handler_of(call, is_exported) == Some(function);
     }
     // In a function the binding is a handler where the markup hands its name on.
-    around.is(k.statement_block) && nested_handler_of(index, call, Some(name.text())) == Some(function)
+    around.is(k.statement_block) && nested_handler_of(call, Some(name.text())) == Some(function)
 }
 
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#FUNCTION_NODES@a9230cb0db17
@@ -295,21 +284,21 @@ fn is_handed_to_markup(scope: Node<'_>, name: &str) -> bool {
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#declaredFunction@67888d7dfddb
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#enclosingScopes@a75aab83d027
-fn declared_function<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> Option<Node<'t>> {
+fn declared_function<'t>(site: Node<'t>, name: &str) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
     for statement in site.around().filter(|scope| scope.is_one_of(&[k.statement_block, k.program])).flat_map(Node::named_children) {
-        let declaration = if statement.is(k.export_statement) { statement.child(f.declaration) } else { Some(statement) };
+        let declaration = declared_by(statement);
         let Some(declaration) = declaration else { continue };
         if declaration.is(k.function_declaration) && declaration.text_of(f.name) == Some(name) {
             return Some(declaration);
         }
-        if !declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
+        if !declares_variables(declaration) {
             continue;
         }
         let of_name = |part: &Node| part.is(k.variable_declarator) && part.text_of(f.name) == Some(name);
         if let Some(declarator) = declaration.named_children().find(of_name) {
             let value = declarator.child(f.value)?;
-            return if is_function_expression(value) { Some(value) } else { wrapped_function(index, value) };
+            return if is_function_expression(value) { Some(value) } else { wrapped_function(value) };
         }
     }
     None
@@ -349,12 +338,12 @@ fn returns_function(function: Node<'_>) -> bool {
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#nestedHandlerOf@0639ffb4d563
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#IMPORTED_WRAPPER@dbb7c57ef5f4
-pub fn nested_handler_of<'t>(index: &Index<'t>, value: Node<'t>, name: Option<&str>) -> Option<Node<'t>> {
+pub fn nested_handler_of<'t>(value: Node<'t>, name: Option<&str>) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
     let name = name.filter(|name| !name.is_empty() && value.is(k.call_expression))?;
     let callee = value.child_of(f.function, k.identifier)?.text();
-    let first = first_argument(value).filter(|first| is_function_expression(*first))?;
-    let gives_function = match declared_function(index, value, callee) {
+    let first = first_given(value).filter(|first| is_function_expression(*first))?;
+    let gives_function = match declared_function(value, callee) {
         Some(declared) => returns_function(declared),
         None => js_regex!(r"^(?:use)?(?:[Ww]rap|[Ww]ith|[Gg]uard)(?:[A-Z]\w*)?$").test(callee),
     };
@@ -371,21 +360,21 @@ mod tests {
     use crate::testkit::{at, first, with_tree};
 
     /// The functions of a text that a binding names, as they begin.
-    fn named(text: &str, asks: for<'t> fn(&Index<'t>, Node<'t>) -> bool) -> Vec<String> {
+    fn named(text: &str, asks: fn(Node) -> bool) -> Vec<String> {
         with_tree(text, |index| {
-            index.tree.nodes().filter(|node| is_function_expression(*node) && asks(index, *node)).map(|node| node.text().chars().take(14).collect()).collect()
+            index.tree.nodes().filter(|node| is_function_expression(*node) && asks(*node)).map(|node| node.text().chars().take(14).collect()).collect()
         })
     }
 
     #[test]
     fn a_wrapper_gives_back_what_it_is_given() {
-        let wrapped = |text: &str| with_tree(text, |index| wrapped_function(index, at(index, text)).map(|function| function.text().to_owned()));
+        let wrapped = |text: &str| with_tree(text, |index| wrapped_function(at(index, text)).map(|function| function.text().to_owned()));
         assert_eq!(wrapped("memo(React.forwardRef(() => 1))").as_deref(), Some("() => 1"));
         assert_eq!(wrapped("(() => 2) as Goal").as_deref(), Some("() => 2"));
         assert_eq!(wrapped("createAsyncThunk('clubs', () => 1, () => 2, {})").as_deref(), Some("() => 2"));
         assert_eq!(wrapped("memo(memo(memo(memo(() => 1))))").as_deref(), Some("() => 1"));
         assert_eq!((wrapped("memo(memo(memo(memo(memo(() => 1)))))"), wrapped("train(() => 1)"), wrapped("memo(Club)")), (None, None, None));
-        let called = |text: &str| with_tree(text, |index| wrapped_callee_name(index, at(index, text)).map(Text::into_owned));
+        let called = |text: &str| with_tree(text, |index| wrapped_callee_name(at(index, text)).map(Text::into_owned));
         assert_eq!((called("debounce(club.save, 3)").as_deref(), called("useCallback(save)").as_deref()), (Some("club.save"), Some("save")));
         assert_eq!((called("memo(save)"), called("debounce(club().save)")), (None, None));
     }
@@ -396,7 +385,7 @@ mod tests {
             with_tree(text, |index| {
                 let value = first(index, kinds().export_statement).child(fields().value).unwrap();
                 let held = |name: &str| (name == "held").then(|| first(index, kinds().call_expression));
-                wrapped_default_name(index, value, &held).map(str::to_owned)
+                wrapped_default_name(value, &held).map(str::to_owned)
             })
         };
         for (text, answer) in [
@@ -436,6 +425,6 @@ mod tests {
     #[test]
     fn deep_wrappers_are_read() {
         let deep = format!("const club = {}Club{};", "(".repeat(20_000), ")".repeat(20_000));
-        assert_eq!(with_tree(&deep, |index| peel_types(index, first(index, kinds().parenthesized_expression), None).text().to_owned()), "Club");
+        assert_eq!(with_tree(&deep, |index| peel_types(first(index, kinds().parenthesized_expression), None).text().to_owned()), "Club");
     }
 }

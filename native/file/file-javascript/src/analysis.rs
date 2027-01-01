@@ -37,7 +37,7 @@ struct Kept<'t> {
     tree: OnceCell<Tree<'t>>,
 }
 
-/// Reads a file: its analysis as JSON, or why there is none yet.
+/// Reads a file: its analysis as JSON, or why there is none.
 pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<String, Answer> {
     read_file(&Kept::default(), file, spec, hints)
 }
@@ -49,7 +49,6 @@ fn read_file<'t>(kept: &'t Kept<'t>, file: &'t File<'t>, spec: &Spec, hints: &Fr
     let (language, embedded, finish, changed) = match prepare(file, own) {
         None => (own, false, Vec::new(), false),
         Some(Outcome::Skip(why)) => return Err(Answer::Refused(why)),
-        Some(Outcome::Asks(paths)) => return Err(Answer::Asks(paths)),
         Some(Outcome::Read(prepared)) => {
             kept.text.get_or_init(|| prepared.text);
             (prepared.language, prepared.embedded, prepared.finish, true)
@@ -213,7 +212,7 @@ fn renamed<'t>(names: &[(&str, &'t str)], written: &str) -> Option<&'t str> {
 
 /// The names that hold what a function of the project makes.
 fn factory_heads<'t>(aliases: &VariableAliases<'t>, of_project: &Names<'t>) -> Names<'t> {
-    let is_made = |alias: &VariableAlias| matches!(alias, VariableAlias::Made { source, factory: Some(factory), .. } if !factory.is_empty() && of_project.contains(source));
+    let is_made = |alias: &VariableAlias| alias.factory.as_ref().is_some_and(|factory| !factory.is_empty()) && of_project.contains(&alias.source);
     aliases.rows().into_iter().filter(|(name, alias)| !name.contains('.') && is_made(alias)).map(|(name, _)| name.clone()).collect()
 }
 

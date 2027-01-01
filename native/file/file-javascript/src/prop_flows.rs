@@ -1,5 +1,6 @@
 //! How a value moves between components: what a component gives to those that it uses, and who writes that.
 
+use crate::jsx::is_event_prop;
 use std::cell::LazyCell;
 
 use file_tree::Node;
@@ -11,7 +12,7 @@ use crate::index::Index;
 use crate::node_utils::{innermost, innermost_by_line, is_name, NamedLines};
 use crate::prop_bindings::{attached, template_of, Attached, Bound, NOT_PROPS};
 use crate::records::{ArgumentLocals, PropFlows, PropWatcher, PropWrite, RegisteredBy, StateSource, Text, Write, SETUP};
-use crate::shared::node_helpers::enclosing_function_node;
+use crate::shared::node_helpers::{enclosing_function_node, first_given, is_function_expression};
 use crate::shared::text_scan::LineStarts;
 use crate::syntax::{fields, kinds, Steps};
 
@@ -86,8 +87,8 @@ fn use_state_value(call: Node<'_>) -> Option<StateSource<'_>> {
         let named = single_type_name(types.next()?.text())?;
         return if types.next().is_none() { of_type(named) } else { None };
     }
-    let mut init = call.child(f.arguments)?.named_child(0)?;
-    if init.is_one_of(&[k.arrow_function, k.function_expression]) {
+    let mut init = first_given(call)?;
+    if is_function_expression(init) {
         init = init.child(f.body).filter(|body| !body.is(k.statement_block))?;
     }
     while init.is(k.parenthesized_expression) {
@@ -125,7 +126,7 @@ fn bound_in_jsx<'t>(index: &Index<'t>, functions: &[NamedLines<'t>], known: &Loo
                 continue;
             }
             let Some(name) = attribute.named_child(0).filter(|name| attribute.is(more.jsx_attribute) && name.is(k.property_identifier)) else { continue };
-            if NOT_PROPS.contains(&name.text()) || js_regex!(r"^on[A-Z]").test(name.text()) {
+            if NOT_PROPS.contains(&name.text()) || is_event_prop(name.text()) {
                 continue;
             }
             let given = bound(name.text(), attribute);
@@ -158,7 +159,7 @@ fn known_names<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> LookupSet
 // port: src/extractors/plugins/javascript/prop-flows.ts#useStateOf@56f56f8dce89
 fn use_state_of<'t>(index: &Index<'t>, name: Node<'t>) -> Option<StateSource<'t>> {
     let (k, f) = (kinds(), fields());
-    let mut scope = enclosing_function_node(index, name);
+    let mut scope = enclosing_function_node(name);
     while let Some(function) = scope {
         let declares = |declaration: &Node<'t>| {
             declaration.child_of(f.name, k.array_pattern).and_then(|pair| pair.named_child(0)).is_some_and(|first| first.text() == name.text())
@@ -168,7 +169,7 @@ fn use_state_of<'t>(index: &Index<'t>, name: Node<'t>) -> Option<StateSource<'t>
             let value = declaration.child_of(f.value, k.call_expression).filter(|_| found.next().is_none())?;
             return if js_regex!(r"^(?:React\.)?useState$").test(value.text_of(f.function)?) { use_state_value(value) } else { None };
         }
-        scope = enclosing_function_node(index, function);
+        scope = enclosing_function_node(function);
     }
     None
 }

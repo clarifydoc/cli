@@ -127,11 +127,10 @@ fn a_node_knows_its_neighbours() {
         assert_eq!(texts(&[arguments.named_child_at(1), arguments.named_child_at(2), arguments.last_child()]), [some("away"), None, some(")")]);
         let home = arguments.named_child_at(0).expect("the first argument");
         let away = arguments.named_child_at(1).expect("the second argument");
-        assert_eq!(texts(&[home.next_sibling(), home.next_named_sibling(), away.next_named_sibling()]), [some(","), some("away"), None]);
+        assert_eq!(texts(&[home.next_named_sibling(), away.next_named_sibling(), tree.root().next_named_sibling()]), [some("away"), None, None]);
         assert_eq!(texts(&[away.previous_sibling(), away.previous_named_sibling(), home.previous_named_sibling()]), [some(","), some("home"), None]);
         assert_eq!(texts(&[arguments.previous_sibling(), arguments.child_at(0).and_then(Node::previous_sibling)]), [some("play"), None]);
         assert_eq!(home.behind().map(Node::text).collect::<Vec<_>>(), [",", "away", ")"]);
-        assert_eq!(tree.root().next_sibling().map(Node::index), None);
         assert_eq!(tree.root().previous_sibling().map(Node::index), None);
         assert_eq!(tree.node(away.index()).text(), "away");
         let names = family().names();
@@ -163,7 +162,7 @@ fn an_empty_node_is_not_the_next_one() {
         assert_eq!((end.start(), end.end()), (goals.end(), goals.end()));
         assert!(end.previous_sibling() == Some(goals));
     }
-    assert!(goals.next_sibling().is_none());
+    assert!(goals.next_named_sibling().is_none());
     assert_eq!(tree.root().of_kinds(&[kinds.lexical_declaration, kinds.variable_declarator]).count(), 4);
     assert_eq!(goals.children_of(kinds.name).map(Node::text).collect::<Vec<_>>(), ["goals"]);
 }

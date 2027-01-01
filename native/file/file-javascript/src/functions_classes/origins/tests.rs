@@ -9,7 +9,7 @@ fn with_found<R>(text: &str, ask: impl FnOnce(&[Text], UrlTemplateRecord) -> R) 
         let k = kinds();
         let functions = index.of_kinds(&[k.arrow_function, k.function_declaration, k.method_definition]);
         let function = functions.last().copied().expect("there is a function");
-        let names: Names = param_names(index, function).into_iter().collect();
+        let names: Names = param_names(function).into_iter().collect();
         let mut found = UrlTemplateFound::default();
         let templates = extract_url_templates(index, function.child(fields().body), &names, Some(&mut found));
         ask(&templates.clone(), url_template_record(templates, found))
@@ -197,7 +197,7 @@ fn a_type_parameter_stands_for_its_bound() {
         assert_eq!((bound("one", "Any"), bound("one", "Both"), bound("one", "Of[]")), ("Any".to_string(), "Both".to_string(), "Of[]".to_string()));
         assert_eq!(type_parameter_bound(index, at(index, "first"), None), None);
     });
-    assert_eq!((bare_type_name("Repository<Club<1>>"), bare_type_name(" Club ")), ("Repository".into(), "Club".into()));
+    assert_eq!((crate::di::bare_type_name("Repository<Club<1>>"), crate::di::bare_type_name(" Club ")), ("Repository", "Club"));
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn a_member_has_its_marks() {
         assert!(has_optional_marker(field) && !has_optional_marker(first(index, kinds().class_declaration)));
         let of = |name: &str| at(index, name).parent().and_then(function_type_of).map(Node::text);
         assert_eq!((of("kick"), of("name")), (Some("(ball: Ball) => void"), None));
-        let names = |kind| interface_info(index, Class::default(), first(index, kind)).type_parameter_names;
+        let names = |kind| interface_info(Class::default(), first(index, kind)).type_parameter_names;
         assert_eq!(names(kinds().interface_declaration), ["Of"]);
         assert_eq!(names(kinds().type_alias_declaration), ["Of", "Key"]);
         assert_eq!(span_columns(index, field), (12, 28));
@@ -264,7 +264,7 @@ fn a_store_has_a_class_of_its_own() {
     let text = "const useClubStore = defineStore('club', { state: () => ({ open: 1 }), late: { state() { of(); return (kept); } } });
         const carStore = defineStore('car', () => {}), Garage = defineStore({ state: { a: 1 } }), none = defineStore('x'), other = define({});";
     with_tree(text, |index| {
-        let stores: Vec<PiniaStore> = index.of(kinds().variable_declarator).filter_map(|declarator| pinia_store_of(index, declarator)).collect();
+        let stores: Vec<PiniaStore> = index.of(kinds().variable_declarator).filter_map(|declarator| pinia_store_of(declarator)).collect();
         let said: Vec<_> = stores.iter().map(|store| (store.binding, &*store.class_name, store.options.is_some(), store.setup.is_some())).collect();
         assert_eq!(said, [("useClubStore", "ClubStore", true, false), ("carStore", "CarStore", false, true), ("Garage", "GarageInstance", true, false)]);
         let states = index.of_kinds(&[kinds().pair, kinds().method_definition]).into_iter().filter(|member| member.text().starts_with("state"));
@@ -273,11 +273,8 @@ fn a_store_has_a_class_of_its_own() {
     });
     // A letter of two UTF-16 units stays as it is.
     with_tree("const éStore = defineStore({ state: 1 }), 𐐨store = defineStore({ state: 1 });", |index| {
-        let names: Vec<_> = index
-            .of(kinds().variable_declarator)
-            .filter_map(|declarator| pinia_store_of(index, declarator))
-            .map(|store| store.class_name.to_string())
-            .collect();
+        let names: Vec<_> =
+            index.of(kinds().variable_declarator).filter_map(|declarator| pinia_store_of(declarator)).map(|store| store.class_name.to_string()).collect();
         assert_eq!(names, ["ÉStore", "𐐨storeInstance"]);
     });
 }

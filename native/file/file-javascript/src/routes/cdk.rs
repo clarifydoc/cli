@@ -10,10 +10,10 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{trim, Writer};
 
-use crate::cdk_resources::{last_name, uses_cdk, written};
+use crate::cdk_resources::{last_name, uses_cdk};
 use crate::index::Index;
 use crate::records::{Json, RouteFact, Text};
-use crate::shared::node_helpers::given;
+use crate::shared::node_helpers::{first_given, given, plain_string};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Where the handler of a function is: its folder, what that is relative to (`file` or `cwd`), and `module.export`.
@@ -49,12 +49,12 @@ fn property<'t>(object: Option<Node<'t>>, key: &str) -> Option<Node<'t>> {
     }
 }
 
-/// A path, and what it is relative to: one that is written, `path.join(__dirname, …)`, `${__dirname}/…`.
+/// A path, and what it is relative to: one that is plain_string, `path.join(__dirname, …)`, `${__dirname}/…`.
 ///
 // port: src/extractors/plugins/javascript/routes/cdk.ts#pathOf@4ff816480ce8
-fn path_of<'t>(index: &Index<'t>, node: Option<Node<'t>>, by: Bound<'_, 't>) -> Option<(Text<'t>, &'static str)> {
+fn path_of<'t>(node: Option<Node<'t>>, by: Bound<'_, 't>) -> Option<(Text<'t>, &'static str)> {
     let (k, f) = (kinds(), fields());
-    if let Some(path) = written(index, node) {
+    if let Some(path) = plain_string(node) {
         return Some((path, "cwd"));
     }
     let node = node?;
@@ -65,7 +65,7 @@ fn path_of<'t>(index: &Index<'t>, node: Option<Node<'t>>, by: Bound<'_, 't>) -> 
     if node.is(k.call_expression) && js_regex!(r"^(?:path\.)?(?:join|resolve)$").test(node.text_of(f.function).unwrap_or_default()) {
         let mut parts = given(node);
         parts.next().filter(|first| first.text() == "__dirname")?;
-        let parts: Option<Vec<_>> = parts.map(|part| written(index, bound(Some(part), by))).collect();
+        let parts: Option<Vec<_>> = parts.map(|part| plain_string(bound(Some(part), by))).collect();
         return Some((parts?.join("/").into(), "file"));
     }
     None
@@ -90,27 +90,27 @@ fn function_construct<'t>(made: Node<'t>) -> Option<&'t str> {
 /// The handler that the properties of a construct name.
 ///
 // port: src/extractors/plugins/javascript/routes/cdk.ts#lambdaOf@649166bc434a
-fn lambda_of<'t>(index: &Index<'t>, construct: &str, props: Option<Node<'t>>, by: Bound<'_, 't>) -> Option<Lambda> {
+fn lambda_of<'t>(construct: &str, props: Option<Node<'t>>, by: Bound<'_, 't>) -> Option<Lambda> {
     let (k, f) = (kinds(), fields());
     let props = bound(props, by);
     let node_of = |key: &str| bound(property(props, key), by);
-    let text_of = |key: &str| written(index, node_of(key));
+    let text_of = |key: &str| plain_string(node_of(key));
     let handler = text_of("handler");
     if construct == "NodejsFunction" {
-        let (entry, base) = path_of(index, node_of("entry"), by)?;
+        let (entry, base) = path_of(node_of("entry"), by)?;
         let (dir, name) = folder_and_name(&entry);
         let module = js_regex!(r"\.[cm]?[jt]sx?$").replace(name, "");
         return Some(Lambda { dir: dir.to_string(), base, spec: format!("{module}.{}", handler.as_deref().unwrap_or("handler")) });
     }
     if construct == "PythonFunction" {
-        let (entry, base) = path_of(index, node_of("entry"), by)?;
+        let (entry, base) = path_of(node_of("entry"), by)?;
         let module = text_of("index").unwrap_or("index.py".into());
         let module = module.strip_suffix(".py").unwrap_or(&module);
         return Some(Lambda { dir: entry.into_owned(), base, spec: format!("{module}.{}", handler.as_deref().unwrap_or("handler")) });
     }
     let code = node_of("code")
         .filter(|code| code.is(k.call_expression) && js_regex!(r"(?:^|\.)Code\.fromAsset$").test(code.text_of(f.function).unwrap_or_default()))?;
-    let (dir, base) = path_of(index, bound(given(code).next(), by), by)?;
+    let (dir, base) = path_of(bound(first_given(code), by), by)?;
     Some(Lambda { dir: dir.into_owned(), base, spec: handler.filter(|handler| !handler.is_empty())?.into_owned() })
 }
 
@@ -169,14 +169,14 @@ impl<'t> Stack<'t> {
     }
 
     /// The path that an expression stands for: `api.root`, a variable, and `….addResource("clubs")` of either.
-    fn path_of(&self, index: &Index<'t>, node: Option<Node<'t>>) -> Option<String> {
+    fn path_of(&self, node: Option<Node<'t>>) -> Option<String> {
         let (k, f) = (kinds(), fields());
         let mut node = node?;
         let mut parts = Vec::new();
         while node.is(k.call_expression) {
             let callee = node.child_of(f.function, k.member_expression)?;
             matches!(callee.text_of(f.property), Some("addResource" | "resourceForPath")).then_some(())?;
-            parts.push(written(index, given(node).next())?);
+            parts.push(plain_string(first_given(node))?);
             node = callee.child(f.object)?;
         }
         let mut path = if node.is(k.identifier) {
@@ -226,11 +226,11 @@ impl<'t> Stack<'t> {
                 for (param, value) in params.iter().zip(given(value)) {
                     by.insert(*param, value);
                 }
-                self.lambdas.insert(name, lambda_of(index, function_construct(*made).unwrap_or_default(), given(*made).nth(2), Some(&by)));
+                self.lambdas.insert(name, lambda_of(function_construct(*made).unwrap_or_default(), given(*made).nth(2), Some(&by)));
             }
         }
         if !value.is(k.new_expression) {
-            if let Some(path) = self.path_of(index, Some(value)) {
+            if let Some(path) = self.path_of(Some(value)) {
                 self.resources.insert(name, path);
             }
             return;
@@ -238,7 +238,7 @@ impl<'t> Stack<'t> {
         let construct = value.text_of(f.constructor).unwrap_or_default();
         let props = given(value).nth(2);
         if let Some(function) = function_construct(value) {
-            self.lambdas.insert(name, lambda_of(index, function, props, None));
+            self.lambdas.insert(name, lambda_of(function, props, None));
         } else if construct.ends_with("LambdaIntegration") {
             if let Some(function) = self.integrated(Some(value)).filter(|function| !function.is_empty()) {
                 self.integrations.insert(name, function);
@@ -259,13 +259,13 @@ impl<'t> Stack<'t> {
         let line = index.line(call);
         match callee.text_of(f.property) {
             Some("addMethod") => {
-                let Some(verb) = written(index, given(call).next()).filter(|verb| !verb.is_empty()) else { return };
-                let Some(path) = self.path_of(index, callee.child(f.object)) else { return };
+                let Some(verb) = plain_string(first_given(call)).filter(|verb| !verb.is_empty()) else { return };
+                let Some(path) = self.path_of(callee.child(f.object)) else { return };
                 facts.push(self.fact(line, Some(&verb.to_uppercase()), &path, self.integrated(given(call).nth(1))));
             }
             Some("addRoutes") if self.apis.contains(callee.text_of(f.object).unwrap_or_default()) => {
-                let options = given(call).next();
-                let Some(path) = written(index, property(options, "path")) else { return };
+                let options = first_given(call);
+                let Some(path) = plain_string(property(options, "path")) else { return };
                 let function = self.integrated(property(options, "integration"));
                 let methods =
                     property(options, "methods").into_iter().flat_map(|all| all.named_children()).map(|method| last_name(method.text()).to_uppercase());

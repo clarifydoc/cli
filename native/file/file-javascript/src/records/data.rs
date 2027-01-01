@@ -59,7 +59,7 @@ record! {
         format: Option<Text<'t>> = "format",
         nullable: bool = "nullable",
         properties: Option<Keyed<'t, Schema<'t>>> = "properties",
-        additional_properties: Option<Further<'t>> = "additionalProperties",
+        additional_properties: Option<bool> = "additionalProperties",
         required: Option<Vec<Text<'t>>> = "required",
         items: Option<Box<Schema<'t>>> = "items",
         reference: Option<Text<'t>> = "$ref",
@@ -97,21 +97,5 @@ record! {
         to: Option<Text<'t>> = "to",
         of: Option<Option<Text<'t>>> = "type",
         line: u32 = "line" always,
-    }
-}
-
-/// What the other keys of an object hold.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Further<'t> {
-    Allowed(bool),
-    Of(Box<Schema<'t>>),
-}
-
-impl super::Column for Further<'_> {
-    fn write(&self, out: &mut model::Writer) {
-        match self {
-            Further::Allowed(is) => out.boolean(*is),
-            Further::Of(schema) => schema.write(out),
-        }
     }
 }

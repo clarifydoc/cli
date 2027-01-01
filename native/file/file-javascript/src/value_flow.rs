@@ -9,7 +9,6 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::Writer;
 
-use crate::arg_origins::{first_argument, parts_of};
 use crate::block_scope::{
     bound_at_site, bound_below_module_at, bound_in_function_at, callback_parameter_at, declaration_at, parameter_around, parameters_of, rebound_before,
     span_of, NameSet,
@@ -19,11 +18,11 @@ use crate::dispatch_maps::{dispatch_map_callee, dispatch_map_member};
 use crate::held_functions::{held_function, may_be_assigned};
 use crate::iife_locals::is_function_value;
 use crate::index::{Index, Names, Skip};
-use crate::node_utils::is_name;
+use crate::node_utils::{is_capital, is_name};
 use crate::records::{Call, Cell, Flow, Invoked, Param, Text};
 use crate::shared::call_graph::generic_resolve_call_name;
 use crate::shared::destructuring::destructured_props;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{declarators, declares_variables, first_argument, first_given, parts_of, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 mod more {
@@ -127,6 +126,8 @@ fn is_data_type(of: &str) -> bool {
     js_regex!(r"^(?:string|number|boolean|bigint|symbol|null|undefined|never|void|Date|Error|RegExp|Buffer|Uint8Array|Request|Response)\b|\[\]$|^(?:Array|Record|Promise|Set|Map)<").test(of)
 }
 
+/// The value under what changes nothing of it: `unwrap_expression`, and under `await` and `<Club>club` too.
+///
 // port: src/extractors/plugins/javascript/value-flow.ts#unwrap@dc9d40fbab60
 // port: src/extractors/plugins/javascript/value-flow.ts#WRAPPERS@55ceb50baf1e
 fn unwrap(node: Option<Node<'_>>) -> Option<Node<'_>> {
@@ -335,14 +336,14 @@ pub fn project_imports<'t>(index: &Index<'t>) -> NameSet<'t> {
 pub fn module_flow_of<'t>(index: &Index<'t>) -> ModuleFlow<'t> {
     let (k, f) = (kinds(), fields());
     let root = index.tree.root();
-    let is_list = |node: &Node| node.is_one_of(&[k.lexical_declaration, k.variable_declaration]);
+    let is_list = |node: &Node| declares_variables(*node);
     let declared = |statement: Node<'t>| {
         if !statement.is(k.export_statement) {
             return Some(statement).filter(is_list);
         }
         statement.named_children().find(is_list)
     };
-    let declarators = root.named_children().filter_map(declared).flat_map(Node::named_children).filter(|declarator| declarator.is(k.variable_declarator));
+    let declarators = root.named_children().filter_map(declared).flat_map(declarators);
     let plain = declarators.filter(|declarator| !is_function_like(declarator.child(f.value)));
     let listed: Vec<&str> = plain.filter_map(|declarator| declarator.child_of(f.name, k.identifier)).map(Node::text).collect();
     let mut walk = Values::new(index, root, Bound::of_module(&listed));
@@ -834,7 +835,7 @@ impl<'i, 't> Values<'i, 't> {
         if !is_function_value(node) {
             return None;
         }
-        let held = held_function(self.index, node).filter(|_| !may_be_assigned(self.index, node))?;
+        let held = held_function(self.index, node).filter(|_| !may_be_assigned(node))?;
         Some(Meant { cell: None, function: Some(held) })
     }
 
@@ -973,7 +974,7 @@ impl<'i, 't> Values<'i, 't> {
         } else if value.is(k.new_expression) {
             if value.child_of(f.constructor, k.identifier).is_some_and(|class| makes_container(class.text())) {
                 self.facts.push(Flow::Copy { from: cell(LITERAL), to: to.clone(), line });
-                let first = value.child(f.arguments).and_then(|arguments| arguments.named_child(0)).filter(|first| first.is(k.array));
+                let first = first_given(value).filter(|first| first.is(k.array));
                 self.assign_to(to, first, line, depth + 1);
             }
         } else if value.is(k.call_expression) && bound_function(value).is_none() {
@@ -1104,7 +1105,7 @@ impl<'i, 't> Values<'i, 't> {
     // port: src/extractors/plugins/javascript/value-flow.ts#Flow.jsxElement@543feefb86fb
     fn jsx_element(&mut self, node: Node<'t>) {
         let k = kinds();
-        let Some(tag) = node.child(fields().name).filter(|tag| tag.text().starts_with(|first: char| first.is_ascii_uppercase())) else { return };
+        let Some(tag) = node.child(fields().name).filter(|tag| is_capital(tag.text())) else { return };
         if !is_joinable(tag.text()) {
             return;
         }
@@ -1178,7 +1179,7 @@ impl<'i, 't> Values<'i, 't> {
             return;
         }
         // The receiver of `kickOff.call(this, match)` is no argument, and the list of `apply` states none.
-        let given = received_arguments(self.index, node).unwrap_or_default();
+        let given = received_arguments(node).unwrap_or_default();
         self.handing = Some(Handing::Call);
         for (at, argument) in given.into_iter().enumerate().filter(|(_, argument)| !argument.is(k.spread_element)) {
             let cells = if let Some(literal) = unwrap(Some(argument)).filter(|literal| literal.is(k.object)) {

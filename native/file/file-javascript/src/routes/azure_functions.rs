@@ -8,12 +8,11 @@ use model::trim;
 
 use super::express::{handler_parameters, inline_handler_params};
 use super::options::{option, string_value, strings_in};
-use super::verb_shapes::is_function_value;
 use crate::index::Index;
 use crate::records::{Auth, Route, Text};
 use crate::responses::responses_of;
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::given;
+use crate::shared::node_helpers::{given, is_function_expression};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/routes/azure-functions.ts#mayDeclareAzureFunctions@d7bfb8d337c1
@@ -32,7 +31,7 @@ pub fn visit_azure_function<'t>(index: &Index<'t>, node: Node<'t>, routes: &mut 
     let Some(handler) = option(options, "handler") else { return };
     let route = option(options, "route");
     let written = route.and_then(string_value);
-    let function = Some(handler).filter(|handler| is_function_value(*handler));
+    let function = Some(handler).filter(|handler| is_function_expression(*handler));
     let is_named = handler.is_one_of(&[k.identifier, k.member_expression]) && !handler.text().is_empty();
     if (route.is_some() && written.is_none()) || (function.is_none() && !is_named) {
         return;

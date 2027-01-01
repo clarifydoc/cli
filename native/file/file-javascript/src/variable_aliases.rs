@@ -1,5 +1,6 @@
 //! Names that hold something of another module.
 
+use crate::shared::node_helpers::is_function_expression;
 use std::borrow::Cow;
 
 use file_tree::Node;
@@ -21,16 +22,12 @@ mod own_kinds {
     }
 }
 
-/// What a name of a file stands for.
+/// What made the value of a name: the module, the function or the class, and which member of its result the name is.
 #[derive(Debug, Clone, PartialEq)]
-pub enum VariableAlias<'t> {
-    /// The module, or the name in it.
-    Of(Text<'t>),
-    Made {
-        source: Text<'t>,
-        factory: Option<Text<'t>>,
-        member: Option<Text<'t>>,
-    },
+pub struct VariableAlias<'t> {
+    pub source: Text<'t>,
+    pub factory: Option<Text<'t>>,
+    pub member: Option<Text<'t>>,
 }
 /// They stand in the order in which the file binds them.
 pub type VariableAliases<'t> = Keyed<'t, VariableAlias<'t>>;
@@ -79,31 +76,22 @@ pub fn extract_js_variable_aliases<'t>(index: &Index<'t>, imports: &[Import<'t>]
         }
     }
     bind_setup_returns(index, &mut reader.bindings);
-    let bound = reader.bindings.rows.into_iter().filter_map(|(name, made)| made.map(|made| (name, made)));
-    bound.map(|(name, Made { source, factory, member })| (name, VariableAlias::Made { source, factory, member })).collect()
-}
-
-/// What made the value of a name: the module, the function or the class, and which member of its result the name is.
-#[derive(Clone)]
-struct Made<'t> {
-    source: Text<'t>,
-    factory: Option<Text<'t>>,
-    member: Option<Text<'t>>,
+    reader.bindings.rows.into_iter().filter_map(|(name, made)| made.map(|made| (name, made))).collect()
 }
 
 #[derive(Default)]
 struct Bindings<'t> {
     /// Nothing for a name with two modules.
-    rows: Vec<(Text<'t>, Option<Made<'t>>)>,
+    rows: Vec<(Text<'t>, Option<VariableAlias<'t>>)>,
     at: LookupMap<Text<'t>, usize>,
 }
 
 impl<'t> Bindings<'t> {
-    fn held(&self, name: &str) -> Option<&Made<'t>> {
+    fn held(&self, name: &str) -> Option<&VariableAlias<'t>> {
         self.rows[*self.at.get(name)?].1.as_ref()
     }
 
-    fn bind(&mut self, name: Text<'t>, made: Made<'t>) {
+    fn bind(&mut self, name: Text<'t>, made: VariableAlias<'t>) {
         let Some(&at) = self.at.get(&name) else {
             self.at.insert(name.clone(), self.rows.len());
             self.rows.push((name, Some(made)));
@@ -156,7 +144,7 @@ struct Reader<'i, 't> {
 
 impl<'t> Reader<'_, 't> {
     fn bind(&mut self, name: &'t str, source: &Text<'t>, factory: Option<&Text<'t>>, member: Option<Text<'t>>) {
-        self.bindings.bind(name.into(), Made { source: source.clone(), factory: factory.cloned(), member });
+        self.bindings.bind(name.into(), VariableAlias { source: source.clone(), factory: factory.cloned(), member });
     }
 
     /// The names of an object pattern, each as the member that it takes.
@@ -178,7 +166,7 @@ impl<'t> Reader<'_, 't> {
         let source = self.sources.get(&*factory).copied().or_else(imported).cloned().unwrap_or_default();
         self.bind(name.text(), &source, Some(&factory), None);
         for local in props {
-            let made = Made { source: source.clone(), factory: Some(factory.clone()), member: None };
+            let made = VariableAlias { source: source.clone(), factory: Some(factory.clone()), member: None };
             self.bindings.bind(format!("{local}.{}", name.text()).into(), made);
         }
     }
@@ -190,7 +178,7 @@ impl<'t> Reader<'_, 't> {
             return self.holders.push((name, value.text()));
         }
         // What a function loads for itself holds in that function only.
-        if local_require_binding(self.index, declarator).is_some() {
+        if local_require_binding(declarator).is_some() {
             return;
         }
         if let Some((source, bound)) = required_members(name, value) {
@@ -210,7 +198,7 @@ impl<'t> Reader<'_, 't> {
             return;
         };
         // `inject(ClubService)` gives a `ClubService`, and nothing of the module that `inject` comes from.
-        if !is_class && container_lookup(self.index, value).is_some() {
+        if !is_class && container_lookup(value).is_some() {
             return;
         }
         // What a query gives sends the request again that a function of the project describes, so that is its factory.
@@ -327,7 +315,7 @@ fn bind_setup_returns<'t>(index: &Index<'t>, bindings: &mut Bindings<'t>) {
         let setup = if node.is(k.method_definition) {
             Some(node).filter(|node| node.text_of(f.name) == Some("setup"))
         } else {
-            node.child(f.value).filter(|value| node.text_of(f.key) == Some("setup") && value.is_one_of(&[k.function_expression, k.arrow_function]))
+            node.child(f.value).filter(|value| node.text_of(f.key) == Some("setup") && is_function_expression(*value))
         };
         let Some(object) = setup.and_then(|setup| setup.child_of(f.body, k.statement_block)).and_then(returned).filter(|value| value.is(k.object)) else {
             continue;
@@ -350,7 +338,7 @@ fn bind_setup_returns<'t>(index: &Index<'t>, bindings: &mut Bindings<'t>) {
                 let member = value.text_of(f.property).filter(|member| !member.is_empty());
                 let held = bindings.held(object.text()).filter(|held| held.member.is_none()).cloned();
                 if let (Some(held), Some(member)) = (held, member) {
-                    bindings.bind(key.text().into(), Made { member: Some(member.into()), ..held });
+                    bindings.bind(key.text().into(), VariableAlias { member: Some(member.into()), ..held });
                 }
             }
         }
@@ -398,12 +386,9 @@ mod tests {
         with_tree(text, |index| {
             let imports = extract_imports(index, false);
             let found = extract_js_variable_aliases(index, &imports);
-            let line = |(name, alias): &(Text, VariableAlias)| match alias {
-                VariableAlias::Of(source) => format!("{name} {source}"),
-                VariableAlias::Made { source, factory, member } => {
-                    let factory = factory.as_ref().map_or(String::new(), |factory| format!(" < {factory}"));
-                    format!("{name} {source}{factory}{}", member.as_ref().map_or(String::new(), |member| format!(" . {member}")))
-                }
+            let line = |(name, VariableAlias { source, factory, member }): &(Text, VariableAlias)| {
+                let factory = factory.as_ref().map_or(String::new(), |factory| format!(" < {factory}"));
+                format!("{name} {source}{factory}{}", member.as_ref().map_or(String::new(), |member| format!(" . {member}")))
             };
             found.rows().into_iter().map(line).collect()
         })

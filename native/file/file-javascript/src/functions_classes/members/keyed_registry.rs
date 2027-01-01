@@ -1,5 +1,6 @@
 //! Handlers that are registered under a constant, and the functions that name it.
 
+use crate::shared::node_helpers::{first_given, is_function_expression};
 use std::cell::OnceCell;
 
 use file_tree::Node;
@@ -9,8 +10,8 @@ use crate::functions_classes::origins::span_columns;
 use crate::functions_classes::reader::parse_js_arrow_or_expr;
 use crate::index::Index;
 use crate::name_binding::declared_field;
-use crate::records::{Call, Calls, Function, Text};
-use crate::shared::call_graph::extract_calls;
+use crate::records::{Calls, Function, Text};
+use crate::shared::call_graph::{call_at, extract_calls};
 use crate::syntax::{fields, kinds, Steps};
 
 /// `handleThunks({ [SIGN_PLAYER]: createHandler('/players') })` and `const signPlayer = createThunk(SIGN_PLAYER)` have only the constant in
@@ -31,13 +32,13 @@ pub(super) fn extract_keyed_registry<'t>(index: &Index<'t>, functions: &mut Vec<
             continue;
         }
         let name: Text = ["[", constant, "]"].concat().into();
-        if value.is_one_of(&[k.arrow_function, k.function_expression]) {
+        if is_function_expression(value) {
             let handler = parse_js_arrow_or_expr(index, name, value, false, None);
             functions.push(Function { line: index.line(pair), column: Some(index.column(pair)), ..handler });
         } else if value.is(k.call_expression) {
             functions.push(calling(index, name, pair, false, extract_calls(index, Some(value), None)));
         } else if value.is(k.identifier) {
-            let mut call = call_of(index, value.text().into(), value);
+            let mut call = call_at(index, value.text().into(), value);
             declared_field(index, &mut call, value, value.text());
             functions.push(calling(index, name, pair, false, vec![call].into()));
         } else {
@@ -51,10 +52,10 @@ pub(super) fn extract_keyed_registry<'t>(index: &Index<'t>, functions: &mut Vec<
     let named: LookupSet<Text> = functions.iter().map(|function| function.name.clone()).collect();
     for declarator in index.of(k.variable_declarator) {
         let Some(name) = declarator.child_of(f.name, k.identifier).map(Node::text).filter(|name| !named.contains(*name)) else { continue };
-        let first = declarator.child_of(f.value, k.call_expression).and_then(|call| call.child(f.arguments)?.named_child(0));
+        let first = declarator.child_of(f.value, k.call_expression).and_then(|call| first_given(call));
         let Some(first) = first.filter(|first| first.is(k.identifier) && keys.contains(first.text())) else { continue };
         let is_exported = declarator.parent().and_then(Node::parent).is_some_and(|around| around.is(k.export_statement));
-        let call = call_of(index, ["[", first.text(), "]"].concat().into(), first);
+        let call = call_at(index, ["[", first.text(), "]"].concat().into(), first);
         functions.push(calling(index, name.into(), declarator, is_exported, vec![call].into()));
     }
 }
@@ -80,10 +81,6 @@ fn calling<'t>(index: &Index<'t>, name: Text<'t>, node: Node<'t>, is_exported: b
         end_column: Some(end_column),
         ..Function::default()
     }
-}
-
-fn call_of<'t>(index: &Index<'t>, name: Text<'t>, at: Node<'t>) -> Call<'t> {
-    Call { name, line: index.line(at), column: Some(index.column(at)), ..Call::default() }
 }
 
 #[cfg(test)]

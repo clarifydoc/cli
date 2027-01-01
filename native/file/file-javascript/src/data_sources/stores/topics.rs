@@ -8,7 +8,7 @@ use model::trim;
 use super::MqttTopic;
 use crate::data_sources::requests::{declared_param_in_scope, literal_string};
 use crate::index::Index;
-use crate::node_utils::is_name;
+use crate::node_utils::{is_capital, is_dotted, is_name};
 use crate::records::Text;
 use crate::shared::node_helpers::unwrap_expression;
 use crate::syntax::{kinds, Steps};
@@ -47,7 +47,7 @@ pub fn subscribed<'t>(index: &Index<'t>, client: &str) -> Vec<MqttTopic<'t>> {
 // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.mqttTopic@63df02414283
 pub fn given<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<MqttTopic<'t>> {
     let k = kinds();
-    if let Some(template) = unwrap_expression(index, node).filter(|node| node.is(k.template_string)) {
+    if let Some(template) = unwrap_expression(node).filter(|node| node.is(k.template_string)) {
         let parts = template.children().filter(|part| part.text() != "`" || part.is_named());
         let topic: String = parts
             .map(|part| {
@@ -57,7 +57,7 @@ pub fn given<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<MqttTopic<
             .collect();
         return (!topic.is_empty()).then(|| of_text(topic));
     }
-    if let Some(topic) = literal_string(index, node).filter(|topic| !topic.is_empty()) {
+    if let Some(topic) = literal_string(node).filter(|topic| !topic.is_empty()) {
         return Some(of_text(topic));
     }
     let name = node.filter(|node| node.is_one_of(&[k.identifier, k.member_expression]))?;
@@ -77,12 +77,11 @@ fn named<'t>(index: &Index<'t>, name: &'t str) -> Option<MqttTopic<'t>> {
     if let Some(topic) = constant(index, name).filter(|topic| !topic.is_empty()) {
         return Some(of_text(topic));
     }
-    if !js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").test(name) {
+    if !is_dotted(name) {
         return None;
     }
     let head = name.split('.').next().unwrap_or_default();
-    let is_known_elsewhere =
-        index.imported_databases().project_names.contains(head) || (name.contains('.') && head.starts_with(|c: char| c.is_ascii_uppercase()));
+    let is_known_elsewhere = index.imported_databases().project_names.contains(head) || (name.contains('.') && is_capital(head));
     is_known_elsewhere.then(|| MqttTopic { target: None, reference: Some(name.into()) })
 }
 

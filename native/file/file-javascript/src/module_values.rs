@@ -1,13 +1,14 @@
 //! Names of a module that stand for a text.
 
+use crate::node_utils::is_key;
 use file_tree::Node;
 use js_regex::{js_regex, units};
 use lookup::LookupMap;
 
 use crate::index::Index;
 use crate::records::{Keyed, Text};
-use crate::shared::node_helpers::unquoted;
-use crate::string_constants::{is_key, members_of_enum};
+use crate::shared::node_helpers::{declarators, declared_by, declares_variables, unquoted, untyped};
+use crate::string_constants::members_of_enum;
 use crate::syntax::{fields, kinds, Steps};
 use crate::url_expr::render_url_expr;
 
@@ -110,21 +111,21 @@ fn values_of_module<'t>(index: &Index<'t>, enums: &Values<'t>) -> Values<'t> {
     let mut values = Values::default();
     let mut default_of = None;
     for statement in index.tree.root().named_children() {
-        let declared = if statement.is(k.export_statement) { statement.child(f.declaration) } else { Some(statement) };
+        let declared = declared_by(statement);
         let Some(declared) = declared else {
             // `import urls from "./urls"; urls.clubs` reads `default.clubs`, of an object that stands there or that is named.
             let exported = statement.child(f.value);
             if exported.is_some_and(|exported| exported.is(k.object)) {
-                collect(index, enums, &mut values, "default".into(), exported, 0);
+                collect(enums, &mut values, "default".into(), exported, 0);
             } else if let Some(name) = exported.filter(|exported| exported.is(k.identifier)) {
                 default_of = Some(name.text());
             }
             continue;
         };
-        if declared.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
-            for declarator in declared.named_children().filter(|child| child.is(k.variable_declarator)) {
+        if declares_variables(declared) {
+            for declarator in declarators(declared) {
                 if let Some(name) = declarator.child_of(f.name, k.identifier) {
-                    collect(index, enums, &mut values, name.text().into(), declarator.child(f.value), 0);
+                    collect(enums, &mut values, name.text().into(), declarator.child(f.value), 0);
                 }
             }
         }
@@ -138,11 +139,11 @@ fn values_of_module<'t>(index: &Index<'t>, enums: &Values<'t>) -> Values<'t> {
 }
 
 /// Takes a value, or those in an object. It calls itself for the objects in one, three levels deep.
-fn collect<'t>(index: &Index<'t>, enums: &Values<'t>, values: &mut Values<'t>, key: Text<'t>, value: Option<Node<'t>>, depth: usize) {
+fn collect<'t>(enums: &Values<'t>, values: &mut Values<'t>, key: Text<'t>, value: Option<Node<'t>>, depth: usize) {
     let (k, f) = (kinds(), fields());
-    let value = value.and_then(|value| value.under(&[k.as_expression, k.satisfies_expression, k.parenthesized_expression]));
+    let value = value.and_then(untyped);
     if !value.is_some_and(|value| value.is(k.object)) {
-        if let Some(text) = render_url_expr(index, value).filter(|text| units(text) <= 300) {
+        if let Some(text) = render_url_expr(value).filter(|text| units(text) <= 300) {
             values.set(key, text);
         }
         return;
@@ -159,7 +160,7 @@ fn collect<'t>(index: &Index<'t>, enums: &Values<'t>, values: &mut Values<'t>, k
                 written.text()
             };
             if is_key(name) {
-                collect(index, enums, values, format!("{key}.{name}").into(), member.child(f.value), depth + 1);
+                collect(enums, values, format!("{key}.{name}").into(), member.child(f.value), depth + 1);
             }
         }
     }

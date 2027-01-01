@@ -1,14 +1,14 @@
 //! What a component gives to all below it under a key, and what one below takes: `provide('transfer', onTransfer)` and
 //! `const transfer = inject('transfer')`. Vue looks the key up while the page runs, so only the key joins the two.
 
+use crate::reactive_cells::parts::is_of_vue;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
 
 use crate::index::Index;
-use crate::reactive_cells::parts::arguments_of;
 use crate::records::{ContextValue, Text};
-use crate::shared::node_helpers::{literal_string, unquoted};
+use crate::shared::node_helpers::{arguments_of, plain_string, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A function that is given and one that is taken, and the same for a value by its type.
@@ -69,7 +69,7 @@ fn taken_apart<'t>(index: &Index<'t>) -> LookupMap<&'t str, (&'t str, &'t str)> 
 // port: src/extractors/plugins/javascript/provide-inject.ts#contextValueOf@3d57b013ccdb
 fn function_by_key<'t>(index: &Index<'t>, call: Node<'t>, gives: bool, arguments: &[Node<'t>]) -> Option<ContextValue<'t>> {
     let (k, f) = (kinds(), fields());
-    let key = written_key(index, arguments.first().copied())?;
+    let key = written_key(arguments.first().copied())?;
     let line = index.line(call);
     if !gives {
         return Some(ContextValue { kind: "inject", key, name: holder_of(call)?.into(), line, ..ContextValue::default() });
@@ -98,7 +98,7 @@ fn holder_of<'t>(value: Node<'t>) -> Option<&'t str> {
 fn value_by_type<'t>(index: &Index<'t>, call: Node<'t>, gives: bool, arguments: &[Node<'t>]) -> Option<ContextValue<'t>> {
     let (k, f) = (kinds(), fields());
     let first = arguments.first().copied();
-    let (key, key_ref) = match written_key(index, first) {
+    let (key, key_ref) = match written_key(first) {
         Some(key) => (key, false),
         None => (first.filter(|key| key.is(k.identifier) && !key.text().is_empty())?.text().into(), true),
     };
@@ -117,21 +117,19 @@ fn value_by_type<'t>(index: &Index<'t>, call: Node<'t>, gives: bool, arguments: 
 /// Whether the file imports a name from a module that is not one of Vue's.
 ///
 // port: src/extractors/plugins/javascript/provide-inject.ts#importedFromElsewhere@1fa00a6d71e9
-// port: src/extractors/plugins/javascript/provide-inject.ts#VUE_SOURCE@d1529bcaf0de
 fn imported_from_elsewhere(index: &Index, name: &str) -> bool {
     let (k, f) = (kinds(), fields());
     index.tree.root().named_children().filter(|statement| statement.is(k.import_statement)).any(|import| {
         let source = unquoted(import.text_of(f.source).unwrap_or_default());
-        !js_regex!(r"^(?:vue|@vue\/[\w-]+|@vueuse\/[\w-]+|#imports|nuxt\/app|#app)$").test(source)
-            && index.below(import, k.identifier).any(|identifier| identifier.text() == name)
+        !is_of_vue(source) && index.below(import, k.identifier).any(|identifier| identifier.text() == name)
     })
 }
 
 /// A key that is a string.
 ///
 // port: src/extractors/plugins/javascript/provide-inject.ts#literalKey@cf74bba0419f
-fn written_key<'t>(index: &Index<'t>, argument: Option<Node<'t>>) -> Option<Text<'t>> {
-    literal_string(index, argument, false, false).filter(|key| !key.is_empty())
+fn written_key<'t>(argument: Option<Node<'t>>) -> Option<Text<'t>> {
+    plain_string(argument).filter(|key| !key.is_empty())
 }
 
 #[cfg(test)]

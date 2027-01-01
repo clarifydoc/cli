@@ -15,7 +15,7 @@ use crate::index::Index;
 use crate::node_utils::{is_name, key_of, pairs_of};
 use crate::per_node::PerNode;
 use crate::records::{ScopeRegistration, Text};
-use crate::shared::node_helpers::{enclosing_function_node, literal_string};
+use crate::shared::node_helpers::{enclosing_function_node, parameter_list, plain_string};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The methods of a module that register a function the injector calls.
@@ -108,11 +108,6 @@ fn without_comments(node: Option<Node<'_>>) -> Vec<Node<'_>> {
     node.into_iter().flat_map(Node::named_children).filter(|child| !child.is(kinds().comment)).collect()
 }
 
-// port: src/extractors/plugins/javascript/angularjs.ts#paramsOf@2411c4024d31
-fn params_of(function: Node<'_>) -> Option<Node<'_>> {
-    function.child(fields().parameters).or_else(|| function.child(fields().parameter))
-}
-
 /// The first function of each name.
 ///
 // port: src/extractors/plugins/javascript/angularjs.ts#declaredFunctions@bf9d1e77e01f
@@ -137,15 +132,15 @@ fn inject_arrays_of<'t>(index: &Index<'t>) -> LookupMap<Text<'t>, Vec<Text<'t>>>
         let left = without_space(left.text());
         let Some(name) = left.strip_suffix(".$inject") else { continue };
         if let Some(array) = assignment.child_of(f.right, k.array) {
-            arrays.entry(Text::Owned(name.to_owned())).or_insert_with(|| strings_of(index, &without_comments(Some(array))));
+            arrays.entry(Text::Owned(name.to_owned())).or_insert_with(|| strings_of(&without_comments(Some(array))));
         }
     }
     arrays
 }
 
 /// What the strings hold, and an empty text for all else.
-fn strings_of<'t>(index: &Index<'t>, nodes: &[Node<'t>]) -> Vec<Text<'t>> {
-    nodes.iter().map(|node| literal_string(index, Some(*node), false, false).unwrap_or_default()).collect()
+fn strings_of<'t>(nodes: &[Node<'t>]) -> Vec<Text<'t>> {
+    nodes.iter().map(|node| plain_string(Some(*node)).unwrap_or_default()).collect()
 }
 
 // port: src/extractors/plugins/javascript/angularjs.ts#factsOf@ed6ac977fc33
@@ -176,7 +171,7 @@ pub fn facts_of<'t>(index: &Index<'t>) -> AngularFacts<'t> {
         }
         let arguments = without_comments(call.child(f.arguments));
         let has_name = !matches!(kind, "run" | "config");
-        let name = arguments.first().filter(|_| has_name).and_then(|name| literal_string(index, Some(*name), false, false));
+        let name = arguments.first().filter(|_| has_name).and_then(|name| plain_string(Some(*name)));
         if has_name && name.as_ref().is_none_or(|name| name.is_empty()) {
             continue;
         }
@@ -184,7 +179,7 @@ pub fn facts_of<'t>(index: &Index<'t>) -> AngularFacts<'t> {
         let (mut target, mut annotation) = (Some(value), None);
         if value.is(k.array) {
             let items = without_comments(Some(value));
-            annotation = Some(strings_of(index, &items[..items.len().saturating_sub(1)]));
+            annotation = Some(strings_of(&items[..items.len().saturating_sub(1)]));
             target = items.last().copied();
         }
         let ident = target.filter(|target| target.is(k.identifier)).map(Node::text);
@@ -194,7 +189,7 @@ pub fn facts_of<'t>(index: &Index<'t>) -> AngularFacts<'t> {
         };
         if !is_rooted {
             let of_framework = |names: &str| js_regex!(r"(?:^|[^\w$])\$[A-Za-z]").test(names);
-            let written = function.and_then(params_of).map(Node::text);
+            let written = function.and_then(parameter_list).map(Node::text);
             if !annotation.iter().flatten().map(|name| &**name).chain(written).any(of_framework) {
                 continue;
             }
@@ -217,7 +212,7 @@ fn injected_names<'t>(index: &Index<'t>, function: Node<'t>) -> Option<Vec<Text<
     let facts = index.angular();
     let registration = facts.by_function.get(&function.index()).map(|at| &facts.registrations[*at]);
     let own = || {
-        let Some(params) = params_of(function) else { return Vec::new() };
+        let Some(params) = parameter_list(function) else { return Vec::new() };
         if params.is(kinds().identifier) {
             return vec![params.text().into()];
         }
@@ -284,15 +279,15 @@ pub fn angular_member<'t>(index: &Index<'t>, function: Node<'t>) -> Option<Angul
     };
     if parent.is(k.assignment_expression) && parent.child(f.right) == Some(function) {
         let left = parent.child_of(f.left, k.member_expression)?;
-        let host = enclosing_function_node(index, parent)?;
+        let host = enclosing_function_node(parent)?;
         let (owner, member) = (registered(host)?, left.text_of(f.property).filter(|member| is_name(member))?);
         return owners_in(index, host).contains(left.text_of(f.object)?).then(|| AngularMember { owner, member: member.into(), host });
     }
     if parent.is(k.pair) {
         let object = parent.parent().filter(|object| object.is(k.object))?;
         let returned = object.parent().filter(|returned| returned.is(k.return_statement))?;
-        let host = enclosing_function_node(index, returned)?;
-        return Some(AngularMember { owner: registered(host)?, member: key_of(index, parent).filter(|key| is_name(key))?, host });
+        let host = enclosing_function_node(returned)?;
+        return Some(AngularMember { owner: registered(host)?, member: key_of(parent).filter(|key| is_name(key))?, host });
     }
     None
 }
@@ -310,7 +305,7 @@ pub fn extract_scope_registrations<'t>(index: &Index<'t>) -> Vec<ScopeRegistrati
                 continue;
             }
             let arguments = without_comments(call.child(f.arguments));
-            if let Some(name) = literal_string(index, arguments.first().copied(), false, false).filter(|name| !name.is_empty()) {
+            if let Some(name) = plain_string(arguments.first().copied()).filter(|name| !name.is_empty()) {
                 let value = arguments.get(1).filter(|value| value.is(k.identifier)).map(|value| value.text().into());
                 rows.push(ScopeRegistration { kind: "component", name, value, line: index.line(call) });
             }
@@ -326,10 +321,10 @@ pub fn extract_scope_registrations<'t>(index: &Index<'t>) -> Vec<ScopeRegistrati
     }
     if index.text.contains("templateUrl") {
         for object in index.of(k.object) {
-            let pairs = pairs_of(index, object);
+            let pairs = pairs_of(object);
             let stated = |key: &str| {
                 let value = pairs.iter().find(|(name, _)| name == key)?.1;
-                literal_string(index, Some(value), false, false).filter(|text| !text.is_empty())
+                plain_string(Some(value)).filter(|text| !text.is_empty())
             };
             let (Some(template), Some(controller)) = (stated("templateUrl"), stated("controller")) else { continue };
             // `ClubCtrl as club`.

@@ -1,5 +1,6 @@
 //! Whether a call on an object is one on a table: what the names of its chain say, and what the file loads.
 
+use crate::node_utils::is_capital;
 use file_tree::Node;
 use js_regex::js_regex;
 use model::trim;
@@ -111,7 +112,7 @@ pub fn model_of_document<'t>(index: &Index<'t>, node: Node<'t>, name: &str) -> O
     if value.is(k.await_expression) {
         value = value.named_child(0)?;
     }
-    let is_class = |name: &Node| name.is(k.identifier) && name.text().starts_with(|c: char| c.is_ascii_uppercase());
+    let is_class = |name: &Node| name.is(k.identifier) && is_capital(name.text());
     if value.is(k.new_expression) {
         return value.child(f.constructor).filter(is_class).map(|class| class.text().into());
     }
@@ -154,7 +155,7 @@ pub fn is_of_schema(chain: &str) -> bool {
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#isHandleValueCall@90c330f5fd54
 // port: src/extractors/plugins/javascript/data-sources.ts#PRISMA_CHAIN@9464e58c2b68
-pub fn is_of_value<'t>(index: &Index<'t>, chain: &str, call: Node<'t>) -> bool {
+pub fn is_of_value<'t>(chain: &str, call: Node<'t>) -> bool {
     let head = &*chain_head(chain);
     if of_member(head) {
         return true;
@@ -163,9 +164,9 @@ pub fn is_of_value<'t>(index: &Index<'t>, chain: &str, call: Node<'t>) -> bool {
     if !joins && !builds(head) {
         return false;
     }
-    let argument = argument_nodes(index, first_call(call)).first().copied();
+    let argument = argument_nodes(first_call(call)).first().copied();
     if joins {
-        let separator = literal_string(index, argument);
+        let separator = literal_string(argument);
         return argument.is_none() || separator.is_some_and(|separator| !js_regex!(r"^[A-Za-z_][\w.]*$").test(&*separator));
     }
     if head.ends_with(".fn.count") && argument.is_none_or(|argument| argument.is(kinds().object)) {

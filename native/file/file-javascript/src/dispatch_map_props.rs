@@ -3,6 +3,7 @@
 //! `const ACTIONS = { save: saveClub }` with `<ClubTable actions={ACTIONS} />`: the component calls `props.actions.save(row)`,
 //! so each function of the table is a property of its own (`actions.save`). A function that the file loads says where from.
 
+use crate::shared::node_helpers::declared_by;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
@@ -131,10 +132,10 @@ pub fn dispatch_map_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> Opt
     let (k, f) = (kinds(), fields());
     let blocks = site.around().filter(|around| around.is_one_of(&[k.statement_block, k.program]));
     let statements = blocks.flat_map(Node::named_children);
-    let declarations = statements.filter_map(|statement| if statement.is(k.export_statement) { statement.child(f.declaration) } else { Some(statement) });
+    let declarations = statements.filter_map(declared_by);
     let mut declared = declarations.filter(|declaration| declaration.is(k.lexical_declaration)).flat_map(Node::named_children);
     let declaration = declared.find(|declaration| declaration.is(k.variable_declarator) && declaration.text_of(f.name) == Some(name))?;
-    let held = dispatch_map_entries(index, declaration)?.entries.into_iter().filter_map(|entry| {
+    let held = dispatch_map_entries(declaration)?.entries.into_iter().filter_map(|entry| {
         let function = entry.value.text();
         if !is_name(function) || !names_function(index, entry.value, function) {
             return None;

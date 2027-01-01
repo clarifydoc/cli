@@ -8,7 +8,6 @@ use file_core::docs::one_spaced;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
-use model::trim;
 
 use self::addresses::{
     decorated_path, descriptor_url, is_address_param, is_resolvable, leading_base_text, named_base_path, strip_url_base, this_method_call, url_object_argument,
@@ -19,16 +18,15 @@ use crate::block_scope::owns_block;
 use crate::functions_classes::bodies::{initializer_local, member_copy_local, scan_body, TypedLocal};
 use crate::index::{Index, Names};
 use crate::mentions::places;
-use crate::node_utils::is_name;
+use crate::node_utils::{is_dotted, is_name};
 use crate::records::{Class, EntryOf, Function, Lines, Local, Param, RequestDescriptor, RequestParam, Text};
 use crate::request_access::{scan_request_access, REQUEST_PARAM_NAMES};
-use crate::shared::node_helpers::{unquoted, unwrap_parenthesized};
+use crate::shared::node_helpers::{declares_variables, given, is_function_expression, unquoted, unwrap_parenthesized};
 use crate::shared::type_parameter_bounds::type_parameter_names_of;
 use crate::shared::value_resolver::{fold_value, FoldOptions, Scope, Unknown, ValueExpr};
 use crate::syntax::{fields, kinds, Steps};
 use crate::type_binders::alias_type_names;
 use crate::value_capture::ast_to_value_expr;
-use crate::wrapped_functions::is_function_expression;
 
 mod own_kinds {
     file_tree::kinds! {
@@ -86,7 +84,7 @@ pub fn assigned_arms<'t>(index: &Index<'t>, declarator: Node<'t>, children: &[No
     let (k, f) = (kinds(), fields());
     let [named] = children else { return None };
     let name = Some(named.text()).filter(|name| !name.is_empty())?;
-    let declaration = declarator.parent().filter(|declaration| declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]))?;
+    let declaration = declarator.parent().filter(|declaration| declares_variables(*declaration))?;
     let mut next = declaration.next_named_sibling().filter(|_| declaration.named_children().nth(1).is_none())?;
     while next.is(k.comment) {
         next = next.next_named_sibling()?;
@@ -260,7 +258,7 @@ pub fn extract_url_templates<'t>(index: &Index<'t>, body: Option<Node<'t>>, para
     let scope = locals.named.iter().map(|name| (*name, locals.values.get(name).copied()));
     let mut bound = Scope::default();
     for (name, value) in scope {
-        bound.insert(name.into(), Some(ast_to_value_expr(index, value, false)));
+        bound.insert(name.into(), Some(ast_to_value_expr(value, false)));
     }
     let mut addresses = Addresses { index, params: param_names, scope: bound, is_rewritten: false, found: Vec::new() };
     for returned in returns {
@@ -296,16 +294,16 @@ impl<'t> Addresses<'_, 't> {
         let name = is_name(returned).then(|| returned.text());
         let first_value = name.and_then(|name| locals.values.get(name)).copied();
         if out.base.as_ref().and_then(Option::as_deref).is_none_or(str::is_empty) {
-            out.base = Some(leading_base_text(self.index, first_value.unwrap_or(returned)));
+            out.base = Some(leading_base_text(first_value.unwrap_or(returned)));
         }
         if let (Some(name), Some(value)) = (name, first_value) {
-            let start = ast_to_value_expr(self.index, Some(value), false);
+            let start = ast_to_value_expr(Some(value), false);
             if let Some(given) = locals.reassigns.get(name) {
-                return reassigned_values(self.index, name, start, given).any(|value| self.push_folded(&value, true));
+                return reassigned_values(name, start, given).any(|value| self.push_folded(&value, true));
             }
             if let Some(appends) = locals.appends.get(name) {
                 return append_variants(appends).any(|added| {
-                    let parts = added.into_iter().map(|part| ast_to_value_expr(self.index, Some(part), false));
+                    let parts = added.into_iter().map(|part| ast_to_value_expr(Some(part), false));
                     self.push_folded(&ValueExpr::Concat(std::iter::once(start.clone()).chain(parts).collect()), false)
                 });
             }
@@ -313,11 +311,11 @@ impl<'t> Addresses<'_, 't> {
         // A name that only the branches give a value: one address for each of its values.
         let branched = locals.assigned.iter().find(|(name, _)| stands_in(returned.text(), name));
         ternary_arms(returned, 0).into_iter().any(|arm| {
-            let arm = ast_to_value_expr(self.index, Some(decorated_path(arm).unwrap_or(arm)), false);
+            let arm = ast_to_value_expr(Some(decorated_path(arm).unwrap_or(arm)), false);
             let Some((name, values)) = branched else { return self.push_folded(&arm, false) };
             let before = self.scope.remove(*name);
             let is_full = values.iter().flat_map(|value| ternary_arms(*value, 0)).any(|value| {
-                self.scope.insert((*name).into(), Some(ast_to_value_expr(self.index, Some(value), false)));
+                self.scope.insert((*name).into(), Some(ast_to_value_expr(Some(value), false)));
                 self.push_folded(&arm, false)
             });
             self.scope.remove(*name);
@@ -415,13 +413,6 @@ pub fn url_template_record<'t>(templates: Vec<Text<'t>>, found: UrlTemplateFound
     }
 }
 
-/// The name of a type without what it is given: `Repository` of `Repository<Club>`.
-///
-// port: src/extractors/plugins/javascript/functions-classes.ts#bareTypeName@f2f690c6f86d
-pub fn bare_type_name<'t>(text: &'t str) -> Text<'t> {
-    trim(text.split_once('<').map_or(text, |(name, _)| name)).into()
-}
-
 /// The decorators that are children of a field or a parameter, without their `@` and on one line.
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#childDecorators@1d4a39b24f7b
@@ -477,7 +468,7 @@ pub fn vue_component_options<'t>(value: Node<'t>) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
     let options = if value.is(k.call_expression) {
         value.text_of(f.function).filter(|called| matches!(*called, "defineComponent" | "Vue.extend" | "defineNuxtComponent"))?;
-        value.child(f.arguments)?.named_children().find(|argument| argument.is(k.object))
+        given(value).find(|argument| argument.is(k.object))
     } else {
         Some(value)
     };
@@ -526,18 +517,18 @@ pub fn action_key_name<'t>(key: Option<Node<'t>>) -> Option<Text<'t>> {
     let constant = key.filter(|key| key.is(kinds().computed_property_name));
     let Some(constant) = constant else { return object_key_name(key) };
     let name = constant.named_child(0)?.text();
-    js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").test(name).then(|| ["[", name, "]"].concat().into())
+    is_dotted(name).then(|| ["[", name, "]"].concat().into())
 }
 
 /// The store of `const useClubStore = defineStore("club", …)`. What the function gives is an instance of a class of its own, whose
 /// members are those of the options or what the function of the store returns.
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#piniaStoreOf@fa44daf81f5c
-pub fn pinia_store_of<'t>(_: &Index<'t>, declarator: Node<'t>) -> Option<PiniaStore<'t>> {
+pub fn pinia_store_of<'t>(declarator: Node<'t>) -> Option<PiniaStore<'t>> {
     let (k, f) = (kinds(), fields());
     let binding = declarator.child_of(f.name, k.identifier)?.text();
     let call = declarator.child_of(f.value, k.call_expression).filter(|call| call.text_of(f.function) == Some("defineStore"))?;
-    let handed = || call.child(f.arguments).into_iter().flat_map(Node::named_children);
+    let handed = || given(call);
     let (options, setup) = (handed().find(|argument| argument.is(k.object)), handed().find(|argument| is_function_expression(*argument)));
     (options.is_some() || setup.is_some()).then(|| PiniaStore { binding, class_name: store_class_name(binding), options, setup })
 }
@@ -616,9 +607,9 @@ pub fn function_type_of<'t>(member: Node<'t>) -> Option<Node<'t>> {
 /// An interface, or what reads as one, with the names of its type parameters.
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#interfaceInfo@72605a6d0392
-pub fn interface_info<'t>(index: &Index<'t>, written: Class<'t>, node: Node<'t>) -> Class<'t> {
+pub fn interface_info<'t>(written: Class<'t>, node: Node<'t>) -> Class<'t> {
     let is_alias = node.is(kinds().type_alias_declaration);
-    let type_parameter_names = if is_alias { alias_type_names(index, node) } else { type_parameter_names_of(index, node) };
+    let type_parameter_names = if is_alias { alias_type_names(node) } else { type_parameter_names_of(node) };
     Class { type_parameter_names, ..written }
 }
 

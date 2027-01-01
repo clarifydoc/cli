@@ -8,6 +8,7 @@
 //! What guards or wraps every route of an application is a fact: `app.useGlobalGuards(new KitGuard())` where the application is
 //! made, or `{ provide: APP_GUARD, useClass: KitGuard }` in a module.
 
+use crate::node_utils::is_capital;
 use file_core::{disables_filter, Guard};
 use file_tree::Node;
 use js_regex::js_regex;
@@ -16,11 +17,11 @@ use model::{trim, trim_start, without_space, Literal, Writer};
 
 use crate::index::Index;
 use crate::records::{Filter, Json, RequestParam, Response, Route, RouteFact, Text};
-use crate::routes::objects::{key_of_text, pairs, property};
+use crate::routes::objects::{pairs, property};
 use crate::routes::path_helpers::is_constant_name;
 use crate::shared::class_guards::{collect_class_guard_facts, Declared, GuardedClass, Says};
 use crate::shared::inherited_routes::{collect_inherited_route_facts, RoutedClass};
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{declarators, first_given, given, strip_quotes, without_quote_marks};
 use crate::shared::route_metadata::{apply_route_meta, bound_param, guard_middleware_calls, inferred_param};
 use crate::shared::route_paths::join_rooted_path;
 use crate::syntax::{fields, kinds, Steps};
@@ -127,7 +128,7 @@ fn first_text<'t>(node: Node<'t>) -> Option<&'t str> {
 
 // port: src/extractors/plugins/javascript/routes/nestjs.ts#firstString@87e6118ba257
 fn first_string<'t>(call: Node<'t>) -> Option<&'t str> {
-    given(call).next().and_then(first_text)
+    first_given(call).and_then(first_text)
 }
 
 /// All strings that a call is given, those in a list too.
@@ -154,7 +155,7 @@ fn text_field<'t>(object: Node<'t>, key: &str) -> Option<&'t str> {
 ///
 // port: src/extractors/plugins/javascript/routes/nestjs.ts#objectField@6b423db71109
 fn field<'t>(object: Node<'t>, key: &str) -> Option<Node<'t>> {
-    let bare = |name: Node<'t>| if is_text(&name) { strip_quotes(name.text()) } else { key_of_text(name.text()) };
+    let bare = |name: Node<'t>| if is_text(&name) { strip_quotes(name.text()) } else { without_quote_marks(name.text()) };
     pairs(object).find(|pair| pair.child(fields().key).map(bare) == Some(key))?.child(fields().value)
 }
 
@@ -171,7 +172,7 @@ struct Written<'t> {
 // port: src/extractors/plugins/javascript/routes/nestjs.ts#pathArgs@23eea4148aee
 fn paths_of<'t>(call: Node<'t>) -> Vec<Written<'t>> {
     let k = kinds();
-    let Some(first) = given(call).next() else { return vec![Written::default()] };
+    let Some(first) = first_given(call) else { return vec![Written::default()] };
     let template = |template: Text<'t>| Some(Written { path: "", template: Some(template) });
     let one = |node: Node<'t>| {
         if node.is(k.string) {
@@ -201,10 +202,6 @@ fn paths_of<'t>(call: Node<'t>) -> Vec<Written<'t>> {
     one(first).or_else(|| template(["${", &first.text().replace(['{', '}'], ""), "}"].concat().into())).into_iter().collect()
 }
 
-fn starts_large(name: &str) -> bool {
-    name.starts_with(|first: char| first.is_ascii_uppercase())
-}
-
 /// The class of a guard that is given: `KitGuard`, `new KitGuard()`, `AuthGuard('jwt')`.
 ///
 // port: src/extractors/plugins/javascript/routes/nestjs.ts#guardClassArg@db7ea8b47ff4
@@ -222,7 +219,7 @@ fn guard_class<'t>(given: Node<'t>) -> Option<&'t str> {
     } else {
         Some(given).filter(|given| given.is(k.identifier))?
     };
-    Some(name.text()).filter(|name| starts_large(name))
+    Some(name.text()).filter(|name| is_capital(name))
 }
 
 /// The same, and `app.get(KitGuard)`.
@@ -232,8 +229,8 @@ fn global_class<'t>(node: Node<'t>) -> Option<&'t str> {
     let (k, f) = (kinds(), fields());
     guard_class(node).or_else(|| {
         let callee = node.child_of(f.function, k.member_expression).filter(|_| node.is(k.call_expression))?;
-        let first = given(node).next().filter(|first| callee.text_of(f.property) == Some("get") && first.is(k.identifier))?;
-        Some(first.text()).filter(|name| starts_large(name))
+        let first = first_given(node).filter(|first| callee.text_of(f.property) == Some("get") && first.is(k.identifier))?;
+        Some(first.text()).filter(|name| is_capital(name))
     })
 }
 
@@ -339,7 +336,7 @@ fn controller_scope<'t>(decorators: &[Node<'t>]) -> Scope<'t> {
             scope.add(*decorator);
             continue;
         }
-        let first = given(call).next();
+        let first = first_given(call);
         if let Some(options) = first.filter(|first| first.is(k.object)) {
             scope.prefix = text_field(options, "path").unwrap_or_default();
             scope.versions.extend(text_field(options, "version").filter(|version| !version.is_empty()).map(str::to_string));
@@ -410,7 +407,7 @@ fn param_of<'t>(param: Node<'t>, path: &str) -> Option<RequestParam<'t>> {
 fn answer_of<'t>(verb: &str, decorators: &[Node<'t>], method: Option<Node<'t>>) -> Option<Response<'t>> {
     let mut status = (verb == "POST").then_some(201);
     for (_, call) in decorators.iter().filter_map(|decorator| decorator_call(*decorator)).filter(|(name, _)| *name == "HttpCode") {
-        let Some(code) = given(call).next().map(Node::text) else { continue };
+        let Some(code) = first_given(call).map(Node::text) else { continue };
         if code.len() == 3 && code.bytes().all(|digit| digit.is_ascii_digit()) {
             status = code.parse().ok();
         } else if let Some(name) = js_regex!(r"HttpStatus\.(\w+)").first_group(code) {
@@ -425,7 +422,7 @@ fn answer_of<'t>(verb: &str, decorators: &[Node<'t>], method: Option<Node<'t>>) 
 /// The routes of a decorator: one for each path that it gives.
 ///
 // port: src/extractors/plugins/javascript/routes/nestjs.ts#visitNestjsRoute@6439f86887ab
-pub fn visit_nestjs_route<'t>(index: &Index<'t>, node: Node<'t>, routes: &mut Vec<Route<'t>>, _: &mut Vec<RouteFact<'t>>) {
+pub fn visit_nestjs_route<'t>(index: &Index<'t>, node: Node<'t>, routes: &mut Vec<Route<'t>>) {
     let (k, f) = (kinds(), fields());
     if !node.is(k.decorator) {
         return;
@@ -576,7 +573,7 @@ fn provider_lists<'t>(index: &Index<'t>) -> Vec<Node<'t>> {
         return Vec::new();
     }
     let modules = index.of(k.decorator).filter_map(decorator_call).filter(|(name, _)| *name == "Module");
-    let options = modules.filter_map(|(_, call)| given(call).next()).filter(|options| options.is(k.object));
+    let options = modules.filter_map(|(_, call)| first_given(call)).filter(|options| options.is(k.object));
     options.filter_map(|options| field(options, "providers")).filter(|list| list.is(k.array)).collect()
 }
 
@@ -600,7 +597,7 @@ fn named_lists<'t>(index: &Index<'t>) -> LookupMap<&'t str, Node<'t>> {
     let mut lists = LookupMap::new();
     // A declaration gives all its names before anything that stands in their values does.
     for declaration in index.of_kinds(&[k.lexical_declaration, k.variable_declaration]) {
-        for variable in declaration.named_children().filter(|child| child.is(k.variable_declarator)) {
+        for variable in declarators(declaration) {
             let name = variable.text_of(f.name).filter(|name| !name.is_empty());
             if let Some((name, list)) = name.zip(variable.child_of(f.value, k.array)) {
                 lists.insert(name, list);
@@ -654,8 +651,8 @@ mod tests {
 
     fn read(text: &str) -> Vec<String> {
         with_tree(text, |index| {
-            let (mut routes, mut facts) = (Vec::new(), Vec::new());
-            index.tree.nodes().for_each(|node| visit_nestjs_route(index, node, &mut routes, &mut facts));
+            let mut routes = Vec::new();
+            index.tree.nodes().for_each(|node| visit_nestjs_route(index, node, &mut routes));
             let route = |route: &Route| {
                 let params: Vec<_> = route.params.iter().map(|param| format!("{}:{}", param.name, param.binding.unwrap_or("-"))).collect();
                 let filters = route.filters.iter().map(|filter| format!("{}{}", filter.kind, if filter.enabled.is_some() { " off" } else { "" }));
@@ -678,7 +675,7 @@ mod tests {
     fn classes_of(text: &str) -> Vec<String> {
         facts(text, |index, facts| {
             let mut routes = Vec::new();
-            index.tree.nodes().for_each(|node| visit_nestjs_route(index, node, &mut routes, &mut Vec::new()));
+            index.tree.nodes().for_each(|node| visit_nestjs_route(index, node, &mut routes));
             collect_nest_class_guards(index, &routes, facts);
             collect_nest_inherited_routes(index, &routes, facts);
         })

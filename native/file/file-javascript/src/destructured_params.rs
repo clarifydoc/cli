@@ -3,6 +3,7 @@
 //! The name of such a parameter is its pattern as it is written: `({ table, onSave = noop }: { table: Table })`. Here stands which
 //! names it binds and which types its annotation gives them.
 
+use crate::interactive_elements::inside_braces;
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::{LookupMap, LookupSet};
@@ -103,11 +104,6 @@ fn closing_brace(text: &str, from: usize) -> Option<usize> {
         }
     }
     None
-}
-
-/// What stands between the braces of a text that begins and ends with one.
-fn inside_braces(text: &str) -> Option<&str> {
-    trim(text).strip_prefix('{')?.strip_suffix('}')
 }
 
 /// A name that a pattern binds, with the members on the way to its value: `store` with `a.store` of `{ a: { store } }`.

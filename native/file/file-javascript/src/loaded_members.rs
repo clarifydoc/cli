@@ -5,13 +5,12 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{is_space, last_units, trim_end};
 
-use crate::arg_origins::parts_of;
 use crate::block_scope::NameSet;
 use crate::imports_exports::source_of_require;
 use crate::index::Index;
 use crate::mentions::places_of;
 use crate::records::Text;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{first_given, parts_of, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The functions of a file that load a module, by their names, each with the path of the module.
@@ -56,7 +55,7 @@ pub fn has_no_arguments(call: Node) -> bool {
 ///
 // port: src/extractors/plugins/javascript/loaded-members.ts#literalImport@149e7fc68bb5
 fn literal_import(call: Node<'_>) -> Option<&str> {
-    let path = call.child(fields().arguments)?.named_child(0)?;
+    let path = first_given(call)?;
     path.is(kinds().string).then(|| unquoted(path.text()))
 }
 
@@ -177,7 +176,7 @@ pub fn loaded_member_call<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Loade
 /// (`() => import("./ClubPage.vue")`), or it is read there (`(await import("./x")).default`).
 ///
 // port: src/extractors/plugins/javascript/loaded-members.ts#loadedDefaultSource@c8d8e7c3d25c
-pub fn loaded_default_source<'t>(_: &Index<'t>, call: Node<'t>) -> Option<Text<'t>> {
+pub fn loaded_default_source<'t>(call: Node<'t>) -> Option<Text<'t>> {
     let k = kinds();
     let source = literal_import(call)?;
     let user = call.around().find(|node| !node.is_one_of(&[k.parenthesized_expression, k.await_expression]))?;
@@ -272,7 +271,7 @@ mod tests {
 
     #[test]
     fn a_module_is_loaded_for_its_default() {
-        let read = |text| imports(text, |index, call| loaded_default_source(index, call).map(Text::into_owned));
+        let read = |text| imports(text, |_, call| loaded_default_source(call).map(Text::into_owned));
         assert_eq!(read("const a = () => import('./a'); (await import('./b')).default")[..], [Some("./a".into()), Some("./b".into())]);
         assert_eq!(read("const { a } = await import('./a'); import('./b').then(run); () => import(path)")[..], [None, None, None]);
     }

@@ -15,11 +15,9 @@ use lookup::{LookupMap, LookupSet};
 
 use crate::index::{HeldName, Index, NamesFunction};
 use crate::node_utils::{is_name, key_text};
-use crate::reactive_cells::parts::arguments_of;
 use crate::records::{Call, Function, FunctionProp, Keyed, Text};
-use crate::shared::node_helpers::{is_function, unquoted};
+use crate::shared::node_helpers::{declared_by, declares_variables, first_argument, is_function, is_function_expression, unquoted, unwrap_expression};
 use crate::syntax::{fields, kinds, Steps};
-use crate::wrapped_functions::is_function_expression;
 
 #[derive(Clone, Copy)]
 pub struct ImportedBinding<'t> {
@@ -151,13 +149,6 @@ const LIBRARIES: &[Library] = &[
     },
 ];
 
-// port: src/extractors/plugins/javascript/library-callbacks.ts#unwrap@585d4c60bbc5
-// port: src/extractors/plugins/javascript/library-callbacks.ts#WRAPPERS@271bc0736f60
-fn unwrap(node: Option<Node<'_>>) -> Option<Node<'_>> {
-    let k = kinds();
-    node?.under(&[k.parenthesized_expression, k.as_expression, k.satisfies_expression, k.non_null_expression])
-}
-
 fn import_statements<'t>(index: &Index<'t>) -> impl Iterator<Item = Node<'t>> {
     index.tree.root().named_children().filter(|statement| statement.is(kinds().import_statement))
 }
@@ -230,9 +221,9 @@ fn library_object_call<'t>(index: &Index<'t>, call: Option<Node<'t>>) -> Option<
     let call = call.filter(|call| call.is(k.call_expression))?;
     let binding = index.imported_bindings().get(call.child_of(f.function, k.identifier)?.text())?;
     let library = library_of(binding)?;
-    let mut options = unwrap(arguments_of(call).next())?;
+    let mut options = unwrap_expression(first_argument(call))?;
     if is_function_expression(options) {
-        options = unwrap(options.child(f.body))?;
+        options = unwrap_expression(options.child(f.body))?;
     }
     options.is(k.object).then_some(Built { library, factory: binding.imported, options })
 }
@@ -245,15 +236,15 @@ struct Stated<'t> {
 }
 
 // port: src/extractors/plugins/javascript/library-callbacks.ts#statedCallbacks@d33e60d7702e
-fn stated_callbacks<'t>(index: &Index<'t>, built: &Built<'t>) -> Vec<Stated<'t>> {
+fn stated_callbacks<'t>(built: &Built<'t>) -> Vec<Stated<'t>> {
     let (k, f, library) = (kinds(), fields(), built.library);
     let mut written: Vec<(Text, Node)> = Vec::new();
     for member in built.options.named_children() {
         if member.is(k.shorthand_property_identifier) {
             written.push((member.text().into(), member));
         } else if member.is(k.pair) {
-            let key = key_text(index, member.child(f.key)).filter(|key| !key.is_empty());
-            written.extend(key.zip(unwrap(member.child(f.value))));
+            let key = key_text(member.child(f.key)).filter(|key| !key.is_empty());
+            written.extend(key.zip(unwrap_expression(member.child(f.value))));
         }
     }
     let is_written = |option: &str| written.iter().any(|(name, _)| name == option);
@@ -289,13 +280,13 @@ pub fn library_callback_name<'t>(index: &Index<'t>, function: Node<'t>) -> Optio
         return None;
     }
     let (k, f) = (kinds(), fields());
-    let pair = function.parent().filter(|pair| pair.is(k.pair) && unwrap(pair.child(f.value)) == Some(function))?;
-    let key = key_text(index, pair.child(f.key)).filter(|key| !key.is_empty())?;
+    let pair = function.parent().filter(|pair| pair.is(k.pair) && unwrap_expression(pair.child(f.value)) == Some(function))?;
+    let key = key_text(pair.child(f.key)).filter(|key| !key.is_empty())?;
     // The object, then the call that it is the options of: `f({ … })`, `f(() => ({ … }))`.
     let object = pair.parent()?;
     let arguments = std::iter::once(object).chain(object.around()).take(5).find(|node| node.is(k.arguments))?;
     let built = library_object_call(index, arguments.parent()).filter(|built| built.options == object)?;
-    let is_stated = stated_callbacks(index, &built).iter().any(|stated| stated.option == key && stated.value == function);
+    let is_stated = stated_callbacks(&built).iter().any(|stated| stated.option == key && stated.value == function);
     is_stated.then(|| format!("<{}:{key}@{}>", built.factory, index.line(function)).into())
 }
 
@@ -314,9 +305,9 @@ pub fn library_object_members<'t>(
         return None;
     }
     let holder = declarator.child_of(f.name, k.identifier)?.text();
-    let built = library_object_call(index, unwrap(declarator.child(f.value)))?;
+    let built = library_object_call(index, unwrap_expression(declarator.child(f.value)))?;
     let mut members = Vec::new();
-    for stated in stated_callbacks(index, &built) {
+    for stated in stated_callbacks(&built) {
         let Some(name) = callback_name(index, stated.value, held_name, names_function) else { continue };
         let option: Text = format!("{}:{}", built.factory, stated.option).into();
         members.extend(stated.methods.into_iter().map(|method| LibraryObjectMember { method, name: name.clone(), node: stated.value, option: option.clone() }));
@@ -377,7 +368,7 @@ fn takes_name<'t>(index: &Index<'t>, function: Node<'t>, name: &str) -> bool {
 /// What a pattern binds, each name with the member that it reads: `{ mutate, mutateAsync: go }`.
 ///
 // port: src/extractors/plugins/javascript/library-callbacks.ts#patternMembers@b052585557a9
-fn pattern_members<'t>(index: &Index<'t>, pattern: Node<'t>) -> Vec<(&'t str, Text<'t>)> {
+fn pattern_members<'t>(pattern: Node<'t>) -> Vec<(&'t str, Text<'t>)> {
     let (k, f) = (kinds(), fields());
     let mut members = Vec::new();
     for property in pattern.named_children() {
@@ -389,7 +380,7 @@ fn pattern_members<'t>(index: &Index<'t>, pattern: Node<'t>) -> Vec<(&'t str, Te
             let value = property.child(f.value);
             let local = value.and_then(|value| if value.is(k.assignment_pattern) { value.child(f.left) } else { Some(value) });
             let local = local.filter(|local| local.is(k.identifier)).map(Node::text);
-            members.extend(local.zip(key_text(index, property.child(f.key)).filter(|key| !key.is_empty())));
+            members.extend(local.zip(key_text(property.child(f.key)).filter(|key| !key.is_empty())));
         }
     }
     members
@@ -406,8 +397,8 @@ pub fn library_destructured_members<'t>(
 ) -> Vec<LibraryObject<'t>> {
     let mut objects = Vec::new();
     let Some((pattern, built)) = destructured_call(index, declarator) else { return objects };
-    let bound = pattern_members(index, pattern);
-    for stated in stated_callbacks(index, &built) {
+    let bound = pattern_members(pattern);
+    for stated in stated_callbacks(&built) {
         let Some(name) = callback_name(index, stated.value, held_name, names_function) else { continue };
         for (local, key) in bound.iter().filter(|(_, key)| stated.methods.contains(key)) {
             let option = format!("{}:{}", built.factory, stated.option).into();
@@ -425,7 +416,7 @@ fn destructured_call<'t>(index: &Index<'t>, declarator: Node<'t>) -> Option<(Nod
         return None;
     }
     let pattern = declarator.child_of(f.name, k.object_pattern)?;
-    library_object_call(index, unwrap(declarator.child(f.value))).map(|built| (pattern, built))
+    library_object_call(index, unwrap_expression(declarator.child(f.value))).map(|built| (pattern, built))
 }
 
 /// Whether a list of parameters, or the only one of an arrow function, binds a name.
@@ -474,7 +465,7 @@ pub fn imports_library_factory<'t>(index: &Index<'t>) -> bool {
 // port: src/extractors/plugins/javascript/library-callbacks.ts#libraryBoundNames@7b8e02a4af65
 pub fn library_bound_names<'t>(index: &Index<'t>) -> LookupSet<&'t str> {
     let patterns = index.of(kinds().variable_declarator).filter_map(|declarator| destructured_call(index, declarator));
-    patterns.flat_map(|(pattern, _)| pattern_members(index, pattern)).map(|(local, _)| local).collect()
+    patterns.flat_map(|(pattern, _)| pattern_members(pattern)).map(|(local, _)| local).collect()
 }
 
 /// `$table.nextPage()` for a store of Svelte that is an object of a library: `table.nextPage`.
@@ -500,7 +491,7 @@ pub fn library_holder_names<'t>(index: &Index<'t>) -> LookupSet<&'t str> {
     let (k, f) = (kinds(), fields());
     let holders = index.of(k.variable_declarator).filter(|_| *index.library_factory()).filter_map(|declarator| {
         let name = declarator.child_of(f.name, k.identifier)?;
-        library_object_call(index, unwrap(declarator.child(f.value))).map(|_| name.text())
+        library_object_call(index, unwrap_expression(declarator.child(f.value))).map(|_| name.text())
     });
     holders.collect()
 }
@@ -545,8 +536,8 @@ pub fn library_bound_name<'t>(index: &Index<'t>, site: Node<'t>) -> Option<Text<
             for declarator in declarators(declared) {
                 let Some(target) = declarator.child(f.name) else { continue };
                 if let Some((pattern, built)) = destructured_call(index, declarator) {
-                    if let Some((_, key)) = pattern_members(index, pattern).into_iter().find(|(local, _)| *local == name) {
-                        let is_run = stated_callbacks(index, &built).iter().any(|stated| stated.methods.contains(&key));
+                    if let Some((_, key)) = pattern_members(pattern).into_iter().find(|(local, _)| *local == name) {
+                        let is_run = stated_callbacks(&built).iter().any(|stated| stated.methods.contains(&key));
                         return is_run.then(|| format!("{name}.{key}").into());
                     }
                 }
@@ -559,20 +550,9 @@ pub fn library_bound_name<'t>(index: &Index<'t>, site: Node<'t>) -> Option<Text<
     None
 }
 
-/// What a statement declares, exported or not.
-fn declared_by(statement: Node<'_>) -> Option<Node<'_>> {
-    if statement.is(kinds().export_statement) {
-        statement.child(fields().declaration)
-    } else {
-        Some(statement)
-    }
-}
-
 /// The variables of a declaration, none where it is something else.
 fn declarators(declared: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    let k = kinds();
-    let is_of_variables = declared.is_one_of(&[k.lexical_declaration, k.variable_declaration]);
-    declared.named_children().filter(move |child| is_of_variables && child.is(k.variable_declarator))
+    Some(declared).filter(|declared| declares_variables(*declared)).into_iter().flat_map(crate::shared::node_helpers::declarators)
 }
 
 /// The object of a library that a name of the markup is: what the nearest block around it declares under the name.
@@ -649,7 +629,7 @@ pub fn derived_member_keys<'t>(local: &str, method: &str) -> Vec<Text<'t>> {
 fn root_identifier(node: Option<Node<'_>>) -> Option<&str> {
     const HOPS: usize = 12;
     let (k, f) = (kinds(), fields());
-    let mut node = unwrap(node)?;
+    let mut node = unwrap_expression(node)?;
     for _ in 0..HOPS {
         if node.is(k.identifier) {
             return Some(node.text());
@@ -663,7 +643,7 @@ fn root_identifier(node: Option<Node<'_>>) -> Option<&str> {
         } else {
             None
         };
-        node = unwrap(inner)?;
+        node = unwrap_expression(inner)?;
     }
     None
 }
@@ -687,7 +667,7 @@ fn iteration_of(function: Node<'_>) -> Option<Iteration<'_>> {
     let call = arguments.parent().filter(|call| call.is(k.call_expression))?;
     let callee =
         call.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property).is_some_and(|method| ITERATORS.contains(&method)))?;
-    if arguments_of(call).next() != Some(function) {
+    if first_argument(call) != Some(function) {
         return None;
     }
     let root = root_identifier(callee.child(f.object)).filter(|root| !root.is_empty())?;

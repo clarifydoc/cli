@@ -8,7 +8,7 @@ use model::trim;
 
 use crate::index::Index;
 use crate::records::{EntryPoint, Text};
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{first_given, given, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The receiver and the method of a call.
@@ -59,7 +59,7 @@ fn chained_action(command: Node<'_>) -> Option<Node<'_>> {
         let member = at.parent().filter(|member| member.is(kinds().member_expression))?;
         let call = member.parent().filter(|call| call.is(kinds().call_expression))?;
         if member.text_of(fields().property) == Some("action") {
-            return given(call).next();
+            return first_given(call);
         }
         at = call;
     }
@@ -235,7 +235,7 @@ fn scheduled_method<'t>(decorator: Node<'t>, line: u32) -> Option<EntryPoint<'t>
     let class = method.parent().and_then(|body| body.parent()).filter(|class| class.is_one_of(&[k.class_declaration, k.class]));
     let class = class.and_then(|class| class.text_of(f.name)).filter(|class| !class.is_empty());
     let handler = class.map_or(Text::Borrowed(name), |class| Text::Owned([class, ".", name].concat()));
-    let first = given(call).next();
+    let first = first_given(call);
     // `@Cron(when, { name: "nightly" })`.
     let named = js_regex!(r#"\bname\s*:\s*["'`]([^"'`]+)"#).first_group(call.text()).map(Text::Borrowed);
     let schedule = match decorated_by {

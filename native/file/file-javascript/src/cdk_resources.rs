@@ -9,7 +9,7 @@ use lookup::LookupMap;
 
 use crate::index::Index;
 use crate::records::{DeployedEdge, DeployedResource, Text};
-use crate::shared::node_helpers::{given, literal_string, strip_quotes};
+use crate::shared::node_helpers::{first_given, given, plain_string, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What a construct makes: a kind of service, its family, and the property that names it. A construct is known by its last
@@ -32,12 +32,6 @@ fn service_of(construct: &str) -> Option<(&'static str, &'static str, &'static s
 /// What stands behind the last point of a name.
 pub fn last_name(name: &str) -> &str {
     name.rfind('.').map_or(name, |point| &name[point + 1..])
-}
-
-// port: src/extractors/plugins/javascript/cdk-resources.ts#str@82cb30920ce3
-// port: src/extractors/plugins/javascript/routes/cdk.ts#str@82cb30920ce3
-pub fn written<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<Text<'t>> {
-    literal_string(index, node, false, false)
 }
 
 // port: src/extractors/plugins/javascript/cdk-resources.ts#propOf@6f1540210fc4
@@ -76,8 +70,8 @@ impl<'t> Stack<'t> {
         let (k, f) = (kinds(), fields());
         let Some((kind, family, name)) = service_of(value.text_of(f.constructor).unwrap_or_default()) else { return };
         let props = given(value).nth(2);
-        let name = written(index, property(props, name)).or_else(|| written(index, given(value).nth(1))).unwrap_or(holder.into());
-        let handler = written(index, property(props, "handler")).filter(|handler| !handler.is_empty());
+        let name = plain_string(property(props, name)).or_else(|| plain_string(given(value).nth(1))).unwrap_or(holder.into());
+        let handler = plain_string(property(props, "handler")).filter(|handler| !handler.is_empty());
         let at = self.all.len();
         let mut made = DeployedResource { name, kind, family: Some(family), line: index.line(value), handler, ..DeployedResource::default() };
         for pair in
@@ -85,7 +79,7 @@ impl<'t> Stack<'t> {
         {
             let key: Text = strip_quotes(pair.text_of(f.key).unwrap_or_default()).into();
             let from = pair.child(f.value);
-            let value = written(index, from).unwrap_or_else(|| ["${", from.map_or("", Node::text), "}"].concat().into());
+            let value = plain_string(from).unwrap_or_else(|| ["${", from.map_or("", Node::text), "}"].concat().into());
             made.env.get_or_insert_default().set(key.clone(), value);
             self.wires.push((at, root_variable(from), key));
         }
@@ -135,7 +129,7 @@ pub fn extract_cdk_resources<'t>(index: &Index<'t>) -> Vec<DeployedResource<'t>>
             let Some(callee) = node.child_of(f.function, k.member_expression) else { continue };
             let method = callee.text_of(f.property).unwrap_or_default();
             if is_grant(method) || matches!(method, "addEventSource" | "addSubscription") {
-                calls.push((root_variable(callee.child(f.object)), method, given(node).next()));
+                calls.push((root_variable(callee.child(f.object)), method, first_given(node)));
             }
             continue;
         }
@@ -159,7 +153,7 @@ pub fn extract_cdk_resources<'t>(index: &Index<'t>) -> Vec<DeployedResource<'t>>
         // `worker.addEventSource(new SqsEventSource(orders))` and `goals.addSubscription(new LambdaSubscription(worker))`.
         let is_wrapped = !is_grant(method);
         let inner = if is_wrapped {
-            argument.and_then(|argument| if argument.is(k.new_expression) { given(argument).next() } else { Some(argument) })
+            argument.and_then(|argument| if argument.is(k.new_expression) { first_given(argument) } else { Some(argument) })
         } else {
             argument
         };

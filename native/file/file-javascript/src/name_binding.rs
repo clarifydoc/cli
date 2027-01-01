@@ -17,7 +17,7 @@ use crate::di::is_class_like;
 use crate::index::Index;
 use crate::per_node::PerNode;
 use crate::records::{Call, Span};
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{given, unquoted};
 use crate::syntax::{fields, kinds, kinds_where, Steps};
 use crate::wrapped_functions::{handler_of, wrapped_callee_name, wrapped_function};
 
@@ -366,12 +366,12 @@ fn mentions_member<'t>(index: &Index<'t>, name: &str, bound: Node<'t>, call: Nod
 /// Whether a variable that is given a call is listed as a function: one that a wrapper is handed, in its place or by name.
 ///
 // port: src/extractors/plugins/javascript/name-binding.ts#isListedWrapper@f523388d7858
-fn is_listed<'t>(index: &Index<'t>, bound: Node<'t>, call: Node<'t>) -> bool {
+fn is_listed<'t>(bound: Node<'t>, call: Node<'t>) -> bool {
     let is_exported = || bound.parent().and_then(Node::parent).is_some_and(|around| around.is(kinds().export_statement));
     bound.child_of(fields().name, kinds().identifier).is_some()
-        && match wrapped_callee_name(index, call) {
+        && match wrapped_callee_name(call) {
             Some(name) => !name.is_empty(),
-            None => wrapped_function(index, call).or_else(|| handler_of(index, call, is_exported())).is_some(),
+            None => wrapped_function(call).or_else(|| handler_of(call, is_exported())).is_some(),
         }
 }
 
@@ -405,13 +405,13 @@ fn held_by<'t>(index: &Index<'t>, name: &str, bound: Node<'t>, members: &[Member
     let Some(call) = (if value.is(k.await_expression) { value.named_child(0) } else { Some(value) }).filter(|call| call.is(k.call_expression)) else {
         return is_function_value(value).then_some(Held::Own);
     };
-    if is_listed(index, bound, call) {
+    if is_listed(bound, call) {
         return Some(Held::Own);
     }
     if mentions_member(index, name, bound, call, members) {
         return None;
     }
-    if call.child(f.arguments).is_some_and(|arguments| arguments.named_children().any(is_function_value)) {
+    if given(call).any(is_function_value) {
         return Some(Held::Own);
     }
     let mut head = call;

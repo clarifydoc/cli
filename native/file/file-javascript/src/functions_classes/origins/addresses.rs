@@ -7,10 +7,9 @@ use model::without_space;
 
 use super::returns::Locals;
 use crate::index::{Index, Names};
-use crate::node_utils::awaited_call;
+use crate::node_utils::{awaited_call, is_constant, is_own_member};
 use crate::records::Text;
-use crate::server_listens::without_quotes;
-use crate::shared::node_helpers::unwrap_parenthesized;
+use crate::shared::node_helpers::{first_given, given, unwrap_parenthesized, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 use crate::type_aliases::top_declarations;
 
@@ -30,7 +29,7 @@ pub fn named_base_path<'a>(index: &Index, address: &'a str, of_environment: bool
     let (k, f) = (kinds(), fields());
     let found = js_regex!(r"^\$\{([A-Za-z_$][\w$]*)\}\{([A-Za-z_$][\w$]*)\}$").exec(address, 0)?;
     let (base, path) = (found.get(1)?, found.get(2));
-    if js_regex!(r"^[A-Z][A-Z0-9_]*$").test(base) {
+    if is_constant(base) {
         return path;
     }
     let constants = top_declarations(index).filter(|declaration| declaration.is(k.lexical_declaration) && declaration.text().starts_with("const"));
@@ -55,7 +54,7 @@ pub fn descriptor_url(expression: Node<'_>) -> Option<(&str, Node<'_>)> {
     let (k, f) = (kinds(), fields());
     let object = unwrap_parenthesized(expression).filter(|object| object.is(k.object))?;
     object.named_children().filter(|entry| entry.is(k.pair)).find_map(|entry| {
-        let key = without_quotes(entry.text_of(f.key)?);
+        let key = without_quote_marks(entry.text_of(f.key)?);
         let value = entry.child(f.value)?;
         let is_address = js_regex!(r"^(?:url|uri|path|endpoint)$").test(key) && value.is_one_of(&[k.string, k.template_string, k.binary_expression]);
         is_address.then_some((key, value))
@@ -75,7 +74,7 @@ pub fn this_method_call<'t>(call: Node<'t>, params: &Names<'t>) -> Option<String
         }
         argument.is_one_of(&[k.string, k.number, k.null, k.true_word, k.false_word]).then(|| argument.text().to_string())
     };
-    let handed: Vec<String> = call.child(f.arguments).into_iter().flat_map(Node::named_children).map(handed).collect::<Option<_>>()?;
+    let handed: Vec<String> = given(call).map(handed).collect::<Option<_>>()?;
     Some(["${this.", method.text_of(f.property)?, "(", &handed.join(", "), ")}"].concat())
 }
 
@@ -105,7 +104,7 @@ pub fn url_object_argument<'t>(returned: Node<'t>, locals: &Locals<'t>) -> Optio
 pub fn decorated_path(expression: Node<'_>) -> Option<Node<'_>> {
     let (k, f) = (kinds(), fields());
     let called = expression.child_of(f.function, k.identifier).filter(|_| expression.is(k.call_expression))?;
-    let first = expression.child(f.arguments)?.named_child(0).filter(|first| first.is_one_of(&[k.string, k.template_string]))?;
+    let first = first_given(expression).filter(|first| first.is_one_of(&[k.string, k.template_string]))?;
     let sends = js_regex!(r"^(?:fetch|request|get|post|put|patch|delete|head|axios|ajax|send|open)$", "i").test(called.text());
     (!sends && js_regex!(r#"^['"`]\/"#).test(first.text())).then_some(first)
 }
@@ -113,7 +112,7 @@ pub fn decorated_path(expression: Node<'_>) -> Option<Node<'_>> {
 /// The call that an address begins with: `this.base()` of `` `${this.base()}/clubs` `` and of `this.base() + "/clubs"`.
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#leadingBaseText@df0f354e8909
-pub fn leading_base_text<'t>(index: &Index<'t>, address: Node<'t>) -> Option<Text<'t>> {
+pub fn leading_base_text<'t>(address: Node<'t>) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let mut first = address;
     while first.is(k.binary_expression) && first.text_of(f.operator) == Some("+") {
@@ -121,9 +120,9 @@ pub fn leading_base_text<'t>(index: &Index<'t>, address: Node<'t>) -> Option<Tex
     }
     let call = if first.is(k.template_string) {
         let hole = first.named_child(0).filter(|hole| hole.is(k.template_substitution) && hole.start() == first.start() + 1)?;
-        awaited_call(index, hole.named_child(0))
+        awaited_call(hole.named_child(0))
     } else {
-        awaited_call(index, Some(first)).filter(|_| first.index() != address.index())
+        awaited_call(Some(first)).filter(|_| first.index() != address.index())
     };
     Some(call?.text().into())
 }
@@ -134,7 +133,7 @@ pub fn leading_base_text<'t>(index: &Index<'t>, address: Node<'t>) -> Option<Tex
 // port: src/extractors/plugins/javascript/functions-classes.ts#resolvableHole@d2bf96824284
 pub fn is_resolvable(source: &str) -> bool {
     let source = without_space(source);
-    if js_regex!(r"^this\.[A-Za-z_$][\w$]*$").test(&*source) {
+    if is_own_member(&source) {
         return true;
     }
     js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*){0,2}$").test(&*source)

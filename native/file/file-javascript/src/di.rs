@@ -3,6 +3,7 @@
 //! Each function reads one node and says what the source has there: a token as written, a type in the arguments of a type, a
 //! cast, or the class that is constructed. Nothing is looked up elsewhere.
 
+use crate::node_utils::is_capital;
 use file_tree::Node;
 use lookup::LookupMap;
 use model::destructuring::is_identifier;
@@ -12,7 +13,7 @@ use crate::index::Index;
 use crate::narrowing::narrowed_type;
 use crate::per_node::PerNode;
 use crate::records::Text;
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{declarators, declared_by, declares_variables, first_given, given, is_function_expression, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A type with the token that a lookup or a decorator names. The type is empty where only a token is known.
@@ -39,7 +40,7 @@ pub struct BlockLocals<'t>(PerNode<BlockTypes<'t>>);
 ///
 // port: src/extractors/plugins/javascript/di.ts#isClassLikeName@cac92f0dc39b
 pub fn is_class_like(name: &str) -> bool {
-    name.starts_with(|first: char| first.is_ascii_uppercase()) && is_identifier(name) && name.bytes().any(|byte| byte.is_ascii_lowercase())
+    is_capital(name) && is_identifier(name) && name.bytes().any(|byte| byte.is_ascii_lowercase())
 }
 
 /// What an argument for a token is.
@@ -61,7 +62,7 @@ pub fn token_text_of<'t>(reference: &TokenRef<'t>) -> Text<'t> {
 /// Nothing for what is computed.
 ///
 // port: src/extractors/plugins/javascript/di.ts#tokenRef@812b198b63d6
-pub fn token_ref<'t>(_: &Index<'t>, node: Option<Node<'t>>) -> Option<TokenRef<'t>> {
+pub fn token_ref<'t>(node: Option<Node<'t>>) -> Option<TokenRef<'t>> {
     let k = kinds();
     let node = node?;
     if node.is(k.call_expression) {
@@ -88,7 +89,7 @@ fn plain_token(node: Node<'_>) -> Option<TokenRef<'_>> {
 fn forwarded(call: Node<'_>) -> Option<Node<'_>> {
     let (k, f) = (kinds(), fields());
     call.child_of(f.function, k.identifier).filter(|callee| callee.text() == "forwardRef")?;
-    call.child(f.arguments)?.named_child(0).filter(|argument| argument.is(k.arrow_function))?.child(f.body)
+    first_given(call).filter(|argument| argument.is(k.arrow_function))?.child(f.body)
 }
 
 /// The last name of several with dots between them.
@@ -132,7 +133,7 @@ fn constructed_later<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Node<'t>> 
     if !index.module_loaders().contains_key(loader.text()) {
         return None;
     }
-    let callback = call.child(f.arguments)?.named_children().find(|argument| argument.is_one_of(&[k.arrow_function, k.function_expression]))?;
+    let callback = given(call).find(|argument| is_function_expression(*argument))?;
     callback.child(f.body).filter(|body| !body.is(k.statement_block))
 }
 
@@ -157,7 +158,7 @@ fn unwrapped(node: Node<'_>, casts: bool) -> Option<Node<'_>> {
         {
             node.named_child(0)?
         } else if casts && node.is(k.call_expression) && node.text_of(f.function).is_some_and(gives_back) {
-            node.child(f.arguments)?.named_child(0)?
+            first_given(node)?
         } else {
             break;
         };
@@ -205,7 +206,7 @@ fn receiver_name(node: Node<'_>) -> Option<&str> {
 ///
 // port: src/extractors/plugins/javascript/di.ts#containerLookup@fdd1d5e07171
 // port: src/extractors/plugins/javascript/di.ts#FREE_LOOKUPS@3492bb155ba8
-pub fn container_lookup<'t>(index: &Index<'t>, call: Node<'t>) -> Option<InjectedType<'t>> {
+pub fn container_lookup<'t>(call: Node<'t>) -> Option<InjectedType<'t>> {
     let (k, f) = (kinds(), fields());
     let callee = call.child(f.function).filter(|_| call.is(k.call_expression))?;
     let is_method = callee.is(k.member_expression);
@@ -221,7 +222,7 @@ pub fn container_lookup<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Injecte
         (method, is_sure)
     };
     let arguments = |at| call.child(f.arguments).and_then(|arguments| arguments.named_child(at));
-    let token = token_ref(index, arguments(0))?;
+    let token = token_ref(arguments(0))?;
     let (is_named, is_tagged) = (method.starts_with("getNamed"), method.starts_with("getTagged"));
     // Options may follow the token, or what is given where there is no instance. With anything else it is no lookup.
     if !is_named && !is_tagged && is_method {
@@ -377,7 +378,7 @@ pub fn is_builtin_type(name: &str) -> bool {
 ///
 // port: src/extractors/plugins/javascript/di.ts#referenceTypeText@220f0ed232c3
 // port: src/extractors/plugins/javascript/di.ts#REFERENCE_TYPE_NODES@efe3a75d663d
-pub fn reference_type_text(node: Node<'_>) -> Option<&str> {
+fn reference_type_text(node: Node<'_>) -> Option<&str> {
     let k = kinds();
     let is_reference = node.is_one_of(&[k.type_identifier, k.generic_type, k.nested_type_identifier]);
     (is_reference && !is_builtin_type(last_segment(bare_type_name(node.text())))).then(|| node.text())
@@ -403,6 +404,7 @@ pub fn names_receiver_type(text: &str) -> bool {
 /// A type without its arguments: `Repo` of `Repo<Club>`.
 ///
 // port: src/extractors/plugins/javascript/di.ts#bareTypeName@f2f690c6f86d
+// port: src/extractors/plugins/javascript/functions-classes.ts#bareTypeName@f2f690c6f86d
 pub fn bare_type_name(text: &str) -> &str {
     trim(text.find('<').map_or(text, |open| &text[..open]))
 }
@@ -411,7 +413,7 @@ pub fn bare_type_name(text: &str) -> &str {
 /// token of a lookup stays with the cast of it.
 ///
 // port: src/extractors/plugins/javascript/di.ts#expressionType@6e3c78b9740a
-pub fn expression_type<'t>(index: &Index<'t>, node: Node<'t>) -> Option<InjectedType<'t>> {
+pub fn expression_type<'t>(node: Node<'t>) -> Option<InjectedType<'t>> {
     let k = kinds();
     let mut value = unwrapped(node, false);
     // The outermost cast says the type.
@@ -419,7 +421,7 @@ pub fn expression_type<'t>(index: &Index<'t>, node: Node<'t>) -> Option<Injected
     let found = loop {
         let Some(node) = value else { break None };
         if !node.is(k.as_expression) {
-            break stated_type(index, node);
+            break stated_type(node);
         }
         let Some(name) = node.named_children().last().and_then(|name| stated_name(name)) else { break None };
         cast.get_or_insert(name);
@@ -432,11 +434,11 @@ pub fn expression_type<'t>(index: &Index<'t>, node: Node<'t>) -> Option<Injected
 }
 
 /// The type of a lookup, and of a cast in front: `<Club>value`.
-fn stated_type<'t>(index: &Index<'t>, node: Node<'t>) -> Option<InjectedType<'t>> {
+fn stated_type<'t>(node: Node<'t>) -> Option<InjectedType<'t>> {
     if node.is(kinds().type_assertion) {
         return stated_name(node.named_child(0)?.named_child(0)?).map(InjectedType::named);
     }
-    container_lookup(index, node)
+    container_lookup(node)
 }
 
 /// The type of the receiver of `<value>.save()`, where the value is a lookup, a cast, a name that a block around the call
@@ -452,7 +454,7 @@ pub fn receiver_type_of_call<'t>(index: &Index<'t>, call: Node<'t>) -> Option<In
         return block_local_type(index, call, name).or_else(|| narrowed_type(index, call, name).map(InjectedType::named));
     }
     let may_state = receiver.is_one_of(&[k.call_expression, k.parenthesized_expression, k.non_null_expression]);
-    may_state.then(|| expression_type(index, receiver)).flatten()
+    may_state.then(|| expression_type(receiver)).flatten()
 }
 
 /// Whether the scope of a function ends here.
@@ -472,7 +474,7 @@ fn block_local_type<'t>(index: &Index<'t>, call: Node<'t>, name: &str) -> Option
         if !scope.is(kinds().statement_block) || scope.parent().is_none_or(is_boundary) {
             continue;
         }
-        let declared = index.block_locals().0.of(scope, || declared_types(index, scope));
+        let declared = index.block_locals().0.of(scope, || declared_types(scope));
         if let Some((_, stated)) = declared.get(name).filter(|(line, _)| *line <= call.row()) {
             return stated.clone();
         }
@@ -483,17 +485,17 @@ fn block_local_type<'t>(index: &Index<'t>, call: Node<'t>, name: &str) -> Option
 /// What the `let` and `const` of a block state of their names.
 ///
 // port: src/extractors/plugins/javascript/di.ts#declarationsOf@fe9b4b4be856
-fn declared_types<'t>(index: &Index<'t>, block: Node<'t>) -> BlockTypes<'t> {
+fn declared_types<'t>(block: Node<'t>) -> BlockTypes<'t> {
     let (k, f) = (kinds(), fields());
     let mut types = BlockTypes::new();
     let statements = block.named_children().filter(|statement| statement.is(k.lexical_declaration));
-    for declarator in statements.flat_map(Node::named_children).filter(|declarator| declarator.is(k.variable_declarator)) {
+    for declarator in statements.flat_map(declarators) {
         let Some(name) = declarator.child_of(f.name, k.identifier).map(Node::text).filter(|name| !types.contains_key(name)) else { continue };
         let value = declarator.child(f.value);
         let written = declarator.child(f.type_name).and_then(|annotation| annotation.named_child(0)).and_then(|written| stated_name(written));
         let constructed = || value.filter(|value| value.is(k.new_expression))?.child(f.constructor).and_then(receiver_name);
-        let stated = written.or_else(|| constructed().filter(|name| name.starts_with(|first: char| first.is_ascii_uppercase())));
-        types.insert(name, (declarator.row(), stated.map(InjectedType::named).or_else(|| expression_type(index, value?))));
+        let stated = written.or_else(|| constructed().filter(|name| is_capital(name)));
+        types.insert(name, (declarator.row(), stated.map(InjectedType::named).or_else(|| expression_type(value?))));
     }
     types
 }
@@ -505,7 +507,7 @@ fn decorator_call(decorator: Node<'_>) -> Option<(&str, Vec<Node<'_>>)> {
     let f = fields();
     let call = decorator.named_child(0).filter(|call| call.is(kinds().call_expression))?;
     let name = receiver_name(call.child(f.function)?).unwrap_or_default();
-    Some((name, call.child(f.arguments).into_iter().flat_map(Node::named_children).collect()))
+    Some((name, given(call).collect()))
 }
 
 /// What the decorators of a parameter or a field say of what is injected.
@@ -529,7 +531,7 @@ pub fn injection_of<'t>(index: &Index<'t>, node: Node<'t>, declared: Option<&str
     for (name, arguments) in node.children().filter(|child| child.is(kinds().decorator)).filter_map(decorator_call) {
         let argument = |at: usize| arguments.get(at).copied();
         match name {
-            "Inject" | "inject" | "lazyInject" => token = token_ref(index, argument(0)).or(token),
+            "Inject" | "inject" | "lazyInject" => token = token_ref(argument(0)).or(token),
             "named" | "Named" => named = literal_text(argument(0)).map(Text::Borrowed).or(named),
             "tagged" => {
                 if let Some((key, value)) = literal_text(argument(0)).zip(tag_value(argument(1))) {
@@ -568,7 +570,7 @@ pub fn initializer_type<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Inject
     if let Some(class) = constructed_class(index, Some(value)).filter(|class| !class.is_empty()) {
         return Some(InjectedType::named(class));
     }
-    let mut found = expression_type(index, value)?;
+    let mut found = expression_type(value)?;
     if found.of.is_empty() {
         found.of = found.qualifier.as_ref().and_then(|qualifier| index.token_types().get(qualifier)).cloned().unwrap_or_default();
     }
@@ -586,10 +588,10 @@ pub fn collect_injection_token_types<'t>(index: &Index<'t>) -> LookupMap<Text<'t
         return types;
     }
     let declarations = index.tree.root().named_children().filter_map(|statement| {
-        let declaration = if statement.is(k.export_statement) { statement.child(f.declaration)? } else { statement };
-        declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]).then_some(declaration)
+        let declaration = declared_by(statement)?;
+        declares_variables(declaration).then_some(declaration)
     });
-    for declarator in declarations.flat_map(Node::named_children).filter(|declarator| declarator.is(k.variable_declarator)) {
+    for declarator in declarations.flat_map(declarators) {
         let Some(name) = declarator.child_of(f.name, k.identifier) else { continue };
         let is_token = |of: Node<'t>, kind, field| of.is(kind) && of.text_of(field) == Some("InjectionToken");
         let annotated = declarator.child(f.type_name).and_then(|annotation| annotation.named_child(0)).filter(|of| is_token(*of, k.generic_type, f.name));

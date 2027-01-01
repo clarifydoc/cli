@@ -1,6 +1,7 @@
 //! The screens of React Navigation. Each is a route by its name, which is what `navigation.navigate("Profile")` goes to:
 //! `<Stack.Screen name="Profile" component={ProfileScreen} />`, or a navigator that is made of `{ screens: { Home: HomeScreen } }`.
 
+use crate::node_utils::is_capital;
 use file_tree::Node;
 use js_regex::js_regex;
 
@@ -8,7 +9,7 @@ use crate::index::Index;
 use crate::jsx::{attribute, is_element, is_tag, jsx_kinds, tag_of};
 use crate::records::{Route, Text};
 use crate::routes::objects::property;
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{first_given, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/routes/react-navigation.ts#NAVIGATOR_FACTORY@3892536b9439
@@ -56,7 +57,7 @@ fn component_of<'t>(tag: Node<'t>) -> Option<&'t str> {
         return None;
     }
     let rendered = function.child(fields().body).filter(|body| is_element(*body)).and_then(tag_of)?;
-    rendered.text_of(fields().name).filter(|name| name.starts_with(|first: char| first.is_ascii_uppercase()))
+    rendered.text_of(fields().name).filter(|name| is_capital(name))
 }
 
 // port: src/extractors/plugins/javascript/routes/react-navigation.ts#screenRoute@2aeb818687e5
@@ -83,7 +84,7 @@ pub fn visit_static_navigator<'t>(index: &Index<'t>, node: Node<'t>, routes: &mu
     if !node.is(k.call_expression) || !node.text_of(f.function).is_some_and(makes_navigator) {
         return;
     }
-    let config = given(node).next().filter(|config| config.is(k.object));
+    let config = first_given(node).filter(|config| config.is(k.object));
     let screens = config.and_then(|config| property(config, "screens")).filter(|screens| screens.is(k.object));
     for screen in screens.into_iter().flat_map(Node::named_children) {
         if screen.is(k.shorthand_property_identifier) {

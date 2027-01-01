@@ -4,10 +4,9 @@ use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
-use crate::arg_origins::parts_of;
 use crate::index::Index;
 use crate::records::{Class, Text};
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{declarators, declared_by, declares_variables, given, parts_of, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 mod own_names {
@@ -148,11 +147,10 @@ fn top_functions<'t>(index: &Index<'t>) -> LookupSet<&'t str> {
     let mut functions = LookupSet::new();
     let name_of = |node: Node<'t>| node.text_of(f.name).unwrap_or_default();
     for statement in index.tree.root().named_children() {
-        let declaration =
-            Some(statement).filter(|statement| statement.is(k.export_statement)).and_then(|export| export.child(f.declaration)).unwrap_or(statement);
+        let declaration = declared_by(statement).unwrap_or(statement);
         if declaration.is_one_of(&[k.function_declaration, k.generator_function_declaration]) {
             functions.insert(name_of(declaration));
-        } else if declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
+        } else if declares_variables(declaration) {
             let is_function = |value: Node| value.is_one_of(&[k.arrow_function, k.function_expression, k.generator_function]);
             for declarator in declaration.named_children().filter(|declarator| declarator.child(f.value).is_some_and(is_function)) {
                 functions.insert(name_of(declarator));
@@ -230,8 +228,7 @@ impl<'t> Reading<'t> {
         let (k, f) = (kinds(), fields());
         let Some(name) = node.text_of(f.name).filter(|name| self.classes.contains(*name)) else { return };
         let exports = node.child(f.body).into_iter().flat_map(Node::named_children).filter(|statement| statement.is(k.export_statement));
-        let declarators =
-            exports.filter_map(|export| export.child(f.declaration)).flat_map(Node::named_children).filter(|declarator| declarator.is(k.variable_declarator));
+        let declarators = exports.filter_map(|export| export.child(f.declaration)).flat_map(declarators);
         for declarator in declarators {
             self.given.add(name, declarator.child_of(f.name, k.identifier).map_or(ANY_MEMBER, Node::text));
         }
@@ -239,7 +236,7 @@ impl<'t> Reading<'t> {
 
     fn call(&mut self, call: Node<'t>, class: Option<&'t str>) {
         let (k, f) = (kinds(), fields());
-        let arguments: Vec<Node> = call.child(f.arguments).into_iter().flat_map(Node::named_children).collect();
+        let arguments: Vec<Node> = given(call).collect();
         let callee = call.child(f.function);
         let member = callee.filter(|callee| callee.is(k.member_expression));
         if member.and_then(|member| member.text_of(f.object)).is_some_and(|object| matches!(object, "Object" | "Reflect")) {

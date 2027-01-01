@@ -10,7 +10,7 @@ use model::trim;
 use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::{Class, Property, Text};
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{first_given, given, is_function_expression, strip_quotes, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The names that a library's builder has in a file.
@@ -24,7 +24,7 @@ struct Step<'t> {
 
 impl<'t> Step<'t> {
     fn of(name: &'t str, call: Node<'t>) -> Self {
-        Step { name, args: arguments(call).collect() }
+        Step { name, args: given(call).collect() }
     }
 
     fn first_arg(&self) -> Option<Node<'t>> {
@@ -149,10 +149,6 @@ fn drizzle_factories(text: &str) -> LookupMap<&str, Purpose> {
         }
     }
     all
-}
-
-fn arguments<'t>(call: Node<'t>) -> impl Iterator<Item = Node<'t>> {
-    call.child(fields().arguments).into_iter().flat_map(Node::named_children)
 }
 
 /// The function of a call that is a member of something.
@@ -395,7 +391,7 @@ impl<'n, 't> Reader<'n, 't> {
     /// What a procedure takes, where the schema stands in the call itself.
     fn procedure_input(&mut self, call: Node<'t>) {
         let is_input = called_member(call).is_some_and(|member| property_name(member) == "input");
-        let argument = is_input.then(|| arguments(call).next()).flatten();
+        let argument = is_input.then(|| first_given(call)).flatten();
         let object = argument.and_then(|argument| object_literal_of(argument, self.builders, Dialect::Zod));
         if let Some((object, name)) = object.and_then(|object| Some((object, procedure_input_name(call)?))) {
             self.object_class(name.into(), object, Some(call), None);
@@ -412,7 +408,7 @@ impl<'n, 't> Reader<'n, 't> {
         }
         let member = Some(value).filter(|value| value.is(kinds().call_expression)).and_then(called_member)?;
         let base = member.child_of(fields().object, kinds().identifier)?.text();
-        let object = arguments(value).next().filter(|argument| argument.is(kinds().object))?;
+        let object = first_given(value).filter(|argument| argument.is(kinds().object))?;
         let extends = self.dialect.extending().contains(&property_name(member)) && !self.builders.contains(base);
         extends.then(|| self.object_class(name.into(), object, Some(declarator), Some(base)))
     }
@@ -603,9 +599,9 @@ fn drizzle_tables<'t>(index: &Index<'t>) -> LookupMap<&'t str, Vec<Column<'t>>> 
         }
         let Some((name, table)) = drizzle_table(declarator) else { continue };
         done = declarator.end_index();
-        let columns = arguments(table).nth(1);
+        let columns = given(table).nth(1);
         let columns = columns.and_then(|columns| if columns.is(kinds().arrow_function) { columns.child(fields().body) } else { Some(columns) });
-        let columns = columns.and_then(|columns| columns.under(&[kinds().parenthesized_expression]));
+        let columns = columns.and_then(unwrap_parenthesized);
         if let Some(columns) = columns.filter(|columns| columns.is(kinds().object)) {
             all.insert(name, entries(columns).filter_map(|(key, value)| column_of(plain_key(key), value)).collect());
         }
@@ -656,7 +652,7 @@ fn drizzle_schemas<'t>(index: &Index<'t>, factories: &LookupMap<&str, Purpose>) 
         }
         let Some((call, rest)) = factory_call(declarator) else { continue };
         done = declarator.end_index();
-        let mut args = arguments(call);
+        let mut args = given(call);
         let (table, refined) = (args.next().filter(|table| table.is(kinds().identifier)).map(Node::text), args.next());
         let purpose = call.text_of(fields().function).and_then(|function| factories.get(function));
         let name = declarator.child_of(fields().name, kinds().identifier).map(Node::text);
@@ -699,7 +695,7 @@ fn table_fields<'t>(
 ) -> Vec<Property<'t>> {
     let mut types: LookupMap<&str, Text> = LookupMap::new();
     for (key, value) in refined.filter(|refined| refined.is(kinds().object)).into_iter().flat_map(entries) {
-        if !value.is_one_of(&[kinds().arrow_function, kinds().function_expression]) {
+        if !is_function_expression(value) {
             types.insert(plain_key(key), reader.field(value, &format!("{name}_{}", key.text())).of);
         }
     }

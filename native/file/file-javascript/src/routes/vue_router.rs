@@ -1,6 +1,7 @@
 //! Routes that are written as objects, `{ path: "/clubs", component: Clubs }`: those of Vue Router, of Angular, and of the data
 //! routers of React.
 
+use crate::node_utils::{is_capital, is_key};
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupMap;
@@ -10,20 +11,11 @@ use crate::arg_origins::unwrap;
 use crate::index::Index;
 use crate::jsx::is_element;
 use crate::records::{Json, PropFromRoute, PropsFromRoute, Route, RouteFact, Text};
-use crate::routes::objects::{declared_at_top, key_of_text, pairs, property, untyped};
-use crate::routes::react_router::{component_of, imported_module, is_capital, redirect_target_of, RouteMap, Shown};
+use crate::routes::objects::{declared_at_top, pairs, property};
+use crate::routes::react_router::{component_of, imported_module, redirect_target_of, RouteMap, Shown};
 use crate::routes::tanstack_router::is_tanstack_route_options;
-use crate::shared::node_helpers::{strip_quotes, unquoted};
+use crate::shared::node_helpers::{is_function_expression, strip_quotes, unquoted, untyped, without_brackets, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
-
-/// What stands in one pair of brackets, or the node itself.
-fn without_brackets(node: Node<'_>) -> Option<Node<'_>> {
-    if node.is(kinds().parenthesized_expression) {
-        node.named_child(0)
-    } else {
-        Some(node)
-    }
-}
 
 /// `<Page />`, perhaps in brackets.
 ///
@@ -51,7 +43,7 @@ const ROUTE_KEYS: [(&str, Counts); 11] = [
     ("canActivate", |_| true),
     ("element", is_jsx),
     ("Component", |value| value.is(kinds().identifier) && is_capital(value.text())),
-    ("lazy", |value| value.is_one_of(&[kinds().arrow_function, kinds().function_expression]) && value.text().contains("import(")),
+    ("lazy", |value| is_function_expression(value) && value.text().contains("import(")),
 ];
 
 fn can_be_component(value: Node) -> bool {
@@ -270,7 +262,7 @@ impl<'t> Record<'t> {
             },
             "Component" if value.is(k.identifier) => self.show(Shown { name: value.text(), specifier: value.text() }),
             "lazy" if self.handler.is_none() => imported_module(value.text()).into_iter().for_each(|from| self.show(Shown::loaded_from(from))),
-            "props" => self.props = props_from_route(index, value),
+            "props" => self.props = props_from_route(value),
             "index" if value.text() == "true" => self.is_index = true,
             "name" => {
                 let name = strip_quotes(value.text());
@@ -355,12 +347,12 @@ fn arrays_among<'t>(children: Node<'t>) -> Vec<&'t str> {
 /// `route => ({ clubId: Number(route.params.id) })`.
 ///
 // port: src/extractors/plugins/javascript/routes/vue-router.ts#routeProps@fa2a9b1e14c4
-fn props_from_route<'t>(index: &Index<'t>, value: Node<'t>) -> Option<PropsFromRoute<'t>> {
+fn props_from_route<'t>(value: Node<'t>) -> Option<PropsFromRoute<'t>> {
     let (k, f) = (kinds(), fields());
     if value.is(k.true_word) {
         return Some(PropsFromRoute::All);
     }
-    if !value.is_one_of(&[k.arrow_function, k.function_expression]) {
+    if !is_function_expression(value) {
         return None;
     }
     let listed = || value.child(f.parameters)?.named_children().find(|parameter| !parameter.is(k.comment));
@@ -383,11 +375,11 @@ fn props_from_route<'t>(index: &Index<'t>, value: Node<'t>) -> Option<PropsFromR
     let object = returned_by(value).filter(|object| object.is(k.object))?;
     let mut props = Vec::new();
     for pair in pairs(object) {
-        let (Some(prop), Some(value)) = (pair.text_of(f.key).map(key_of_text), pair.child(f.value)) else { continue };
-        let source = unwrap(index, value).0.text();
+        let (Some(prop), Some(value)) = (pair.text_of(f.key).map(without_quote_marks), pair.child(f.value)) else { continue };
+        let source = unwrap(value).0.text();
         let read = without_space(source);
         let Some((kind, name)) = read.rsplit_once('.').and_then(|(head, name)| Some((kind_of(head)?, name))) else { continue };
-        if js_regex!(r"^[\w$]+$").test(prop) {
+        if is_key(prop) {
             props.push(PropFromRoute { prop: prop.into(), kind, name: name.to_string().into() });
         }
     }

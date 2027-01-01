@@ -7,15 +7,14 @@ use js_regex::{js_regex, JsRegex};
 use lookup::LookupMap;
 use model::{first_units, trim};
 
-use crate::index::Index;
-use crate::node_utils::is_name;
+use crate::node_utils::is_dotted;
 use crate::records::Text;
 use crate::syntax::{kinds, Steps};
 
 /// The comment directly before a declaration, its decorators and an `export` around it left out.
 ///
 // port: src/extractors/plugins/javascript/jsdoc.ts#precedingJsDoc@572aeb9850df
-pub fn preceding_js_doc<'t>(_: &Index<'t>, node: Node<'t>) -> Option<&'t str> {
+pub fn preceding_js_doc<'t>(node: Node<'t>) -> Option<&'t str> {
     let target = node.parent().filter(|around| around.is(kinds().export_statement)).unwrap_or(node);
     let mut ahead = std::iter::successors(target.previous_named_sibling(), |sibling| sibling.previous_named_sibling());
     let before = ahead.find(|sibling| !sibling.is(kinds().decorator))?;
@@ -94,7 +93,7 @@ pub fn js_doc_return_type<'t>(doc: &'t str) -> Option<Text<'t>> {
 pub fn js_doc_throws<'t>(doc: &'t str) -> Vec<Text<'t>> {
     let mut names: Vec<Text> = Vec::new();
     for name in tagged(doc, js_regex!(r"@(?:throws|exception)\b", "g")).flat_map(|(written, _)| written.split('|')).map(trim) {
-        if name.split('.').all(is_name) && !names.iter().any(|known| known == name) {
+        if is_dotted(name) && !names.iter().any(|known| known == name) {
             names.push(name.into());
         }
     }
@@ -129,10 +128,10 @@ mod tests {
 
     #[test]
     fn a_comment_stands_right_before_its_declaration() {
-        let doc = |text: &str| with_tree(text, |index| preceding_js_doc(index, first(index, kinds().class_declaration)).map(str::to_string));
+        let doc = |text: &str| with_tree(text, |index| preceding_js_doc(first(index, kinds().class_declaration)).map(str::to_string));
         assert_eq!(doc("/** a */ /** b */ export class Club {}").as_deref(), Some("/** b */"));
         assert_eq!(doc("/** a */ @Team() class Club {}").as_deref(), Some("/** a */"));
-        let method = |text: &str| with_tree(text, |index| preceding_js_doc(index, first(index, kinds().method_definition)).map(str::to_string));
+        let method = |text: &str| with_tree(text, |index| preceding_js_doc(first(index, kinds().method_definition)).map(str::to_string));
         assert_eq!(method("class Club { /** a */ @Get() @Late() play() {} }").as_deref(), Some("/** a */"));
         assert_eq!(method("class Club { /** a */ coach; play() {} }"), None);
         assert_eq!(doc("/* a */ class Club {}"), None);

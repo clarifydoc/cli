@@ -10,7 +10,7 @@ use crate::call_verb::{argument_nodes, received_arguments, verb_callee, VerbCall
 use crate::contract_handlers::contract_function;
 use crate::di::{receiver_type_of_call, InjectedType};
 use crate::dispatch_maps::{
-    default_export_map, dispatch_map_callee, dispatch_map_entries, dispatch_map_member, imported_map_member, record_callee, record_index_origin,
+    default_export_map, dispatch_map_callee, dispatch_map_entries, dispatch_map_member, imported_map_member, is_named_value, record_callee, record_index_origin,
 };
 use crate::held_functions::held_function;
 use crate::imports_exports::required_source;
@@ -21,11 +21,13 @@ use crate::library_callbacks::{
 };
 use crate::loaded_members::loaded_member_call;
 use crate::member_values::{array_map_entries, member_assignment, names_function};
-use crate::node_utils::is_name;
+use crate::node_utils::{is_capital, is_key, is_name, is_own_member};
 use crate::records::{ArgumentOrigin, ExportedName, Origin, Text};
-use crate::server_listens::without_quotes;
 use crate::shared::call_graph::{generic_name, without_breaks, Callee};
-use crate::shared::node_helpers::{enclosing_function_node, param_names, unquoted};
+use crate::shared::node_helpers::{
+    arguments_of, declared_by, declares_variables, enclosing_function_node, first_given, given, is_function_expression, param_names, unquoted,
+    unwrap_parenthesized, without_quote_marks,
+};
 use crate::signal_receivers::signal_receiver_type_of_call;
 use crate::syntax::{fields, kinds, kinds_where, Steps};
 use crate::test_cases::registers_test;
@@ -39,13 +41,6 @@ mod jsx {
         kinds: jsx_attribute, jsx_opening_element, jsx_self_closing_element;
         fields: ;
     }
-}
-
-/// A name that stands for a value, plain or with the names that lead to it.
-///
-// port: src/extractors/plugins/javascript/call-hooks.ts#JSX_PASSED_NAME@9aa6788d6460
-fn is_passed_name(text: &str) -> bool {
-    js_regex!(r"^(?!undefined$|null$|true$|false$)[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").test(text)
 }
 
 /// A name that a node hands on without calling it, or calls in its own way.
@@ -81,7 +76,7 @@ pub fn extra_calls<'t>(index: &Index<'t>, node: Node<'t>, found: &mut Vec<Extra<
     let (k, f, j) = (kinds(), fields(), jsx::kinds());
     if node.is_one_of(&[j.jsx_opening_element, j.jsx_self_closing_element]) {
         let name = node.child(f.name).or_else(|| node.child_at(1));
-        if let Some(name) = name.filter(|name| name.text().starts_with(|sign: char| sign.is_ascii_uppercase())) {
+        if let Some(name) = name.filter(|name| is_capital(name.text())) {
             found.push(Extra::call(name.text(), name));
         }
     } else if node.is(j.jsx_attribute) {
@@ -89,7 +84,7 @@ pub fn extra_calls<'t>(index: &Index<'t>, node: Node<'t>, found: &mut Vec<Extra<
         let Some(value) = expression.and_then(|expression| expression.named_child(0)) else { return };
         if let Some(method) = library_method_at(index, value) {
             found.push(Extra::call(method, value));
-        } else if value.is_one_of(&[k.identifier, k.member_expression]) && is_passed_name(value.text()) {
+        } else if value.is_one_of(&[k.identifier, k.member_expression]) && is_named_value(value.text()) {
             found.push(Extra::passed(value.text(), value, "attribute"));
         }
     } else if node.is(k.return_statement) {
@@ -98,7 +93,7 @@ pub fn extra_calls<'t>(index: &Index<'t>, node: Node<'t>, found: &mut Vec<Extra<
     } else if node.is(k.variable_declarator) {
         declared_members(index, node, found);
     } else if node.is(k.export_statement) {
-        let Some(map) = default_export_map(index, node) else { return };
+        let Some(map) = default_export_map(node) else { return };
         found.extend(map.entries.iter().map(|entry| Extra::held(entry.value.text(), entry.value, format!("default.{}", entry.key))));
         let program = node.parent();
         let inline = map.inline.iter().filter(|entry| !program.is_some_and(|program| declares_at_top_level(program, entry.key)));
@@ -110,7 +105,7 @@ pub fn extra_calls<'t>(index: &Index<'t>, node: Node<'t>, found: &mut Vec<Extra<
 
 /// The functions that the members of a declared object hold, each under the names that lead to it.
 fn declared_members<'t>(index: &Index<'t>, declarator: Node<'t>, found: &mut Vec<Extra<'t>>) {
-    if let Some(map) = dispatch_map_entries(index, declarator) {
+    if let Some(map) = dispatch_map_entries(declarator) {
         found.extend(map.entries.iter().map(|entry| Extra::held(entry.value.text(), entry.value, format!("{}.{}", map.holder, entry.key))));
     }
     if let Some(list) = array_map_entries(index, declarator) {
@@ -150,7 +145,7 @@ fn returned_names(returned: Option<Node<'_>>) -> Vec<(Node<'_>, Text<'_>)> {
     let (k, f) = (kinds(), fields());
     let wrappers = [k.parenthesized_expression, k.as_expression, k.satisfies_expression];
     let Some(returned) = returned.and_then(|returned| returned.under(&wrappers)) else { return Vec::new() };
-    let is_name = |node: &Node| node.is_one_of(&[k.identifier, k.member_expression]) && is_passed_name(node.text());
+    let is_name = |node: &Node| node.is_one_of(&[k.identifier, k.member_expression]) && is_named_value(node.text());
     if returned.is(k.object) {
         let members = returned.named_children().filter_map(|member| {
             if member.is(k.shorthand_property_identifier) {
@@ -213,10 +208,10 @@ pub fn call_name<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Text<'t>> {
 // port: src/extractors/plugins/javascript/call-hooks.ts#javascriptCallHooks.resolveCallName@037f1e117510
 pub fn written_name<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
-    if loaded_member_call(index, call).is_some() || required_source(index, call).is_some_and(|source| !source.is_empty()) {
+    if loaded_member_call(index, call).is_some() || required_source(call).is_some_and(|source| !source.is_empty()) {
         return None;
     }
-    if let Some(through) = verb_callee(index, call) {
+    if let Some(through) = verb_callee(call) {
         return generic_name(index, call, Callee::Given(through.target), None);
     }
     let mut callee = call.child(f.function);
@@ -292,13 +287,13 @@ pub fn passed_arguments<'t>(call: Node<'t>) -> Vec<Passed<'t>> {
     let (k, f) = (kinds(), fields());
     let Some(arguments) = call.child(f.arguments).filter(|_| call.is(k.call_expression)) else { return Vec::new() };
     let starts_plain = |node: Node| node.text().starts_with(|sign: char| sign.is_ascii_alphabetic() || sign == '_');
-    let is_own_method = |node: Node| node.is(k.member_expression) && js_regex!(r"^this\.[A-Za-z_$][\w$]*$").test(node.text());
+    let is_own_method = |node: Node| node.is(k.member_expression) && is_own_member(node.text());
     let mut found: Vec<Passed> = Vec::new();
     found.extend(arguments.named_children().filter(|node| node.is(k.identifier) && starts_plain(*node)).map(|node| Passed::of(node, false)));
     for argument in arguments.named_children() {
         if is_own_method(argument) {
             found.push(Passed::of(argument, true));
-        } else if argument.is(k.identifier) && !starts_plain(argument) && is_passed_name(argument.text()) {
+        } else if argument.is(k.identifier) && !starts_plain(argument) && is_named_value(argument.text()) {
             found.push(Passed::of(argument, false));
         } else if argument.is(k.call_expression) {
             let bind = argument.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("bind"));
@@ -350,7 +345,7 @@ pub fn is_trpc_call<'s>(name: &str, mut sources: impl Iterator<Item = &'s str>) 
 ///
 // port: src/extractors/plugins/javascript/call-hooks.ts#javascriptCallHooks.receiverTypeOf@788f9790c12b
 pub fn receiver_of<'t>(index: &Index<'t>, call: Node<'t>) -> Option<InjectedType<'t>> {
-    receiver_type_of_call(index, call).or_else(|| signal_receiver_type_of_call(index, call))
+    receiver_type_of_call(index, call).or_else(|| signal_receiver_type_of_call(call))
 }
 
 /// Where the key comes from that chooses the object of a call, where its name has such a place.
@@ -368,7 +363,7 @@ pub fn index_origin_of<'t>(index: &Index<'t>, call: Node<'t>, name: &str) -> Opt
 ///
 // port: src/extractors/plugins/javascript/call-hooks.ts#javascriptCallHooks.argOriginsOf@cbeaab921648
 pub fn argument_origins<'t>(index: &Index<'t>, call: Node<'t>) -> Vec<ArgumentOrigin<'t>> {
-    let Some(through) = verb_callee(index, call) else { return arg_origins_of(index, call) };
+    let Some(through) = verb_callee(call) else { return arg_origins_of(index, call) };
     if through.verb == "apply" {
         return Vec::new();
     }
@@ -399,14 +394,14 @@ pub fn own_export_of<'t>(index: &Index<'t>, call: Node<'t>, name: &str) -> Optio
 /// How many arguments a call has, where that can be counted.
 ///
 // port: src/extractors/plugins/javascript/call-hooks.ts#typescriptCallHooks.argCountOf@9a6ef0fdcca1
-pub fn argument_count<'t>(index: &Index<'t>, call: Node<'t>) -> Option<u32> {
+pub fn argument_count<'t>(call: Node<'t>) -> Option<u32> {
     let (k, f) = (kinds(), fields());
     let Some(arguments) = call.child(f.arguments) else { return call.is(k.new_expression).then_some(0) };
-    let through = verb_callee(index, call);
+    let through = verb_callee(call);
     if !arguments.is(k.arguments) || through.is_some_and(|through| through.verb == "apply") {
         return None;
     }
-    let handed = argument_nodes(index, call);
+    let handed = argument_nodes(call);
     if handed.iter().any(|argument| argument.is(k.spread_element)) {
         return None;
     }
@@ -426,7 +421,7 @@ pub fn handed_arguments<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Vec<Tex
     if !call.is(k.call_expression) {
         return None;
     }
-    let arguments = received_arguments(index, call)?;
+    let arguments = received_arguments(call)?;
     let Some(first) = arguments.first() else {
         let is_hook = call.child_of(f.function, k.identifier).is_some_and(|callee| is_hook_name(callee.text()));
         return (is_hook && call.child_of(f.arguments, k.arguments).is_some()).then(Vec::new);
@@ -434,7 +429,7 @@ pub fn handed_arguments<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Vec<Tex
     if arguments.len() > 8 {
         return None;
     }
-    let callee = verb_callee(index, call).map(|through: VerbCallee| through.target).or_else(|| call.child(f.function));
+    let callee = verb_callee(call).map(|through: VerbCallee| through.target).or_else(|| call.child(f.function));
     let leaf = callee.and_then(leaf_of).unwrap_or_default();
     let only_first = || Some((0..arguments.len()).map(|at| if at == 0 { first.text().into() } else { Text::default() }).collect());
     let is_bare_sender = matches!(leaf, "send" | "emit" | "$emit" | "publish" | "notify" | "broadcast");
@@ -443,7 +438,7 @@ pub fn handed_arguments<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Vec<Tex
         return only_first();
     }
     let parameters = std::cell::OnceCell::new();
-    let is_parameter = |name: &str| parameters.get_or_init(|| enclosing_parameters(index, call)).contains(name);
+    let is_parameter = |name: &str| parameters.get_or_init(|| enclosing_parameters(call)).contains(name);
     let dispatches = leaf == "dispatch" || leaf == "commit" && callee.is_some_and(|callee| is_store_commit(callee.text()));
     if dispatches && !first.is(k.string) && names_constant(first.text()) && dispatch_key_of(index, call).is_none() {
         let head = first.text().split('.').next().unwrap_or_default();
@@ -452,7 +447,7 @@ pub fn handed_arguments<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Vec<Tex
         }
     }
     let callee = callee.filter(|callee| callee.is(k.identifier))?;
-    let of_member_function = |node: Node<'t>| node.is(k.identifier) && owned_by_member_function(index, call, node.text());
+    let of_member_function = |node: Node<'t>| node.is(k.identifier) && owned_by_member_function(call, node.text());
     let is_chain = |node: Node<'t>| {
         let text = node.text();
         node.is(k.member_expression)
@@ -509,7 +504,7 @@ fn spelled_options<'t>(object: Node<'t>, spell: &dyn Fn(Node<'t>) -> Text<'t>) -
         } else {
             continue;
         };
-        if let Some(key) = key.filter(|key| js_regex!(r"^[\w$]+$").test(*key) && !value.is_empty() && !value.contains([',', '{'])) {
+        if let Some(key) = key.filter(|key| is_key(key) && !value.is_empty() && !value.contains([',', '{'])) {
             parts.push(format!("{key}:{value}"));
         }
     }
@@ -566,22 +561,22 @@ fn called_by(expression: Option<Node<'_>>) -> Text<'_> {
 /// Whether the function whose parameter a name is becomes a member of `this`.
 ///
 // port: src/extractors/plugins/javascript/call-hooks.ts#ownedByMemberFunction@14cc2ed42835
-fn owned_by_member_function<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> bool {
+fn owned_by_member_function<'t>(site: Node<'t>, name: &str) -> bool {
     let (k, f) = (kinds(), fields());
-    let mut functions = std::iter::successors(enclosing_function_node(index, site), |function| enclosing_function_node(index, *function));
-    let Some(owner) = functions.find(|function| param_names(index, *function).iter().any(|parameter| parameter == name)) else {
+    let mut functions = std::iter::successors(enclosing_function_node(site), |function| enclosing_function_node(*function));
+    let Some(owner) = functions.find(|function| param_names(*function).iter().any(|parameter| parameter == name)) else {
         return false;
     };
     let parent = owner.parent().filter(|parent| parent.is(k.assignment_expression));
     let left = parent.and_then(|parent| parent.child_of(f.left, k.member_expression));
-    owner.is_one_of(&[k.function_expression, k.arrow_function]) && left.is_some_and(|left| left.child_of(f.object, k.this).is_some())
+    is_function_expression(owner) && left.is_some_and(|left| left.child_of(f.object, k.this).is_some())
 }
 
 /// The parameters of the function around a node.
 ///
 // port: src/extractors/plugins/javascript/call-hooks.ts#enclosingParams@4f008b7fc835
-fn enclosing_parameters<'t>(index: &Index<'t>, node: Node<'t>) -> Names<'t> {
-    let parameters = enclosing_function_node(index, node).map(|function| param_names(index, function)).unwrap_or_default();
+fn enclosing_parameters<'t>(node: Node<'t>) -> Names<'t> {
+    let parameters = enclosing_function_node(node).map(|function| param_names(function)).unwrap_or_default();
     parameters.into_iter().filter(|name| !name.is_empty()).collect()
 }
 
@@ -603,7 +598,7 @@ pub fn dispatch_key_of<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Text<'t>
         return job_or_event_key(call, leaf);
     }
     if leaf == "dispatch" || leaf == "commit" && is_store_commit(callee.text()) {
-        return dispatch_key_of_args(index, &argument_nodes(index, call));
+        return dispatch_key_of_args(index, &argument_nodes(call));
     }
     None
 }
@@ -632,7 +627,7 @@ fn mapped_action_callee<'t>(index: &Index<'t>, callee: Node<'t>) -> Option<Text<
 fn job_or_event_key<'t>(call: Node<'t>, leaf: &str) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
     call.child_of(f.function, k.member_expression)?;
-    let first = call.child(f.arguments)?.named_child(0)?;
+    let first = first_given(call)?;
     match leaf {
         "emit" => (first.is(k.string) && first.text().len() > 2).then(|| format!("event:{}", unquoted(first.text())).into()),
         "queue" => job_name(first).filter(|name| !name.is_empty()).map(|name| format!("job:{name}").into()),
@@ -654,7 +649,7 @@ fn job_or_event_key<'t>(call: Node<'t>, leaf: &str) -> Option<Text<'t>> {
 // port: src/extractors/plugins/javascript/call-hooks.ts#jobName@a233a7fc1cee
 fn job_name(job: Node<'_>) -> Option<&str> {
     let (k, f) = (kinds(), fields());
-    let job = job.under(&[k.parenthesized_expression]).filter(|job| job.is(k.object))?;
+    let job = unwrap_parenthesized(job).filter(|job| job.is(k.object))?;
     let mut values = job.named_children().filter(|pair| pair.is(k.pair) && pair.text_of(f.key) == Some("name")).filter_map(|pair| pair.child(f.value));
     values.find_map(|value| {
         if value.is(k.string) {
@@ -684,7 +679,7 @@ fn job_names_in<'t>(list: Option<Node<'t>>, at: Node<'t>, depth: u32) -> Vec<&'t
     if list.is(k.call_expression) {
         let callee = list.child_of(f.function, k.member_expression);
         let maps = callee.and_then(|callee| callee.text_of(f.property)).is_some_and(|name| matches!(name, "map" | "flatMap"));
-        let callback = list.child(f.arguments).and_then(|arguments| arguments.named_child(0)).filter(|callback| maps && callback.is(k.arrow_function));
+        let callback = first_given(list).filter(|callback| maps && callback.is(k.arrow_function));
         let Some(body) = callback.and_then(|callback| callback.child(f.body)) else { return Vec::new() };
         if body.is(k.statement_block) {
             return body.and_below().filter(|node| node.is(k.return_statement)).flat_map(|returned| below(returned.named_child(0))).collect();
@@ -701,7 +696,7 @@ fn job_names_in<'t>(list: Option<Node<'t>>, at: Node<'t>, depth: u32) -> Vec<&'t
     for call in scope.and_below().filter(|node| node.is(k.call_expression)) {
         let callee = call.child_of(f.function, k.member_expression);
         if callee.is_some_and(|callee| callee.text_of(f.object) == Some(list.text()) && callee.text_of(f.property) == Some("push")) {
-            found.extend(call.child(f.arguments).into_iter().flat_map(|arguments| arguments.named_children()).flat_map(element));
+            found.extend(given(call).flat_map(element));
         }
     }
     found
@@ -728,8 +723,7 @@ fn mapped_names<'t>(index: &Index<'t>, helper: &str) -> LookupMap<Text<'t>, Text
     }
     let literal = |node: Node<'t>| (node.is(k.string) || node.is(k.template_string) && node.named_child_count() == 0).then(|| unquoted(node.text()));
     for call in index.of(k.call_expression).filter(|call| call.text_of(f.function) == Some(helper)) {
-        let arguments: Vec<Node> =
-            call.child(f.arguments).into_iter().flat_map(|arguments| arguments.named_children()).filter(|node| !node.is(k.comment)).collect();
+        let arguments: Vec<Node> = arguments_of(call).collect();
         let Some(map) = arguments.last() else { continue };
         let module = if arguments.len() > 1 { literal(arguments[0]) } else { Some("") };
         let Some(module) = module else { continue };
@@ -740,7 +734,7 @@ fn mapped_names<'t>(index: &Index<'t>, helper: &str) -> LookupMap<Text<'t>, Text
             }
         } else if map.is(k.object) {
             for pair in map.named_children().filter(|pair| pair.is(k.pair)) {
-                let local = pair.text_of(f.key).map(|key| without_quotes(key).into());
+                let local = pair.text_of(f.key).map(|key| without_quote_marks(key).into());
                 let action = pair.child(f.value).and_then(literal).filter(|action| !action.is_empty());
                 if let (Some(local), Some(action)) = (local.filter(|local: &Text| !local.is_empty()), action) {
                     names.insert(local, keyed(action));
@@ -755,9 +749,9 @@ fn mapped_names<'t>(index: &Index<'t>, helper: &str) -> LookupMap<Text<'t>, Text
 /// that a method or a test is handed is kept for later, and one with a name is its own.
 ///
 // port: src/extractors/plugins/javascript/call-hooks.ts#moduleCallback@bf65883a3d14
-pub fn is_module_callback<'t>(index: &Index<'t>, node: Node<'t>) -> bool {
+pub fn is_module_callback<'t>(node: Node<'t>) -> bool {
     let (k, f) = (kinds(), fields());
-    if !node.is_one_of(&[k.arrow_function, k.function_expression]) || bound_through_wrapper(index, node) || bound_handler(index, node) {
+    if !is_function_expression(node) || bound_through_wrapper(node) || bound_handler(node) {
         return false;
     }
     let arguments = node.around().find(|node| !node.is_one_of(&[k.pair, k.object, k.array])).filter(|node| node.is(k.arguments));
@@ -773,13 +767,12 @@ fn declares_at_top_level(program: Node, name: &str) -> bool {
     let (k, f) = (kinds(), fields());
     let is_named = |node: Node| node.text_of(f.name) == Some(name);
     program.named_children().any(|statement| {
-        let declaration = if statement.is(k.export_statement) { statement.child(f.declaration) } else { Some(statement) };
+        let declaration = declared_by(statement);
         declaration.is_some_and(|declaration| {
             if declaration.is_one_of(&[k.function_declaration, k.class_declaration]) {
                 is_named(declaration)
             } else {
-                declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration])
-                    && declaration.named_children().any(|declarator| declarator.is(k.variable_declarator) && is_named(declarator))
+                declares_variables(declaration) && declaration.named_children().any(|declarator| declarator.is(k.variable_declarator) && is_named(declarator))
             }
         })
     })
@@ -793,7 +786,7 @@ mod tests {
     #[test]
     fn a_word_of_the_language_is_no_name_that_is_handed_on() {
         for (text, expected) in [("save", true), ("club.save", true), ("$save", true), ("undefined", false), ("nullable", true), ("club[0]", false)] {
-            assert_eq!(is_passed_name(text), expected, "{text}");
+            assert_eq!(is_named_value(text), expected, "{text}");
         }
     }
 

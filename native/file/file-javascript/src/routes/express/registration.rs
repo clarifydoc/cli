@@ -1,5 +1,6 @@
 //! One call that registers a route: `app.get("/clubs", requireCoach, listClubs)`.
 
+use crate::node_utils::is_capital;
 use file_core::docs::one_spaced;
 use file_tree::Node;
 use js_regex::js_regex;
@@ -14,9 +15,9 @@ use crate::records::{Param, RequestParam, Route, Text};
 use crate::request_access::scan_request_access;
 use crate::responses::responses_of;
 use crate::routes::path_helpers::enclosing_function;
-use crate::routes::verb_shapes::{is_client_shaped, is_function_value, is_no_router_or_client};
+use crate::routes::verb_shapes::{is_client_shaped, is_no_router_or_client};
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{given, is_function_expression, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The method of a verb, nothing for one that registers no route. Behind `use` stands what is done for every method.
@@ -63,7 +64,7 @@ pub(super) fn read<'t>(index: &Index<'t>, call: Node<'t>, routes: &mut dyn FnMut
     let Some(first) = arguments.children().nth(1) else { return };
     let given: Vec<Node> = arguments.named_children().collect();
 
-    let path_parameter = if !is_use && first.is(k.identifier) { path_parameter(index, call, first, object) } else { None };
+    let path_parameter = if !is_use && first.is(k.identifier) { path_parameter(call, first, object) } else { None };
     let named_path = if is_use { None } else { path_of_name(first, path_parameter.is_some()) };
     let is_constant = named_path.is_some();
     // `Router().use(clubs)`: a router without a path stands where its chain does.
@@ -76,7 +77,7 @@ pub(super) fn read<'t>(index: &Index<'t>, call: Node<'t>, routes: &mut dyn FnMut
     let behind = &given[if is_whole_router { 0 } else { 1 }..];
     let Some(Handled { handler, function, is_made, middleware, module }) = handler_of(behind, *given.last().unwrap_or(&first), is_use) else { return };
     let object_name = object.filter(|object| object.is(k.identifier)).map(Node::text);
-    let around = enclosing_function(index, call);
+    let around = enclosing_function(call);
     let used = with_option_hooks(&middleware);
     let steps: Vec<Node> = used.iter().copied().filter(|node| node.is_one_of(&[k.identifier, k.member_expression, k.call_expression])).collect();
     let fields_of_form: Vec<&str> = steps.iter().flat_map(|step| form_fields(*step)).collect();
@@ -89,7 +90,7 @@ pub(super) fn read<'t>(index: &Index<'t>, call: Node<'t>, routes: &mut dyn FnMut
         guards: steps.iter().filter_map(|step| guard_of(*step)).collect(),
         needs_router,
         client_shaped: is_plain && is_client_shaped(index, object, call),
-        router_known: needs_router && object_name.is_some_and(|name| is_typed_router(index, call, name) || is_held_from_import(index, call, name)),
+        router_known: needs_router && object_name.is_some_and(|name| is_typed_router(call, name) || is_held_from_import(index, call, name)),
         path_parameter,
         call: Some(call.index()),
         ..Met::default()
@@ -138,8 +139,8 @@ pub(super) fn read<'t>(index: &Index<'t>, call: Node<'t>, routes: &mut dyn FnMut
 }
 
 /// Where the path is a parameter of the function around the call.
-fn path_parameter<'t>(index: &Index<'t>, call: Node<'t>, path: Node<'t>, object: Option<Node<'t>>) -> Option<PathParameter<'t>> {
-    let around = enclosing_function(index, call)?;
+fn path_parameter<'t>(call: Node<'t>, path: Node<'t>, object: Option<Node<'t>>) -> Option<PathParameter<'t>> {
+    let around = enclosing_function(call)?;
     let at = around.parameters.iter().position(|parameter| parameter == path.text())?;
     let has_router = object.is_some_and(|object| object.is(kinds().identifier) && around.has_parameter(object.text()));
     Some(PathParameter { function: around.name, at, has_router })
@@ -180,7 +181,7 @@ fn handler_of<'t>(behind: &[Node<'t>], last: Node<'t>, is_use: bool) -> Option<H
     }
     let module = if is_use { source_of_require(last) } else { None };
     let mut handled = Handled { handler: None, function: None, is_made: false, middleware: rest, module };
-    if is_function_value(last) {
+    if is_function_expression(last) {
         handled.function = Some(last);
     } else if last.is_one_of(&[k.identifier, k.member_expression]) || module.is_some() {
         handled.handler = Some(last.text().into());
@@ -214,7 +215,7 @@ fn unwrap_handler<'t>(mut node: Node<'t>) -> Option<Node<'t>> {
         let mut given = given(node).filter(|given| !given.is(k.comment));
         let inner = given.next().filter(|_| given.next().is_none())?;
         let is_wrapper = |name: &str| js_regex!(r"handler|wrap|async|catch|safe|try|controller|route", "i").test(name);
-        if is_function_value(inner) || (inner.is_one_of(&[k.identifier, k.member_expression]) && name.is_some_and(is_wrapper)) {
+        if is_function_expression(inner) || (inner.is_one_of(&[k.identifier, k.member_expression]) && name.is_some_and(is_wrapper)) {
             return Some(inner);
         }
         node = inner;
@@ -237,7 +238,7 @@ fn adonis_action(given: Node) -> Option<String> {
     }
     let action = js_regex!(r"^(?:.*\/)?([A-Za-z0-9_]*[Cc]ontroller[A-Za-z0-9_]*)\.([A-Za-z_$][\w$]*)$").exec(strip_quotes(given.text()), 0)?;
     let (name, action) = (action.get(1)?, action.get(2)?);
-    if name.starts_with(|first: char| first.is_ascii_uppercase()) && !name.contains('_') {
+    if is_capital(name) && !name.contains('_') {
         return Some([name, ".", action].concat());
     }
     let mut class = String::new();

@@ -23,7 +23,7 @@ use std::borrow::Cow;
 pub use call::{Call, ExportedName, Kind, ReceiverFrom};
 pub use class::{Class, Property};
 pub use column::{Column, Json, Keyed};
-pub use data::{DataSource, EntityRelation, Further, Mutation, PathValue, Schema, SchemaOp, WhereField};
+pub use data::{DataSource, EntityRelation, Mutation, PathValue, Schema, SchemaOp, WhereField};
 pub use file::*;
 pub use file_core::facts::keys::Order;
 pub use file_core::SETUP;

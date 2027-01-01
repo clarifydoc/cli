@@ -80,7 +80,7 @@ pub fn template_lines(scripts: &str, parsed: &str) -> LookupSet<u32> {
 
 /// What stands before the names in the comment that a statement leaves.
 // port: src/extractors/plugins/javascript/markup-expressions.ts#TEMPLATE_WRITE_MARK@14ec6a38ff1a
-pub const TEMPLATE_WRITE_MARK: &str = "/*tpl-write ";
+const TEMPLATE_WRITE_MARK: &str = "/*tpl-write ";
 
 /// The statements that write what the component holds: `@click="page = 2"`, `v-model="query"`. Only the names that one writes are
 /// left, in a comment: a statement there would bind names of the script anew.

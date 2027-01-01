@@ -12,7 +12,7 @@ use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::{Json, RouteFact, Text};
 use crate::routes::express_router_functions::collect_router_calls;
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{first_given, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Gives the routes the paths that they are served at, as far as this file knows them, and tells what other files have to add.
@@ -70,7 +70,7 @@ fn put_router_prefixes<'t>(index: &Index<'t>, routes: &mut [Registered<'t>]) {
         if !makes.is_some_and(|makes| makes.ends_with("Router")) {
             continue;
         }
-        let Some(options) = given(value).next().filter(|options| options.is(k.object)) else { continue };
+        let Some(options) = first_given(value).filter(|options| options.is(k.object)) else { continue };
         for pair in options.named_children().filter(|pair| pair.is(k.pair) && pair.text_of(f.key) == Some("prefix")) {
             if let Some(prefix) = pair.child_of(f.value, k.string).map(|prefix| strip_quotes(prefix.text())).filter(|prefix| is_route_path(prefix)) {
                 prefixes.insert(small(name.text()), prefix);

@@ -1,5 +1,6 @@
 //! What a component is given in JSX and in a template.
 
+use crate::jsx::is_event_prop;
 use file_tree::Node;
 use js_regex::{built, js_regex, JsRegex};
 use lookup::LookupSet;
@@ -9,15 +10,14 @@ use crate::arg_origins::{expression_origin, template_value_origin, FoundOrigin};
 use crate::dispatch_map_props::{dispatch_map_at, project_import_of};
 use crate::held_functions::held_function;
 use crate::index::{Index, Names};
-use crate::interactive_elements::{inline_callbacks_of, literal_callbacks_of};
+use crate::interactive_elements::{inline_callbacks_of, is_inline_function, literal_callbacks_of};
 use crate::library_callbacks::{
     default_import_source, derived_member_keys, derived_object_at, imported_binding, library_object_at, ImportedBinding, ITERATORS,
 };
 use crate::member_values::names_function;
-use crate::node_utils::is_name;
-use crate::reactive_cells::parts::arguments_of;
+use crate::node_utils::{is_capital, is_constant, is_name, is_own_member};
 use crate::records::{Call, FunctionProp, Import, Imported, InteractiveElement, Origin, PropBinding, PropElement, Text, UnreadPropBinding};
-use crate::shared::node_helpers::{strip_quotes, unquoted};
+use crate::shared::node_helpers::{first_argument, given, is_function_expression, strip_quotes, unquoted};
 use crate::shared::text_scan::LineStarts;
 use crate::syntax::{fields, kinds, Steps};
 
@@ -58,13 +58,6 @@ pub const NOT_PROPS: [&str; 7] = ["key", "ref", "class", "style", "is", "id", "s
 // port: src/extractors/plugins/javascript/prop-bindings.ts#NAME_LITERAL@6c68fb787754
 fn is_name_literal(text: &str) -> bool {
     js_regex!(r"^(?!(?:true|false|null|undefined)$)[A-Za-z_$][\w$]*(?:\/[A-Za-z_$][\w$]*)*$").test(text)
-}
-
-/// Whether a value of a template is a function that is written there.
-///
-// port: src/extractors/plugins/javascript/prop-bindings.ts#INLINE_FN@189a0ea56420
-fn is_inline_function(text: &str) -> bool {
-    js_regex!(r"^(?:async\s+)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|^(?:async\s+)?function\b").test(text)
 }
 
 /// A name with the names of members behind it.
@@ -170,7 +163,7 @@ pub fn given_to_components<'t>(index: &Index<'t>) -> Given<'t> {
         return given;
     }
     let k = kinds();
-    for (component, attribute) in attributes_of_components(index, |tag| tag.starts_with(|first: char| first.is_ascii_uppercase())) {
+    for (component, attribute) in attributes_of_components(index, is_capital) {
         let (Some(name), Some(value)) = (attribute.named_child(0), attribute.named_child(1)) else { continue };
         if !name.is(k.property_identifier) {
             continue;
@@ -324,7 +317,7 @@ fn given_in_template<'t>(index: &Index<'t>) -> Given<'t> {
 // port: src/extractors/plugins/javascript/prop-bindings.ts#importsName@c185582d38cd
 fn imports_name(index: &Index, chain: &str) -> bool {
     let k = kinds();
-    if !chain.contains('.') && !js_regex!(r"^[A-Z][A-Z0-9_]*$").test(chain) {
+    if !chain.contains('.') && !is_constant(chain) {
         return false;
     }
     let head = chain.split('.').next();
@@ -345,7 +338,7 @@ fn declared_props<'t>(index: &Index<'t>) -> Vec<Text<'t>> {
         if let Some(of) = call.child(f.type_arguments).and_then(|arguments| arguments.named_child(0)) {
             members_of_type(index, of, &mut names);
         }
-        if let Some(value) = arguments_of(call).next() {
+        if let Some(value) = first_argument(call) {
             members_of_value(value, &mut names);
         }
     }
@@ -404,7 +397,7 @@ pub fn jsx_function_props<'t>(index: &Index<'t>, declared: &Names<'t>, imports: 
     let iterates = iterates(index.text);
     for (component, attribute) in attributes_of_components(index, |tag| js_regex!(r"^[A-Z][\w$]*$").test(tag)) {
         let (Some(name), Some(value)) = (attribute.named_child(0), attribute.named_child(1)) else { continue };
-        if !name.is(k.property_identifier) || js_regex!(r"^on[A-Z]").test(name.text()) {
+        if !name.is(k.property_identifier) || is_event_prop(name.text()) {
             continue;
         }
         let Some(value) = value.named_child(0).filter(|_| value.is(k.jsx_expression)) else { continue };
@@ -430,7 +423,7 @@ pub fn jsx_function_props<'t>(index: &Index<'t>, declared: &Names<'t>, imports: 
             }
         }
         // `order={orderKit}`, `order={this.orderKit}`, or a function that passes it on: `order={(size) => orderKit(size)}`.
-        let written = value.is_one_of(&[k.arrow_function, k.function_expression]);
+        let written = is_function_expression(value);
         let handler = if written { first_callee(index, value) } else { Some(value) }.and_then(handed_function);
         let handler = handler.filter(|handler| site.is_declared(handler)).map(Text::from);
         let handler = handler.or_else(|| if written { held_function(index, value) } else { None });
@@ -504,7 +497,7 @@ impl<'t> Site<'_, 't> {
             }
             let key = strip_quotes(member.text_of(f.key).filter(|_| member.is(k.pair))?);
             let value = member.child(f.value).filter(|_| is_name(key))?;
-            let name = if value.is_one_of(&[k.arrow_function, k.function_expression]) {
+            let name = if is_function_expression(value) {
                 held_function(self.index, value)?
             } else {
                 handed_function(value).filter(|named| self.is_declared(named))?.into()
@@ -520,7 +513,7 @@ impl<'t> Site<'_, 't> {
     fn held_in(&self, place: usize, element: Node<'t>) -> Vec<FunctionProp<'t>> {
         let k = kinds();
         let place = place.to_string();
-        if element.is_one_of(&[k.arrow_function, k.function_expression]) {
+        if is_function_expression(element) {
             return held_function(self.index, element).map(|name| self.at.member(&place, name)).into_iter().collect();
         }
         let name = element.text();
@@ -540,7 +533,7 @@ impl<'t> Site<'_, 't> {
 // port: src/extractors/plugins/javascript/prop-bindings.ts#handedFunction@7ca01d972a40
 fn handed_function(node: Node<'_>) -> Option<&str> {
     let k = kinds();
-    let named = node.is(k.identifier) || node.is(k.member_expression) && js_regex!(r"^this\.[A-Za-z_$][\w$]*$").test(node.text());
+    let named = node.is(k.identifier) || node.is(k.member_expression) && is_own_member(node.text());
     named.then(|| node.text())
 }
 
@@ -567,7 +560,7 @@ pub fn jsx_prop_elements<'t>(index: &Index<'t>) -> Vec<PropElement<'t>> {
         if !js_regex!(r"^(?:this\.props\.|props\.)?[A-Za-z_$][\w$]*$").test(source) {
             return None;
         }
-        let function = call.child(f.arguments)?.named_children().find(|argument| argument.is_one_of(&[k.arrow_function, k.function_expression]))?;
+        let function = given(call).find(|argument| is_function_expression(*argument))?;
         let first = function.child(f.parameters).and_then(|parameters| parameters.named_child(0)).or_else(|| function.child(f.parameter))?;
         let local = if first.is(k.required_parameter) { first.child(f.pattern)? } else { first };
         let (line, end_line) = (index.line(function), index.end_line(function));

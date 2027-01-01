@@ -4,7 +4,6 @@ use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use model::trim;
 
-use crate::index::Index;
 use crate::mentions::mentions;
 use crate::node_utils::is_name;
 use crate::records::Text;
@@ -119,7 +118,7 @@ fn without_default(key: &str) -> &str {
 /// bound there: it is returned, handed on, or read in a chain.
 ///
 // port: src/extractors/plugins/javascript/response-reads.ts#responseReadsOf@eff52b5174a1
-pub fn response_reads_of<'t>(_: &Index<'t>, call: Node<'t>, style: BodyStyle) -> Vec<Text<'t>> {
+pub fn response_reads_of<'t>(call: Node<'t>, style: BodyStyle) -> Vec<Text<'t>> {
     let Some(declarator) = declarator_of(call) else { return Vec::new() };
     let (Some(block), Some(bound)) = (block_of(declarator), binding_of(declarator)) else { return Vec::new() };
     let text = &block.text()[declarator.end() - block.start()..];
@@ -137,7 +136,7 @@ pub fn response_reads_of<'t>(_: &Index<'t>, call: Node<'t>, style: BodyStyle) ->
         (BodyStyle::Json, Bound::Name(name)) => read_bound(text, name, [r"await\s+", r"\.json\(\s*\)"], true, &mut fields),
         (BodyStyle::Json, Bound::Keys(_)) => {}
     }
-    fields.retain(|field| !NOT_FIELDS.contains(field) && js_regex!(r"^[A-Za-z_$][\w$]*$").test(*field));
+    fields.retain(|field| !NOT_FIELDS.contains(field) && is_name(field));
     fields.sort_unstable();
     fields.dedup();
     fields.into_iter().map(Text::Borrowed).collect()
@@ -150,7 +149,7 @@ mod tests {
 
     fn read(text: &str, style: BodyStyle) -> String {
         with_tree(text, |index| {
-            let calls = index.of(kinds().call_expression).map(|call| response_reads_of(index, call, style).join(" "));
+            let calls = index.of(kinds().call_expression).map(|call| response_reads_of(call, style).join(" "));
             calls.filter(|fields| !fields.is_empty()).collect::<Vec<_>>().join(" | ")
         })
     }

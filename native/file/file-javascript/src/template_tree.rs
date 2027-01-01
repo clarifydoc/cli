@@ -1,5 +1,6 @@
 //! The markup of a component, tag after tag: which components are in it, and in which others they stand.
 
+use crate::node_utils::is_capital;
 use std::ops::Range;
 
 use js_regex::{built, js_regex, JsRegex};
@@ -121,7 +122,7 @@ pub fn is_component_tag(tag: &str) -> bool {
     if FRAMEWORK_BUILTINS.contains(&lower) {
         return false;
     }
-    if js_regex!(r"^[A-Z]").test(tag) {
+    if is_capital(tag) {
         return true;
     }
     !NON_COMPONENT_TAGS.contains(&lower) && (tag.contains('-') || js_regex!(r"[a-z][A-Z]").test(tag))
@@ -129,7 +130,7 @@ pub fn is_component_tag(tag: &str) -> bool {
 
 /// `club-card` as `ClubCard`.
 // port: src/parsers/template-tree.ts#toPascalCase@95b15ce32b94
-pub fn to_pascal_case(name: &str) -> Text<'_> {
+fn to_pascal_case(name: &str) -> Text<'_> {
     if !name.contains('-') {
         return name.into();
     }

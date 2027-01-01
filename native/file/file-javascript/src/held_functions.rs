@@ -10,6 +10,7 @@
 //! - `<Closer:handleClose@9>`: an arrow function under a property of a component whose name says no event;
 //! - `<useFixtures:arg0@34>`: one that a hook is handed and that only calls a property of the component.
 
+use crate::jsx::is_event_prop;
 use std::cell::OnceCell;
 
 use file_tree::Node;
@@ -18,18 +19,16 @@ use lookup::LookupSet;
 use model::is_space;
 
 use crate::angularjs::angular_member_name;
-use crate::arg_origins::{first_argument, parts_of};
 use crate::component_subscriptions::subscription_of;
 use crate::iife_locals::invoked_in_place;
 use crate::index::Index;
 use crate::library_callbacks::library_callback_name;
-use crate::node_utils::{is_name, key_text};
+use crate::node_utils::{is_capital, is_member_path, is_name, key_text};
 use crate::reactive_cells::reactive_callback_name;
 use crate::records::Text;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{first_argument, is_function_expression, parts_of, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 use crate::value_flow::import_clauses;
-use crate::wrapped_functions::is_function_expression;
 
 mod more {
     file_tree::kinds! {
@@ -61,8 +60,8 @@ pub fn held_function<'t>(index: &Index<'t>, node: Node<'t>) -> Option<Text<'t>> 
 /// member may be one of what it held before.
 ///
 // port: src/extractors/plugins/javascript/held-functions.ts#mayBeAssigned@186857332bfa
-pub fn may_be_assigned<'t>(index: &Index<'t>, function: Node<'t>) -> bool {
-    function.parent().is_some_and(|around| around.is(kinds().assignment_expression) && in_load_time_block(index, around))
+pub fn may_be_assigned<'t>(function: Node<'t>) -> bool {
+    function.parent().is_some_and(|around| around.is(kinds().assignment_expression) && in_load_time_block(around))
 }
 
 /// The held functions of a file, in the order of the text. Two on one line under one key are told apart by a number.
@@ -124,21 +123,20 @@ fn held_name<'t>(index: &Index<'t>, function: Node<'t>, is_imported: &dyn Fn(&st
         return library_callback_name(index, function).or_else(|| pair_name(index, around, line, is_imported));
     }
     if around.is(k.assignment_expression) && around.child(f.right) == Some(function) {
-        return assigned_name(index, around, line);
+        return assigned_name(around, line);
     }
     None
 }
 
 /// The name of a function that is assigned to a member: `toast.action = () => …`. At the level of the file it is a function of
 /// that name already, unless a block stands around it.
-fn assigned_name<'t>(index: &Index<'t>, assignment: Node<'t>, line: u32) -> Option<Text<'t>> {
+fn assigned_name<'t>(assignment: Node<'t>, line: u32) -> Option<Text<'t>> {
     let path: String = assignment.child_of(fields().left, kinds().member_expression)?.text().split(is_space).collect();
     let starts = |heads: &[&str]| heads.iter().any(|head| path.starts_with(head));
-    if !path.contains('.') || !path.split('.').all(is_name) || starts(&["this.", "module.", "exports."]) {
+    if !is_member_path(&path) || starts(&["this.", "module.", "exports."]) {
         return None;
     }
-    let is_held =
-        in_load_time_block(index, assignment) || (!starts(&["window.", "globalThis."]) && !path.contains(".prototype.") && inside_function(assignment));
+    let is_held = in_load_time_block(assignment) || (!starts(&["window.", "globalThis."]) && !path.contains(".prototype.") && inside_function(assignment));
     is_held.then(|| format!("<{path}@{line}>").into())
 }
 
@@ -172,7 +170,7 @@ fn plain_prop<'t>(index: &Index<'t>, expression: Node<'t>) -> Option<(&'t str, &
     let attribute = expression.parent().filter(|around| around.is(more::kinds().jsx_attribute))?;
     let name = attribute.named_child(0).filter(|name| name.is(kinds().property_identifier))?.text();
     let tag = attribute.parent()?.text_of(fields().name)?;
-    let is_plain = !js_regex!(r"^on[A-Z]").test(name) && js_regex!(r"^[A-Z][\w$]*$").test(tag) && project_component(index, tag);
+    let is_plain = !is_event_prop(name) && js_regex!(r"^[A-Z][\w$]*$").test(tag) && project_component(index, tag);
     is_plain.then_some((tag, name))
 }
 
@@ -254,17 +252,17 @@ pub fn holds_no_callback(key: &str) -> bool {
 // port: src/extractors/plugins/javascript/held-functions.ts#PROPS_KEYS@97c18def3d07
 fn pair_name<'t>(index: &Index<'t>, pair: Node<'t>, line: u32, is_imported: &dyn Fn(&str) -> bool) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
-    let key = key_text(index, pair.child(f.key)).filter(|key| !key.is_empty())?;
+    let key = key_text(pair.child(f.key)).filter(|key| !key.is_empty())?;
     let object = pair.parent().filter(|around| around.is(k.object))?;
     if js_regex!(r"^on[A-Z]\w*$").test(&*key) {
-        let is_props = |outer: &Node<'t>| matches!(key_text(index, outer.child(f.key)).as_deref(), Some("props" | "componentProps" | "propsData" | "attrs"));
+        let is_props = |outer: &Node<'t>| matches!(key_text(outer.child(f.key)).as_deref(), Some("props" | "componentProps" | "propsData" | "attrs"));
         let outer = object.parent().filter(|outer| outer.is(k.pair) && is_props(outer)).and_then(Node::parent).filter(|outer| outer.is(k.object));
         let options = outer.unwrap_or(object);
         let arguments = options.parent().filter(|around| around.is(k.arguments));
         let mut arguments = arguments.into_iter().flat_map(parts_of);
         if let (Some(opened), Some(second)) = (arguments.next(), arguments.next()) {
             let name = opened.text();
-            if second == options && opened.is(k.identifier) && name.starts_with(|first: char| first.is_ascii_uppercase()) && is_imported(name) {
+            if second == options && opened.is(k.identifier) && is_capital(name) && is_imported(name) {
                 return Some(format!("<{name}:{key}@{line}>").into());
             }
         }
@@ -298,7 +296,7 @@ fn array_holder<'t>(index: &Index<'t>, array: Node<'t>) -> Option<Text<'t>> {
             return field_name(around).and_then(identifier_text);
         }
         if is_value && around.is(k.pair) {
-            return key_text(index, around.child(f.key));
+            return key_text(around.child(f.key));
         }
         if around.is(k.jsx_expression) && hop == 0 {
             return jsx_array_holder(index, around);
@@ -316,7 +314,7 @@ fn array_holder<'t>(index: &Index<'t>, array: Node<'t>) -> Option<Text<'t>> {
         } else if around.is(k.return_statement) {
             let function = around.parent().filter(|block| block.is(k.statement_block))?.parent()?;
             if function.is(k.method_definition) {
-                return key_text(index, function.child(f.name));
+                return key_text(function.child(f.name));
             }
             held = Some(function).filter(|function| is_function_expression(*function))?;
         } else {
@@ -364,7 +362,7 @@ fn runs_in_place(node: Node) -> bool {
 ///
 // port: src/extractors/plugins/javascript/held-functions.ts#inLoadTimeBlock@b5ce1d884f1f
 // port: src/extractors/plugins/javascript/held-functions.ts#IIFE_WRAPPERS@39c2273998ce
-fn in_load_time_block(index: &Index, assignment: Node) -> bool {
+fn in_load_time_block(assignment: Node) -> bool {
     let k = kinds();
     let is_program = |node: Option<Node>| node.is_some_and(|node| node.is(k.program));
     let Some(statement) = assignment.parent().filter(|around| around.is(k.expression_statement)) else { return false };
@@ -374,7 +372,7 @@ fn in_load_time_block(index: &Index, assignment: Node) -> bool {
         if let Some(function) = block.parent().filter(|around| block.is(k.statement_block) && is_function_expression(*around)) {
             let wraps =
                 |node: &Node| node.is_one_of(&[k.parenthesized_expression, k.call_expression, k.member_expression, k.unary_expression, k.expression_statement]);
-            return in_block && invoked_in_place(index, function) && is_program(function.around().find(|node| !wraps(node)));
+            return in_block && invoked_in_place(function) && is_program(function.around().find(|node| !wraps(node)));
         }
         in_block = true;
         at = block.parent();
@@ -459,7 +457,7 @@ mod tests {
     #[test]
     fn a_block_may_not_run() {
         with_tree("if (debug) { League.kick = () => 1 } function a() { League.goal = () => 2 }", |index| {
-            let may_be: Vec<_> = index.held_functions().iter().map(|held| may_be_assigned(index, held.node)).collect();
+            let may_be: Vec<_> = index.held_functions().iter().map(|held| may_be_assigned(held.node)).collect();
             assert_eq!(may_be, [true, false]);
         });
     }

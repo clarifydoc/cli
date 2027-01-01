@@ -9,14 +9,14 @@ use lookup::{LookupMap, LookupSet};
 
 use crate::functions_classes::origins::pinia_store_of;
 use crate::index::Index;
-use crate::node_utils::{innermost, NamedLines};
+use crate::node_utils::{innermost, is_composable, is_key, NamedLines};
 use crate::reactive_cells::options::{is_falsy_write, is_object_of_member};
-use crate::reactive_cells::parts::{
-    arguments_of, cell_path, chain_of, getter_of, import_sources, is_function_value, is_object_of, plain_key, read_path, steps_path, MUTATORS,
-};
+use crate::reactive_cells::parts::{cell_path, chain_of, getter_of, import_sources, is_object_of, read_path, steps_path, MUTATORS};
 use crate::reactive_cells::{state_param_reads, VUEX};
 use crate::records::{GetterReads, Keyed, StateWrite, StoreDerived, StoreWatch, StoreWatcher, StoreWrite, Text, SETUP};
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{
+    declarators, declared_by, declares_variables, first_argument, first_parameter, is_function_expression, unquoted, without_quote_marks, written_target,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What a file watches of the stores, and what it gives a value in them.
@@ -124,15 +124,6 @@ fn target_of<'t>(target: Option<Node<'t>>, is_root: &dyn Fn(Node<'t>) -> bool, m
     root.filter(|root| is_root(*root)).map(|_| steps_path(steps, mutated))
 }
 
-/// The target of an assignment or of `count++`.
-fn assigned(node: Node<'_>) -> Option<Node<'_>> {
-    let (k, f) = (kinds(), fields());
-    if node.is(k.update_expression) {
-        return node.child(f.argument);
-    }
-    node.child(f.left).filter(|_| node.is_one_of(&[k.assignment_expression, k.augmented_assignment_expression]))
-}
-
 /// The object that a call changes in place, as `picked` in `picked.push(club)`.
 fn mutated<'t>(callee: Node<'t>) -> Option<Node<'t>> {
     let method = callee.text_of(fields().property).filter(|_| callee.is(kinds().member_expression))?;
@@ -151,15 +142,15 @@ enum Effect<'t> {
 fn effect_of<'t>(node: Node<'t>, is_root: &dyn Fn(Node<'t>) -> bool) -> Option<Effect<'t>> {
     let (k, f) = (kinds(), fields());
     if !node.is(k.call_expression) {
-        let path = target_of(assigned(node), is_root, false).filter(|path| !path.is_empty())?;
+        let path = target_of(written_target(node), is_root, false).filter(|path| !path.is_empty())?;
         return Some(Effect::Writes(vec![(node, path, is_falsy_write(node))]));
     }
     let callee = node.child_of(f.function, k.member_expression)?;
     let method = callee.text_of(f.property).unwrap_or_default();
     if matches!(method, "$patch" | "$reset") && callee.child(f.object).is_some_and(is_root) {
         let everything = (node, Vec::new(), false);
-        return Some(match arguments_of(node).next().filter(|_| method == "$patch") {
-            Some(given) if is_function_value(given) => Effect::Runs(given),
+        return Some(match first_argument(node).filter(|_| method == "$patch") {
+            Some(given) if is_function_expression(given) => Effect::Runs(given),
             Some(given) if given.is(k.object) => Effect::Writes(given.named_children().map(|member| patched(member).unwrap_or(everything.clone())).collect()),
             _ => Effect::Writes(vec![everything]),
         });
@@ -170,7 +161,7 @@ fn effect_of<'t>(node: Node<'t>, is_root: &dyn Fn(Node<'t>) -> bool) -> Option<E
 
 /// The member that an entry of `$patch({ … })` gives a value.
 fn patched<'t>(member: Node<'t>) -> Option<(Node<'t>, Vec<&'t str>, bool)> {
-    let key = if member.is(kinds().pair) { plain_key(member.text_of(fields().key)?) } else { member.text() };
+    let key = if member.is(kinds().pair) { without_quote_marks(member.text_of(fields().key)?) } else { member.text() };
     let is_named = member.is_one_of(&[kinds().pair, kinds().shorthand_property_identifier]) && !key.is_empty();
     is_named.then(|| (member, vec![key], false))
 }
@@ -204,8 +195,7 @@ fn cell_of(call: Node, shared: bool) -> Option<Cell> {
 /// The names that a declaration gives what a call answers.
 fn called<'t>(declaration: Node<'t>) -> impl Iterator<Item = (&'t str, Node<'t>)> {
     let (k, f) = (kinds(), fields());
-    let is_declaration = declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]);
-    let locals = declaration.named_children().filter(move |local| is_declaration && local.is(k.variable_declarator));
+    let locals = Some(declaration).filter(|declaration| declares_variables(*declaration)).into_iter().flat_map(declarators);
     locals.filter_map(move |local| Some((local.child_of(f.name, k.identifier)?.text(), local.child_of(f.value, k.call_expression)?)))
 }
 
@@ -228,7 +218,7 @@ impl<'t> Setup<'t> {
             for (name, call) in called(statement) {
                 if let Some(cell) = cell_of(call, false) {
                     declared.push((name, cell));
-                } else if let Some(getter) = getter_of(arguments_of(call).next()).filter(|_| call.text_of(f.function) == Some("computed")) {
+                } else if let Some(getter) = getter_of(first_argument(call)).filter(|_| call.text_of(f.function) == Some("computed")) {
                     setup.computeds.insert(name, getter);
                 }
             }
@@ -321,7 +311,7 @@ impl<'t> Stores<'_, 't> {
     // port: src/extractors/plugins/javascript/store-watch.ts#storeWrites@6a781a415451
     fn read_pinia(&mut self) {
         for declarator in self.index.of(kinds().variable_declarator) {
-            let Some(store) = pinia_store_of(self.index, declarator) else { continue };
+            let Some(store) = pinia_store_of(declarator) else { continue };
             if let Some(options) = store.options {
                 self.read_options(&store.class_name, options);
             } else if let Some(setup) = store.setup {
@@ -379,19 +369,17 @@ impl<'t> Stores<'_, 't> {
     // port: src/extractors/plugins/javascript/store-watch.ts#composableWrites@1934ae7fc9ab
     fn read_composables(&mut self) {
         let (k, f) = (kinds(), fields());
-        let statement = |node: Node<'t>| if node.is(k.export_statement) { node.child(f.declaration) } else { Some(node) };
-        let statements: Vec<Node> = self.index.tree.root().named_children().filter_map(statement).collect();
+        let statements: Vec<Node> = self.index.tree.root().named_children().filter_map(declared_by).collect();
         let shared: Vec<_> = statements.iter().flat_map(|statement| called(*statement)).filter_map(|(name, call)| Some((name, cell_of(call, true)?))).collect();
-        let is_composable = |name: &str| js_regex!(r"^use[A-Z]").test(name);
         for statement in statements {
             if statement.is(k.function_declaration) {
                 if let Some(name) = statement.text_of(f.name).filter(|name| is_composable(name)) {
                     self.read_setup(&name.into(), statement, Some(&shared));
                 }
-            } else if statement.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
-                for local in statement.named_children().filter(|local| local.is(k.variable_declarator)) {
+            } else if declares_variables(statement) {
+                for local in declarators(statement) {
                     let name = local.child_of(f.name, k.identifier).map(Node::text).filter(|name| is_composable(name));
-                    if let (Some(name), Some(function)) = (name, local.child(f.value).filter(|value| is_function_value(*value))) {
+                    if let (Some(name), Some(function)) = (name, local.child(f.value).filter(|value| is_function_expression(*value))) {
                         self.read_setup(&name.into(), function, Some(&shared));
                     }
                 }
@@ -418,7 +406,7 @@ impl<'t> Stores<'_, 't> {
         }
         for node in body.of_kinds(&[k.assignment_expression, k.augmented_assignment_expression, k.update_expression, k.call_expression]) {
             let is_call = node.is(k.call_expression);
-            let target = if is_call { node.child(fields().function).and_then(mutated) } else { assigned(node) };
+            let target = if is_call { node.child(fields().function).and_then(mutated) } else { written_target(node) };
             let Some((Some(root), steps)) = target.map(chain_of) else { continue };
             let Some(cell) = setup.cells.get(root.text()).filter(|_| root.is(k.identifier)) else { continue };
             let steps = steps_path(steps, is_call);
@@ -434,17 +422,12 @@ impl<'t> Stores<'_, 't> {
     }
 }
 
-/// The first parameter of a function, as it is written.
-fn first_parameter(function: Node<'_>) -> Option<Node<'_>> {
-    let parameters = function.child(fields().parameters);
-    parameters.and_then(|parameters| parameters.named_child(0)).or(function.child(fields().parameter))
-}
-
 /// The objects that a file names so, as a member of another object or as a variable, each with that name.
 fn tables<'t>(index: &Index<'t>, member: &'static str, is_variable: impl Fn(&str) -> bool) -> Vec<(&'t str, Node<'t>)> {
     let (k, f) = (kinds(), fields());
     let named = |node: Node<'t>, name| Some((node.text_of(name)?, node.child_of(f.value, k.object)?));
-    let members = index.of(k.pair).filter_map(|pair| named(pair, f.key)).filter(|(key, _)| plain_key(key) == member).map(|(_, table)| (member, table));
+    let members =
+        index.of(k.pair).filter_map(|pair| named(pair, f.key)).filter(|(key, _)| without_quote_marks(key) == member).map(|(_, table)| (member, table));
     let variables = index.of(k.variable_declarator).filter_map(|local| named(local, f.name)).filter(|(name, _)| is_variable(name));
     members.chain(variables).collect()
 }
@@ -469,7 +452,7 @@ fn vuex_state_writes<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Vec
     let is_of_vue = |callee: &str| matches!(callee, "set" | "del") && sources.get(callee) == Some(&"vue");
     for (_, table) in tables(index, "mutations", |name| js_regex!(r"(?:^|[a-z])[mM]utations$").test(name)) {
         for member in table.named_children() {
-            let mutation = if member.is(k.pair) { member.child(f.value).filter(|value| is_function_value(*value)) } else { Some(member) };
+            let mutation = if member.is(k.pair) { member.child(f.value).filter(|value| is_function_expression(*value)) } else { Some(member) };
             let Some(mutation) = mutation.filter(|mutation| member.is(k.pair) || mutation.is(k.method_definition)) else { continue };
             let parameter = first_parameter(mutation).and_then(|first| {
                 if first.is_one_of(&[k.required_parameter, k.optional_parameter]) {
@@ -489,7 +472,7 @@ fn vuex_state_writes<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Vec
             // `Object.assign(state.filters, given)` and `Vue.set(state.byId, id, club)`.
             for call in statements_of(body).filter(|node| node.is(k.call_expression)) {
                 if call.text_of(f.function).is_some_and(|callee| is_own(callee) || is_of_vue(callee)) {
-                    if let Some(path) = target_of(arguments_of(call).next(), &is_root, true) {
+                    if let Some(path) = target_of(first_argument(call), &is_root, true) {
                         write(call, &path, false);
                     }
                 }
@@ -506,7 +489,7 @@ fn getter_keys_of<'t>(function: Node<'t>, number: usize) -> Vec<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let parameter = function.child(f.parameters).and_then(|parameters| parameters.named_child(number));
     let name = parameter.and_then(|parameter| if parameter.is(k.required_parameter) { parameter.child(f.pattern) } else { Some(parameter) });
-    let name = name.map(Node::text).filter(|name| js_regex!(r"^[\w$]+$").test(*name));
+    let name = name.map(Node::text).filter(|name| is_key(name));
     let (Some(name), Some(body)) = (name, function.child(f.body)) else { return Vec::new() };
     let key = |place: Node<'t>| {
         let around = place.parent().filter(|around| is_object_of(place, *around))?;
@@ -538,7 +521,7 @@ fn vuex_getter_reads<'t>(index: &Index<'t>) -> Vec<GetterReads<'t>> {
         for member in members.named_children() {
             let is_method = member.is(k.method_definition);
             let getter = if is_method { Some(member) } else { member.child(f.value).filter(|_| member.is(k.pair)) };
-            let name = member.text_of(if is_method { f.name } else { f.key }).map(plain_key).filter(|name| !name.is_empty());
+            let name = member.text_of(if is_method { f.name } else { f.key }).map(without_quote_marks).filter(|name| !name.is_empty());
             let (Some(getter), Some(name)) = (getter, name) else { continue };
             let paths = if is_method { method_reads(member) } else { state_param_reads(getter, 0) };
             let reads = GetterReads {
@@ -589,7 +572,7 @@ mod tests {
     fn store(text: &str, functions: &[NamedLines<'static>]) -> String {
         with_tree(text, |index| {
             let mut stores = Stores { index, functions, writes: Vec::new(), known: LookupSet::new(), derived: Vec::new() };
-            let given = arguments_of(first(index, kinds().call_expression)).nth(1).expect("a store has a body");
+            let given = crate::shared::node_helpers::given(first(index, kinds().call_expression)).nth(1).expect("a store has a body");
             if given.is(kinds().object) {
                 stores.read_options(&"ClubStore".into(), given);
             } else {

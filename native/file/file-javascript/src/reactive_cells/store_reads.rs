@@ -9,15 +9,15 @@ use js_regex::{dynamic, escape, js_regex};
 use lookup::{LookupMap, LookupSet};
 
 use super::component::{each_source, pattern_name};
-use super::options::{is_falsy_write, written_target};
+use super::options::is_falsy_write;
 use super::parts::{
-    arguments_of, callback_of, chain_of, getter_of, import_sources, is_deep, is_from_vue, is_function_value, is_object_of, is_option, is_scope, is_truthy_only,
-    plain_key, read_path, scope_of, steps_path, whole, MUTATORS, VUE_EFFECT, VUE_WATCH,
+    callback_of, chain_of, getter_of, import_sources, is_deep, is_from_vue, is_object_of, is_option, is_scope, is_truthy_only, read_path, scope_of, steps_path,
+    whole, MUTATORS, VUE_EFFECT, VUE_WATCH,
 };
 use super::{CellFacts, StoreTrigger, StoreValue, TemplateStatement};
 use crate::index::Index;
 use crate::records::StoreRead;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted, without_quote_marks, written_target};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What stands for the store of Vuex, which no name of the project can be. Its paths begin at the root state.
@@ -194,7 +194,7 @@ impl<'t> Stores<'_, 't> {
                     Some(Local::Derived(of)) => add_reads(&mut reads, of.iter().cloned()),
                     None => {}
                 }
-            } else if is_function_value(node) {
+            } else if is_function_expression(node) {
                 add_reads(&mut reads, self.reads_of(node.child(fields().body)));
             } else if node.is(k.member_expression) {
                 add_reads(&mut reads, self.reads_of(Some(node)).into_iter().map(all_below));
@@ -208,8 +208,7 @@ impl<'t> Stores<'_, 't> {
         let (k, f) = (kinds(), fields());
         let calls = self.index.of(k.call_expression).filter(|call| call.text_of(f.function) == Some("storeToRefs"));
         // What is given to `storeToRefs` is a store, whatever builds it.
-        let given_to_refs: LookupSet<&str> =
-            calls.filter_map(|call| arguments_of(call).next()).filter(|given| given.is(k.identifier)).map(Node::text).collect();
+        let given_to_refs: LookupSet<&str> = calls.filter_map(|call| first_argument(call)).filter(|given| given.is(k.identifier)).map(Node::text).collect();
         for local in self.index.of(k.variable_declarator) {
             let (Some(name), Some(value)) = (local.child(f.name), local.child_of(f.value, k.call_expression)) else { continue };
             let callee = value.child(f.function);
@@ -324,7 +323,7 @@ fn store_writes_of<'t>(index: &Index<'t>, stores: &mut Stores<'_, 't>, template:
     for call in index.of(k.call_expression) {
         let callee = call.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("$patch"));
         let Some(factory) = callee.and_then(|callee| stores.factory(callee.child(f.object))) else { continue };
-        let Some(change) = arguments_of(call).next().filter(|given| is_function_value(*given)) else { continue };
+        let Some(change) = first_argument(call).filter(|given| is_function_expression(*given)) else { continue };
         let first = change.child(f.parameters).and_then(|parameters| parameters.named_child(0)).or(change.child(f.parameter));
         let name = first.and_then(|first| if first.is(k.required_parameter) { first.child(f.pattern) } else { Some(first) });
         if let Some(name) = name.filter(|name| name.is(k.identifier)) {
@@ -356,17 +355,17 @@ fn store_writes_of<'t>(index: &Index<'t>, stores: &mut Stores<'_, 't>, template:
         let Some(factory) = callee.child(f.object).filter(|_| matches!(method, "$patch" | "$reset")).and_then(|object| stores.factory(Some(object))) else {
             continue;
         };
-        let given = arguments_of(node).next().filter(|_| method == "$patch");
+        let given = first_argument(node).filter(|_| method == "$patch");
         if let Some(object) = given.filter(|given| given.is(k.object)) {
             for member in object.named_children() {
                 let key = if member.is(k.shorthand_property_identifier) {
                     member.text()
                 } else {
-                    member.text_of(f.key).filter(|_| member.is(k.pair)).map(plain_key).unwrap_or_default()
+                    member.text_of(f.key).filter(|_| member.is(k.pair)).map(without_quote_marks).unwrap_or_default()
                 };
                 add(at(factory, key.to_owned(), if key.is_empty() { node } else { member }, false));
             }
-        } else if !given.is_some_and(is_function_value) {
+        } else if !given.is_some_and(is_function_expression) {
             add(at(factory, String::new(), node, false));
         }
     }

@@ -248,13 +248,9 @@ fn through_alias<'t>(call: &mut Call<'t>, name: &Name, file: &FileScope<'t>, par
         [_, second, ..] => file.aliases.get(&call.name[..second]),
         _ => None,
     };
-    let (source, factory, member) = match of_member.or_else(|| file.aliases.get(name.root)) {
-        Some(VariableAlias::Of(source)) if !source.is_empty() => (source, None, None),
-        Some(VariableAlias::Made { source, factory, member }) => (source, factory.as_ref(), member.as_ref()),
-        _ => return false,
-    };
+    let Some(VariableAlias { source, factory, member }) = of_member.or_else(|| file.aliases.get(name.root)) else { return false };
     let is_made = |text: &&Text| !text.is_empty();
-    if let Some(member) = member.filter(is_made) {
+    if let Some(member) = member.as_ref().filter(is_made) {
         if !name.has_dot {
             behind_confidence(call, "member", call.member.is_some());
             call.member = Some(member.clone());
@@ -263,7 +259,7 @@ fn through_alias<'t>(call: &mut Call<'t>, name: &Name, file: &FileScope<'t>, par
             call.head_member = Some(member.clone());
         }
     }
-    let factory = factory.filter(is_made).cloned();
+    let factory = factory.as_ref().filter(is_made).cloned();
     if source.is_empty() {
         if factory.is_some() {
             call.via = factory;
@@ -298,7 +294,7 @@ fn has_root(name: &str, roots: &[&str]) -> bool {
     roots.contains(&&*root)
 }
 
-fn last_of(name: &str) -> &str {
+pub fn last_of(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or_default()
 }
 
@@ -438,7 +434,7 @@ mod tests {
 
     #[test]
     fn a_name_that_a_factory_made_reaches_its_module() {
-        let made = |source: &'static str, member: Option<&'static str>| VariableAlias::Made {
+        let made = |source: &'static str, member: Option<&'static str>| VariableAlias {
             source: source.into(),
             factory: Some("useClub".into()),
             member: member.map(Text::from),
@@ -448,7 +444,7 @@ mod tests {
             ("club", made("./club", None)),
             ("kick", made("./club", Some("shoot"))),
             ("kit", made("", Some("[0]"))),
-            ("cup", VariableAlias::Of("./cup".into())),
+            ("cup", VariableAlias { source: "./cup".into(), factory: None, member: None }),
             ("score", made("./club", None)),
             ("this.club", made("./own", None)),
         ] {
@@ -469,7 +465,7 @@ mod tests {
 
     #[test]
     fn what_is_said_of_a_sure_call_stands_behind_how_sure_it_is() {
-        let made = |source: &'static str| VariableAlias::Made { source: source.into(), factory: Some("loadCup".into()), member: Some("relegate".into()) };
+        let made = |source: &'static str| VariableAlias { source: source.into(), factory: Some("loadCup".into()), member: Some("relegate".into()) };
         let mut file = FileScope::default();
         file.aliases.set("relegate", made(""));
         file.aliases.set("cup", made("./cup"));

@@ -19,7 +19,7 @@ use super::options::option;
 use crate::index::Index;
 use crate::records::{Route, Text};
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::{given, strip_quotes, unwrap_parenthesized};
+use crate::shared::node_helpers::{declares_variables, first_given, given, strip_quotes, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 
 mod more {
@@ -143,10 +143,11 @@ fn functions_at_top<'t>(index: &Index<'t>) -> LookupMap<&'t str, Node<'t>> {
     let (k, f) = (kinds(), fields());
     let mut functions = LookupMap::default();
     for statement in index.tree.root().named_children() {
+        // The first part of an `export`, a comment or a decorator too: not what `declared_by` answers.
         let Some(declaration) = (if statement.is(k.export_statement) { statement.named_child(0) } else { Some(statement) }) else { continue };
         if declaration.is(k.function_declaration) {
             declaration.text_of(f.name).into_iter().for_each(|name| _ = functions.entry(name).or_insert(declaration));
-        } else if declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
+        } else if declares_variables(declaration) {
             for declarator in declaration.named_children() {
                 let function = declarator.child(f.value).filter(|value| is_request_function(*value));
                 if let Some((name, function)) = declarator.text_of(f.name).zip(function) {
@@ -181,7 +182,7 @@ fn first_parameter<'t>(function: Node<'t>) -> Option<&'t str> {
 fn walked_by_find<'t>(index: &Index<'t>, call: Node<'t>, callee: Node<'t>) -> Option<&'t str> {
     let f = fields();
     let table = callee.child_of(f.object, kinds().identifier)?;
-    let test = call.child(f.arguments)?.named_child(0).filter(|given| is_request_function(*given))?;
+    let test = first_given(call).filter(|given| is_request_function(*given))?;
     let entry = first_parameter(test).filter(|name| !name.is_empty())?;
     compares_both(index, test, entry).then(|| table.text())
 }
@@ -469,7 +470,7 @@ impl<'t> Scope<'_, 't> {
     fn path_of_pattern(&self, call: Node<'t>) -> Option<String> {
         let f = fields();
         let callee = call.child_of(f.function, kinds().member_expression)?;
-        let (object, given) = (callee.child(f.object)?, call.child(f.arguments)?.named_child(0)?);
+        let (object, given) = (callee.child(f.object)?, first_given(call)?);
         let (asked, pattern) = match callee.text_of(f.property)? {
             "match" => (object, given),
             "test" | "exec" => (given, object),

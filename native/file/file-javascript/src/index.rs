@@ -74,9 +74,8 @@ tables! {
     local_classes: LookupMap<&'t str, bool> = crate::functions_classes::bodies::local_classes_of;
     module_strings: LookupMap<&'t str, Text<'t>> = crate::functions_classes::bodies::module_string_constants;
     module_collections: LookupMap<&'t str, LiteralCollection<'t>> = crate::functions_classes::bodies::module_literal_collections;
-    module_typed: LookupSet<&'t str> = crate::functions_classes::bodies::module_typed_names;
     /// The same names in the order of the file, each once.
-    module_typed_in_order: Vec<&'t str> = crate::functions_classes::bodies::module_typed_in_order;
+    module_typed: Vec<&'t str> = crate::functions_classes::bodies::module_typed;
     /// The names of the functions and the variables that the file declares.
     declared_names: LookupSet<&'t str> = crate::functions_classes::bodies::declared_names;
     object_types: ObjectTypes = crate::destructured_params::object_types_of;

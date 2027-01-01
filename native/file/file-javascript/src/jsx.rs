@@ -1,5 +1,6 @@
 //! The elements of JSX, their tags and what those say.
 
+use crate::node_utils::is_capital;
 use file_tree::Node;
 
 use crate::syntax::{fields, Steps};
@@ -60,10 +61,5 @@ pub fn attribute_name<'t>(child: Node<'t>) -> Option<&'t str> {
 /// `onSave`: an attribute that takes what happens.
 // port: src/extractors/plugins/javascript/interactive-elements.ts#isEventProp@9d74f1a933c9
 pub fn is_event_prop(name: &str) -> bool {
-    name.strip_prefix("on").is_some_and(|event| event.starts_with(|first: char| first.is_ascii_uppercase()))
-}
-
-/// A tag with a capital is one of a component.
-pub fn is_component(tag: &str) -> bool {
-    tag.starts_with(|first: char| first.is_ascii_uppercase())
+    name.strip_prefix("on").is_some_and(is_capital)
 }

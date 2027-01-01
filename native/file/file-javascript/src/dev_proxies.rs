@@ -9,7 +9,7 @@ use crate::index::Index;
 use crate::node_utils::{is_name, key_of, pairs_of};
 use crate::records::{ProxyRule, Text};
 use crate::service_config::js_base_ref_of;
-use crate::shared::node_helpers::literal_string;
+use crate::shared::node_helpers::{arguments_of, plain_string};
 use crate::shared::proxy_kit::{is_http_target, prefix_of_pattern, quoted, rewrite_prefix};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -18,11 +18,6 @@ type Options<'t> = Vec<(Text<'t>, Node<'t>)>;
 
 fn option<'t>(options: &Options<'t>, name: &str) -> Option<Node<'t>> {
     options.iter().find(|(key, _)| key == name).map(|(_, value)| *value)
-}
-
-// port: src/extractors/plugins/javascript/dev-proxies.ts#stringValue@290b6bb84ae8
-fn string_value<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<Text<'t>> {
-    literal_string(index, node, false, false)
 }
 
 /// The address that an expression names, or the one that stands there for a variable of the environment that is not set.
@@ -43,14 +38,14 @@ fn helper_target<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Text<'static>>
     let name = call.text_of(f.function).filter(|name| is_name(name))?;
     let function = index.of(k.function_declaration).find(|function| function.text_of(f.name) == Some(name))?;
     let returned = function.child(f.body)?.named_children().find(|statement| statement.is(k.return_statement))?.named_child(0);
-    let target = option(&pairs_of(index, returned.filter(|returned| returned.is(k.object))?), "target")?;
-    let arguments: Vec<_> = call.child(f.arguments).into_iter().flat_map(Node::named_children).filter(|argument| !argument.is(k.comment)).collect();
+    let target = option(&pairs_of(returned.filter(|returned| returned.is(k.object))?), "target")?;
+    let arguments: Vec<_> = arguments_of(call).collect();
     let parameters = function.child(f.parameters).into_iter().flat_map(Node::named_children);
     let mut values: LookupMap<&str, Text> = LookupMap::new();
     for (parameter, argument) in parameters.zip(arguments) {
         let named = || parameter.named_children().find(|child| child.is(k.identifier));
         let name = if parameter.is(k.identifier) { Some(parameter) } else { parameter.child(f.pattern).or_else(|| parameter.child(f.left)).or_else(named) };
-        let value = if argument.is(k.number) { Some(argument.text().into()) } else { string_value(index, Some(argument)) };
+        let value = if argument.is(k.number) { Some(argument.text().into()) } else { plain_string(Some(argument)) };
         if let (Some(name), Some(value)) = (name, value) {
             values.insert(name.text(), value);
         }
@@ -73,14 +68,14 @@ fn helper_target<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Text<'static>>
 /// `pathRewrite: { "^/api": "" }`.
 ///
 // port: src/extractors/plugins/javascript/dev-proxies.ts#rewriteOf@1b1b6d8f2e16
-fn rewrite_of<'t>(index: &Index<'t>, options: &Options<'t>, prefix: &str) -> Option<String> {
+fn rewrite_of<'t>(options: &Options<'t>, prefix: &str) -> Option<String> {
     let replaced = option(options, "rewrite")
         .and_then(|rewrite| js_regex!(r#"\.replace\(\s*\/((?:[^/\\]|\\.)+)\/[a-z]*\s*,\s*(['"`])([^'"`]*)\2\s*\)"#).exec(rewrite.text(), 0));
     if let Some((pattern, to)) = replaced.and_then(|replaced| Some((replaced.get(1)?, replaced.get(3)?))) {
         return rewrite_prefix(prefix, pattern, to);
     }
     let rewrites = option(options, "pathRewrite").filter(|map| map.is(kinds().object))?;
-    pairs_of(index, rewrites).iter().find_map(|(pattern, to)| rewrite_prefix(prefix, pattern, &string_value(index, Some(*to))?))
+    pairs_of(rewrites).iter().find_map(|(pattern, to)| rewrite_prefix(prefix, pattern, &plain_string(Some(*to))?))
 }
 
 /// The rules of the development server that a file configures: `server: { proxy: { "/api": { target } } }`,
@@ -102,18 +97,18 @@ pub fn extract_dev_proxy_rules<'t>(index: &Index<'t>) -> Vec<ProxyRule<'t>> {
     let mut rules = Vec::new();
     let mut hand_on = |pattern: &str, target: Option<Text<'static>>, options: &Options<'t>, at: Node<'t>| {
         let (Some(prefix), Some(target)) = (prefix_of_pattern(pattern), target) else { return };
-        let rewrite_to = rewrite_of(index, options, &prefix).map(Text::Owned);
+        let rewrite_to = rewrite_of(options, &prefix).map(Text::Owned);
         rules.push(ProxyRule { path_prefix: prefix.into(), target, rewrite_to, via: via.into(), file: path.into(), line: Some(index.line(at)) });
     };
     let target_in = |options: &Options<'t>| option(options, "target").and_then(|target| target_of(target.text()));
 
-    for pair in index.of(k.pair).filter(|pair| key_of(index, *pair).as_deref() == Some("proxy")) {
+    for pair in index.of(k.pair).filter(|pair| key_of(*pair).as_deref() == Some("proxy")) {
         let Some(value) = pair.child(f.value) else { continue };
         if value.is(k.object) {
             for rule in value.named_children().filter(|rule| rule.is(k.pair)) {
-                let (Some(key), Some(value)) = (key_of(index, rule).filter(|key| !key.is_empty()), rule.child(f.value)) else { continue };
+                let (Some(key), Some(value)) = (key_of(rule).filter(|key| !key.is_empty()), rule.child(f.value)) else { continue };
                 if value.is(k.object) {
-                    let options = pairs_of(index, value);
+                    let options = pairs_of(value);
                     hand_on(&key, target_in(&options), &options, rule);
                 } else {
                     let target = if value.is(k.call_expression) { helper_target(index, value) } else { target_of(value.text()) };
@@ -122,11 +117,11 @@ pub fn extract_dev_proxy_rules<'t>(index: &Index<'t>) -> Vec<ProxyRule<'t>> {
             }
         } else if value.is(k.array) {
             for rule in value.named_children().filter(|rule| rule.is(k.object)) {
-                let options = pairs_of(index, rule);
+                let options = pairs_of(rule);
                 let context = option(&options, "context");
                 let list = context.filter(|context| context.is(k.array));
                 let contexts: Vec<_> = list.map_or_else(|| vec![context], |list| list.named_children().map(Some).collect());
-                for context in contexts.into_iter().filter_map(|context| string_value(index, context)).filter(|context| !context.is_empty()) {
+                for context in contexts.into_iter().filter_map(plain_string).filter(|context| !context.is_empty()) {
                     hand_on(&context, target_in(&options), &options, rule);
                 }
             }
@@ -139,16 +134,16 @@ pub fn extract_dev_proxy_rules<'t>(index: &Index<'t>) -> Vec<ProxyRule<'t>> {
         }
         let Some(list) = call.child(f.arguments) else { continue };
         let Some(options) = list.named_children().find(|argument| argument.is(k.object)) else { continue };
-        let options = pairs_of(index, options);
+        let options = pairs_of(options);
         let uses = || {
             call.parent()
                 .and_then(Node::parent)
                 .filter(|outer| outer.is(k.call_expression) && outer.text_of(f.function).is_some_and(|name| name.ends_with(".use")))
         };
-        let context = string_value(index, list.named_child(0))
-            .or_else(|| string_value(index, option(&options, "pathFilter")))
-            .or_else(|| string_value(index, option(&options, "context")))
-            .or_else(|| string_value(index, uses()?.child(f.arguments)?.named_child(0)));
+        let context = plain_string(list.named_child(0))
+            .or_else(|| plain_string(option(&options, "pathFilter")))
+            .or_else(|| plain_string(option(&options, "context")))
+            .or_else(|| plain_string(uses()?.child(f.arguments)?.named_child(0)));
         if let Some(context) = context {
             hand_on(&context, target_in(&options), &options, call);
         }

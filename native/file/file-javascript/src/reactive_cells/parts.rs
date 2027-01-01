@@ -8,7 +8,7 @@ use model::trim;
 use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::{Keyed, Text};
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Watchers that are given a source and a callback.
@@ -42,6 +42,7 @@ pub const MUTATORS: [&str; 13] = ["push", "pop", "shift", "unshift", "splice", "
 /// Whether a module gives Vue's own functions, or those of VueUse and Nuxt.
 ///
 // port: src/extractors/plugins/javascript/reactive-cells.ts#VUE_SOURCES@71827a6674d2
+// port: src/extractors/plugins/javascript/provide-inject.ts#VUE_SOURCE@d1529bcaf0de
 pub fn is_of_vue(source: &str) -> bool {
     js_regex!(r"^(?:vue|@vue\/[\w-]+|@vueuse\/[\w-]+|#imports|nuxt\/app|#app)$").test(source)
 }
@@ -93,13 +94,6 @@ pub fn scope_of<'t>(index: &Index<'t>, node: Node<'t>) -> Node<'t> {
     node.ancestors().find(|around| is_scope(*around)).unwrap_or(index.tree.root())
 }
 
-/// A function that is written as a value.
-///
-// port: src/extractors/plugins/javascript/reactive-cells.ts#FUNCTION_VALUES@81aeb1f71a69
-pub fn is_function_value(node: Node) -> bool {
-    node.is_one_of(&[kinds().arrow_function, kinds().function_expression])
-}
-
 // port: src/extractors/plugins/javascript/reactive-cells.ts#ownerClass@74e6d8aaca40
 // port: src/extractors/plugins/javascript/reactive-cells.ts#CLASSES@0c652a44b778
 pub fn owner_class(node: Node<'_>) -> Option<Node<'_>> {
@@ -135,7 +129,7 @@ fn injected<'a, 't>(index: &'a Index<'t>, class: Node<'t>) -> impl Iterator<Item
     index.below(class, kinds().variable_declarator).filter_map(move |local| {
         let name = local.child_of(fields().name, kinds().identifier)?;
         let value = local.child(fields().value).filter(|value| is_inject(Some(*value)))?;
-        (owner_class(local) == Some(class)).then(|| (name.text(), arguments_of(value).next()))
+        (owner_class(local) == Some(class)).then(|| (name.text(), first_argument(value)))
     })
 }
 
@@ -165,7 +159,7 @@ pub fn member_types<'t>(index: &Index<'t>, class: Node<'t>) -> Keyed<'t, Text<'t
         let Some(name) = field_name(field).filter(|name| !name.is_empty()) else { continue };
         let of = type_of(field).or_else(|| {
             let value = field.child(f.value).filter(|value| is_inject(Some(*value)))?;
-            arguments_of(value).next().filter(|service| service.is(k.identifier)).map(Node::text)
+            first_argument(value).filter(|service| service.is(k.identifier)).map(Node::text)
         });
         if let Some(of) = of.filter(|of| !of.is_empty()) {
             types.own(name.into(), of.into());
@@ -334,12 +328,6 @@ pub fn groups<'t: 'k, 'k>(object: Node<'t>, key: &'k str) -> impl Iterator<Item 
         .filter_map(|member| member.child_of(fields().value, kinds().object))
 }
 
-/// A quoted key without the quotes: `replace(/^['"]|['"]$/g, "")`.
-pub fn plain_key(key: &str) -> &str {
-    let key = key.strip_prefix(['\'', '"']).unwrap_or(key);
-    key.strip_suffix(['\'', '"']).unwrap_or(key)
-}
-
 /// An observable, and the callbacks its operators are given.
 pub struct Source<'t> {
     pub root: Node<'t>,
@@ -369,7 +357,7 @@ pub fn pipe_source(expression: Node<'_>) -> Source<'_> {
     while root.is(k.call_expression) {
         let Some(callee) = root.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("pipe")) else { break };
         for operator in arguments_of(root).filter(|operator| operator.is(k.call_expression)) {
-            callbacks.extend(arguments_of(operator).filter(|given| is_function_value(*given) && has_call(*given)));
+            callbacks.extend(arguments_of(operator).filter(|given| is_function_expression(*given) && has_call(*given)));
         }
         let Some(next) = callee.child(f.object) else { break };
         root = next;
@@ -380,11 +368,6 @@ pub fn pipe_source(expression: Node<'_>) -> Source<'_> {
 // port: src/extractors/plugins/javascript/reactive-cells.ts#within@1b3407b5aaac
 pub fn within(node: Node, outer: Node) -> bool {
     node.start() >= outer.start() && node.end() <= outer.end()
-}
-
-// port: src/extractors/plugins/javascript/reactive-cells.ts#argumentsOf@acb37698c999
-pub fn arguments_of<'t>(call: Node<'t>) -> impl Iterator<Item = Node<'t>> + use<'t> {
-    call.child(fields().arguments).into_iter().flat_map(Node::named_children).filter(|given| !given.is(kinds().comment))
 }
 
 /// The body of a getter: `() => a.value + b.value`, `{ get: () => … }`.
@@ -402,7 +385,7 @@ pub fn getter_of(given: Option<Node<'_>>) -> Option<Node<'_>> {
         }
         given = get.child(f.value)?;
     }
-    given.child(f.body).filter(|_| is_function_value(given))
+    given.child(f.body).filter(|_| is_function_expression(given))
 }
 
 /// What a watcher runs: a function written in place, or one that is named.
@@ -415,7 +398,7 @@ pub struct Callback<'t> {
 // port: src/extractors/plugins/javascript/reactive-cells.ts#callbackOf@3ccbf30db576
 pub fn callback_of(given: Option<Node<'_>>) -> Callback<'_> {
     let named = given.filter(|given| given.is(kinds().identifier) && !given.text().is_empty());
-    Callback { node: given.filter(|given| is_function_value(*given)), callee: named.map(Node::text) }
+    Callback { node: given.filter(|given| is_function_expression(*given)), callee: named.map(Node::text) }
 }
 
 /// The module of each name that the file imports.

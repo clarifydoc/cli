@@ -1,7 +1,9 @@
 //! Objects that a file makes of a class.
 
 use crate::index::Index;
+use crate::node_utils::is_capital;
 use crate::records::Instantiation;
+use crate::shared::node_helpers::arguments_of;
 use crate::syntax::{fields, kinds, Steps};
 use crate::url_expr::render_url_expr;
 
@@ -16,15 +18,14 @@ pub fn extract_instantiations<'t>(index: &Index<'t>) -> Vec<Instantiation<'t>> {
         return made;
     }
     for new in index.of(k.new_expression) {
-        let Some(class) = new.child_of(f.constructor, k.identifier).filter(|class| class.text().starts_with(|first: char| first.is_ascii_uppercase())) else {
+        let Some(class) = new.child_of(f.constructor, k.identifier).filter(|class| is_capital(class.text())) else {
             continue;
         };
-        let arguments: Vec<_> =
-            new.child(f.arguments).into_iter().flat_map(|arguments| arguments.named_children()).filter(|child| !child.is(k.comment)).collect();
+        let arguments: Vec<_> = arguments_of(new).collect();
         if !arguments.iter().any(|argument| argument.is_one_of(&[k.string, k.template_string])) {
             continue;
         }
-        let render = |argument| render_url_expr(index, Some(argument)).unwrap_or_else(|| ["${", argument.text(), "}"].concat().into());
+        let render = |argument| render_url_expr(Some(argument)).unwrap_or_else(|| ["${", argument.text(), "}"].concat().into());
         made.push(Instantiation {
             class_name: class.text().into(),
             args: arguments.into_iter().map(render).collect(),

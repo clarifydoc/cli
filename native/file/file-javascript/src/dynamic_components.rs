@@ -1,11 +1,10 @@
 //! `<component :is="..">`: the components that such a tag can stand for.
 
+use crate::node_utils::{each_once, is_capital, is_name};
 use js_regex::js_regex;
 
 use crate::bound_listeners::{object_entries, object_literal};
 use crate::records::{Analysis, SubComponent, Text};
-use crate::svelte_sfc::each_once;
-use crate::template_scopes::is_plain_name;
 use crate::vue_elements::Template;
 
 /// The most that one tag may stand for.
@@ -57,7 +56,7 @@ fn candidates_of<'s>(expression: &'s str, script: &'s str) -> Option<Vec<&'s str
         });
         return names.collect::<Option<Vec<_>>>().map(each_once);
     }
-    (is_plain_name(expression) && expression.starts_with(|first: char| first.is_ascii_uppercase())).then(|| vec![expression])
+    (is_name(expression) && is_capital(expression)).then(|| vec![expression])
 }
 
 #[cfg(test)]

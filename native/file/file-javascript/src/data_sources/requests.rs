@@ -185,8 +185,8 @@ pub fn chain_has_orm_evidence(parts: &[&str]) -> bool {
 /// The text of a value that is written down, also under a cast.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#literalString@54703a38b475
-pub fn literal_string<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<Text<'t>> {
-    node_helpers::literal_string(index, node, true, true)
+pub fn literal_string<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
+    node_helpers::literal_string(node, true, true)
 }
 
 /// The value of a key of an object, written with quotes or without.

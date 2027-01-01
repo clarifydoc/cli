@@ -6,7 +6,7 @@ use model::trim;
 
 use crate::index::Index;
 use crate::records::Text;
-use crate::shared::node_helpers::{literal_string, strip_quotes};
+use crate::shared::node_helpers::{declares_variables, first_given, plain_string, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 pub struct DynamoAccess<'t> {
@@ -37,7 +37,7 @@ pub fn dynamo_access<'t>(index: &Index<'t>, node: Node<'t>) -> Option<DynamoAcce
     } else {
         return None;
     };
-    let request = request_object(node.child(f.arguments)?.named_child(0)?)?;
+    let request = request_object(first_given(node)?)?;
     let (table, env) = match table_of(index, table_name_value(request)?)? {
         Named::Table(table) => (Some(table), None),
         Named::Setting(name) => (None, Some(name)),
@@ -55,7 +55,7 @@ enum Named<'t> {
 ///
 // port: src/extractors/plugins/javascript/dynamodb.ts#tableOf@5d0c83f4a1d6
 fn table_of<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Named<'t>> {
-    if let Some(table) = literal_string(index, Some(value), false, false).filter(|table| !table.is_empty()) {
+    if let Some(table) = plain_string(Some(value)).filter(|table| !table.is_empty()) {
         return Some(Named::Table(table));
     }
     let written = value.text();
@@ -102,7 +102,7 @@ fn request_object<'t>(argument: Node<'t>) -> Option<Node<'t>> {
         if statement.is(k.export_statement) {
             statement.named_child(0)
         } else {
-            Some(statement).filter(|it| it.is_one_of(&[k.lexical_declaration, k.variable_declaration]))
+            Some(statement).filter(|it| declares_variables(*it))
         }
     };
     let object = |declared: Node<'t>| {

@@ -7,8 +7,7 @@ use js_regex::js_regex;
 use model::without_space;
 
 use crate::records::Text;
-use crate::routes::verb_shapes::is_function_value;
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{given, is_function_expression, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Whether a name is that of something that guards, and does not read, log or validate.
@@ -104,7 +103,7 @@ pub(super) fn is_filter(text: &str) -> bool {
 pub(super) fn wraps_only_filters(call: Node) -> bool {
     let k = kinds();
     let is_handler = |given: Node| {
-        given.is_one_of(&[k.identifier, k.member_expression]) || is_function_value(given) || (given.is(k.call_expression) && !is_filter_call(given))
+        given.is_one_of(&[k.identifier, k.member_expression]) || is_function_expression(given) || (given.is(k.call_expression) && !is_filter_call(given))
     };
     given(call).any(|given| given.is(k.call_expression)) && !given(call).any(is_handler)
 }

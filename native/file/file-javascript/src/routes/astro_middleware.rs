@@ -1,5 +1,6 @@
 //! What runs before each page and endpoint of Astro, `src/middleware.ts`. It is a guard if it checks the caller.
 
+use crate::node_utils::is_name;
 use js_regex::js_regex;
 use model::{trim, Writer};
 
@@ -21,7 +22,7 @@ fn exports_on_request(text: &str) -> bool {
 fn named_checks(text: &str) -> impl Iterator<Item = &str> {
     let listed = js_regex!(r"\bsequence\s*\(\s*([^)]*)\)").first_group(text).into_iter().flat_map(|names| names.split(',').map(trim));
     let alias = js_regex!(r"\bexport\s+const\s+onRequest\s*=\s*([A-Za-z_$][\w$]*)\s*;").first_group(text);
-    listed.filter(|name| js_regex!(r"^[A-Za-z_$][\w$]*$").test(*name)).chain(alias)
+    listed.filter(|name| is_name(name)).chain(alias)
 }
 
 /// Whether the code checks who is calling, by the name of a function or by what it reads, and turns callers away.

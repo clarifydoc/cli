@@ -1,5 +1,6 @@
 //! A class: what it extends, its methods and its fields.
 
+use crate::di::bare_type_name;
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex, units};
 use lookup::LookupSet;
@@ -10,9 +11,7 @@ use super::signatures::type_behind;
 use super::{extract_decorators, own};
 use crate::destructured_params::param_name_set;
 use crate::functions_classes::bodies::{accessor_of, finish_body, typed_local_names};
-use crate::functions_classes::origins::{
-    bare_type_name, extract_url_templates, request_access_of, returned_segment, span_columns, url_template_record, UrlTemplateFound,
-};
+use crate::functions_classes::origins::{extract_url_templates, request_access_of, returned_segment, span_columns, url_template_record, UrlTemplateFound};
 use crate::functions_classes::reader::{extract_js_params, jsdoc_of, parse_js_arrow_or_expr, put_effects};
 use crate::index::Index;
 use crate::jsdoc::{js_doc_implements, js_doc_is_interface, js_doc_return_type};
@@ -20,7 +19,7 @@ use crate::member_effects::member_effects_of;
 use crate::records::{Cell, Class, Flow, Function, Invoked, Keyed, Param, Property, Text};
 use crate::responses::responses_of;
 use crate::shared::call_graph::extract_calls;
-use crate::shared::node_helpers::get_visibility;
+use crate::shared::node_helpers::{declarators, declares_variables, get_visibility, is_function_expression};
 use crate::shared::type_parameter_bounds::type_parameter_names_of;
 use crate::syntax::{fields, kinds, Steps};
 use crate::type_binders::function_type_names;
@@ -81,7 +80,7 @@ pub fn parse_js_class<'t>(index: &Index<'t>, node: Node<'t>, is_exported: bool, 
     }
     let constructor = constructor.map(|(_, body)| body);
     method_assigned_types(index, &read.instance_bodies, constructor, &mut read.properties);
-    let super_args = constructor.map(|body| arguments_of_base(index, body)).unwrap_or_default();
+    let super_args = constructor.map(|body| arguments_of_base(body)).unwrap_or_default();
     read.value_flow(body, extends.is_some());
 
     // An abstract class with abstract members and nothing else is an interface but for its name: no behavior of its own, and
@@ -92,13 +91,13 @@ pub fn parse_js_class<'t>(index: &Index<'t>, node: Node<'t>, is_exported: bool, 
         name: bound_name.or_else(|| node.text_of(f.name)).unwrap_or("anonymous").into(),
         extends,
         implements,
-        decorators: extract_decorators(index, node),
+        decorators: extract_decorators(node),
         methods: read.methods,
         properties: read.properties,
         is_exported,
         line: index.line(node),
         end_line: index.end_line(node),
-        type_parameter_names: type_parameter_names_of(index, node),
+        type_parameter_names: type_parameter_names_of(node),
         kind: is_interface.then_some("interface"),
         is_abstract: is_abstract && !is_interface,
         field_values: known_field_values(read.values),
@@ -110,7 +109,7 @@ pub fn parse_js_class<'t>(index: &Index<'t>, node: Node<'t>, is_exported: bool, 
 
 /// The base of a class and the interfaces that it implements. TypeScript has clauses for them, JavaScript the bare expression.
 fn heritage<'t>(class: Node<'t>) -> (Option<Text<'t>>, Vec<Text<'t>>) {
-    let named = |node: Node<'t>| Some(bare_type_name(node.text())).filter(|name| !name.is_empty());
+    let named = |node: Node<'t>| Some(bare_type_name(node.text())).filter(|name| !name.is_empty()).map(Text::Borrowed);
     let (mut extends, mut implements) = (None, Vec::new());
     for clause in class.children().filter(|child| child.is(own().class_heritage)).flat_map(Node::named_children) {
         if clause.is(own().extends_clause) {
@@ -128,7 +127,7 @@ fn heritage<'t>(class: Node<'t>) -> (Option<Text<'t>>, Vec<Text<'t>>) {
 /// States the text that a field is given. A constant of the file stands for its value (`this.resource = endpoint`).
 fn state_value<'t>(index: &Index<'t>, values: &mut ByField<'t, Text<'t>>, field: &'t str, value: Option<Node<'t>>) {
     let constants = index.module_strings();
-    let Some(mut text) = render_url_expr(index, value) else { return };
+    let Some(mut text) = render_url_expr(value) else { return };
     if !constants.is_empty() && text.contains("${") {
         text = js_regex!(r"\$\{([\w$]+)\}", "g")
             .replace_with(&*text, |hole| constants.get(hole.get(1).unwrap_or_default()).map_or(hole.as_str().to_string(), |known| known.to_string()))
@@ -147,12 +146,12 @@ pub(super) fn known_field_values<'t>(values: ByField<'t, Text<'t>>) -> Keyed<'t,
 }
 
 /// What a constructor hands to the one of the base, as addresses with holes.
-fn arguments_of_base<'t>(index: &Index<'t>, body: Node<'t>) -> Vec<Text<'t>> {
+fn arguments_of_base<'t>(body: Node<'t>) -> Vec<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let calls = body.named_children().filter(|statement| statement.is(k.expression_statement)).filter_map(|statement| statement.named_child(0));
     let call = calls.filter(|call| call.is(k.call_expression)).find(|call| call.child_of(f.function, own().super_word).is_some());
     let arguments = call.and_then(|call| call.child(f.arguments)).into_iter().flat_map(Node::named_children).filter(|argument| !argument.is(k.comment));
-    arguments.map(|argument| render_url_expr(index, Some(argument)).unwrap_or_else(|| format!("${{{}}}", argument.text()).into())).collect()
+    arguments.map(|argument| render_url_expr(Some(argument)).unwrap_or_else(|| format!("${{{}}}", argument.text()).into())).collect()
 }
 
 impl<'t> Reading<'_, 't> {
@@ -201,11 +200,11 @@ impl<'t> Reading<'_, 't> {
         let mut method = Function {
             name: name.into(),
             is_async: member.text().starts_with("async "),
-            decorators: extract_decorators(index, member),
+            decorators: extract_decorators(member),
             calls: read.calls,
             line: index.line(member),
             end_line: index.end_line(member),
-            type_parameter_names: function_type_names(index, member),
+            type_parameter_names: function_type_names(member),
             column: Some(column),
             end_column: Some(end_column),
             is_static,
@@ -249,7 +248,7 @@ impl<'t> Reading<'_, 't> {
         state_value(self.index, &mut self.values, name, value);
         // `onSave = (event) => { … }`: a method but for how it is written.
         let Some(value) = value else { return };
-        if value.is_one_of(&[k.arrow_function, k.function_expression]) {
+        if is_function_expression(value) {
             self.held_method(name, value, member);
         } else if value.is(k.call_expression) && handed_on_only(self.class, name) {
             // `onHome = trackField('home')`: a factory makes the handler.
@@ -281,7 +280,7 @@ impl<'t> Reading<'_, 't> {
         };
         let of = type_behind(member.child(f.return_type)).filter(|of| !of.is_empty()).map(Text::Borrowed).or_else(returned);
         if let Some(of) = of.filter(|of| !of.is_empty()) {
-            let visibility = get_visibility(self.index, member);
+            let visibility = get_visibility(member);
             self.properties.push(Property { name: name.into(), of: Some(of), visibility, is_readonly: true, ..Property::default() });
         }
     }
@@ -298,7 +297,7 @@ impl<'t> Reading<'_, 't> {
             }
             if value.is(k.call_expression) && handed_on_only(self.class, field) {
                 self.methods.push(factory_handler(self.index, field, value, Some(body), self.index.line(statement)));
-            } else if value.is_one_of(&[k.arrow_function, k.function_expression]) {
+            } else if is_function_expression(value) {
                 self.held_method(field, value, statement);
                 lines.push(self.index.line(value)..=self.index.end_line(value));
             } else {
@@ -390,7 +389,7 @@ fn abstract_method<'t>(index: &Index<'t>, member: Node<'t>) -> Function<'t> {
         column: Some(column),
         end_column: Some(end_column),
         is_abstract: true,
-        type_parameter_names: function_type_names(index, member),
+        type_parameter_names: function_type_names(member),
         ..Function::default()
     }
 }
@@ -412,11 +411,10 @@ fn handed_on_only(class: Node, field: &str) -> bool {
 fn factory_handler<'t>(index: &Index<'t>, name: &'t str, call: Node<'t>, constructor: Option<Node<'t>>, line: u32) -> Function<'t> {
     let (k, f) = (kinds(), fields());
     let callee = call.child_of(f.function, k.identifier).map(Node::text);
-    let declarations =
-        constructor.into_iter().flat_map(Node::named_children).filter(|statement| statement.is_one_of(&[k.lexical_declaration, k.variable_declaration]));
-    let declarators = declarations.flat_map(Node::named_children).filter(|declarator| declarator.is(k.variable_declarator));
+    let declarations = constructor.into_iter().flat_map(Node::named_children).filter(|statement| declares_variables(*statement));
+    let declarators = declarations.flat_map(declarators);
     let values = declarators.filter(|declarator| callee.is_some() && declarator.text_of(f.name) == callee).filter_map(|declarator| declarator.child(f.value));
-    let factory = values.filter(|value| value.is_one_of(&[k.arrow_function, k.function_expression])).last();
+    let factory = values.filter(|value| is_function_expression(*value)).last();
     let body = factory.map_or(call, |factory| factory.child(f.body).unwrap_or(factory));
     Function { name: name.into(), calls: extract_calls(index, Some(body), None), line, end_line: index.end_line(call), ..Function::default() }
 }

@@ -1,9 +1,10 @@
 //! The module that a place of data belongs to, and what it reads there.
 
+use crate::node_utils::{is_capital, is_constant, is_name};
 use js_regex::js_regex;
 
 use crate::records::{DataSource, Import, Text};
-use crate::variable_aliases::{VariableAlias, VariableAliases};
+use crate::variable_aliases::VariableAliases;
 
 /// Says of each place what module it goes to, by the name that it is called on, and which table or model it means.
 ///
@@ -34,11 +35,7 @@ fn state_target<'t>(source: &mut DataSource<'t>, imports: &[Import<'t>], aliases
             source.target = Some(module.clone());
             return;
         }
-        let alias = match aliases.get(root) {
-            Some(VariableAlias::Of(module) | VariableAlias::Made { source: module, .. }) => Some(module),
-            None => None,
-        };
-        if let Some(module) = alias.filter(|module| !module.is_empty()) {
+        if let Some(module) = aliases.get(root).map(|alias| &alias.source).filter(|module| !module.is_empty()) {
             source.target = Some(module.clone());
             source.target_confidence = Some("INFERRED");
             return;
@@ -69,10 +66,6 @@ fn source_at<'i, 't>(imports: &'i [Import<'t>], name: &str, line: u32) -> Option
 // port: src/core/import-index.ts#rootIdentifier@76df4ca26193
 fn root_identifier(name: &str) -> Option<&str> {
     name.split(['.', '(', '[', '<']).next().filter(|head| is_name(head))
-}
-
-fn is_name(text: &str) -> bool {
-    js_regex!(r"^[A-Za-z_$][\w$]*$").test(text)
 }
 
 /// Whether a module that is loaded without a name for it is one of a database.
@@ -117,7 +110,7 @@ fn entity_segment(name: &str) -> Option<&str> {
     let chain = name.split(['(', '[', '<']).next()?;
     let parts: Vec<&str> = chain.split('.').map(model::trim).filter(|part| !part.is_empty()).collect();
     match parts[..] {
-        [root, _] => Some(root).filter(|root| root.starts_with(|first: char| first.is_ascii_uppercase())),
+        [root, _] => Some(root).filter(|root| is_capital(root)),
         [.., entity, _] => Some(entity),
         _ => None,
     }
@@ -130,7 +123,7 @@ fn entity_segment(name: &str) -> Option<&str> {
 // port: src/core/import-index.ts#GENERIC_ARG_RE@a107c62b75e6
 fn entity_from_generic(text: &str) -> Option<&str> {
     let argument = js_regex!(r"<\s*([A-Za-z_][\w.]*)\s*>").exec(text, 0)?.get(1)?;
-    argument.rsplit('.').next().filter(|last| last.starts_with(|first: char| first.is_ascii_uppercase()) && is_identifier(last))
+    argument.rsplit('.').next().filter(|last| is_capital(last) && is_identifier(last))
 }
 
 // port: src/core/import-index.ts#isIdentifier@8330a12a65d9
@@ -155,13 +148,14 @@ fn is_client(name: &str) -> bool {
 ///
 // port: src/core/import-index.ts#isEntityCandidate@8460bf6527b5
 fn is_entity_candidate(name: &str) -> bool {
-    is_identifier(name) && !(js_regex!(r"^[A-Z][A-Z0-9_]*$").test(name) && name.contains('_')) && !name.starts_with('_')
+    is_identifier(name) && !(is_constant(name) && name.contains('_')) && !name.starts_with('_')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::records::Lines;
+    use crate::variable_aliases::VariableAlias;
 
     #[test]
     fn a_place_of_data_goes_to_the_module_of_its_first_name() {
@@ -179,7 +173,7 @@ mod tests {
             import("mongoose/register", &[], None),
         ];
         let mut aliases = VariableAliases::default();
-        aliases.set("league", VariableAlias::Of("./league".into()));
+        aliases.set("league", VariableAlias { source: "./league".into(), factory: None, member: None });
         let target = |kind, name: &'static str, line| {
             let mut sources = [DataSource { kind, name: name.into(), line, ..DataSource::default() }];
             enrich_file_data_sources(&mut sources, &imports, &aliases);

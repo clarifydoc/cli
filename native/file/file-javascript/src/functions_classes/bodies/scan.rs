@@ -3,6 +3,7 @@
 //! It goes into functions that are written in place, whose calls count for the body, and leaves out those that are declared and
 //! classes: they are read for themselves. A name has a type only where all its bindings in the body agree on it.
 
+use crate::shared::node_helpers::{first_given, is_function_expression, untyped, unwrap_parenthesized};
 use std::cell::OnceCell;
 
 use file_tree::Node;
@@ -21,7 +22,6 @@ use crate::name_binding::declared_field;
 use crate::records::{Call, Kind, Local, Param, Text};
 use crate::shared::call_graph::call_chain_text;
 use crate::syntax::{fields, kinds, Steps};
-use crate::wrapped_functions::is_function_expression;
 
 mod more {
     file_tree::kinds! {
@@ -143,7 +143,7 @@ impl<'s, 't> Scan<'s, 't> {
 
     /// A name of the module that the body declares itself is another one there.
     fn hide_rebound(&mut self) {
-        let typed = self.index.module_typed_in_order();
+        let typed = self.index.module_typed();
         if typed.is_empty() {
             return;
         }
@@ -232,7 +232,7 @@ impl<'s, 't> Scan<'s, 't> {
     // port: src/extractors/plugins/javascript/functions-classes.ts#spreadLocals@00c66a35216f
     fn add_spreads(&mut self, value: Option<Node<'t>>) {
         let k = kinds();
-        let object = value.and_then(|value| value.under(&[k.parenthesized_expression, k.as_expression, k.satisfies_expression]));
+        let object = value.and_then(untyped);
         let members = object.filter(|object| object.is(k.object)).into_iter().flat_map(Node::named_children);
         for spread in members.filter(|member| member.is(k.spread_element)).filter_map(|spread| spread.named_child(0)) {
             if spread.is(k.identifier) && !self.out.returned_spreads.iter().any(|known| known == spread.text()) {
@@ -262,7 +262,7 @@ impl<'s, 't> Scan<'s, 't> {
     }
 
     fn add_default(&mut self, call: Node<'t>) {
-        let Some(source) = loaded_default_source(self.index, call).filter(|source| Self::is_path(source)) else { return };
+        let Some(source) = loaded_default_source(call).filter(|source| Self::is_path(source)) else { return };
         if self.loaded.contains(&*source) || is_member_loader_body(self.index, call) {
             return;
         }
@@ -430,7 +430,7 @@ impl<'s, 't> Scan<'s, 't> {
             Some(Collection::Of(from)) => Given::Of(from, false),
             _ => return,
         };
-        let first = call.child(f.arguments).and_then(|arguments| arguments.named_child(0));
+        let first = first_given(call);
         if let Some(function) = first.filter(|first| is_function_expression(*first)) {
             self.callbacks.insert(function.index(), Callback { given, both: matches!(method, "sort" | "toSorted") });
         }
@@ -439,7 +439,7 @@ impl<'s, 't> Scan<'s, 't> {
     /// What `for (… of right)` gives, and whether it is the value of a pair.
     fn loop_element(&self, right: Option<Node<'t>>) -> Option<(Given<'t>, bool)> {
         let (k, f) = (kinds(), fields());
-        let mut node = right?.under(&[k.parenthesized_expression])?;
+        let mut node = unwrap_parenthesized(right?)?;
         let is_awaited = node.is(k.await_expression);
         if is_awaited {
             node = node.named_child(0)?;
@@ -500,7 +500,7 @@ impl<'s, 't> Scan<'s, 't> {
                 local.local.index_origin = Some(origin);
                 (Some(record), vec![Some(local)])
             }
-            None => (record_entries(index, declarator), self.locals_of(declarator, name, children)),
+            None => (record_entries(declarator), self.locals_of(declarator, name, children)),
         };
         let alone = Some(&locals).filter(|locals| locals.len() == 1).and_then(|locals| locals[0].as_ref()).map(|only| &only.local);
         let of = alone.filter(|local| !local.of.is_empty() && local.qualifier.is_none() && local.alias_of.is_none()).map(|local| local.of.clone());

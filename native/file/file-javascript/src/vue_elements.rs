@@ -1,5 +1,6 @@
 //! What the template of a file of Vue binds: events, functions as properties, and what its slots are given.
 
+use crate::node_utils::{is_capital, is_name};
 use std::rc::Rc;
 
 use js_regex::{built, dynamic, js_regex, JsRegex, Match};
@@ -10,7 +11,7 @@ use crate::interactive_elements::{inline_callbacks_of, is_inline_function, liter
 use crate::mentions::places;
 use crate::records::{FunctionProp, InteractiveElement, ScopeName, SlotFunction, SlotSource, Text};
 use crate::shared::text_scan::LineStarts;
-use crate::template_scopes::{is_plain_name, template_scopes, ScopeOf, Slot, TemplateScope};
+use crate::template_scopes::{template_scopes, ScopeOf, Slot, TemplateScope};
 use crate::template_tree::interactive_html;
 
 /// The signs that open a text in a script.
@@ -177,7 +178,7 @@ fn loop_name<'t>(name: &'t str, source: &'t str, raw: &str) -> ScopeName<'t> {
 fn is_imported(name: &str, script: &str) -> bool {
     // `\bimport\s+(?:[\w$]+\s*,\s*)?\{[^}]*(?<![\w$])name(?![\w$])[^}]*\}\s*from\b`
     let imports = built!(JsRegex::new(r"\bimport\s+(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\b", "g"));
-    is_plain_name(name) && imports.match_all(script).any(|import| import.get(1).is_some_and(|names| places(names, name).next().is_some()))
+    is_name(name) && imports.match_all(script).any(|import| import.get(1).is_some_and(|names| places(names, name).next().is_some()))
 }
 
 /// The class of the items of a list, where the script states one: `ref<Club[]>([])`, `clubs: Club[]`, `PropType<Club[]>`.
@@ -287,7 +288,7 @@ const RESERVED: [&str; 6] = ["ref", "key", "is", "class", "style", "slot"];
 /// What a tag is. One with a capital in it or with a `-` is a component.
 // port: src/extractors/plugins/javascript/interactive-elements.ts#resolveVueElementType@918ea3f5a75a
 fn element_type(tag: &str) -> &'static str {
-    let is_component = || tag == "component" || js_regex!(r"^[A-Z]").test(tag) || tag.contains('-') || js_regex!(r"[a-z][A-Z]").test(tag);
+    let is_component = || tag == "component" || is_capital(tag) || tag.contains('-') || js_regex!(r"[a-z][A-Z]").test(tag);
     interactive_html(&tag.to_lowercase()).unwrap_or(if is_component() { "custom" } else { "button" })
 }
 

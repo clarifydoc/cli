@@ -14,8 +14,6 @@ pub enum Outcome<'t> {
     Read(Prepared<'t>),
     /// Nothing is read of the file, and why.
     Skip(String),
-    /// These files of the project are needed first.
-    Asks(Vec<String>),
 }
 
 /// The text that is parsed in the place of the file's own. What is left of that stays on its lines.

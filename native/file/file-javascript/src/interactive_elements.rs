@@ -1,11 +1,13 @@
 //! The elements of JSX that do something, and what the lists hold that a template goes over.
 
+use crate::node_utils::{is_capital, is_dotted};
+use crate::shared::node_helpers::is_function_expression;
 use file_tree::Node;
 use js_regex::{dynamic, js_regex};
 use model::trim;
 
 use crate::index::Index;
-use crate::jsx::{attributes, is_component, is_event_prop, jsx_kinds, tag_name};
+use crate::jsx::{attributes, is_event_prop, jsx_kinds, tag_name};
 use crate::records::{InteractiveElement, Keyed, Text};
 use crate::shared::text_scan::matching_bracket;
 use crate::syntax::{fields, kinds, Steps};
@@ -41,7 +43,7 @@ fn handler_object<'t>(attribute: Node<'t>) -> Option<&'t str> {
     let value = attribute.children().find(|child| child.is(kinds().jsx_expression))?;
     let member = value.named_child(0).filter(|member| value.named_child_count() == 1 && member.is(kinds().member_expression))?;
     let object = member.text_of(fields().object)?;
-    let is_chain = js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").test(object);
+    let is_chain = is_dotted(object);
     (is_chain && object.split('.').next() != Some("this")).then_some(object)
 }
 
@@ -52,7 +54,7 @@ fn handler_name<'t>(index: &Index<'t>, attribute: Node<'t>) -> Option<&'t str> {
     let (k, f) = (kinds(), fields());
     let value = attribute.child(f.value).or_else(|| attribute.children().find(|child| child.is_one_of(&[k.jsx_expression, k.string])))?;
     let handler = value.children().find(|child| child.is_one_of(&[k.identifier, k.member_expression, k.arrow_function, k.function_expression]))?;
-    if handler.is_one_of(&[k.arrow_function, k.function_expression]) {
+    if is_function_expression(handler) {
         first_call(index, handler.child(f.body)?)
     } else {
         Some(last_name(handler))
@@ -104,12 +106,13 @@ fn element_type(tag: &str) -> &'static str {
         "Pressable" | "TouchableOpacity" | "TouchableHighlight" | "TouchableWithoutFeedback" | "TouchableNativeFeedback" => "button",
         "TextInput" | "Switch" => "input",
         "Picker" => "select",
-        _ => interactive_html(&tag.to_lowercase()).unwrap_or(if is_component(tag) { "custom" } else { "button" }),
+        _ => interactive_html(&tag.to_lowercase()).unwrap_or(if is_capital(tag) { "custom" } else { "button" }),
     }
 }
 
 /// An expression that is a function: `(a, b) => ..`, `async () => ..`, `function () { .. }`.
 // port: src/extractors/plugins/javascript/interactive-elements.ts#INLINE_FUNCTION@90aaf055a056
+// port: src/extractors/plugins/javascript/prop-bindings.ts#INLINE_FN@189a0ea56420
 pub fn is_inline_function(text: &str) -> bool {
     js_regex!(r"^(?:async\s+)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|^(?:async\s+)?function\b").test(text)
 }
@@ -134,7 +137,7 @@ impl<'t> Callbacks<'t> {
 }
 
 /// An object without its braces.
-fn inside_braces(item: &str) -> Option<&str> {
+pub fn inside_braces(item: &str) -> Option<&str> {
     trim(item).strip_prefix('{')?.strip_suffix('}')
 }
 

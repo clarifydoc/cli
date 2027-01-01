@@ -50,9 +50,14 @@ pub struct Literals(pub Vec<Range<usize>>);
 impl Literals {
     /// Whether what begins here is data of the code, and no use of what it names.
     pub fn holds(&self, at: usize) -> bool {
-        let behind = self.0.partition_point(|literal| literal.end <= at);
-        self.0.get(behind).is_some_and(|literal| literal.start <= at)
+        stands_in(&self.0, at)
     }
+}
+
+/// Whether a byte is in one of these parts of a text, which stand in its order.
+pub fn stands_in(parts: &[Range<usize>], at: usize) -> bool {
+    let behind = parts.partition_point(|part| part.end <= at);
+    parts.get(behind).is_some_and(|part| part.start <= at)
 }
 
 // port: src/extractors/plugins/javascript/literal-spans.ts#jsLiteralAt@8ead26903123

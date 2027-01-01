@@ -2,6 +2,7 @@
 //! A route in code says a path relative to its parent, `createRoute({ getParentRoute: () => users, path: "$userId" })`; one
 //! whose parents are not all in the file is left out.
 
+use crate::node_utils::is_capital;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
@@ -9,8 +10,7 @@ use lookup::{LookupMap, LookupSet};
 use crate::index::Index;
 use crate::records::{Route, Text};
 use crate::routes::objects::pairs;
-use crate::routes::react_router::is_capital;
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{first_given, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A folder that is only there for the reader: `(league)`.
@@ -56,11 +56,6 @@ fn callee_name(call: Node<'_>) -> Option<&str> {
     let callee =
         std::iter::successors(call.child(fields().function), |callee| if callee.is(kinds().call_expression) { callee.child(fields().function) } else { None });
     callee.last().filter(|callee| callee.is(kinds().identifier)).map(Node::text)
-}
-
-// port: src/extractors/plugins/javascript/routes/tanstack-router.ts#firstArg@804e55192640
-fn first_argument(call: Node<'_>) -> Option<Node<'_>> {
-    call.child(fields().arguments)?.named_child(0)
 }
 
 // port: src/extractors/plugins/javascript/routes/tanstack-router.ts#prop@183604e4c69a
@@ -113,9 +108,9 @@ pub fn visit_tanstack_file_route<'t>(index: &Index<'t>, node: Node<'t>, routes: 
     if !matches!(maker, Some("createFileRoute" | "createLazyFileRoute")) {
         return;
     }
-    let path = first_argument(inner).filter(|path| path.is_one_of(&[k.string, k.template_string])).map(|path| strip_quotes(path.text()));
+    let path = first_given(inner).filter(|path| path.is_one_of(&[k.string, k.template_string])).map(|path| strip_quotes(path.text()));
     if let Some(path) = path.filter(|path| path.starts_with('/') && !path.contains("${") && !is_layout_only(path)) {
-        routes.push(page_route(path, component_of(first_argument(node)), index.line(node)));
+        routes.push(page_route(path, component_of(first_given(node)), index.line(node)));
     }
 }
 
@@ -178,7 +173,7 @@ fn code_route<'t>(index: &Index<'t>, declarator: Node<'t>) -> Option<CodeRoute<'
             Some(CodeRoute { name, parent: None, path: Some(""), component: None, line: index.line(declarator), is_root: true })
         }
         "createRoute" => {
-            let options = first_argument(value).filter(|options| options.is(k.object))?;
+            let options = first_given(value).filter(|options| options.is(k.object))?;
             let parent = option(options, "getParentRoute").filter(|parent| parent.is(k.arrow_function));
             let parent = parent.and_then(|parent| parent.child_of(f.body, k.identifier)).map(Node::text);
             let path = option(options, "path").filter(|path| path.is(k.string)).map(|path| strip_quotes(path.text()));

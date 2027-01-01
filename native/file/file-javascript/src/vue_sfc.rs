@@ -50,7 +50,7 @@ pub fn script_language(scripts: &[ScriptBlock]) -> &'static str {
     }
 }
 
-pub fn script_of(scripts: &[ScriptBlock]) -> Option<String> {
+fn script_of(scripts: &[ScriptBlock]) -> Option<String> {
     let texts: Vec<&str> = scripts.iter().map(|script| script.text).collect();
     (!texts.is_empty()).then(|| texts.join("\n"))
 }

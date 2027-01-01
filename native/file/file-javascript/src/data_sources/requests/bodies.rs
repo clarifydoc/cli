@@ -6,8 +6,8 @@ use js_regex::js_regex;
 use super::names::local_initializer;
 use super::{has_prop, object_prop_value};
 use crate::index::Index;
-use crate::records::{Further, Keyed, Schema};
-use crate::shared::node_helpers::strip_quotes;
+use crate::records::{Keyed, Schema};
+use crate::shared::node_helpers::{strip_quotes, unwrap_expression};
 use crate::syntax::{fields, kinds, Steps};
 
 /// How many objects are read that stand one within the other.
@@ -52,7 +52,7 @@ pub fn body_schema<'t>(index: &Index<'t>, node: Node<'t>, depth: u32) -> Option<
     if depth > MOST_NESTED {
         return Some(Schema::default());
     }
-    let node = node.under(&[k.parenthesized_expression, k.as_expression, k.satisfies_expression, k.non_null_expression])?;
+    let node = unwrap_expression(Some(node))?;
     if node.is(k.call_expression) {
         let given = node.child(f.arguments).filter(|_| node.text_of(f.function) == Some("JSON.stringify"));
         return body_schema(index, given?.named_child(0)?, depth + 1);
@@ -82,7 +82,7 @@ pub fn body_schema<'t>(index: &Index<'t>, node: Node<'t>, depth: u32) -> Option<
             is_open = true;
         }
     }
-    let additional_properties = is_open.then_some(Further::Allowed(true));
+    let additional_properties = is_open.then_some(true);
     Some(Schema { of: Some("object"), properties: Some(properties), additional_properties, ..Schema::default() })
 }
 

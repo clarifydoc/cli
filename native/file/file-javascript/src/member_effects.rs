@@ -3,11 +3,12 @@
 //! A write or a read is told where the text says whose field it is: that of `this`, of a field of `this`, of a parameter or a
 //! variable with a stated type, or of a class that is named (`Club.count`). An untyped `match.x = 1` could be any object.
 
+use crate::node_utils::is_capital;
+use crate::shared::node_helpers::parts_of;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupSet;
 
-use crate::arg_origins::parts_of;
 use crate::index::{Index, Skip};
 use crate::jsdoc::js_doc_throws;
 use crate::records::{FieldRead, FieldWrite, Param, Text, Throw};
@@ -115,7 +116,7 @@ impl<'t> Reading<'_, 't> {
             return Some("this".into());
         }
         if node.is(k.identifier) {
-            return Some(node.text()).filter(|name| self.typed.contains(*name) || is_class_name(name)).map(Text::Borrowed);
+            return Some(node.text()).filter(|name| self.typed.contains(*name) || is_capital(name)).map(Text::Borrowed);
         }
         let field = node.child_of(f.property, k.property_identifier).filter(|_| node.is(k.member_expression))?;
         node.child_of(f.object, k.this).map(|_| ["this.", field.text()].concat().into())
@@ -127,7 +128,7 @@ impl<'t> Reading<'_, 't> {
         let Some(member) = target.child_of(f.property, k.property_identifier) else { return };
         let Some(receiver) = self.receiver(target.child(f.object)) else { return };
         // `Club.score = 1` is a field of the class itself.
-        let is_static = is_class_name(&receiver) && !self.typed.contains(&*receiver);
+        let is_static = is_capital(&receiver) && !self.typed.contains(&*receiver);
         let (receiver, class) = if is_static { ("".into(), Some(receiver)) } else { (receiver, None) };
         self.found.write(FieldWrite { member: member.text().into(), receiver, line: self.index.line(at), class });
     }
@@ -181,10 +182,6 @@ impl<'t> Reading<'_, 't> {
             self.found.throws.push(Throw { of: of.into(), line: self.index.line(node), declared: false });
         }
     }
-}
-
-fn is_class_name(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_uppercase())
 }
 
 /// The effects with the types that the comment says are thrown (`@throws {Offside}`). They are what the function promises, and so are told

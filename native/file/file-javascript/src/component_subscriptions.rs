@@ -3,12 +3,12 @@
 //! `const modal = this.modals.open(ConfirmDialog)` and `modal.componentInstance.confirmed.subscribe(…)` say in code what
 //! `(confirmed)="…"` says in a template. What the reference itself tells is one too: that the dialog is closed, or put aside.
 
+use crate::shared::node_helpers::{first_argument, is_function_expression};
 use file_tree::Node;
 use js_regex::js_regex;
 
 use crate::index::Index;
-use crate::node_utils::is_name;
-use crate::reactive_cells::parts::arguments_of;
+use crate::node_utils::{is_capital, is_name};
 use crate::records::{ComponentSubscription, Text};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -50,7 +50,7 @@ pub fn subscription_of<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Componen
     let mut component = None;
     // `(ref.componentInstance as EditDialog)` names the component itself.
     if let Some(cast) = instance.named_child(0).filter(|cast| instance.is(k.parenthesized_expression) && cast.is(k.as_expression)) {
-        component = cast.named_child(1).map(Node::text).filter(|of| of.starts_with(|first: char| first.is_ascii_uppercase()) && is_name(of));
+        component = cast.named_child(1).map(Node::text).filter(|of| is_capital(of) && is_name(of));
         instance = cast.named_child(0)?;
     }
     if event.is_empty() || !instance.is(k.member_expression) || instance.text_of(f.property) != Some("componentInstance") {
@@ -81,7 +81,7 @@ fn outcome_of<'t>(index: &Index<'t>, source: Node<'t>, call: Node<'t>) -> Option
     let result = outcome(&event)?;
     let component = opened_component(index, member.child(f.object)?, call)?.into();
     // A callback with a parameter takes what the dialog was closed with.
-    let callback = arguments_of(call).next().filter(|callback| callback.is_one_of(&[k.arrow_function, k.function_expression]));
+    let callback = first_argument(call).filter(|callback| is_function_expression(*callback));
     let params = callback.and_then(|callback| callback.child(f.parameters).or_else(|| callback.child(f.parameter)));
     let takes_result = params.is_some_and(|params| params.is(k.identifier) || params.named_child(0).is_some());
     Some(ComponentSubscription { component, event, line: index.line(call), result: Some(result), takes_result })
@@ -110,9 +110,9 @@ fn opened_component<'t>(index: &Index<'t>, reference: Node<'t>, at: Node<'t>) ->
 fn opened_by(value: Node<'_>) -> Option<&str> {
     let (k, f) = (kinds(), fields());
     let callee = value.child_of(f.function, k.member_expression).filter(|_| value.is(k.call_expression))?;
-    let first = arguments_of(value).next().filter(|_| callee.text_of(f.property) == Some("open"))?;
+    let first = first_argument(value).filter(|_| callee.text_of(f.property) == Some("open"))?;
     let text = first.text();
-    let is_class = first.is(k.identifier) && text.starts_with(|first: char| first.is_ascii_uppercase());
+    let is_class = first.is(k.identifier) && is_capital(text);
     let is_held = first.is(k.member_expression) && text.strip_prefix("this.").is_some_and(is_name);
     (is_class || is_held).then_some(text)
 }

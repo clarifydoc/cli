@@ -17,13 +17,13 @@ use lookup::LookupMap;
 
 use super::express::{guard_of, handler_parameters, inline_handler_params, is_route_path, join_prefix, named_callees, receiver_name, validated_body};
 use super::options::{option, string_value, strings_in};
-use super::verb_shapes::{is_function_value, is_no_router_or_client};
+use super::verb_shapes::is_no_router_or_client;
 use crate::imports_exports::source_of_require;
 use crate::index::Index;
 use crate::records::{Lines, RequestParam, Route, Text};
 use crate::responses::responses_of;
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::given;
+use crate::shared::node_helpers::{declares_variables, first_given, given, is_function_expression};
 use crate::shared::route_metadata::{apply_route_meta, filter_of};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -55,7 +55,7 @@ pub fn visit_route_objects<'t>(index: &Index<'t>, node: Node<'t>, routes: &mut V
     if receiver_name(member).is_some_and(|receiver| is_no_router_or_client(&receiver)) {
         return;
     }
-    let Some(given) = node.child(f.arguments).and_then(|list| list.named_child(0)) else { return };
+    let Some(given) = first_given(node) else { return };
     if given.is(k.object) {
         routes_of_object(index, given, routes);
     } else if given.is(k.array) {
@@ -75,7 +75,7 @@ fn routes_of_object<'t>(index: &Index<'t>, object: Node<'t>, routes: &mut Vec<Ro
     let Some(path) = path.filter(|path| is_route_path(path)) else { return };
     let methods = methods_of(option(object, "method"));
     let Some(given) = here_or_in_options("handler").filter(|_| !methods.is_empty()) else { return };
-    let function = Some(given).filter(|given| is_function_value(*given));
+    let function = Some(given).filter(|given| is_function_expression(*given));
     let handler = Some(given.text()).filter(|name| given.is_one_of(&[k.identifier, k.member_expression]) && !name.is_empty());
     if function.is_none() && handler.is_none() {
         return;
@@ -175,7 +175,7 @@ pub fn collect_plugin_prefixes<'t>(index: &Index<'t>, mounts: &mut Vec<Route<'t>
                 continue;
             }
             let module = source_of_require(plugin);
-            let lines = if is_function_value(plugin) {
+            let lines = if is_function_expression(plugin) {
                 Some(lines_of(index, plugin))
             } else if module.is_none() && plugin.is(k.identifier) {
                 declared.get_or_insert_with(|| declared_functions(index)).get(plugin.text()).copied()
@@ -204,15 +204,16 @@ fn declared_functions<'t>(index: &Index<'t>) -> LookupMap<&'t str, Lines> {
     let (k, f) = (kinds(), fields());
     let mut functions = LookupMap::default();
     for statement in index.tree.root().named_children() {
+        // Unlike `declared_by`, what an `export` without a declaration gives counts too.
         let declaration = if statement.is(k.export_statement) { statement.child(f.declaration).or_else(|| statement.named_child(0)) } else { Some(statement) };
         let Some(declaration) = declaration else { continue };
         if declaration.is_one_of(&[k.function_declaration, k.generator_function_declaration]) {
             if let Some(name) = declaration.text_of(f.name) {
                 functions.insert(name, lines_of(index, declaration));
             }
-        } else if declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
+        } else if declares_variables(declaration) {
             for declarator in declaration.named_children() {
-                let function = declarator.child(f.value).filter(|value| is_function_value(*value));
+                let function = declarator.child(f.value).filter(|value| is_function_expression(*value));
                 if let (Some(name), Some(function)) = (declarator.child_of(f.name, k.identifier), function) {
                     functions.insert(name.text(), lines_of(index, function));
                 }

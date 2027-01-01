@@ -17,7 +17,7 @@ use model::trim;
 use crate::index::Index;
 use crate::records::{Call, RequestParam, Route, Text};
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{first_given, given, is_function_expression, strip_quotes, unwrap_parenthesized};
 use crate::shared::route_metadata::apply_route_meta;
 use crate::syntax::{fields, kinds, Steps};
 
@@ -95,10 +95,10 @@ fn callee_of<'t>(call: Node<'t>) -> Option<(&'t str, &'t str)> {
 fn object_of<'t>(node: Option<Node<'t>>) -> Option<Node<'t>> {
     let k = kinds();
     let mut node = node?;
-    if node.is_one_of(&[k.arrow_function, k.function_expression]) {
+    if is_function_expression(node) {
         node = node.child(fields().body)?;
     }
-    node.under(&[k.parenthesized_expression]).filter(|object| object.is(k.object))
+    unwrap_parenthesized(node).filter(|object| object.is(k.object))
 }
 
 /// A decorator without its `@`: its call, if it is one, and its name.
@@ -193,7 +193,7 @@ fn pothos<'t>(index: &Index<'t>, call: Node<'t>, name: &str, routes: &mut Vec<Ro
         routes.push(route);
         return;
     }
-    let first = given(call).next();
+    let first = first_given(call);
     let object = if name.ends_with("Type") { first.filter(|first| first.is(kinds().object)).and_then(|first| pair_value(first, "fields")) } else { first };
     if let Some(object) = object_of(object) {
         object_fields(index, object, routes);
@@ -212,7 +212,7 @@ fn nexus<'t>(index: &Index<'t>, call: Node<'t>, name: &str, routes: &mut Vec<Rou
             return;
         }
     }
-    let Some(options) = given(call).next().filter(|options| options.is(k.object)) else { return };
+    let Some(options) = first_given(call).filter(|options| options.is(k.object)) else { return };
     if name == "extendType" && !pair_value(options, "type").is_some_and(names_root) {
         return;
     }
@@ -275,7 +275,7 @@ pub fn extract_graphql_code_first<'t>(index: &Index<'t>, routes: &mut Vec<Route<
             }
             read = node.end_index();
         } else if has_objects && node.text_of(f.constructor) == Some("GraphQLObjectType") {
-            let Some(options) = given(node).next().filter(|options| options.is(k.object)) else { continue };
+            let Some(options) = first_given(node).filter(|options| options.is(k.object)) else { continue };
             if let Some(object) = object_of(pair_value(options, "fields")).filter(|_| pair_value(options, "name").is_some_and(names_root)) {
                 object_fields(index, object, routes);
             }

@@ -7,7 +7,6 @@ use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
-use crate::arg_origins::{first_argument, parts_of};
 use crate::block_scope::{binding_scope_at, bound_below_module_at, BindingScope, NameSet};
 use crate::commonjs_exports::common_js_export;
 use crate::functions_classes::origins::table_entry;
@@ -16,10 +15,13 @@ use crate::load_time::load_time_names;
 use crate::loaded_members::{has_no_arguments, is_import_call};
 use crate::mentions::places_of;
 use crate::records::{EntryOf, Export, Import, Keyed, Lines, Text};
-use crate::shared::node_helpers::{enclosing_function_node, is_function, param_names, strip_quotes};
+use crate::shared::node_helpers::{
+    declarators, declared_by, declares_variables, enclosing_function_node, first_argument, given, is_function, is_function_expression, param_names, parts_of,
+    strip_quotes,
+};
 use crate::shared::process_spawns::spawn_imports;
 use crate::syntax::{fields, kinds, Steps};
-use crate::wrapped_functions::{exported_function, handler_of, is_function_expression, peel_types, wrapped_default_name, wrapped_function};
+use crate::wrapped_functions::{exported_function, handler_of, peel_types, wrapped_default_name, wrapped_function};
 
 type Aliases<'t> = Keyed<'t, Text<'t>>;
 
@@ -44,23 +46,6 @@ fn aliases_where<'t>(aliases: &Aliases<'t>, holds: impl Fn(&str, &str) -> bool) 
     aliases.rows().into_iter().filter(|(name, own)| holds(name, own)).cloned().collect()
 }
 
-fn is_variable_statement(node: Node) -> bool {
-    node.is_one_of(&[kinds().lexical_declaration, kinds().variable_declaration])
-}
-
-fn declarators(statement: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    statement.named_children().filter(|child| child.is(kinds().variable_declarator))
-}
-
-/// The declaration of an `export`, or the statement itself.
-fn declaration_of(statement: Node<'_>) -> Option<Node<'_>> {
-    if statement.is(kinds().export_statement) {
-        statement.child(fields().declaration)
-    } else {
-        Some(statement)
-    }
-}
-
 /// The names that an exported declaration binds. One of `const`, `let` or `var` can bind several, and take a value apart.
 ///
 // port: src/extractors/plugins/javascript/imports-exports.ts#declaredNames@5aa5a90ae39a
@@ -68,7 +53,7 @@ fn declared_names(declaration: Node<'_>) -> Vec<&str> {
     let mut names = Vec::new();
     let mut open = vec![declaration];
     while let Some(node) = open.pop() {
-        if is_variable_statement(node) {
+        if declares_variables(node) {
             declarators(node).filter_map(|declarator| declarator.child(fields().name)).for_each(|name| add_pattern_names(name, &mut names));
         } else if node.is(kinds().ambient_declaration) {
             // `export declare const club: Club`.
@@ -207,7 +192,7 @@ fn collect_imports<'t>(index: &Index<'t>, imports: &mut Vec<Import<'t>>) -> Vec<
                 bound.push(Bound { import: imports.len(), names, statement: child });
             }
             imports.push(import_statement(index, child));
-        } else if is_variable_statement(child) {
+        } else if declares_variables(child) {
             imports.extend(declarators(child).filter_map(|declarator| top_level_require(declarator, index.line(child))));
         } else if child.is(k.expression_statement) {
             let path = child.children().next().and_then(first_quoted_require);
@@ -236,7 +221,7 @@ fn collect_imports<'t>(index: &Index<'t>, imports: &mut Vec<Import<'t>>) -> Vec<
                             known.aliases = row.aliases;
                         }
                     }
-                    None => imports.push(Import { dynamic: enclosing_function_node(index, *assignment).is_some(), ..row }),
+                    None => imports.push(Import { dynamic: enclosing_function_node(*assignment).is_some(), ..row }),
                 }
             }
         }
@@ -261,7 +246,7 @@ fn nested_requires<'t>(index: &Index<'t>, imports: &mut Vec<Import<'t>>) {
     let mut open: Vec<(Node, Option<Node>)> = vec![(index.tree.root(), None)];
     while let Some((node, function)) = open.pop() {
         if let Some((function, own)) =
-            function.filter(|_| node.is(kinds().variable_declarator)).and_then(|function| Some((function, local_require_binding(index, node)?)))
+            function.filter(|_| node.is(kinds().variable_declarator)).and_then(|function| Some((function, local_require_binding(node)?)))
         {
             known.entry(own.source.clone()).or_insert(false);
             bound.push(imports.len());
@@ -304,7 +289,7 @@ fn registered_requires<'t>(index: &Index<'t>, imports: &mut Vec<Import<'t>>) {
     for call in index.of(k.call_expression) {
         let method = call.child_of(f.function, k.member_expression).and_then(|callee| callee.text_of(f.property));
         if matches!(method, Some("register" | "use")) {
-            call.child(f.arguments).into_iter().flat_map(Node::named_children).for_each(|argument| visit(index, argument, 0, imports));
+            given(call).for_each(|argument| visit(index, argument, 0, imports));
         }
     }
 }
@@ -422,7 +407,7 @@ pub fn extract_exports<'t>(index: &Index<'t>) -> Vec<Export<'t>> {
         if child.is(k.expression_statement) {
             let assignment = child.named_child(0);
             // `module.exports = kickoff` is the default, `module.exports = { build }` hands names on.
-            match commonjs_default(index, assignment) {
+            match commonjs_default(assignment) {
                 Some(source_name) => exports.push(Export { name: "default".into(), kind: "default", line, source_name, ..Export::default() }),
                 None => commonjs_barrel(index, assignment, line, &mut exports),
             }
@@ -505,14 +490,14 @@ fn is_default_export(statement: Node) -> bool {
 fn default_export<'t>(index: &Index<'t>, statement: Node<'t>) -> Export<'t> {
     let (k, f) = (kinds(), fields());
     let mut export = Export { name: "default".into(), kind: "default", line: index.line(statement), ..Export::default() };
-    let Some(value) = statement.child(f.value).or_else(|| statement.child(f.declaration)).map(|value| peel_types(index, value, None)) else { return export };
+    let Some(value) = statement.child(f.value).or_else(|| statement.child(f.declaration)).map(|value| peel_types(value, None)) else { return export };
     export.source_name = if value.is(k.identifier) {
         Some(wrapped_alias(index, value.text()).into())
     } else if value.is_one_of(&[k.class, k.function_declaration, k.abstract_class_declaration, k.class_declaration]) {
         value.text_of(f.name).map(Text::Borrowed)
     } else {
         // `export default memo(function Crest() {…})`, `withRouter(Garage)`: what the wrapper is handed.
-        wrapped_default_name(index, value, &|name| constant_initializer(index, name)).map(Text::Borrowed).or_else(|| lazy_default(value))
+        wrapped_default_name(value, &|name| constant_initializer(index, name)).map(Text::Borrowed).or_else(|| lazy_default(value))
     };
     export.source_name = export.source_name.filter(|name| !name.is_empty());
     if value.is(k.new_expression) {
@@ -535,7 +520,7 @@ fn declaration_kind(declaration: Node) -> &'static str {
         let Some(inner) = parts_of(declaration).next() else { return "variable" };
         declaration = inner;
     }
-    if is_variable_statement(declaration) {
+    if declares_variables(declaration) {
         // `export const play = () => …` declares a function.
         let mut all = declarators(declaration);
         let only = all.next().filter(|_| all.next().is_none()).and_then(|declarator| declarator.child(fields().value));
@@ -595,9 +580,9 @@ fn drop_scope_twins<'t>(imports: &mut [Import<'t>], bound: &[usize]) {
 /// module, where it has one.
 ///
 // port: src/extractors/plugins/javascript/imports-exports.ts#cjsDefault@4e3d3709fa3f
-fn commonjs_default<'t>(index: &Index<'t>, assignment: Option<Node<'t>>) -> Option<Option<Text<'t>>> {
+fn commonjs_default<'t>(assignment: Option<Node<'t>>) -> Option<Option<Text<'t>>> {
     let (k, f) = (kinds(), fields());
-    let value = common_js_export(index, assignment).filter(|export| export.name.is_none())?.value;
+    let value = common_js_export(assignment).filter(|export| export.name.is_none())?.value;
     let name = if value.is(k.identifier) {
         Some(value.text())
     } else if value.is_one_of(&[k.function_expression, k.class]) {
@@ -607,7 +592,7 @@ fn commonjs_default<'t>(index: &Index<'t>, assignment: Option<Node<'t>>) -> Opti
     };
     match name.filter(|name| !name.is_empty()) {
         Some(name) => Some(Some(name.into())),
-        None => exported_function(index, value).map(|_| None),
+        None => exported_function(value).map(|_| None),
     }
 }
 
@@ -617,7 +602,7 @@ fn commonjs_default<'t>(index: &Index<'t>, assignment: Option<Node<'t>>) -> Opti
 // port: src/extractors/plugins/javascript/imports-exports.ts#cjsBarrelExports@ff3bbcc216eb
 fn commonjs_barrel<'t>(index: &Index<'t>, assignment: Option<Node<'t>>, line: u32, exports: &mut Vec<Export<'t>>) {
     let (k, f) = (kinds(), fields());
-    let Some(export) = common_js_export(index, assignment) else { return };
+    let Some(export) = common_js_export(assignment) else { return };
     let names = index.module_names();
     if names.required.is_empty() && names.declared.is_empty() {
         return;
@@ -673,7 +658,7 @@ pub fn module_names<'t>(index: &Index<'t>) -> ModuleNames<'t> {
                 names.declared.insert(name);
             }
         }
-        for declarator in Some(statement).filter(|statement| is_variable_statement(*statement)).into_iter().flat_map(declarators) {
+        for declarator in Some(statement).filter(|statement| declares_variables(*statement)).into_iter().flat_map(declarators) {
             let (Some(value), Some(target)) = (declarator.child(f.value), declarator.child(f.name)) else { continue };
             let is_name = target.is(k.identifier);
             if is_name && (is_function_expression(value) || value.is_one_of(&[k.generator_function, k.class])) {
@@ -759,12 +744,12 @@ fn required_as<'t>(name: Node<'t>, value: Node<'t>) -> Option<RequireBinding<'t>
 /// in a module of a bundle.
 ///
 // port: src/extractors/plugins/javascript/imports-exports.ts#localRequireBinding@a6fd065c6225
-pub fn local_require_binding<'t>(index: &Index<'t>, declarator: Node<'t>) -> Option<RequireBinding<'t>> {
-    require_binding(declarator).filter(|_| enclosing_function_node(index, declarator).is_some() && !is_bundled_require(index, declarator))
+pub fn local_require_binding<'t>(declarator: Node<'t>) -> Option<RequireBinding<'t>> {
+    require_binding(declarator).filter(|_| enclosing_function_node(declarator).is_some() && !is_bundled_require(declarator))
 }
 
 // port: src/extractors/plugins/javascript/imports-exports.ts#requireBinding@a6e68abd7c14
-pub fn require_binding(declarator: Node<'_>) -> Option<RequireBinding<'_>> {
+fn require_binding(declarator: Node<'_>) -> Option<RequireBinding<'_>> {
     required_as(declarator.child(fields().name)?, declarator.child(fields().value)?)
 }
 
@@ -794,7 +779,7 @@ pub fn assigned_requires<'t>(index: &Index<'t>) -> Vec<AssignedRequire<'t>> {
     let writes = index.of_kinds(&[k.assignment_expression, k.augmented_assignment_expression, k.update_expression, k.for_in_statement]);
     let binding = |assignment: Node<'t>| {
         let binding = required_as(assignment.child(f.left)?, assignment.child(f.right)?).filter(|_| assignment.is(k.assignment_expression))?;
-        (!is_bundled_require(index, assignment)).then_some(AssignedRequire { assignment, binding })
+        (!is_bundled_require(assignment)).then_some(AssignedRequire { assignment, binding })
     };
     let given: Vec<AssignedRequire> = writes.iter().copied().filter_map(binding).collect();
     if given.is_empty() {
@@ -802,7 +787,7 @@ pub fn assigned_requires<'t>(index: &Index<'t>) -> Vec<AssignedRequire<'t>> {
     }
     // How often the module declares a name without a value; with one it counts twice.
     let mut unset: LookupMap<&str, usize> = LookupMap::new();
-    for declarator in index.tree.root().named_children().filter(|statement| is_variable_statement(*statement)).flat_map(declarators) {
+    for declarator in index.tree.root().named_children().filter(|statement| declares_variables(*statement)).flat_map(declarators) {
         if let Some(name) = declarator.child_of(f.name, k.identifier) {
             let count = unset.entry(name.text()).or_default();
             *count = if declarator.text_of(f.value).is_none_or(is_unset) { *count + 1 } else { 2 };
@@ -867,9 +852,9 @@ pub fn assigned_requires<'t>(index: &Index<'t>) -> Vec<AssignedRequire<'t>> {
 /// lone `define(function (require) {…})` has the file's own place.
 ///
 // port: src/extractors/plugins/javascript/imports-exports.ts#bundledRequire@905e51644acc
-fn is_bundled_require<'t>(index: &Index<'t>, node: Node<'t>) -> bool {
+fn is_bundled_require<'t>(node: Node<'t>) -> bool {
     let k = kinds();
-    let own = node.around().find(|function| is_function(*function) && param_names(index, *function).iter().any(|name| name == "require"));
+    let own = node.around().find(|function| is_function(*function) && param_names(*function).iter().any(|name| name == "require"));
     own.and_then(Node::parent)
         .is_some_and(|holder| holder.is_one_of(&[k.array, k.pair]) || (holder.is(k.arguments) && holder.named_child(0).is_some_and(|first| first.is(k.string))))
 }
@@ -877,7 +862,7 @@ fn is_bundled_require<'t>(index: &Index<'t>, node: Node<'t>) -> bool {
 /// The path of `require("./x")`.
 ///
 // port: src/extractors/plugins/javascript/imports-exports.ts#requiredSource@d7770a446602
-pub fn required_source<'t>(_: &Index<'t>, node: Node<'t>) -> Option<Text<'t>> {
+pub fn required_source<'t>(node: Node<'t>) -> Option<Text<'t>> {
     source_of_require(node).map(Text::Borrowed)
 }
 
@@ -1075,7 +1060,7 @@ fn top_level_initializer<'t>(index: &Index<'t>, name: &str) -> Option<Node<'t>> 
 // port: src/extractors/plugins/javascript/imports-exports.ts#initializers@0855b932c082
 pub fn top_level_values<'t>(index: &Index<'t>) -> LookupMap<&'t str, Node<'t>> {
     let mut held = LookupMap::new();
-    for declarator in index.tree.root().named_children().filter_map(declaration_of).filter(|node| is_variable_statement(*node)).flat_map(declarators) {
+    for declarator in index.tree.root().named_children().filter_map(declared_by).filter(|node| declares_variables(*node)).flat_map(declarators) {
         if let (Some(name), Some(value)) = (declarator.text_of(fields().name), declarator.child(fields().value)) {
             held.entry(name).or_insert(value);
         }
@@ -1105,10 +1090,10 @@ pub fn assigned_targets<'t>(index: &Index<'t>) -> NameSet<'t> {
 // port: src/extractors/plugins/javascript/imports-exports.ts#OWN_VALUE@935408036f29
 fn handed_names<'t>(index: &Index<'t>, value: Node<'t>) -> Vec<&'t str> {
     let (k, f) = (kinds(), fields());
-    let start = peel_types(index, value, None);
+    let start = peel_types(value, None);
     let is_own = is_function_expression(start) || start.is_one_of(&[k.class, k.object, k.array, k.string, k.template_string, k.number, k.regex]);
     // A constant that is named after the function in its wrapper is that function.
-    if is_own || wrapped_function(index, start).is_some() || handler_of(index, start, false).is_some() {
+    if is_own || wrapped_function(start).is_some() || handler_of(start, false).is_some() {
         return Vec::new();
     }
     let mut names = Vec::new();
@@ -1177,7 +1162,7 @@ fn is_made_from<'t>(index: &Index<'t>, name: &'t str, from: &str) -> bool {
 // port: src/extractors/plugins/javascript/imports-exports.ts#wrappedAlias@26954cee90de
 fn wrapped_alias<'t>(index: &Index<'t>, name: &'t str) -> &'t str {
     let held = constant_initializer(index, name);
-    held.and_then(|held| wrapped_default_name(index, held, &|name| constant_initializer(index, name))).unwrap_or(name)
+    held.and_then(|held| wrapped_default_name(held, &|name| constant_initializer(index, name))).unwrap_or(name)
 }
 
 /// The factory that a value is the result of: `ClubApi()`, also in a `new Proxy(ClubApi(), handler)`. Whether it is one is not
@@ -1354,7 +1339,7 @@ mod tests {
     fn a_module_of_node_is_read_in_plain_javascript() {
         with_grammar(Grammar::JavaScript, "let chain; try { chain = require('./chain'); } catch {} let kit = require('./a'); kit = require('./b');", |index| {
             assert_eq!(assigned_require_names(index), ["chain"]);
-            let calls: Vec<_> = index.tree.nodes().filter(|node| node.is(kinds().call_expression)).filter_map(|call| required_source(index, call)).collect();
+            let calls: Vec<_> = index.tree.nodes().filter(|node| node.is(kinds().call_expression)).filter_map(|call| required_source(call)).collect();
             assert_eq!(calls, ["./chain", "./a", "./b"]);
         });
     }

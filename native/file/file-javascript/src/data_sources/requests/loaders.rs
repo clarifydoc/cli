@@ -1,5 +1,6 @@
 //! What asks for something when it is made: a stream, a page of API documentation, a table of DynamoDB, a queue of AWS.
 
+use crate::shared::node_helpers::first_given;
 use file_tree::Node;
 
 use super::calls::is_held_in_page;
@@ -13,7 +14,7 @@ use crate::syntax::{fields, kinds, Steps};
 /// The address that a stream or a page of documentation loads, and the verb.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#loaderRequest@9a56ca9ef036
-fn loader_request<'t>(index: &Index<'t>, node: Node<'t>) -> Option<(Node<'t>, Text<'t>)> {
+fn loader_request<'t>(node: Node<'t>) -> Option<(Node<'t>, Text<'t>)> {
     let (k, f) = (kinds(), fields());
     let is_new = node.is(k.new_expression);
     if !is_new && !node.is(k.call_expression) {
@@ -38,7 +39,7 @@ fn loader_request<'t>(index: &Index<'t>, node: Node<'t>) -> Option<(Node<'t>, Te
         return Some((address, "get".into()));
     }
     let options = given.next().filter(|options| name == "SSE" && options.is(k.object));
-    let method = options.and_then(|options| literal_string(index, object_prop_value(options, "method"))).filter(|method| !method.is_empty());
+    let method = options.and_then(|options| literal_string(object_prop_value(options, "method"))).filter(|method| !method.is_empty());
     let verb = match method {
         Some(method) => method.to_lowercase().into(),
         None if options.is_some_and(|options| object_prop_value(options, "payload").is_some()) => "post".into(),
@@ -49,7 +50,7 @@ fn loader_request<'t>(index: &Index<'t>, node: Node<'t>) -> Option<(Node<'t>, Te
 
 // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.visitNode@85aa33144ee1
 pub fn loader_request_row<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut Vec<DataSource<'t>>) -> bool {
-    let Some((address, name)) = loader_request(index, node) else { return false };
+    let Some((address, name)) = loader_request(node) else { return false };
     let Some(address) = resolve_url_arg(index, address).filter(|address| !is_held_in_page(&address.url)) else { return false };
     sources.push(ds(DataSource {
         kind: "api-call",
@@ -111,8 +112,8 @@ pub fn sdk_command<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut Vec<Data
         Some("PublishCommand" | "PublishBatchCommand") => ("queue-publish", "TopicArn", "SNS: publish"),
         _ => return false,
     };
-    let Some(stated) = node.child(f.arguments).and_then(|given| given.named_child(0)).filter(|stated| stated.is(k.object)) else { return false };
-    if let Some(target) = queue_target(index, object_prop_value(stated, key)).filter(|target| !target.is_empty()) {
+    let Some(stated) = first_given(node).filter(|stated| stated.is(k.object)) else { return false };
+    if let Some(target) = queue_target(object_prop_value(stated, key)).filter(|target| !target.is_empty()) {
         sources.push(ds(DataSource { kind, name: name.into(), target: Some(target), line: index.line(node), ..DataSource::default() }));
     }
     true

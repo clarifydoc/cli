@@ -1,13 +1,13 @@
 //! Events that a file sends and hears.
 
+use crate::node_utils::{is_constant, is_own_member};
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use crate::index::Index;
-use crate::reactive_cells::parts::arguments_of;
 use crate::records::{BusEvent, Text};
-use crate::shared::node_helpers::{is_function, param_names, unquoted};
+use crate::shared::node_helpers::{arguments_of, declarators, declared_by, declares_variables, is_function, param_names, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What a call does with a bus.
@@ -25,7 +25,7 @@ fn bus_method(name: &str) -> Option<&'static str> {
 ///
 // port: src/extractors/plugins/javascript/bus-events.ts#CONSTANT_NAME@25e4d8a5a416
 fn is_constant_name(name: &str) -> bool {
-    js_regex!(r"^[A-Z][A-Z0-9_]*$").test(name)
+    is_constant(name)
 }
 
 /// What stands in a call for an event or a listener. `within` is the function whose parameter it is.
@@ -63,6 +63,23 @@ pub fn bus_events<'t>(index: &Index<'t>) -> Vec<BusEvent<'t>> {
     index.of(kinds().call_expression).filter_map(|call| module.event_of(call)).collect()
 }
 
+/// The parameter of this name of a function around a node, `#n`, where that function has a name.
+fn parameter<'t>(name: &str, at: Node<'t>) -> Option<Named<'t>> {
+    let functions = at.around().filter(|node| is_function(*node));
+    let (function, number) = functions.filter_map(|function| Some((function, param_names(function).iter().position(|parameter| parameter == name)?))).next()?;
+    let within = function_name(function).filter(|name| !name.is_empty())?;
+    Some(Named { reference: format!("#{number}").into(), within: Some(within.into()) })
+}
+
+/// A function by its name, `this.kick` too, or a parameter of the function around it.
+fn handler<'t>(node: Node<'t>) -> Option<Named<'t>> {
+    let text = node.text();
+    if node.is(kinds().member_expression) && is_own_member(text) {
+        return Some(Named::free(text));
+    }
+    node.is(kinds().identifier).then(|| parameter(text, node).unwrap_or_else(|| Named::free(text)))
+}
+
 impl<'i, 't> Module<'i, 't> {
     fn of(index: &'i Index<'t>) -> Self {
         let (k, f) = (kinds(), fields());
@@ -80,9 +97,9 @@ impl<'i, 't> Module<'i, 't> {
                 }
                 continue;
             }
-            let declaration = if statement.is(k.export_statement) { statement.child(f.declaration) } else { Some(statement) };
-            let declaration = declaration.filter(|declaration| declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]));
-            for declarator in declaration.into_iter().flat_map(Node::named_children).filter(|declarator| declarator.is(k.variable_declarator)) {
+            let declaration = declared_by(statement);
+            let declaration = declaration.filter(|declaration| declares_variables(*declaration));
+            for declarator in declaration.into_iter().flat_map(declarators) {
                 if let Some(name) = declarator.child_of(f.name, k.identifier) {
                     module.declared.insert(name.text(), declarator.child(f.value));
                 }
@@ -110,15 +127,6 @@ impl<'i, 't> Module<'i, 't> {
         self.has(name) && (reads_like_one() || self.value(name).is_some_and(makes_one))
     }
 
-    /// The parameter of this name of a function around a node, `#n`, where that function has a name.
-    fn parameter(&self, name: &str, at: Node<'t>) -> Option<Named<'t>> {
-        let functions = at.around().filter(|node| is_function(*node));
-        let (function, number) =
-            functions.filter_map(|function| Some((function, param_names(self.index, function).iter().position(|parameter| parameter == name)?))).next()?;
-        let within = function_name(function).filter(|name| !name.is_empty())?;
-        Some(Named { reference: format!("#{number}").into(), within: Some(within.into()) })
-    }
-
     /// A text, a constant of the module, or a parameter of the function around it.
     fn event(&self, node: Node<'t>, constants_only: bool) -> Option<Named<'t>> {
         let quoted = |text| Some(Named::free(format!("'{text}'")));
@@ -134,22 +142,13 @@ impl<'i, 't> Module<'i, 't> {
             if self.has(text) {
                 return may_be().then(|| Named::free(text));
             }
-            return if constants_only { None } else { self.parameter(text, node) };
+            return if constants_only { None } else { parameter(text, node) };
         }
         if node.is(kinds().member_expression) && js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[\w$]+)+$").test(text) {
             let (first, last) = (text.split('.').next().unwrap_or_default(), text.rsplit('.').next().unwrap_or_default());
             return (self.has(first) && (!constants_only || is_constant_name(last))).then(|| Named::free(text));
         }
         None
-    }
-
-    /// A function by its name, `this.kick` too, or a parameter of the function around it.
-    fn handler(&self, node: Node<'t>) -> Option<Named<'t>> {
-        let text = node.text();
-        if node.is(kinds().member_expression) && js_regex!(r"^this\.[A-Za-z_$][\w$]*$").test(text) {
-            return Some(Named::free(text));
-        }
-        node.is(kinds().identifier).then(|| self.parameter(text, node).unwrap_or_else(|| Named::free(text)))
     }
 
     fn event_of(&self, call: Node<'t>) -> Option<BusEvent<'t>> {
@@ -166,7 +165,7 @@ impl<'i, 't> Module<'i, 't> {
                 return None;
             }
             let event = self.event(args[0], false)?;
-            let handler = if listens { Some(self.handler(args[1])?) } else { None };
+            let handler = if listens { Some(handler(args[1])?) } else { None };
             let of_handler = handler.as_ref().and_then(|handler| handler.within.clone());
             // One function supplies all that it hands on.
             if event.within.is_some() && of_handler.is_some() && event.within != of_handler {
@@ -184,7 +183,7 @@ impl<'i, 't> Module<'i, 't> {
             return None;
         }
         let events: Vec<_> = args.iter().map(|arg| self.event(*arg, true)).collect();
-        let handlers: Vec<_> = args.iter().map(|arg| self.handler(*arg).filter(|handler| handler.within.is_none())).collect();
+        let handlers: Vec<_> = args.iter().map(|arg| handler(*arg).filter(|handler| handler.within.is_none())).collect();
         if !events.iter().any(Option::is_some) || !events.iter().zip(&handlers).any(|(event, handler)| event.is_none() && handler.is_some()) {
             return None;
         }

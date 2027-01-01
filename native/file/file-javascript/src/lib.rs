@@ -11,6 +11,8 @@
 //! file_tree::kinds! { file_javascript::family(); kinds: class_body, jsx_element; fields: body, name; }
 //! ```
 
+// The modules are `pub` for the size of the functions: of private ones the compiler makes single functions of more than the
+// 60,000 bytes a module may hold (`scripts/lib/largest-function.mjs`).
 pub mod analysis;
 pub mod angular_template;
 pub mod angularjs;
@@ -90,7 +92,6 @@ pub mod module_values;
 pub mod name_binding;
 mod narrowing;
 pub mod nearer_binding;
-pub mod node_builtins;
 pub mod node_utils;
 pub mod only_called;
 pub mod option_callbacks;
@@ -136,7 +137,6 @@ pub mod test_names;
 #[cfg(test)]
 mod testkit;
 pub mod translation_files;
-pub mod tuple_elements;
 pub mod type_aliases;
 pub mod type_binders;
 pub mod type_references;

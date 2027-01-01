@@ -7,7 +7,7 @@ use model::posix;
 use crate::index::Index;
 use crate::node_utils::pairs_of;
 use crate::records::{GeneratedClient, GeneratedOutput, Text};
-use crate::shared::node_helpers::literal_string;
+use crate::shared::node_helpers::{first_given, plain_string};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The objects of `kubb.config.ts` that name what is read and where the result goes.
@@ -26,18 +26,18 @@ pub fn extract_kubb_configs<'t>(index: &Index<'t>) -> Vec<GeneratedClient<'t>> {
         if object.start() < end {
             continue;
         }
-        let pairs = pairs_of(index, object);
+        let pairs = pairs_of(object);
         let value = |key: &str| pairs.iter().find(|(name, _)| *name == key).map(|(_, value)| *value);
-        let path = |key| path_of(index, value(key)?).filter(|path| !path.is_empty());
+        let path = |key| path_of(value(key)?).filter(|path| !path.is_empty());
         let (Some(input), Some(output)) = (path("input"), path("output")) else { continue };
         if js_regex!(r"^[a-z]+:\/\/", "i").test(&*input) {
             continue;
         }
         end = object.end();
-        let base = join_path(folder, literal(index, value("root")).as_deref().unwrap_or("."));
+        let base = join_path(folder, plain_string(value("root")).as_deref().unwrap_or("."));
         let root = join_path(&base, &output);
         let plugins = value("plugins").filter(|plugins| plugins.is(kinds().array));
-        let outputs: Vec<_> = plugins.into_iter().flat_map(Node::named_children).filter_map(|plugin| output_of(index, plugin, &root)).collect();
+        let outputs: Vec<_> = plugins.into_iter().flat_map(Node::named_children).filter_map(|plugin| output_of(plugin, &root)).collect();
         if !outputs.is_empty() {
             clients.push(GeneratedClient {
                 generator: "kubb".into(),
@@ -52,12 +52,12 @@ pub fn extract_kubb_configs<'t>(index: &Index<'t>) -> Vec<GeneratedClient<'t>> {
 }
 
 /// The folder that a plugin writes one module for each operation to.
-fn output_of<'t>(index: &Index<'t>, plugin: Node<'t>, root: &str) -> Option<GeneratedOutput<'t>> {
+fn output_of<'t>(plugin: Node<'t>, root: &str) -> Option<GeneratedOutput<'t>> {
     let (k, f) = (kinds(), fields());
     let (kind, usual) = written_by(plugin.text_of(f.function).filter(|_| plugin.is(k.call_expression))?)?;
-    let options = plugin.child(f.arguments).and_then(|all| all.named_child(0)).filter(|options| options.is(k.object));
-    let output = options.and_then(|options| pairs_of(index, options).into_iter().find(|(key, _)| key == "output"));
-    let folder = output.and_then(|(_, output)| path_of(index, output));
+    let options = first_given(plugin).filter(|options| options.is(k.object));
+    let output = options.and_then(|options| pairs_of(options).into_iter().find(|(key, _)| key == "output"));
+    let folder = output.and_then(|(_, output)| path_of(output));
     Some(GeneratedOutput { dir: join_path(root, folder.as_deref().unwrap_or(usual)).into(), kind })
 }
 
@@ -72,19 +72,14 @@ fn written_by(plugin: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-// port: src/extractors/plugins/javascript/kubb.ts#stringOf@290b6bb84ae8
-fn literal<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<Text<'t>> {
-    literal_string(index, node, false, false)
-}
-
 /// A path is written alone or as `{ path }`.
 ///
 // port: src/extractors/plugins/javascript/kubb.ts#pathOf@67260c80008f
-fn path_of<'t>(index: &Index<'t>, node: Node<'t>) -> Option<Text<'t>> {
+fn path_of<'t>(node: Node<'t>) -> Option<Text<'t>> {
     if !node.is(kinds().object) {
-        return literal(index, Some(node));
+        return plain_string(Some(node));
     }
-    literal(index, pairs_of(index, node).into_iter().find(|(key, _)| key == "path").map(|(_, path)| path))
+    plain_string(pairs_of(node).into_iter().find(|(key, _)| key == "path").map(|(_, path)| path))
 }
 
 // port: src/extractors/plugins/javascript/kubb.ts#joinPath@1261fc5eb8d9

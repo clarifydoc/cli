@@ -7,7 +7,7 @@ use lookup::LookupMap;
 
 use crate::index::Index;
 use crate::records::{DomBinding, Text};
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{arguments_of, first_given, is_function_expression, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The methods of jQuery that bind by their name alone: `$("#save").click(save)`.
@@ -40,7 +40,7 @@ pub fn extract_dom_bindings<'t>(index: &Index<'t>) -> Vec<DomBinding<'t>> {
         if !is_listener && !SHORTHAND.contains(&method) {
             return None;
         }
-        let arguments: Vec<Node> = call.child(f.arguments).into_iter().flat_map(Node::named_children).filter(|child| !child.is(k.comment)).collect();
+        let arguments: Vec<Node> = arguments_of(call).collect();
         let string = |at: usize| arguments.get(at).filter(|argument| argument.is(k.string)).map(|argument| strip_quotes(argument.text()));
         if !is_listener {
             return if arguments.len() == 1 { binding(received(callee), method, Some(arguments[0]), index.line(call)) } else { None };
@@ -81,7 +81,7 @@ fn lookups_of<'t>(index: &Index<'t>) -> Lookups<'t> {
 fn lookup_selector<'t>(node: Node<'t>) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let call = node.under(&[k.await_expression, k.parenthesized_expression]).filter(|call| call.is(k.call_expression))?;
-    let argument = call.child(f.arguments)?.named_child(0).filter(|argument| argument.is(k.string))?;
+    let argument = first_given(call).filter(|argument| argument.is(k.string))?;
     let (callee, literal) = (call.child(f.function)?, strip_quotes(argument.text()));
     if callee.is(k.identifier) && matches!(callee.text(), "$" | "jQuery") {
         return Some(literal.into());
@@ -108,7 +108,7 @@ fn receiver_selector<'t>(receiver: Node<'t>, lookups: &Lookups<'t>) -> Option<Te
     if !receiver.is(k.identifier) {
         return None;
     }
-    for function in receiver.around().filter(|node| node.is_one_of(&[k.arrow_function, k.function_expression])) {
+    for function in receiver.around().filter(|node| is_function_expression(*node)) {
         let params = function.child(f.parameters).or_else(|| function.child(f.parameter));
         let first = params.and_then(|params| if params.is(k.identifier) { Some(params) } else { params.named_child(0) });
         if first.map(Node::text) != Some(receiver.text()) {

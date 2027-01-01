@@ -6,8 +6,8 @@ use js_regex::js_regex;
 
 use crate::index::Index;
 use crate::records::{Route, Text};
-use crate::routes::objects::{key_of_text, pairs};
-use crate::shared::node_helpers::unquoted;
+use crate::routes::objects::pairs;
+use crate::shared::node_helpers::{first_given, is_function_expression, unquoted, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/routes/angularjs.ts#mayDeclareAngularJsRoutes@0a2648dec294
@@ -17,7 +17,7 @@ pub fn may_declare_angular_js_routes(text: &str) -> bool {
 
 /// The value of the first pair with this key, quoted or not.
 fn value_of<'t>(object: Node<'t>, key: &str) -> Option<Node<'t>> {
-    pairs(object).find(|pair| pair.text_of(fields().key).map(key_of_text) == Some(key))?.child(fields().value)
+    pairs(object).find(|pair| pair.text_of(fields().key).map(without_quote_marks) == Some(key))?.child(fields().value)
 }
 
 fn literal(node: Option<Node<'_>>) -> Option<&str> {
@@ -38,7 +38,7 @@ fn route_of<'t>(index: &Index<'t>, node: Node<'t>) -> Option<Route<'t>> {
     let mut arguments = node.child(f.arguments)?.named_children();
     let (first, config) = (literal(arguments.next())?, arguments.next()?);
     // `angularAMD.route({ … })` hands its object on.
-    let config = if config.is(k.call_expression) { config.child(f.arguments)?.named_child(0)? } else { config };
+    let config = if config.is(k.call_expression) { first_given(config)? } else { config };
     if !config.is(k.object) {
         return None;
     }
@@ -46,7 +46,7 @@ fn route_of<'t>(index: &Index<'t>, node: Node<'t>) -> Option<Route<'t>> {
     let path = if method == "when" { Some(first) } else { literal(value_of(config, "url")) }.filter(|path| path.starts_with('/'))?;
     let template = value_of(config, "templateUrl");
     // Of a function the view that it returns last is its default.
-    let computed = template.filter(|template| template.is_one_of(&[k.function_expression, k.arrow_function]));
+    let computed = template.filter(|template| is_function_expression(*template));
     let view = literal(template).or_else(|| {
         let returned = js_regex!(r#"\breturn\s+['"]([^'"]+\.html?)['"]"#, "g").match_all(computed?.text()).last();
         returned.and_then(|returned| returned.get(1))

@@ -14,7 +14,7 @@ use super::objects::pairs;
 use crate::index::Index;
 use crate::records::{Json, RequestParam, Route, RouteFact, Text};
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::is_function;
+use crate::shared::node_helpers::{first_given, is_function, untyped};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Whether the file can have a router: it names tRPC, or it builds procedures.
@@ -54,8 +54,7 @@ impl<'t> Procedure<'t> {
         let (k, f) = (kinds(), fields());
         let callee = value.child_of(f.function, k.member_expression).filter(|_| value.is(k.call_expression))?;
         let method = method_of(callee.text_of(f.property)?)?;
-        let first_argument = |call: Node<'t>| call.child(f.arguments).and_then(|all| all.named_child(0));
-        let mut found = Procedure { method, handler: first_argument(value), builder: "", input: None, has_own_schema: false };
+        let mut found = Procedure { method, handler: first_given(value), builder: "", input: None, has_own_schema: false };
         let mut member = None;
         let mut root = callee.child(f.object);
         while let Some(node) = root {
@@ -64,7 +63,7 @@ impl<'t> Procedure<'t> {
                 root = node.child(f.object);
             } else if node.is(k.call_expression) {
                 let takes = node.child_of(f.function, k.member_expression).is_some_and(|callee| callee.text_of(f.property) == Some("input"));
-                match first_argument(node).filter(|_| takes) {
+                match first_given(node).filter(|_| takes) {
                     Some(schema) if schema.is(k.identifier) => found.input = Some(schema.text()),
                     // Only an object has fields to tell apart.
                     Some(schema) if schema.is(k.call_expression) && js_regex!(r"^\w+\s*\.\s*object\s*\(").test(schema.text()) => found.has_own_schema = true,
@@ -94,7 +93,7 @@ fn router_object<'t>(node: Node<'t>) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
     let callee = node.child(f.function).filter(|_| node.is(k.call_expression))?;
     js_regex!(r"^(?:[\w$]+\.)?(?:router|createTRPCRouter|createRouter)$").test(callee.text()).then_some(())?;
-    node.child(f.arguments)?.named_child(0).filter(|given| given.is(k.object))
+    first_given(node).filter(|given| given.is(k.object))
 }
 
 /// A plain object that has a procedure: `{ … } satisfies TRPCRouterRecord`.
@@ -102,7 +101,7 @@ fn router_object<'t>(node: Node<'t>) -> Option<Node<'t>> {
 // port: src/extractors/plugins/javascript/routes/trpc.ts#routerRecord@5e48b5b50290
 fn router_record<'t>(node: Node<'t>) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
-    let object = node.under(&[k.satisfies_expression, k.as_expression, k.parenthesized_expression]).filter(|object| object.is(k.object))?;
+    let object = untyped(node).filter(|object| object.is(k.object))?;
     let mut values = pairs(object).filter_map(|pair| pair.child(f.value));
     values.any(|value| Procedure::of(value).is_some()).then_some(object)
 }

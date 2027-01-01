@@ -76,7 +76,7 @@ pub fn join_prefix(prefix: &str, path: &str) -> String {
 /// a path for each. What cannot be followed ends the path as `*`. A pattern that begins anywhere stands for none.
 ///
 // port: src/extractors/plugins/javascript/routes/express.ts#regexRoutePaths@65f1f8d17a83
-pub fn regex_route_paths(pattern: &str) -> Vec<String> {
+fn regex_route_paths(pattern: &str) -> Vec<String> {
     if !pattern.starts_with("^\\/") {
         return Vec::new();
     }

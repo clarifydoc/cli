@@ -4,7 +4,6 @@ use file_tree::Node;
 use model::without_space;
 
 use crate::block_scope::exported_member;
-use crate::index::Index;
 use crate::records::Text;
 use crate::syntax::{fields, kinds, Steps};
 
@@ -21,7 +20,7 @@ pub struct CommonJsExport<'t> {
 /// `exports` is another module's.
 ///
 // port: src/extractors/plugins/javascript/commonjs-exports.ts#commonJsExport@24bc87695f6d
-pub fn common_js_export<'t>(_: &Index<'t>, assignment: Option<Node<'t>>) -> Option<CommonJsExport<'t>> {
+pub fn common_js_export<'t>(assignment: Option<Node<'t>>) -> Option<CommonJsExport<'t>> {
     let mut node = assignment?;
     let mut targets = 0;
     let mut first = "";
@@ -57,7 +56,7 @@ mod tests {
     fn an_assignment_exports_a_member_or_the_module() {
         let read = |text: &str| {
             with_tree(text, |index| {
-                let export = common_js_export(index, first(index, kinds().expression_statement).named_child(0))?;
+                let export = common_js_export(first(index, kinds().expression_statement).named_child(0))?;
                 Some(format!("{}={}", export.name.as_deref().unwrap_or("*"), export.value.text()))
             })
         };

@@ -5,6 +5,7 @@
 //! `const handlers = { … }; createServer(ClubService, handlers)`. A text that names Thrift nowhere can have a server of another
 //! kind, and only the first of them says something there.
 
+use crate::node_utils::is_key;
 use js_regex::{js_regex, mask, masked};
 use model::{trim, trim_start, Kind, Writer};
 
@@ -52,7 +53,7 @@ pub fn thrift_handler_facts<'t>(text: &'t str, members_at: &dyn Fn(usize) -> Opt
             }
             continue;
         }
-        let name = Some(trim(argument)).filter(|name| js_regex!(r"^[\w$]+$").test(*name));
+        let name = Some(trim(argument)).filter(|name| is_key(name));
         if let Some(name) = name.filter(|name| names_thrift && holds_object(code, name)) {
             tell("", &|out| {
                 out.key("holder").text(name);
@@ -103,7 +104,7 @@ fn holds_object(code: &str, name: &str) -> bool {
 // port: src/extractors/plugins/shared/thrift-handlers.ts#handlerOf@7fbc552463d2
 fn handler_of<'c>(argument: &'c str, code: &'c str) -> Option<&'c str> {
     let made = js_regex!(r"^new\s+(?:[\w$]+\.)*([\w$]+)\s*\(").first_group(argument);
-    if made.is_some() || !js_regex!(r"^[\w$]+$").test(argument) {
+    if made.is_some() || !is_key(argument) {
         return made;
     }
     // port: src/extractors/plugins/shared/thrift-handlers.ts#typeOfVariable@8b6cef1885a8

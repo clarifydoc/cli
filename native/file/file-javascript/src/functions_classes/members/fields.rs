@@ -57,7 +57,7 @@ pub fn parse_field<'t>(index: &Index<'t>, member: Node<'t>) -> Property<'t> {
     Property {
         name: field_name(member).unwrap_or("unknown").into(),
         of,
-        visibility: if is_private() { Some("private") } else { get_visibility(index, member) },
+        visibility: if is_private() { Some("private") } else { get_visibility(member) },
         is_static,
         sees_outer_type_parameters: is_static.then_some(false),
         is_readonly: member.text().contains("readonly "),

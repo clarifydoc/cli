@@ -7,8 +7,8 @@ use model::Writer;
 
 use crate::index::Index;
 use crate::records::{Import, Json, RouteFact, Text};
-use crate::routes::objects::{declared_at_top, key_of_text, pairs, untyped};
-use crate::shared::node_helpers::literal_string;
+use crate::routes::objects::{declared_at_top, pairs};
+use crate::shared::node_helpers::{plain_string, untyped, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 struct Entry<'t> {
@@ -68,8 +68,8 @@ fn write_entry(out: &mut Writer, entry: Entry) {
 fn entries_of<'t>(index: &Index<'t>, object: Node<'t>) -> Vec<(&'t str, Entry<'t>)> {
     let (mut path, mut name, mut screens) = (None, None, Vec::new());
     for pair in pairs(object) {
-        let (Some(key), Some(value)) = (pair.text_of(fields().key).map(key_of_text), pair.child(fields().value)) else { continue };
-        let string = || literal_string(index, Some(value), false, false);
+        let (Some(key), Some(value)) = (pair.text_of(fields().key).map(without_quote_marks), pair.child(fields().value)) else { continue };
+        let string = || plain_string(Some(value));
         match key {
             "path" => path = string(),
             "name" => name = string(),

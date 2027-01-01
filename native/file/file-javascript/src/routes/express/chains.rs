@@ -6,7 +6,7 @@ use super::paths::join_prefix;
 use super::small;
 use crate::index::Index;
 use crate::records::Text;
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{first_given, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Whether the file loads Hono.
@@ -62,7 +62,7 @@ pub(super) fn hono_chain<'t>(call: Node<'t>) -> Option<HonoChain<'t>> {
 
 /// The first argument of a call, where it is a text.
 pub(super) fn first_text<'t>(call: Node<'t>) -> Option<&'t str> {
-    let first = given(call).next()?;
+    let first = first_given(call)?;
     first.is(kinds().string).then(|| strip_quotes(first.text()))
 }
 

@@ -1,5 +1,6 @@
 //! Names that a file binds at its top, and the lines that belong to each.
 
+use crate::shared::node_helpers::{declared_by, declares_variables};
 use file_tree::Node;
 use lookup::LookupSet;
 
@@ -50,8 +51,8 @@ fn first_line(index: &Index, tops: &[Node], at: usize) -> u32 {
 // port: src/extractors/plugins/javascript/module-names.ts#declaredNames@c53a46b3e91f
 fn declared_names(top: Node<'_>) -> Vec<&str> {
     let (k, f) = (kinds(), fields());
-    let declaration = if top.is(k.export_statement) { top.child(f.declaration) } else { Some(top) };
-    let declarators = declaration.filter(|node| node.is_one_of(&[k.lexical_declaration, k.variable_declaration])).into_iter().flat_map(Node::named_children);
+    let declaration = declared_by(top);
+    let declarators = declaration.filter(|node| declares_variables(*node)).into_iter().flat_map(Node::named_children);
     let mut names = Vec::new();
     declarators.filter(|node| node.is(k.variable_declarator)).filter_map(|node| node.child(f.name)).for_each(|name| pattern_names(name, &mut names));
     names

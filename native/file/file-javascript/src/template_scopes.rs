@@ -1,5 +1,6 @@
 //! The names that a template of Vue binds for what stands in an element: the variables of a loop, and what a slot gives.
 
+use crate::node_utils::{is_capital, is_name};
 use std::rc::Rc;
 
 use file_core::{one_space_a_unit, without_comments_and_strings};
@@ -72,7 +73,7 @@ pub fn template_scopes(template: &str) -> TemplateScopes<'_> {
             }
             continue;
         }
-        let is_custom = js_regex!(r"^[A-Z]").test(tag) || tag.contains('-') || js_regex!(r"[a-z][A-Z]").test(tag);
+        let is_custom = is_capital(tag) || tag.contains('-') || js_regex!(r"[a-z][A-Z]").test(tag);
         let mut own = Vec::new();
         let mut the_loop = None;
         if let Some(scope) = loop_scope(attributes).map(Rc::new) {
@@ -102,14 +103,8 @@ pub fn template_scopes(template: &str) -> TemplateScopes<'_> {
 fn loop_scope(attributes: &str) -> Option<TemplateScope<'_>> {
     let written = js_regex!(r#"(?:^|\s)v-for\s*=\s*(?:"([^"]*)"|'([^']*)')"#).exec(attributes, 0)?;
     let parts = js_regex!(r"^\s*(?:\(([^)]*)\)|([A-Za-z_$][\w$]*))\s+(?:in|of)\s+([\s\S]+?)\s*$").exec(written.first_of(1..=2)?, 0)?;
-    let names: Vec<&str> = parts.first_of(1..=2)?.split(',').map(trim).filter(|name| is_plain_name(name)).collect();
+    let names: Vec<&str> = parts.first_of(1..=2)?.split(',').map(trim).filter(|name| is_name(name)).collect();
     (!names.is_empty()).then_some(TemplateScope { names, of: ScopeOf::Loop(parts.get(3)?) })
-}
-
-/// `/^[A-Za-z_$][\w$]*$/`.
-pub fn is_plain_name(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.first().is_some_and(|first| !first.is_ascii_digit()) && bytes.iter().all(|byte| model::is_word_byte(*byte) || *byte == b'$')
 }
 
 fn slot_scope<'x>(attributes: &'x str, owner: impl FnOnce() -> Option<&'x str>) -> Option<Rc<TemplateScope<'x>>> {
@@ -117,7 +112,7 @@ fn slot_scope<'x>(attributes: &'x str, owner: impl FnOnce() -> Option<&'x str>) 
     let (component, name, raw) = (owner()?, slot.first_of(1..=2).unwrap_or("default"), slot.first_of(3..=4).unwrap_or_default());
     let (names, props) = match slot_params(raw) {
         Some(params) => (params.iter().map(|(name, _)| *name).collect(), Some(params.into_iter().collect())),
-        None => (vec![Some(trim(raw)).filter(|name| is_plain_name(name))?], None),
+        None => (vec![Some(trim(raw)).filter(|name| is_name(name))?], None),
     };
     Some(Rc::new(TemplateScope { names, of: ScopeOf::Slot(Slot { component, name, props }) }))
 }

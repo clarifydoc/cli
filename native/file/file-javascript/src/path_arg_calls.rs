@@ -3,6 +3,7 @@
 //! The function that is called builds its request from the address it is given. Its own request then has a hole, and the
 //! linker puts the text of each of these calls there.
 
+use crate::node_utils::is_member_path;
 use std::cell::OnceCell;
 
 use file_core::docs::one_spaced;
@@ -12,7 +13,7 @@ use lookup::{LookupMap, LookupSet};
 
 use crate::index::Index;
 use crate::records::{PathCall, Text};
-use crate::shared::node_helpers::{enclosing_function_node, param_names, strip_quotes, unquoted};
+use crate::shared::node_helpers::{arguments_of, declarators, declared_by, declares_variables, enclosing_function_node, param_names, strip_quotes, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Functions whose texts are labels and keys, never paths: of translation, of the page, of stores, of events and of tests.
@@ -112,7 +113,7 @@ impl<'t> Declared<'t> {
         for node in index.of(kinds().variable_declarator) {
             let Some(name) = node.text_of(fields().name) else { continue };
             let is_constant = node.parent().and_then(|declaration| declaration.children().next()).is_some_and(|word| word.is_word("const"));
-            let constant_of = enclosing_function_node(index, node).filter(|_| is_constant).map(Node::index);
+            let constant_of = enclosing_function_node(node).filter(|_| is_constant).map(Node::index);
             if let Some(function) = constant_of {
                 declared.constants.entry((function, name)).or_default().push(node);
             }
@@ -137,6 +138,16 @@ struct Argument<'t> {
     text: Option<Text<'t>>,
     /// The other addresses that the place can hold.
     others: Option<Vec<Text<'t>>>,
+}
+
+/// The parameters of the function around a call that are named as an address.
+///
+// port: src/extractors/plugins/javascript/path-arg-calls.ts#urlParamsOf@93f3b889ae08
+// port: src/extractors/plugins/javascript/path-arg-calls.ts#URL_PARAM@621f1dbb2ea1
+fn url_params_of<'t>(call: Node<'t>) -> Vec<Text<'t>> {
+    let mut names = enclosing_function_node(call).map_or_else(Vec::new, |function| param_names(function));
+    names.retain(|name| js_regex!(r"^(?:url|uri|path|endpoint|route|href|\w+(?:Url|Uri|Path|Endpoint))$").test(&**name));
+    names
 }
 
 impl<'t> Reader<'_, 't> {
@@ -188,9 +199,9 @@ impl<'t> Reader<'_, 't> {
 
     fn arguments(&self, call: Node<'t>) -> Vec<Argument<'t>> {
         let k = kinds();
-        let given: Vec<Node> = call.child(fields().arguments).into_iter().flat_map(Node::named_children).filter(|argument| !argument.is(k.comment)).collect();
+        let given: Vec<Node> = arguments_of(call).collect();
         // A parameter that is handed on is a hole, which the calls of this function fill.
-        let handed_on = if given.iter().any(|argument| argument.is(k.identifier)) { self.url_params_of(call) } else { Vec::new() };
+        let handed_on = if given.iter().any(|argument| argument.is(k.identifier)) { url_params_of(call) } else { Vec::new() };
         let text_of = |argument: Node<'t>| {
             if argument.is(k.identifier) {
                 let name = argument.text();
@@ -199,16 +210,6 @@ impl<'t> Reader<'_, 't> {
             literal_arg(argument).map(Text::Borrowed).or_else(|| self.url_member(argument))
         };
         given.into_iter().map(|node| Argument { node, text: text_of(node), others: None }).collect()
-    }
-
-    /// The parameters of the function around a call that are named as an address.
-    ///
-    // port: src/extractors/plugins/javascript/path-arg-calls.ts#urlParamsOf@93f3b889ae08
-    // port: src/extractors/plugins/javascript/path-arg-calls.ts#URL_PARAM@621f1dbb2ea1
-    fn url_params_of(&self, call: Node<'t>) -> Vec<Text<'t>> {
-        let mut names = enclosing_function_node(self.index, call).map_or_else(Vec::new, |function| param_names(self.index, function));
-        names.retain(|name| js_regex!(r"^(?:url|uri|path|endpoint|route|href|\w+(?:Url|Uri|Path|Endpoint))$").test(&**name));
-        names
     }
 
     fn declared(&self) -> &Declared<'t> {
@@ -220,7 +221,7 @@ impl<'t> Reader<'_, 't> {
     ///
     // port: src/extractors/plugins/javascript/path-arg-calls.ts#localUrl@08db6c0b84ab
     fn local_url(&self, call: Node<'t>, name: &'t str) -> Option<Text<'t>> {
-        let function = enclosing_function_node(self.index, call)?;
+        let function = enclosing_function_node(call)?;
         let declared = self.declared().constants.get(&(function.index(), name))?;
         let value = declared.iter().rfind(|declarator| declarator.start() <= call.start())?.child(fields().value)?;
         let parts = parts_of_sum(value);
@@ -256,7 +257,7 @@ impl<'t> Reader<'_, 't> {
     ///
     // port: src/extractors/plugins/javascript/path-arg-calls.ts#choiceUrls@559b80ab98cd
     fn choices(&self, call: Node<'t>, url: &str) -> Option<Vec<Text<'t>>> {
-        let function = enclosing_function_node(self.index, call)?;
+        let function = enclosing_function_node(call)?;
         let path = url.split('?').next().unwrap_or_default();
         let mut names: Vec<&str> = Vec::new();
         for hole in js_regex!(r"\$\{([A-Za-z_$][\w$]*)\}", "g").match_all(path) {
@@ -333,7 +334,7 @@ fn texts_of_choice(choice: Node<'_>) -> Option<Vec<Text<'_>>> {
             if !texts.iter().any(|known| known == text) {
                 texts.push(text.into());
             }
-        } else if arm.is(k.member_expression) && js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$").test(arm.text()) {
+        } else if arm.is(k.member_expression) && is_member_path(arm.text()) {
             texts.push(format!("${{{}}}", arm.text()).into());
         } else {
             return None;
@@ -374,14 +375,14 @@ fn module_bindings<'t>(index: &Index<'t>) -> LookupSet<&'t str> {
     };
     let declarations = [k.class_declaration, k.function_declaration, k.generator_function_declaration, k.abstract_class_declaration];
     for statement in index.tree.root().named_children() {
-        let declared = statement.child(f.declaration).filter(|_| statement.is(k.export_statement)).unwrap_or(statement);
+        let declared = declared_by(statement).unwrap_or(statement);
         if declared.is(k.import_statement) {
             let source = unquoted(declared.text_of(f.source).unwrap_or_default());
             if js_regex!(r"^(?:\.|@\/|~|#|src\/)").test(source) {
                 declared.named_children().filter(|child| child.is(k.import_clause)).for_each(&mut add);
             }
-        } else if declared.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
-            let declarators = declared.named_children().filter(|child| child.is(k.variable_declarator));
+        } else if declares_variables(declared) {
+            let declarators = declarators(declared);
             declarators.filter_map(|declarator| declarator.child(f.name)).for_each(&mut add);
         } else if declared.is_one_of(&declarations) {
             declared.child(f.name).into_iter().for_each(&mut add);
@@ -401,7 +402,7 @@ fn module_url_objects<'t>(index: &Index<'t>) -> LookupMap<&'t str, LookupSet<&'t
             if statement.is(k.export_statement) { statement.named_children().find(|child| child.is(k.lexical_declaration)) } else { Some(statement) };
         declared.filter(|declared| declared.is(k.lexical_declaration))
     });
-    for declarator in declarations.flat_map(Node::named_children).filter(|child| child.is(k.variable_declarator)) {
+    for declarator in declarations.flat_map(declarators) {
         let (Some(object), Some(name)) = (declarator.child_of(f.value, k.object), declarator.child_of(f.name, k.identifier)) else { continue };
         let mut keys = LookupSet::new();
         for pair in object.named_children().filter(|child| child.is(k.pair)) {

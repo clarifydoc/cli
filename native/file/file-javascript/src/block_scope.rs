@@ -18,7 +18,7 @@ use crate::index::{Index, Names};
 use crate::node_utils::is_name;
 use crate::per_node::PerNode;
 use crate::records::{ExportedName, Span, Text};
-use crate::shared::node_helpers::{enclosing_function_node, unquoted};
+use crate::shared::node_helpers::{declarators, declares_variables, enclosing_function_node, is_function_expression, parameter_list, unquoted, untyped};
 use crate::syntax::{fields, kinds, kinds_where, Steps};
 
 /// Names of the text.
@@ -101,11 +101,6 @@ fn is_class_declaration(node: Node) -> bool {
     node.is_one_of(&[kinds().class_declaration, kinds().abstract_class_declaration])
 }
 
-/// `let`, `const` or `var`.
-fn declares_variables(node: Node) -> bool {
-    node.is_one_of(&[kinds().lexical_declaration, kinds().variable_declaration])
-}
-
 fn is_block(node: Node) -> bool {
     node.is_one_of(&[kinds().statement_block, kinds().switch_body])
 }
@@ -120,7 +115,7 @@ fn is_declared_value(function: Node) -> bool {
 }
 
 /// The named nodes below a function without those below another function in it.
-pub fn own_nodes<'t>(function: Node<'t>) -> impl Iterator<Item = Node<'t>> {
+fn own_nodes<'t>(function: Node<'t>) -> impl Iterator<Item = Node<'t>> {
     let mut walk = function.and_below();
     walk.next();
     std::iter::from_fn(move || loop {
@@ -145,11 +140,6 @@ fn statements<'t>(block: Node<'t>, holders: &[u16]) -> Vec<Node<'t>> {
         }
     }
     statements
-}
-
-/// The declarators right below a declaration.
-fn declarators<'t>(declaration: Node<'t>) -> impl Iterator<Item = Node<'t>> {
-    declaration.named_children().filter(|child| child.is(kinds().variable_declarator))
 }
 
 /// Whether the file sets a member path to this name (`GARAGE.kit.Car = Car`) and declares a function of the name.
@@ -288,10 +278,10 @@ fn declared_functions<'t>(index: &Index<'t>, function: Node<'t>) -> Rc<Vec<&'t s
 /// values it makes. A name that one of them gives another value is none.
 ///
 // port: src/extractors/plugins/javascript/block-scope.ts#loadedBy@55704e6ef6b3
-fn loaded_by<'t>(index: &Index<'t>, declarators: impl Iterator<Item = Node<'t>>) -> Vec<Text<'t>> {
+fn loaded_by<'t>(declarators: impl Iterator<Item = Node<'t>>) -> Vec<Text<'t>> {
     let (mut loaded, mut others) = (Vec::new(), NameSet::default());
     for declarator in declarators {
-        if let Some(binding) = local_require_binding(index, declarator) {
+        if let Some(binding) = local_require_binding(declarator) {
             loaded.extend(binding.specifiers);
         } else if declarator.child(fields().value).is_some() {
             for name in pattern_names(declarator.child(fields().name)) {
@@ -345,9 +335,9 @@ fn loaded_once<'t>(index: &Index<'t>, which: Loaded, scope: Node<'t>) -> Rc<Vec<
             return Vec::new();
         }
         match which {
-            Loaded::InBlock => loaded_by(index, declarators_in(scope).into_iter()),
-            Loaded::Vars => loaded_by(index, declarators_of(scope, true)),
-            Loaded::Anywhere => loaded_by(index, declarators_of(scope, false)),
+            Loaded::InBlock => loaded_by(declarators_in(scope).into_iter()),
+            Loaded::Vars => loaded_by(declarators_of(scope, true)),
+            Loaded::Anywhere => loaded_by(declarators_of(scope, false)),
         }
     })
 }
@@ -403,18 +393,9 @@ pub fn head_binds<'t>(index: &Index<'t>, head: Node<'t>, name: &str) -> bool {
     names.contains(&name)
 }
 
-/// The parameters of a function: its list, or the one name before the arrow.
-pub fn parameter_list(function: Node<'_>) -> Option<Node<'_>> {
-    function.child(fields().parameters).or_else(|| function.child(fields().parameter))
-}
-
 /// The names that the parameters of a function bind.
 ///
 // port: src/extractors/plugins/javascript/block-scope.ts#parameterNames@77af7c865e1c
-pub fn parameter_names<'t>(_: &Index<'t>, function: Node<'t>) -> Names<'t> {
-    parameter_bindings(function).into_iter().map(Text::Borrowed).collect()
-}
-
 fn parameter_bindings(function: Node<'_>) -> Vec<&str> {
     match parameter_list(function) {
         None => Vec::new(),
@@ -459,7 +440,7 @@ pub fn bound_in_function_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -
 /// Whether a place would read a parameter of its function, and a declaration of a block in it hides that.
 ///
 // port: src/extractors/plugins/javascript/block-scope.ts#parameterShadowedAt@9a1f57683c94
-pub fn is_parameter_shadowed<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> bool {
+fn is_parameter_shadowed<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> bool {
     let mut is_shadowed = false;
     for scope in site.around().take_while(|scope| !scope.is(kinds().program)) {
         if scope.is(kinds().statement_block) && scope.parent().is_some_and(|parent| !is_boundary(parent)) {
@@ -612,7 +593,7 @@ pub fn bound_at_site<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> bool 
         return is_name(head) && is_parameter_shadowed(index, site, head);
     }
     (bound_in_function_at(index, site, name) && !is_loaded_at(index, site, name))
-        || (verb_callee(index, site).is_some() && parameter_around(index, site, name))
+        || (verb_callee(site).is_some() && parameter_around(index, site, name))
         || is_own_class_name(index, site, name)
 }
 
@@ -764,7 +745,7 @@ fn without_quotes(key: &str) -> &str {
 fn wrapper_exports<'t>(index: &Index<'t>, function: Node<'t>) -> Rc<Vec<&'t str>> {
     let (k, f) = (kinds(), fields());
     index.scopes().wrapper_exports.of(function, || {
-        if !function.is_one_of(&[k.function_expression, k.arrow_function]) || enclosing_function_node(index, function).is_some() {
+        if !is_function_expression(function) || enclosing_function_node(function).is_some() {
             return Vec::new();
         }
         let declared = declared_functions(index, function);
@@ -947,7 +928,7 @@ pub fn nearest_binding<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> Opt
 // port: src/extractors/plugins/javascript/block-scope.ts#objectHasKey@8f93e3583879
 fn has_key(value: Option<Node>, key: &str) -> bool {
     let (k, f) = (kinds(), fields());
-    let object = value.and_then(|value| value.under(&[k.as_expression, k.satisfies_expression, k.parenthesized_expression])).filter(|value| value.is(k.object));
+    let object = value.and_then(untyped).filter(|value| value.is(k.object));
     object.is_some_and(|object| {
         object.named_children().any(|member| {
             if member.is(k.shorthand_property_identifier) {

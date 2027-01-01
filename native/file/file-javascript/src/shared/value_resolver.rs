@@ -22,7 +22,6 @@ pub enum ValueExpr<'t> {
     Coalesce(Vec<ValueExpr<'t>>),
     /// A name that a scope may bind.
     Name(Text<'t>),
-    Parameter(Text<'t>),
     Environment(Text<'t>),
     /// Anything that is only known when it runs, as its source.
     Opaque(Text<'t>),
@@ -37,8 +36,6 @@ pub enum Unknown {
     /// `{}`.
     #[default]
     Hole,
-    /// As its source.
-    Keep,
     /// As `${…}`, for a later pass that knows more.
     Template,
 }
@@ -144,10 +141,8 @@ impl<'a, 't> Fold<'a, 't> {
                 }
                 first.and_then(|text| self.hole(text.into_owned()))
             }
-            ValueExpr::Parameter(name) => self.hole(format!("{{{name}}}")),
             ValueExpr::Environment(name) => self.hole(if self.options.collapse_environment { String::new() } else { format!("{{env:{name}}}") }),
             ValueExpr::Opaque(source) => self.hole(match self.options.opaque_call {
-                Unknown::Keep => source.to_string(),
                 Unknown::Template if self.options.keep_hole.is_none_or(|keeps| keeps(source)) => format!("${{{}}}", without_space(source)),
                 _ => "{}".to_string(),
             }),
@@ -176,15 +171,6 @@ impl<'a, 't> Fold<'a, 't> {
             }
         }
     }
-}
-
-/// A text without the quotes around it.
-///
-// port: src/extractors/shared/value-resolver.ts#unquote@4deec46ac9ef
-pub fn unquote(text: &str) -> &str {
-    let text = trim(text);
-    let inside = ['\'', '"', '`'].into_iter().find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote));
-    inside.unwrap_or(text)
 }
 
 /// A folded address without the base that it begins with, where that is not known, and the environment variable that holds the
@@ -260,7 +246,6 @@ mod tests {
     fn what_is_not_known_leaves_a_hole() {
         let club = ValueExpr::Opaque("this . club".into());
         assert_eq!(fold(&club, &[], FoldOptions::default()), holed("{}"));
-        assert_eq!(fold(&club, &[], FoldOptions { opaque_call: Unknown::Keep, ..FoldOptions::default() }), holed("this . club"));
         assert_eq!(fold(&club, &[], FoldOptions { opaque_call: Unknown::Template, ..FoldOptions::default() }), holed("${this.club}"));
         assert_eq!(
             fold(&club, &[], FoldOptions { opaque_call: Unknown::Template, keep_hole: Some(&|source| source == "club"), ..FoldOptions::default() }),
@@ -268,7 +253,6 @@ mod tests {
         );
         assert_eq!(fold(&ValueExpr::Environment("API".into()), &[], FoldOptions::default()), holed("{env:API}"));
         assert_eq!(fold(&ValueExpr::Environment("API".into()), &[], FoldOptions { collapse_environment: true, ..FoldOptions::default() }), holed(""));
-        assert_eq!(fold(&ValueExpr::Parameter("club".into()), &[], FoldOptions::default()), holed("{club}"));
         let params: Names = ["club".into()].into_iter().collect();
         assert_eq!(fold(&name("club"), &[("club", None)], FoldOptions { params: Some(&params), ..FoldOptions::default() }), holed("{club}"));
     }
@@ -303,10 +287,5 @@ mod tests {
         for text in ["{env:API}clubs", "{env:}/clubs", "{}clubs", "https://clubs.example.com/a", "/a/{env:API}/b"] {
             assert_eq!(url(text), (text.into(), None));
         }
-    }
-
-    #[test]
-    fn a_text_loses_its_quotes() {
-        assert_eq!([" 'club' ", "\"a'", "`a`", "'", "''"].map(unquote), ["club", "\"a'", "a", "'", ""]);
     }
 }

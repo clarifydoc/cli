@@ -153,7 +153,7 @@ impl<'t> Site<'t> {
             block: if has_dot { None } else { block_function_at(index, call, name).filter(|block| !block.is_empty()) },
             nearer: if has_dot && !has_type { nearer_receiver(index, call, name) } else { None },
             own_export: own_export_of(index, call, name),
-            verb: verb_callee(index, call).map(|through| through.verb),
+            verb: verb_callee(call).map(|through| through.verb),
         }
     }
 }
@@ -188,7 +188,7 @@ impl<'t> Found<'t> {
         Found {
             key: dispatch_key_of(index, call),
             arguments: handed_arguments(index, call),
-            argument_count: argument_count(index, call),
+            argument_count: argument_count(call),
             argument_origins: argument_origins(index, call),
             index_origin: index_origin_of(index, call, &name),
             is_stated: is_stated || is_map_member,
@@ -452,7 +452,7 @@ pub fn extract_top_level_calls<'t>(index: &Index<'t>) -> Calls<'t> {
             }
         }
         let is_run = node.index() < run_end && runs_for_the_outer(node);
-        if is_nested && !is_run && is_module_callback(index, node) {
+        if is_nested && !is_run && is_module_callback(node) {
             run_end = run_end.max(node.end_index());
         } else if is_nested && !is_run
             || node.is(k.method_definition)
@@ -483,19 +483,20 @@ pub fn extract_top_level_calls<'t>(index: &Index<'t>) -> Calls<'t> {
     module.calls
 }
 
+/// The use of a name as a call, at the place of a node.
+pub fn call_at<'t>(index: &Index<'t>, name: Text<'t>, node: Node<'t>) -> Call<'t> {
+    Call { name, line: index.line(node), column: Some(index.column(node)), ..Call::default() }
+}
+
 struct Module<'t> {
     calls: Calls<'t>,
     seen: LookupSet<String>,
 }
 
 impl<'t> Module<'t> {
-    fn row(index: &Index<'t>, name: Text<'t>, node: Node<'t>) -> Call<'t> {
-        Call { name, line: index.line(node), column: Some(index.column(node)), ..Call::default() }
-    }
-
     fn hand_on(&mut self, index: &Index<'t>, name: Text<'t>, node: Node<'t>) {
         if self.seen.insert(format!("{name}\0passed")) {
-            self.calls.push(Call { passed: Some("argument"), ..Module::row(index, name, node) });
+            self.calls.push(Call { passed: Some("argument"), ..call_at(index, name, node) });
         }
     }
 
@@ -503,7 +504,7 @@ impl<'t> Module<'t> {
         let holder = member.returned_as.filter(|holder| !holder.is_empty());
         if self.seen.insert(format!("{}\0passed\0{}", member.name, holder.as_deref().unwrap_or_default())) {
             let option = member.library_option.filter(|option| !option.is_empty());
-            let row = Module::row(index, member.name, member.node);
+            let row = call_at(index, member.name, member.node);
             self.calls.push(Call { passed: member.passed, returned_as: holder, library_option: option, ..row });
         }
     }
@@ -511,7 +512,7 @@ impl<'t> Module<'t> {
     fn pass(&mut self, index: &Index<'t>, argument: Passed<'t>) {
         let binding = declared_at(index, argument.node, argument.name);
         if self.seen.insert(format!("{}\0passed{}", argument.name, declared_key(binding))) {
-            let mut call = Call { passed: Some("argument"), ..Module::row(index, argument.name.into(), argument.node) };
+            let mut call = Call { passed: Some("argument"), ..call_at(index, argument.name.into(), argument.node) };
             name_binding_fields(&mut call, binding);
             self.calls.push(call);
         }
@@ -522,7 +523,7 @@ impl<'t> Module<'t> {
         let Some(name) = name else { return };
         if let Some(key) = dispatch_key_of(index, node).filter(|key| !key.is_empty()) {
             if self.seen.insert(format!("{name}\0{key}")) {
-                self.calls.push(Call { key: Some(key), ..Module::row(index, name, node) });
+                self.calls.push(Call { key: Some(key), ..call_at(index, name, node) });
             }
             return;
         }
@@ -548,7 +549,7 @@ impl<'t> Module<'t> {
             receiver_type: of.filter(|of| !of.is_empty()),
             receiver_qualifier: qualifier.filter(|qualifier| !qualifier.is_empty()),
             order: vec![("ownExport", "boundOutside"), ("mapMember", "receiverQualifier")],
-            ..Module::row(index, name, node)
+            ..call_at(index, name, node)
         };
         name_binding_fields(&mut call, binding);
         let has_receiver = call.receiver_type.is_some() || call.receiver_qualifier.is_some();

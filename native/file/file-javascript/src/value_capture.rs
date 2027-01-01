@@ -6,7 +6,7 @@ use lookup::LookupMap;
 
 use crate::index::Index;
 use crate::records::Text;
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{has_spread, strip_quotes, unwrap_parenthesized};
 use crate::shared::value_resolver::{Scope, ValueExpr};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -25,7 +25,7 @@ const MOST_GROUPS: usize = 32;
 /// What is only known when it runs is kept as its source. Without `logical` that is also a choice by `??` or `||`.
 ///
 // port: src/extractors/plugins/javascript/value-capture.ts#astToValueExpr@345d5b38b563
-pub fn ast_to_value_expr<'t>(_: &Index<'t>, node: Option<Node<'t>>, logical: bool) -> ValueExpr<'t> {
+pub fn ast_to_value_expr<'t>(node: Option<Node<'t>>, logical: bool) -> ValueExpr<'t> {
     parts_of(node, logical, 0)
 }
 
@@ -52,7 +52,7 @@ fn parts_of<'t>(node: Option<Node<'t>>, logical: bool, depth: usize) -> ValueExp
                 _ => ValueExpr::Opaque(node.text().into()),
             };
         } else if node.is(k.ternary_expression) {
-            let arms = [f.consequence, f.alternative].map(|arm| without_parentheses(node.child(arm)));
+            let arms = [f.consequence, f.alternative].map(|arm| node.child(arm).and_then(unwrap_parenthesized));
             if let Some(slash) = leading_slash(node, arms) {
                 return ValueExpr::Literal(slash);
             }
@@ -110,14 +110,9 @@ fn joined_array<'t>(call: Node<'t>) -> Option<(Vec<Node<'t>>, &'t str)> {
     while let Some(mapped) = list.filter(|list| list.is(k.call_expression)) {
         list = method(mapped, "map").filter(|(_, each)| each.is_one_of(&[k.identifier, k.member_expression]))?.0;
     }
-    let list = list.filter(|list| list.is(k.array) && !list.named_children().any(|item| item.is(k.spread_element)))?;
+    let list = list.filter(|list| list.is(k.array) && !has_spread(*list))?;
     let items: Vec<_> = list.named_children().filter(|item| !item.is(k.comment)).take(9).collect();
     (1..=8).contains(&items.len()).then(|| (items, strip_quotes(separator.text())))
-}
-
-// port: src/extractors/plugins/javascript/value-capture.ts#unparenthesized@1a14012aa321
-fn without_parentheses(node: Option<Node<'_>>) -> Option<Node<'_>> {
-    node?.under(&[kinds().parenthesized_expression])
 }
 
 /// `path.startsWith("/") ? "" : "/"`, also the other way round with a `!`: a slash where the path begins with none. It is written
@@ -127,10 +122,10 @@ fn without_parentheses(node: Option<Node<'_>>) -> Option<Node<'_>> {
 // port: src/extractors/plugins/javascript/value-capture.ts#isEmptyString@5b02c81ef311
 fn leading_slash<'t>(choice: Node<'t>, arms: [Option<Node<'t>>; 2]) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
-    let mut condition = without_parentheses(choice.child(f.condition))?;
+    let mut condition = unwrap_parenthesized(choice.child(f.condition)?)?;
     let is_negated = condition.is(k.unary_expression) && condition.text_of(f.operator) == Some("!");
     if is_negated {
-        condition = without_parentheses(condition.child(f.argument))?;
+        condition = unwrap_parenthesized(condition.child(f.argument)?)?;
     }
     let called = Some(condition).filter(|condition| condition.is(k.call_expression))?.child_of(f.function, k.member_expression)?;
     let mut given = condition.child(f.arguments)?.named_children();
@@ -154,7 +149,7 @@ pub fn build_scope<'t>(index: &Index<'t>, root: Node<'t>, logical: bool) -> Scop
         let (Some(name), Some(value)) = (declarator.child_of(fields().name, kinds().identifier), declarator.child(fields().value)) else { continue };
         if holders.get(name.text()).is_none_or(|holder| *holder < declarator.end_index()) {
             holders.insert(name.text(), declarator.index());
-            scope.insert(name.text().into(), Some(ast_to_value_expr(index, Some(value), logical)));
+            scope.insert(name.text().into(), Some(ast_to_value_expr(Some(value), logical)));
         }
     }
     scope
@@ -170,7 +165,7 @@ mod tests {
     fn folded(value: &str) -> String {
         with_tree(&format!("const club = {value};"), |index| {
             let value = first(index, kinds().variable_declarator).child(fields().value);
-            let folded = fold_value(&ast_to_value_expr(index, value, true), &Scope::default(), FoldOptions::default());
+            let folded = fold_value(&ast_to_value_expr(value, true), &Scope::default(), FoldOptions::default());
             folded.text.unwrap_or_default().to_string()
         })
     }
@@ -216,7 +211,7 @@ mod tests {
     #[test]
     fn a_choice_by_what_is_there_has_two_parts() {
         let kinds_of = |text: &str, logical| {
-            with_tree(text, |index| match ast_to_value_expr(index, Some(first(index, kinds().binary_expression)), logical) {
+            with_tree(text, |index| match ast_to_value_expr(Some(first(index, kinds().binary_expression)), logical) {
                 ValueExpr::Coalesce(parts) => parts.len(),
                 _ => 0,
             })

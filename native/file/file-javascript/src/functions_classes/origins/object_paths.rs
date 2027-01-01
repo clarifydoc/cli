@@ -1,5 +1,6 @@
 //! The instances that an object of a module holds, by their paths.
 
+use crate::shared::node_helpers::{declarators, declares_variables, is_function_expression, without_quote_marks};
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
@@ -7,9 +8,7 @@ use lookup::LookupMap;
 use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::Local;
-use crate::server_listens::without_quotes;
 use crate::syntax::{fields, kinds, Steps};
-use crate::wrapped_functions::is_function_expression;
 
 /// How many objects deep an instance is looked for.
 const MOST_OBJECTS: usize = 4;
@@ -29,8 +28,8 @@ pub fn object_path_types<'t>(index: &Index<'t>) -> Vec<Local<'t>> {
             if let (Some(name), Some(object)) = (name, returned_object(declaration.child(f.body))) {
                 factories.insert(name, object);
             }
-        } else if declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
-            for declarator in declaration.named_children().filter(|child| child.is(k.variable_declarator)) {
+        } else if declares_variables(declaration) {
+            for declarator in declarators(declaration) {
                 let (Some(name), Some(value)) = (declarator.child_of(f.name, k.identifier), declarator.child(f.value)) else { continue };
                 if !is_function_expression(value) {
                     values.push((name.text(), value));
@@ -81,7 +80,7 @@ fn returned_object(body: Option<Node<'_>>) -> Option<Node<'_>> {
 fn collect<'t>(path: &str, object: Node<'t>, depth: usize, found: &mut Vec<Local<'t>>) {
     let (k, f) = (kinds(), fields());
     for entry in object.named_children().filter(|entry| entry.is(k.pair)) {
-        let (Some(key), Some(value)) = (entry.text_of(f.key).map(without_quotes).filter(|key| is_name(key)), entry.child(f.value)) else { continue };
+        let (Some(key), Some(value)) = (entry.text_of(f.key).map(without_quote_marks).filter(|key| is_name(key)), entry.child(f.value)) else { continue };
         if value.is(k.new_expression) {
             let class = value.text_of(f.constructor).filter(|class| js_regex!(r"^[A-Z][\w$]*(?:\.[A-Z][\w$]*)*$").test(*class));
             found.extend(class.map(|class| Local { name: [path, ".", key].concat().into(), of: class.into(), ..Local::default() }));

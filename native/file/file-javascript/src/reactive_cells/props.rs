@@ -6,10 +6,10 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use super::component::{each_source, pattern_names};
-use super::parts::{arguments_of, callback_of, getter_of, import_sources, is_from_vue, is_function_value, VUE_EFFECT, VUE_WATCH};
+use super::parts::{callback_of, getter_of, import_sources, is_from_vue, VUE_EFFECT, VUE_WATCH};
 use super::{CellFacts, PropTrigger};
 use crate::index::Index;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The names under which a script has its properties.
@@ -30,7 +30,7 @@ impl<'t> Props<'t> {
         let mut props = Props::default();
         let named_call = |local: Node<'t>| Some((local.child(f.name)?, local.child_of(f.value, k.call_expression)?));
         for (name, value) in index.of(k.variable_declarator).filter_map(named_call) {
-            let inner = if value.text_of(f.function) == Some("withDefaults") { arguments_of(value).next() } else { Some(value) };
+            let inner = if value.text_of(f.function) == Some("withDefaults") { first_argument(value) } else { Some(value) };
             if !inner.is_some_and(|value| value.is(k.call_expression) && value.text_of(f.function) == Some("defineProps")) {
                 continue;
             }
@@ -84,7 +84,7 @@ impl<'t> Props<'t> {
     /// The properties that the source of a watcher reads.
     fn watched(&self, source: Option<Node<'t>>) -> Vec<&'t str> {
         let of_node = |node: Node<'t>| {
-            if is_function_value(node) {
+            if is_function_expression(node) {
                 self.read_in(node.child(fields().body))
             } else {
                 self.referred(node.text()).filter(|_| node.is(kinds().identifier)).into_iter().collect()

@@ -7,9 +7,8 @@ use model::{first_units, without_space};
 
 use crate::index::Index;
 use crate::records::{ClientRegistration, Keyed, Text};
-use crate::server_listens::without_quotes;
 use crate::service_config::js_base_ref_of;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{first_given, unquoted, without_quote_marks};
 use crate::shared::proxy_kit::{quoted, without_last_slashes};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -23,10 +22,6 @@ fn makes_clients(text: &str) -> bool {
     js_regex!(r"\b(?:(?:axios|ky|got)\.(?:create|extend)|createClient)\s*\(").test(text)
 }
 
-fn first_argument(call: Node<'_>) -> Option<Node<'_>> {
-    call.child(fields().arguments)?.named_child_at(0)
-}
-
 /// The object that a client is made with: `axios.create({ … })`, `createClient(createConfig({ … }))`.
 ///
 // port: src/extractors/plugins/javascript/http-clients.ts#clientConfig@e2e34f5b9bba
@@ -36,9 +31,9 @@ fn client_config(call: Node<'_>) -> Option<Node<'_>> {
     if !js_regex!(r"^(?:(?:axios|ky|got)\.(?:create|extend)|createClient)$").test(&*factory) {
         return None;
     }
-    let given = first_argument(call)?;
+    let given = first_given(call)?;
     let is_config = |call: &Node| call.is(k.call_expression) && call.text_of(f.function).is_some_and(|name| js_regex!(r"^createConfig\b").test(name));
-    let config = if is_config(&given) { first_argument(given)? } else { given };
+    let config = if is_config(&given) { first_given(given)? } else { given };
     Some(config).filter(|config| config.is(k.object))
 }
 
@@ -48,7 +43,7 @@ fn bases<'t>(index: &Index<'t>) -> Vec<(&'t str, Node<'t>)> {
     let mut bases = Vec::new();
     for declaration in index.of(k.variable_declarator) {
         let (Some(name), Some(value)) = (declaration.child_of(f.name, k.identifier), declaration.child_of(f.value, k.call_expression)) else { continue };
-        let is_base = |pair: &Node| pair.is(k.pair) && pair.text_of(f.key).is_some_and(|key| BASE_KEYS.contains(&without_quotes(key)));
+        let is_base = |pair: &Node| pair.is(k.pair) && pair.text_of(f.key).is_some_and(|key| BASE_KEYS.contains(&without_quote_marks(key)));
         let pairs = client_config(value).into_iter().flat_map(Node::named_children).filter(is_base);
         bases.extend(pairs.map(|pair| (name.text(), pair)));
     }
@@ -87,7 +82,7 @@ fn generated_client_proxies<'t>(index: &Index<'t>) -> Vec<ClientRegistration<'t>
         return Vec::new();
     }
     let is_generated = |import: &Node| {
-        let source = without_quotes(import.text_of(f.source).unwrap_or_default());
+        let source = without_quote_marks(import.text_of(f.source).unwrap_or_default());
         js_regex!(r"(?:^|\/)(?:generated|gen|__generated__)(?:\/|$)|typescript-(?:axios|fetch|angular)|openapi-client|-api-client$", "i").test(source)
     };
     let mut generated: LookupSet<&str> = LookupSet::new();

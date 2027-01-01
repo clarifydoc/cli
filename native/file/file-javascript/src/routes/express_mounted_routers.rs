@@ -10,21 +10,20 @@
 //! the calls that give a router of another file to a function or to `use`. The project puts them together, and only where a router
 //! has routes something comes of it.
 
+use crate::node_utils::is_composable;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{is_space, Writer};
 
 use super::express::method_of;
-use super::objects::key_of_text;
 use super::path_helpers::is_no_helper;
-use super::verb_shapes::is_function_value;
 use crate::block_scope::NameSet;
 use crate::imports_exports::source_of_require;
 use crate::index::Index;
 use crate::mentions::places;
 use crate::records::{Json, RouteFact, Text};
-use crate::shared::node_helpers::{enclosing_function_node, literal_string, param_names, unwrap_expression};
+use crate::shared::node_helpers::{enclosing_function_node, given, is_function_expression, param_names, plain_string, unwrap_expression, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 /// More of them say nothing about routers.
@@ -105,7 +104,7 @@ pub fn collect_mounted_routers<'t>(index: &Index<'t>, facts: &mut Vec<RouteFact<
 fn declared_functions<'t>(index: &Index<'t>) -> NameSet<'t> {
     let (k, f) = (kinds(), fields());
     let functions = index.of(k.function_declaration).chain(index.of(k.generator_function_declaration));
-    let held = index.of(k.variable_declarator).filter(|declarator| declarator.child(f.value).is_some_and(is_function_value));
+    let held = index.of(k.variable_declarator).filter(|declarator| declarator.child(f.value).is_some_and(is_function_expression));
     functions.chain(held).filter_map(|function| function.text_of(f.name)).filter(|name| !name.is_empty()).collect()
 }
 
@@ -158,7 +157,7 @@ fn name_of_function(function: Node<'_>) -> Option<&str> {
             return holder.text_of(f.name);
         }
         if holder.is(k.pair) {
-            return holder.text_of(f.key).map(key_of_text);
+            return holder.text_of(f.key).map(without_quote_marks);
         }
         let left = holder.child(f.left).filter(|_| holder.is(k.assignment_expression))?;
         if left.is(k.member_expression) {
@@ -173,11 +172,6 @@ fn name_of_function(function: Node<'_>) -> Option<&str> {
 // port: src/extractors/plugins/javascript/routes/express-mounted-routers.ts#nameOf@0bc34be83f10
 fn name_of(node: Node<'_>) -> Option<&str> {
     node.is(kinds().identifier).then(|| node.text())
-}
-
-// port: src/extractors/plugins/javascript/routes/express-mounted-routers.ts#argsOf@d9a14ab40528
-fn arguments_of<'t>(call: Node<'t>) -> Vec<Node<'t>> {
-    call.child(fields().arguments).into_iter().flat_map(Node::named_children).collect()
 }
 
 /// A path that is worked out, or a variable with the name of one.
@@ -196,13 +190,13 @@ fn callbacks_in_place<'t>(index: &Index<'t>, given: &[Node<'t>]) -> Vec<(usize, 
     let (k, f) = (kinds(), fields());
     let mut callbacks: Vec<(usize, Vec<u32>)> = Vec::new();
     let mut times: LookupMap<u32, u32> = LookupMap::default();
-    for (at, function) in given.iter().enumerate().filter(|(_, given)| is_function_value(**given)) {
-        let Some(parameter) = param_names(index, *function).into_iter().next().filter(|name| !name.is_empty()) else { continue };
+    for (at, function) in given.iter().enumerate().filter(|(_, given)| is_function_expression(**given)) {
+        let Some(parameter) = param_names(*function).into_iter().next().filter(|name| !name.is_empty()) else { continue };
         let mut lines: Vec<u32> = Vec::new();
         for call in index.below(*function, k.call_expression) {
             let object = call.child_of(f.function, k.member_expression).and_then(|member| member.child_of(f.object, k.identifier));
             let line = index.line(call);
-            let is_own = object.is_some_and(|object| object.text() == parameter) && enclosing_function_node(index, call) == Some(*function);
+            let is_own = object.is_some_and(|object| object.text() == parameter) && enclosing_function_node(call) == Some(*function);
             // The calls are in the order of the text.
             if is_own && lines.last() != Some(&line) {
                 lines.push(line);
@@ -221,8 +215,7 @@ fn callbacks_in_place<'t>(index: &Index<'t>, given: &[Node<'t>]) -> Vec<(usize, 
 /// What functions hand back: the function, the value, and the node that says it.
 fn returned_values<'i, 't>(index: &'i Index<'t>) -> impl Iterator<Item = (Node<'t>, Node<'t>, Node<'t>)> + use<'i, 't> {
     let (k, f) = (kinds(), fields());
-    let returned =
-        index.of(k.return_statement).filter_map(|statement| Some((enclosing_function_node(index, statement)?, statement.named_child(0)?, statement)));
+    let returned = index.of(k.return_statement).filter_map(|statement| Some((enclosing_function_node(statement)?, statement.named_child(0)?, statement)));
     let bodies = index.of(k.arrow_function).filter_map(|function| Some((function, function.child(f.body)?, function)));
     returned.chain(bodies.filter(|(_, body, _)| !body.is(k.statement_block)))
 }
@@ -274,7 +267,7 @@ impl<'a, 't> Reader<'a, 't> {
                 });
                 within.push((callee, told));
             } else if self.is_imported(head) {
-                let is_wrapper = member.unwrap_or(head) == name && param_names(index, function).is_empty();
+                let is_wrapper = member.unwrap_or(head) == name && param_names(function).is_empty();
                 if !is_wrapper && !(self.is_gated && name_of(value).is_some_and(|name| routed.contains(name))) {
                     continue;
                 }
@@ -282,7 +275,7 @@ impl<'a, 't> Reader<'a, 't> {
                 facts.push(fact(KIND, line, |out| {
                     out.key("fn").text(name);
                     out.key("call").text(callee);
-                    self.write_callbacks(&arguments_of(call), out);
+                    self.write_callbacks(&given(call).collect::<Vec<_>>(), out);
                 }));
             }
         }
@@ -324,12 +317,12 @@ impl<'a, 't> Reader<'a, 't> {
         let mounted = self.mounted();
         let mut sites = 0;
         for call in index.of(k.call_expression) {
-            let Some(function) = unwrap_expression(index, call.child(f.function)) else { continue };
+            let Some(function) = unwrap_expression(call.child(f.function)) else { continue };
             let member = Some(function).filter(|function| function.is(k.member_expression));
             let object = member.and_then(|member| member.child(f.object));
             let leaf = if member.is_some() { function.text_of(f.property) } else { name_of(function) };
             let is_use = member.is_some() && leaf == Some("use");
-            let given = arguments_of(call);
+            let given: Vec<_> = given(call).collect();
             if let Some(helper) = Some(&given).filter(|given| is_use && given.len() == 2).and_then(|given| self.mount_helper(call, object, given)) {
                 facts.push(helper);
                 continue;
@@ -344,7 +337,7 @@ impl<'a, 't> Reader<'a, 't> {
                 Some(module) => index.relative_bindings().modules.contains(module),
                 None => self.declared.contains(leaf) || self.is_imported(leaf),
             };
-            if !is_use && (!is_express || !is_known || js_regex!(r"^use[A-Z]").test(leaf)) {
+            if !is_use && (!is_express || !is_known || is_composable(leaf)) {
                 continue;
             }
             let given: Vec<Given> = given.into_iter().map(|given| self.describe(given, &mounted)).collect();
@@ -368,12 +361,12 @@ impl<'a, 't> Reader<'a, 't> {
     ///
     // port: src/extractors/plugins/javascript/routes/express-mounted-routers.ts#MOUNT_HELPER@62dee17a04fe
     fn mount_helper(&self, call: Node<'t>, parent: Option<Node<'t>>, given: &[Node<'t>]) -> Option<RouteFact<'t>> {
-        let function = enclosing_function_node(self.index, call)?;
+        let function = enclosing_function_node(call)?;
         let name = name_of_function(function)?;
-        let parameters = param_names(self.index, function);
+        let parameters = param_names(function);
         let place = |node: Node| parameters.iter().position(|parameter| Some(&**parameter) == name_of(node));
         let router = place(given[1])?;
-        let literal = literal_string(self.index, Some(given[0]), false, false);
+        let literal = plain_string(Some(given[0]));
         let path = place(given[0]);
         if literal.is_none() && path.is_none() {
             return None;
@@ -398,10 +391,10 @@ impl<'a, 't> Reader<'a, 't> {
             if call.child_of(f.function, k.member_expression).and_then(|member| member.text_of(f.property)) != Some("use") {
                 continue;
             }
-            let given = arguments_of(call);
+            let given: Vec<_> = given(call).collect();
             let [path, router] = given[..] else { continue };
             let Some(name) = name_of(router).filter(|name| !name.is_empty()) else { continue };
-            if let Some(literal) = literal_string(self.index, Some(path), false, false) {
+            if let Some(literal) = plain_string(Some(path)) {
                 mounted.entry(name).or_default().paths.push(literal);
             } else if is_dynamic_path(path) {
                 mounted.entry(name).or_default().is_opaque = true;
@@ -411,7 +404,7 @@ impl<'a, 't> Reader<'a, 't> {
     }
 
     fn describe<'m>(&self, given: Node<'t>, mounted: &'m LookupMap<&'t str, Mounted<'t>>) -> Given<'m, 't> {
-        let literal = literal_string(self.index, Some(given), false, false);
+        let literal = plain_string(Some(given));
         let is_written = literal.is_some();
         let name = name_of(given).filter(|name| !name.is_empty());
         Given {
@@ -454,7 +447,7 @@ impl<'a, 't> Reader<'a, 't> {
         for declarator in index.of(k.variable_declarator) {
             let maker = declarator.child_of(f.value, k.call_expression).and_then(|call| call.text_of(f.function));
             if let Some(name) = declarator.child_of(f.name, k.identifier).filter(|_| maker.is_some_and(makes_router)) {
-                routers.insert(name.text(), enclosing_function_node(index, declarator).is_some());
+                routers.insert(name.text(), enclosing_function_node(declarator).is_some());
             }
         }
         if routers.is_empty() {
@@ -463,10 +456,10 @@ impl<'a, 't> Reader<'a, 't> {
         let mut handed: LookupSet<(&str, usize)> = LookupSet::new();
         for call in index.of(k.call_expression) {
             let is_own = |given: Node| name_of(given).is_some_and(|name| routers.get(name) == Some(&true));
-            let Some(callee) = call.child_of(f.function, k.identifier).filter(|_| arguments_of(call).into_iter().any(is_own)) else { continue };
-            let Some(function) = enclosing_function_node(index, call) else { continue };
+            let Some(callee) = call.child_of(f.function, k.identifier).filter(|_| given(call).any(is_own)) else { continue };
+            let Some(function) = enclosing_function_node(call) else { continue };
             let Some(name) = name_of_function(function) else { continue };
-            let Some(at) = param_names(index, function).iter().position(|parameter| parameter == callee.text()) else { continue };
+            let Some(at) = param_names(function).iter().position(|parameter| parameter == callee.text()) else { continue };
             if !handed.insert((name, at)) {
                 continue;
             }

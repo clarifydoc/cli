@@ -1,5 +1,6 @@
 //! Watchers of the state of Vuex: in the options of a component, and in its code.
 
+use crate::node_utils::is_key;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
@@ -7,14 +8,13 @@ use lookup::{LookupMap, LookupSet};
 use super::component::{each_source, pattern_name};
 use super::options::{computed_members, is_object_of_member, options_objects};
 use super::parts::{
-    arguments_of, callback_of, getter_of, import_sources, is_answer, is_deep, is_from_vue, is_function_value, is_option, member_key, read_path, top_member,
-    whole, Callback, VUE_WATCH,
+    callback_of, getter_of, import_sources, is_answer, is_deep, is_from_vue, is_option, member_key, read_path, top_member, whole, Callback, VUE_WATCH,
 };
 use super::store_reads::{getter_key, is_of_project, GETTER_READ, VUEX};
 use super::{options_watchers, CellFacts, StoreTrigger, WatchCallback};
 use crate::index::Index;
 use crate::records::StoreRead;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The path in `$store.state.clubs.list`.
@@ -118,7 +118,7 @@ pub fn add_vuex_options<'t>(index: &Index<'t>, facts: &mut CellFacts<'t>) {
         for watch in options_watchers(index, options) {
             let paths = match state_key(&watch.path) {
                 Some(path) => vec![path.to_owned()],
-                None if is_plain(&watch.path) && computed.has(&watch.path) => computed.reads_of(&watch.path),
+                None if is_key(&watch.path) && computed.has(&watch.path) => computed.reads_of(&watch.path),
                 None => continue,
             };
             let reads = reads_of(paths, watch.deep);
@@ -212,7 +212,7 @@ fn mapped_by<'t>(call: Node<'t>) -> Members<'t> {
 // port: src/extractors/plugins/javascript/vuex-state-reads.ts#stateParamReads@3bac53fc2085
 pub fn state_param_reads(function: Node, number: usize) -> Vec<String> {
     let (k, f) = (kinds(), fields());
-    if !is_function_value(function) && !(number > 0 && function.is(k.method_definition)) {
+    if !is_function_expression(function) && !(number > 0 && function.is(k.method_definition)) {
         return Vec::new();
     }
     let parameter = function.child(f.parameters).and_then(|parameters| parameters.named_child(number));
@@ -249,11 +249,7 @@ fn callback_for(given: Option<Node<'_>>) -> Callback<'_> {
 fn answered_state<'t>(getter: Option<Node<'t>>) -> Option<&'t str> {
     let body = getter_of(getter).filter(|body| body.is(kinds().member_expression))?;
     let path = body.text().strip_prefix("this.$store.state.")?;
-    path.split('.').all(is_plain).then_some(path)
-}
-
-fn is_plain(step: &str) -> bool {
-    js_regex!(r"^[\w$]+$").test(step)
+    path.split('.').all(is_key).then_some(path)
 }
 
 /// The state that is watched in the code: `this.$watch(…)`, `store.watch((state) => state.clubs.list, run)`, and `watch(list, run)`
@@ -333,7 +329,7 @@ fn derived_of_state<'t>(locals: &[(Node<'t>, Node<'t>)], has_helpers: bool) -> L
         }
     }
     for (name, value) in locals.iter().filter(|(name, value)| name.is(k.identifier) && value.text_of(f.function) == Some("computed")) {
-        let bound = arguments_of(*value).next().filter(|bound| bound.is(k.call_expression)).and_then(|bound| bound.child_of(f.function, k.member_expression));
+        let bound = first_argument(*value).filter(|bound| bound.is(k.call_expression)).and_then(|bound| bound.child_of(f.function, k.member_expression));
         let Some(target) = bound.filter(|bound| bound.text_of(f.property) == Some("bind")).and_then(|bound| bound.child(f.object)) else { continue };
         let paths = if target.is(k.identifier) {
             members.get(target.text())
@@ -352,7 +348,7 @@ fn derived_of_state<'t>(locals: &[(Node<'t>, Node<'t>)], has_helpers: bool) -> L
 fn watched_of(derived: &LookupMap<&str, Vec<String>>, source: Node) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for node in each_source(Some(source)) {
-        let body = node.child(fields().body).filter(|_| is_function_value(node));
+        let body = node.child(fields().body).filter(|_| is_function_expression(node));
         let read = body.into_iter().flat_map(|body| body.and_below()).filter(|name| name.is(kinds().identifier) && is_object_of_member(*name));
         for name in read.chain(Some(node).filter(|node| node.is(kinds().identifier))) {
             for path in derived.get(name.text()).into_iter().flatten() {

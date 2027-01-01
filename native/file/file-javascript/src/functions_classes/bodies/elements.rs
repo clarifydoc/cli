@@ -1,12 +1,12 @@
 //! The elements of lists that a file writes out, and the names that a body declares.
 
+use crate::shared::node_helpers::{is_function_expression, untyped};
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupSet;
 use model::is_word;
 
 use crate::syntax::{fields, kinds, Steps};
-use crate::wrapped_functions::is_function_expression;
 
 /// What writes to a list, behind its name: `.push(`, `[i] =`.
 ///
@@ -41,7 +41,7 @@ pub fn is_written_to(text: &str, name: &str, written: &LookupSet<&str>) -> bool 
 // port: src/extractors/plugins/javascript/functions-classes.ts#literalElementType@233b2bca3ba9
 pub fn literal_element_type(value: Node) -> Option<String> {
     let k = kinds();
-    let list = value.under(&[k.as_expression, k.satisfies_expression, k.parenthesized_expression]).filter(|value| value.is(k.array))?;
+    let list = untyped(value).filter(|value| value.is(k.array))?;
     let elements: Vec<Node> = list.named_children().filter(|element| !element.is(k.comment)).take(17).collect();
     if elements.is_empty() || elements.len() > 16 || !elements.iter().all(|element| element.is(k.object)) {
         return None;

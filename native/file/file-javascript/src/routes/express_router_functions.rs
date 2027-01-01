@@ -64,7 +64,7 @@ pub fn collect_router_calls<'r, 't: 'r>(index: &Index<'t>, mounts: impl Iterator
         if !given.iter().any(|given| mounted.contains_key(given) || made.has_app(given) || is_router_argument(given)) {
             continue;
         }
-        let around = enclosing_function(index, call);
+        let around = enclosing_function(call);
         let callee = function.text();
         let told = |data: String, owner: Option<Text<'t>>| (callee, RouteFact { kind: "router-call", line: index.line(call), owner, data: Json(data) });
         for given in given {

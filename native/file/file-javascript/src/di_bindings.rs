@@ -15,7 +15,7 @@ use js_regex::js_regex;
 use crate::di::{constructed_class, token_ref, token_text_of, TokenRef};
 use crate::index::Index;
 use crate::records::{Binding, Text};
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{declared_by, first_given, given, is_function_expression, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/di-bindings.ts#extractJsDiBindings@9b616298e120
@@ -90,19 +90,19 @@ fn binding<'t>(service: &Text<'t>, implementation: Option<Text<'t>>, line: u32, 
 /// The class or the token that stands for the service.
 ///
 // port: src/extractors/plugins/javascript/di-bindings.ts#implementationOf@87b7f2330321
-fn implementation_of<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<Text<'t>> {
-    token_ref(index, node).map(|reference| token_text_of(&reference))
+fn implementation_of<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
+    token_ref(node).map(|reference| token_text_of(&reference))
 }
 
 /// The class that a reference names, by its last name.
 ///
 // port: src/extractors/plugins/javascript/di-bindings.ts#classReference@4e980bf69fb8
-fn class_reference<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<Text<'t>> {
+fn class_reference<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
     let node = node?;
     if node.is(kinds().member_expression) {
         return node.text_of(fields().property).map(Text::from);
     }
-    match token_ref(index, Some(node))? {
+    match token_ref(Some(node))? {
         TokenRef::Class(name) => Some(name),
         TokenRef::Token(_) => None,
     }
@@ -119,9 +119,9 @@ fn factory_product<'t>(index: &Index<'t>, function: Option<Node<'t>>) -> Option<
         if !matches!(function.text_of(f.function), Some("instanceCachingFactory" | "instancePerContainerCachingFactory")) {
             return None;
         }
-        function = function.child(f.arguments)?.named_child(0)?;
+        function = first_given(function)?;
     }
-    let body = function.child(f.body).filter(|_| function.is_one_of(&[k.arrow_function, k.function_expression]))?;
+    let body = function.child(f.body).filter(|_| is_function_expression(function))?;
     if !body.is(k.statement_block) {
         return constructed_class(index, Some(body));
     }
@@ -158,7 +158,7 @@ fn provider_object<'t>(index: &Index<'t>, object: Node<'t>, key: &str) -> Option
     if pairs.get("multi").is_some_and(|multi| multi.is(kinds().true_word)) {
         return None;
     }
-    let service = implementation_of(index, Some(provide))?;
+    let service = implementation_of(Some(provide))?;
     use_provider(index, &service, &pairs, index.line(object), Binding::default())
 }
 
@@ -168,8 +168,8 @@ fn provider_object<'t>(index: &Index<'t>, object: Node<'t>, key: &str) -> Option
 fn use_provider<'t>(index: &Index<'t>, service: &Text<'t>, pairs: &Pairs<'t>, line: u32, more: Binding<'t>) -> Option<Binding<'t>> {
     let (key, value) = ["useClass", "useExisting", "useToken", "useFactory", "useValue"].into_iter().find_map(|key| Some((key, pairs.get(key)?)))?;
     let implementation = match key {
-        "useClass" => class_reference(index, Some(value)),
-        "useExisting" | "useToken" => implementation_of(index, Some(value)),
+        "useClass" => class_reference(Some(value)),
+        "useExisting" | "useToken" => implementation_of(Some(value)),
         "useFactory" => factory_product(index, Some(value)),
         _ => constructed_class(index, Some(value)),
     };
@@ -222,11 +222,6 @@ fn chain_links(top: Node<'_>) -> Option<Vec<(&str, Node<'_>)>> {
     Some(links)
 }
 
-// port: src/extractors/plugins/javascript/di-bindings.ts#argsOf@22bc84a9dd85
-fn arguments_of(call: Node<'_>) -> Vec<Node<'_>> {
-    call.child(fields().arguments).map(|arguments| arguments.named_children().collect()).unwrap_or_default()
-}
-
 /// The registration of a chain, read at its last call. One that has a name or a tag is registered under the type that `bind`
 /// is given too: who asks for the type with the name is asked by one of them only.
 ///
@@ -246,8 +241,8 @@ fn registered_by_chain<'t>(index: &Index<'t>, top: Node<'t>) -> Option<[Option<B
     if !matches!(head, "bind" | "rebind") {
         return None;
     }
-    let [id] = arguments_of(first)[..] else { return None };
-    let reference = token_ref(index, Some(id))?;
+    let [id] = given(first).collect::<Vec<_>>()[..] else { return None };
+    let reference = token_ref(Some(id))?;
     let service = token_text_of(&reference);
     let of_type = first.child(f.type_arguments).and_then(|types| types.named_child(0)).filter(|of| of.is(k.type_identifier)).map(Node::text);
 
@@ -256,13 +251,13 @@ fn registered_by_chain<'t>(index: &Index<'t>, top: Node<'t>) -> Option<[Option<B
     let mut more = Binding::default();
     let unquoted = |node: Node<'t>| if node.is(k.string) { strip_quotes(node.text()) } else { node.text() };
     for &(link, call) in links {
-        let given = arguments_of(call);
+        let given: Vec<_> = given(call).collect();
         let argument = given.first().copied();
         let word = argument.filter(|argument| argument.is(k.string)).map(unquoted);
         match link {
-            "to" => implementation = class_reference(index, argument),
+            "to" => implementation = class_reference(argument),
             "toSelf" => implementation = Some(&reference).filter(|reference| matches!(reference, TokenRef::Class(_))).map(token_text_of),
-            "toService" => implementation = implementation_of(index, argument),
+            "toService" => implementation = implementation_of(argument),
             "toConstantValue" => implementation = constructed_class(index, argument),
             "toDynamicValue" => implementation = factory_product(index, argument),
             "whenTargetNamed" | "whenNamed" => {
@@ -275,7 +270,7 @@ fn registered_by_chain<'t>(index: &Index<'t>, top: Node<'t>) -> Option<[Option<B
                     keep_under(&mut more, [key, "=", unquoted(*value)].concat().into());
                 }
             }
-            "whenInjectedInto" => more.consumer = class_reference(index, argument).filter(|consumer| !consumer.is_empty()).or(more.consumer.take()),
+            "whenInjectedInto" => more.consumer = class_reference(argument).filter(|consumer| !consumer.is_empty()).or(more.consumer.take()),
             _ => {}
         }
         if matches!(link, "to" | "toSelf" | "toService" | "toConstantValue" | "toDynamicValue") {
@@ -310,16 +305,16 @@ fn register_call<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Binding<'t>> {
     if !matches!(method, "register" | "registerSingleton" | "registerType" | "registerInstance") {
         return None;
     }
-    let given = arguments_of(call);
+    let given: Vec<_> = given(call).collect();
     let (token, provider) = (*given.first()?, *given.get(1)?);
-    let service = implementation_of(index, Some(token))?;
+    let service = implementation_of(Some(token))?;
     let line = index.line(call);
     if method == "register" {
         let pairs = Some(provider).filter(|provider| provider.is(k.object)).map(Pairs::of)?;
         let found = use_provider(index, &service, &pairs, line, Binding::default())?;
         return Some(Binding { via: ["register/", &found.via].concat().into(), ..found });
     }
-    let implementation = if method == "registerInstance" { constructed_class(index, Some(provider)) } else { class_reference(index, Some(provider)) };
+    let implementation = if method == "registerInstance" { constructed_class(index, Some(provider)) } else { class_reference(Some(provider)) };
     binding(&service, implementation, line, method, Binding::default())
 }
 
@@ -329,7 +324,7 @@ fn register_call<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Binding<'t>> {
 fn decorated_class<'t>(decorator: Node<'t>) -> Option<&'t str> {
     let (k, f) = (kinds(), fields());
     let around = decorator.parent()?;
-    let class = if around.is(k.export_statement) { around.child(f.declaration)? } else { around };
+    let class = declared_by(around)?;
     class.text_of(f.name).filter(|_| class.is_one_of(&[k.class_declaration, k.abstract_class_declaration]))
 }
 
@@ -340,7 +335,7 @@ fn class_decorator<'t>(index: &Index<'t>, decorator: Node<'t>, bindings: &mut Ve
     let (k, f) = (kinds(), fields());
     let Some(call) = decorator.named_child(0).filter(|call| call.is(k.call_expression)) else { return };
     let Some(callee) = call.child_of(f.function, k.identifier) else { return };
-    let argument = call.child(f.arguments).and_then(|arguments| arguments.named_child(0));
+    let argument = first_given(call);
     let line = index.line(decorator);
     if callee.text() == "registry" {
         let entries = argument.filter(|list| list.is(k.array)).into_iter().flat_map(Node::named_children).filter(|entry| entry.is(k.object));
@@ -349,7 +344,7 @@ fn class_decorator<'t>(index: &Index<'t>, decorator: Node<'t>, bindings: &mut Ve
         return;
     }
     let Some(class) = decorated_class(decorator).filter(|name| !name.is_empty()) else { return };
-    let named = |token: Node<'t>, via: &'static str| binding(&implementation_of(index, Some(token))?, Some(class.into()), line, via, Binding::default());
+    let named = |token: Node<'t>, via: &'static str| binding(&implementation_of(Some(token))?, Some(class.into()), line, via, Binding::default());
     match callee.text() {
         "Injectable" => {
             let Some(pairs) = argument.filter(|options| options.is(k.object)).map(Pairs::of) else { return };

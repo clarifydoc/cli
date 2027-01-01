@@ -1,5 +1,7 @@
 //! What a call is made on: a client for requests, or something of the file that only has the same verbs.
 
+use crate::node_utils::{is_key, is_member_path};
+use crate::shared::node_helpers::unwrap_parenthesized;
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupSet;
@@ -57,7 +59,7 @@ pub fn is_client_chain<'t>(index: &Index<'t>, function: Node<'t>, root: Option<&
     let Some(chain) = root.filter(|root| is_client(root)).and_then(|_| plain_chain(index, function)) else { return false };
     let mut middle: Vec<&str> = chain.split('.').skip(1).collect();
     middle.pop();
-    js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$").test(&*chain)
+    is_member_path(&chain)
         && !middle.iter().any(|part| js_regex!(r"^(?:params|query|headers|body|data|cookies|searchParams|form|files|session)$", "i").test(*part))
 }
 
@@ -161,7 +163,7 @@ pub fn is_injected_fetch<'t>(index: &Index<'t>, function: Node<'t>) -> bool {
         return false;
     }
     if function.is(k.identifier) {
-        let value = value_of(index, function.text(), function).and_then(|value| value.under(&[k.parenthesized_expression]));
+        let value = value_of(index, function.text(), function).and_then(unwrap_parenthesized);
         let choice = value.filter(|value| value.is(k.binary_expression) && matches!(value.text_of(f.operator), Some("??" | "||")));
         return choice.is_some_and(|choice| fetch_operand(choice));
     }
@@ -169,7 +171,7 @@ pub fn is_injected_fetch<'t>(index: &Index<'t>, function: Node<'t>) -> bool {
         return false;
     }
     let Some(name) = function.text_of(f.property).filter(|name| !name.is_empty()) else { return false };
-    if js_regex!(r"^[\w$]+$").test(name) {
+    if is_key(name) {
         return index.request_facts().is_fetcher(index, name);
     }
     index.request_facts().of_name("fetch", name, || {

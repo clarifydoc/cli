@@ -12,9 +12,9 @@ use lookup::LookupSet;
 use model::without_space;
 
 use crate::index::Index;
-use crate::node_utils::is_name;
+use crate::node_utils::{is_dotted, is_name};
 use crate::records::Text;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{arguments_of, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, kinds_where, Steps};
 
 /// A member that answers for a method of the contract.
@@ -74,7 +74,7 @@ pub fn contract_handler_objects<'t>(index: &Index<'t>) -> Vec<ContractObject<'t>
         // The end is asked for first: a chain can be long.
         let Some(callee) = call.text_of(f.function).filter(|callee| callee.ends_with("Server") || callee.ends_with("addService")) else { continue };
         let callee = without_space(callee);
-        let mut arguments = call.child(f.arguments).into_iter().flat_map(Node::named_children).filter(|argument| !argument.is(k.comment));
+        let mut arguments = arguments_of(call);
         let (Some(service), Some(argument)) = (arguments.next(), arguments.next()) else { continue };
         let service = without_space(service.text());
         let (kind, prefix, service) = if names_thrift && js_regex!(r"(?:^|\.)create(?:Multiplexed)?Server$").test(&*callee) {
@@ -136,7 +136,7 @@ pub fn handlers_of<'t>(object: Node<'t>) -> impl Iterator<Item = Handler<'t>> {
         }
         let key = key_of(child.child(f.key)?)?;
         let mut value = unwrapped(child.child(f.value)?);
-        if value.is_one_of(&[k.arrow_function, k.function_expression]) {
+        if is_function_expression(value) {
             return handler(key, Does::Function(value), value);
         }
         // `kick.bind(this)` is `kick`.
@@ -149,7 +149,7 @@ pub fn handlers_of<'t>(object: Node<'t>) -> impl Iterator<Item = Handler<'t>> {
         if let Some(own) = written.strip_prefix("this.").filter(|own| value.is(k.member_expression) && is_name(own)) {
             return handler(key, Does::Named([enclosing_class_name(value)?, ".", own].concat().into()), value);
         }
-        let is_path = value.is_one_of(&[k.identifier, k.member_expression]) && js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").test(&*written);
+        let is_path = value.is_one_of(&[k.identifier, k.member_expression]) && is_dotted(&written);
         (is_path && !js_regex!(r"^this\b").test(&*written)).then_some(())?;
         handler(key, Does::Named(written.into_owned().into()), value)
     })

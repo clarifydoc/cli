@@ -7,7 +7,7 @@ use model::without_space;
 
 use crate::index::Index;
 use crate::records::ServerListen;
-use crate::shared::node_helpers::{given, unquoted};
+use crate::shared::node_helpers::{first_given, is_function_expression, unquoted, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What a value makes.
@@ -55,9 +55,9 @@ pub fn extract_server_listens(index: &Index) -> Vec<ServerListen> {
             Some(name) => made.get(name.text()).copied().unwrap_or(Made::Other),
             None => made_by(receiver, bare),
         };
-        let first = given(call).next();
+        let first = first_given(call);
         let port = first.and_then(|first| port_of(first, &numbers));
-        let is_called_back = first.is_none_or(|first| first.is_one_of(&[k.arrow_function, k.function_expression]) || (first.is(k.string) && port.is_none()));
+        let is_called_back = first.is_none_or(|first| is_function_expression(first) || (first.is(k.string) && port.is_none()));
         if what == Made::Http || (what == Made::Other && !is_called_back) {
             listens.push(ServerListen { line: index.line(call), port });
         }
@@ -89,7 +89,7 @@ fn port_of(node: Node, numbers: &LookupMap<&str, Option<u32>>) -> Option<u32> {
     let (k, f) = (kinds(), fields());
     let mut node = node;
     while node.is(k.object) {
-        let is_port = |pair: &Node| pair.is(k.pair) && pair.text_of(f.key).is_some_and(|key| without_quotes(key) == "port");
+        let is_port = |pair: &Node| pair.is(k.pair) && pair.text_of(f.key).is_some_and(|key| without_quote_marks(key) == "port");
         node = node.named_children().find(is_port)?.child(f.value)?;
     }
     if node.is(k.number) {
@@ -101,12 +101,6 @@ fn port_of(node: Node, numbers: &LookupMap<&str, Option<u32>>) -> Option<u32> {
     } else {
         None
     }
-}
-
-/// `replace(/^['"]|['"]$/g, "")`.
-pub fn without_quotes(text: &str) -> &str {
-    let text = text.strip_prefix(['\'', '"']).unwrap_or(text);
-    text.strip_suffix(['\'', '"']).unwrap_or(text)
 }
 
 /// `Number(text)`, where that is a port.

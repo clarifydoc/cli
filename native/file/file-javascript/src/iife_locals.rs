@@ -42,14 +42,14 @@ pub fn anonymous_function(declaration: Node<'_>) -> Option<Node<'_>> {
 ///
 // port: src/extractors/plugins/javascript/iife-locals.ts#iifeLocal@a28ecc22fc99
 pub fn iife_local<'t>(index: &Index<'t>, declaration: Node<'t>, name: &str) -> bool {
-    let body = anonymous_function(declaration).filter(|scope| invoked_in_place(index, *scope)).and_then(|scope| scope.child(fields().body));
+    let body = anonymous_function(declaration).filter(|scope| invoked_in_place(*scope)).and_then(|scope| scope.child(fields().body));
     body.is_some_and(|body| !index.value_names().0.of(body, || value_names(body.text())).contains(name))
 }
 
 /// Whether a function is called where it stands.
 ///
 // port: src/extractors/plugins/javascript/iife-locals.ts#invokedInPlace@d350929db712
-pub fn invoked_in_place(_: &Index, function: Node) -> bool {
+pub fn invoked_in_place(function: Node) -> bool {
     let (k, f) = (kinds(), fields());
     if !is_function_value(function) {
         return false;

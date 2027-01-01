@@ -1,11 +1,11 @@
 //! What the handlers of a template call.
 
+use crate::node_utils::each_once;
 use js_regex::js_regex;
 use lookup::LookupSet;
 
 use crate::index::{Index, Names};
 use crate::records::{Call, Function, InteractiveElement, Text};
-use crate::svelte_sfc::each_once;
 
 /// Whether a file has its markup outside of every function of its script.
 // port: src/extractors/plugins/javascript/markup-calls.ts#SFC@ff2e9cc06aa3

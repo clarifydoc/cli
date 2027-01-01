@@ -6,9 +6,9 @@ use lookup::{LookupMap, LookupSet};
 use model::without_space;
 
 use super::{own_kinds, MAX_URL_TEMPLATES};
-use crate::index::{Index, Names};
+use crate::index::Names;
 use crate::records::Text;
-use crate::shared::node_helpers::unwrap_parenthesized;
+use crate::shared::node_helpers::{declarators, declares_variables, unwrap_parenthesized};
 use crate::shared::value_resolver::ValueExpr;
 use crate::syntax::{fields, kinds, Steps};
 use crate::value_capture::ast_to_value_expr;
@@ -68,7 +68,7 @@ impl<'t> Locals<'t> {
     /// The names of `const base = …, url;`.
     fn declare(&mut self, declaration: Node<'t>) {
         let f = fields();
-        for declarator in declaration.named_children().filter(|child| child.is(kinds().variable_declarator)) {
+        for declarator in declarators(declaration) {
             let Some(name) = declarator.child_of(f.name, kinds().identifier).map(Node::text) else { continue };
             match declarator.child(f.value) {
                 Some(value) if !self.values.contains_key(name) => self.set(name, value),
@@ -143,7 +143,7 @@ pub fn collect_returns<'t>(
         return;
     }
     for statement in statements {
-        if statement.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
+        if declares_variables(statement) {
             locals.declare(statement);
         } else if statement.is(k.expression_statement) {
             locals.assign(statement, guard, params);
@@ -290,18 +290,13 @@ pub fn append_variants<'g, 't>(appends: &'g [Given<'t>]) -> impl Iterator<Item =
 
 /// The values of a name that begins with `start` and is given others built on it, for each combination of their conditions.
 /// The arms of a `switch` count as conditions of their own here.
-pub fn reassigned_values<'g, 't: 'g>(
-    index: &'g Index<'t>,
-    name: &'g str,
-    start: ValueExpr<'t>,
-    given: &'g [Given<'t>],
-) -> impl Iterator<Item = ValueExpr<'t>> + 'g {
+pub fn reassigned_values<'g, 't: 'g>(name: &'g str, start: ValueExpr<'t>, given: &'g [Given<'t>]) -> impl Iterator<Item = ValueExpr<'t>> + 'g {
     let mut guards = Guards::of(given);
     guards.conditions = guards.all.iter().copied().take(MOST_CONDITIONS).collect();
     guards.all.clear();
     guards.combinations().into_iter().map(move |holding| {
         let held = given.iter().filter(|given| guards.holds(holding, given.guard.as_ref()));
-        held.fold(start.clone(), |before, given| replace_ref(&ast_to_value_expr(index, Some(given.value), false), Some((name, &before)), 0))
+        held.fold(start.clone(), |before, given| replace_ref(&ast_to_value_expr(Some(given.value), false), Some((name, &before)), 0))
     })
 }
 

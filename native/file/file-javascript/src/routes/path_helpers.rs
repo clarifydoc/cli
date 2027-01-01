@@ -17,7 +17,7 @@ use crate::block_scope::NameSet;
 use crate::imports_exports::source_of_require;
 use crate::index::Index;
 use crate::records::{Json, RouteFact, Text};
-use crate::shared::node_helpers::{enclosing_function_node, literal_string, param_names, unquoted};
+use crate::shared::node_helpers::{declares_variables, enclosing_function_node, param_names, plain_string, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What `Router()`, `express()`, `new Hono()` and their like make in a file.
@@ -128,7 +128,7 @@ pub fn collect_path_helper_calls<'t>(index: &Index<'t>, facts: &mut Vec<RouteFac
         if !arguments.named_children().any(is_router) {
             continue;
         }
-        let texts: Vec<_> = arguments.named_children().map(|given| literal_string(index, Some(given), false, false)).collect();
+        let texts: Vec<_> = arguments.named_children().map(|given| plain_string(Some(given))).collect();
         if texts.iter().flatten().any(|text| text.starts_with('/')) {
             let data = Writer::text_of(|out| {
                 out.object(|out| {
@@ -156,16 +156,16 @@ impl NamedFunction<'_> {
 /// The one that a node stands in. Nothing where the innermost function has no name.
 ///
 // port: src/extractors/plugins/javascript/routes/path-helpers.ts#enclosingFunction@d0dfb2f3b5eb
-pub fn enclosing_function<'t>(index: &Index<'t>, node: Node<'t>) -> Option<NamedFunction<'t>> {
+pub fn enclosing_function<'t>(node: Node<'t>) -> Option<NamedFunction<'t>> {
     let (k, f) = (kinds(), fields());
-    let function = enclosing_function_node(index, node)?;
+    let function = enclosing_function_node(node)?;
     let holder = || {
         let holder = function.parent()?;
         let field = if holder.is(k.variable_declarator) { f.name } else { f.key };
         holder.text_of(field).filter(|_| holder.is_one_of(&[k.variable_declarator, k.pair]))
     };
     let name = function.text_of(f.name).or_else(holder).filter(|name| !name.is_empty())?;
-    Some(NamedFunction { name, parameters: param_names(index, function) })
+    Some(NamedFunction { name, parameters: param_names(function) })
 }
 
 /// Whether the file loads Express, and not a router of something else.
@@ -222,7 +222,7 @@ pub fn relative_bindings<'t>(index: &Index<'t>) -> RelativeBindings<'t> {
                     index.below(part, k.identifier).for_each(|name| _ = bound.modules.insert(name.text()));
                 }
             }
-        } else if statement.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
+        } else if declares_variables(statement) {
             for (name, source) in statement.named_children().filter_map(required_in) {
                 let Some(name) = name.filter(|_| source.starts_with('.')) else { continue };
                 bound.in_order.extend(names_in(index, name));
@@ -255,7 +255,7 @@ mod tests {
     #[test]
     fn a_function_has_the_name_of_what_holds_it() {
         with_tree("function club(app) { one; }\nconst league = (r, kit) => two;\nplay({ 'cup': function () { three } });\nplay(() => four);", |index| {
-            let named = |text| enclosing_function(index, at(index, text)).map(|function| (function.name, function.parameters.len()));
+            let named = |text| enclosing_function(at(index, text)).map(|function| (function.name, function.parameters.len()));
             assert_eq!(["one", "two", "three", "four"].map(named), [Some(("club", 1)), Some(("league", 2)), Some(("'cup'", 0)), None]);
         });
     }

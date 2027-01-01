@@ -1,11 +1,9 @@
 //! The markup of a file of Svelte, and what of it calls functions of the script.
 
-use std::hash::Hash;
-
+use crate::jsx::is_event_prop;
 use js_regex::js_regex;
-use lookup::LookupSet;
 
-use crate::node_utils::is_name;
+use crate::node_utils::{is_capital, is_name};
 use crate::records::{ElementRequest, FunctionProp, InteractiveElement, TemplateNode, Text};
 use crate::shared::text_scan::LineStarts;
 use crate::template_tree::{build_html_template_tree, resolve_interactive_element_kind, Dialect};
@@ -67,7 +65,7 @@ impl SvelteMarkup {
         for Tag { name: tag, at, attributes } in scan_svelte_tags(&self.text).into_iter().filter(|tag| is_component(tag.name)) {
             for Attribute { name, value } in attributes {
                 let Some(value) = value.map(model::trim) else { continue };
-                if name.contains(':') || js_regex!(r"^on[A-Z]").test(name) || is_data.test(name) || name.starts_with("...") {
+                if name.contains(':') || is_event_prop(name) || is_data.test(name) || name.starts_with("...") {
                     continue;
                 }
                 let handler = if is_name(value) { Some(value) } else { sole_call(value) };
@@ -91,7 +89,7 @@ fn owned<'t>(text: &str) -> Text<'t> {
 }
 
 fn is_component(tag: &str) -> bool {
-    tag.starts_with(|first: char| first.is_ascii_uppercase()) || tag.contains('.')
+    is_capital(tag) || tag.contains('.')
 }
 
 /// Where a form of a page sends what is in it: `action="?/rename"` is an action of the page itself.
@@ -345,12 +343,6 @@ fn clean_handler<'t>(value: Option<&str>) -> Option<Text<'t>> {
         .or_else(|| first_call.first_group(js_regex!(r"=>\s*\{([\s\S]*)\}\s*$").first_group(text)?))
         .or_else(|| js_regex!(r"^([a-zA-Z_$][\w$]*)").first_group(text));
     Some(owned(name.unwrap_or(text)))
-}
-
-/// What is in a list, each once.
-pub fn each_once<T: Clone + Eq + Hash>(all: impl IntoIterator<Item = T>) -> Vec<T> {
-    let mut seen = LookupSet::default();
-    all.into_iter().filter(|one| seen.insert(one.clone())).collect()
 }
 
 #[cfg(test)]

@@ -12,9 +12,8 @@ use model::Writer;
 
 use crate::functions_classes::members::object_assign_args;
 use crate::index::Index;
-use crate::reactive_cells::parts::arguments_of;
 use crate::records::{Column, Keyed, Shape, ShapeEntry, ShapeFunction, StoreShapes, Text};
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{arguments_of, declarators, declares_variables, given, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The deepest expression that is kept.
@@ -90,8 +89,8 @@ struct Reader<'i, 't> {
 impl<'t> Reader<'_, 't> {
     fn statement(&mut self, statement: Node<'t>) {
         let (k, f) = (kinds(), fields());
-        if statement.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
-            statement.named_children().filter(|child| child.is(k.variable_declarator)).for_each(|declaration| self.declaration(declaration));
+        if declares_variables(statement) {
+            declarators(statement).for_each(|declaration| self.declaration(declaration));
         } else if statement.is(k.function_declaration) && self.builds_stores {
             if let Some(name) = statement.text_of(f.name) {
                 self.function(name, statement);
@@ -127,8 +126,8 @@ impl<'t> Reader<'_, 't> {
             if !spread.is_empty() {
                 self.shapes.spreads.set(name, spread);
             }
-        } else if value.is(k.call_expression) && is_table && !object_assign_args(self.index, Some(value)).is_empty() {
-            self.spread(name, merged_action_names(self.index, value));
+        } else if value.is(k.call_expression) && is_table && !object_assign_args(Some(value)).is_empty() {
+            self.spread(name, merged_action_names(value));
         } else if is_built(value) {
             self.value(name, value);
         }
@@ -160,8 +159,8 @@ impl<'t> Reader<'_, 't> {
         for pair in self.index.of(k.pair) {
             let Some(section) = key_name(pair.child(f.key)).filter(|key| is_section(key)) else { continue };
             let (Some(module), Some(value)) = (pair.parent().filter(|around| around.is(k.object)), pair.child(f.value)) else { continue };
-            if (value.is(k.object) || !object_assign_args(self.index, Some(value)).is_empty()) && is_module(module) {
-                self.spread(section, if value.is(k.object) { spread_names(value) } else { merged_action_names(self.index, value) });
+            if (value.is(k.object) || !object_assign_args(Some(value)).is_empty()) && is_module(module) {
+                self.spread(section, if value.is(k.object) { spread_names(value) } else { merged_action_names(value) });
             }
         }
     }
@@ -269,10 +268,10 @@ fn spread_names<'t>(object: Node<'t>) -> Vec<Text<'t>> {
 /// The names that `Object.assign({}, a, { ...b }, …)` puts together.
 ///
 // port: src/extractors/plugins/javascript/vuex-factories.ts#mergedActionNames@5cceaa7522ca
-fn merged_action_names<'t>(index: &Index<'t>, call: Node<'t>) -> Vec<Text<'t>> {
+fn merged_action_names<'t>(call: Node<'t>) -> Vec<Text<'t>> {
     let k = kinds();
     let mut names = Vec::new();
-    for value in object_assign_args(index, Some(call)).into_iter().filter_map(unwrapped) {
+    for value in object_assign_args(Some(call)).into_iter().filter_map(unwrapped) {
         if value.is(k.identifier) {
             names.push(value.text().into());
         } else if value.is(k.object) {
@@ -336,7 +335,7 @@ fn is_built(value: Node<'_>) -> bool {
 
 // port: src/extractors/plugins/javascript/vuex-factories.ts#hasObjectArg@d5e69a98f59d
 fn has_object(call: Node<'_>) -> bool {
-    call.child(fields().arguments).is_some_and(|arguments| arguments.named_children().any(|argument| argument.is(kinds().object)))
+    given(call).any(|argument| argument.is(kinds().object))
 }
 
 /// The names that a pattern takes out of an expression: `{ API, actions: own, type = 'club' } = options`.
@@ -405,7 +404,7 @@ fn shape<'t>(index: &Index<'t>, node: Option<Node<'t>>, depth: u32) -> Option<Sh
         };
         return Some(Shape::Object(node.named_children().filter_map(entry).take(MAX_ENTRIES).collect()));
     }
-    if node.is_one_of(&[k.arrow_function, k.function_expression]) {
+    if is_function_expression(node) {
         let given = node.child(f.body).filter(|body| !body.is(k.statement_block)).map(|body| vec![of(Some(body))]);
         return Some(function_at(index, node, given));
     }

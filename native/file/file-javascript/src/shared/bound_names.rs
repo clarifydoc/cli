@@ -6,20 +6,14 @@ use std::rc::Rc;
 use file_tree::Node;
 use lookup::LookupSet;
 
-use crate::block_scope::{closure_function_names, NameSet};
+use crate::block_scope::{closure_function_names, is_function_value, NameSet};
 use crate::index::{Index, Names};
 use crate::syntax::{fields, kinds, Steps};
-
-/// Functions and classes without a name of their own.
-fn is_anonymous(node: Node) -> bool {
-    let k = kinds();
-    node.is_one_of(&[k.arrow_function, k.function_expression, k.generator_function, k.class])
-}
 
 /// What opens a scope: the calls in it are not those of what stands around it.
 pub fn is_nested_scope(node: Node) -> bool {
     let k = kinds();
-    is_anonymous(node) || node.is_one_of(&[k.function_declaration, k.generator_function_declaration, k.class_declaration])
+    is_function_value(node) || node.is_one_of(&[k.function_declaration, k.generator_function_declaration, k.class_declaration])
 }
 
 /// Whether the calls in such a scope are those of the function around it all the same: nothing gives it a name.
@@ -27,10 +21,10 @@ pub fn is_nested_scope(node: Node) -> bool {
 // port: src/extractors/shared/call-graph.ts#isAnonymousFnExpression@ea2fda8fdf5e
 pub fn runs_for_the_outer(node: Node) -> bool {
     let parent = node.parent();
-    if is_anonymous(node) {
+    if is_function_value(node) {
         parent.is_none_or(|parent| !parent.is(kinds().variable_declarator))
     } else {
-        parent.is_some_and(is_anonymous)
+        parent.is_some_and(is_function_value)
     }
 }
 

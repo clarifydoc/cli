@@ -32,7 +32,6 @@ full! {
     Invoked = Invoked { held: true, unresolved: true, nearer: true, declared: Some(Span::default()) },
     PropsFromRoute<'_> = PropsFromRoute::All,
     Shape<'_> = Shape::Name("club".into()),
-    Further<'_> = Further::Allowed(true),
 }
 
 impl<C: Full> Full for Option<C> {

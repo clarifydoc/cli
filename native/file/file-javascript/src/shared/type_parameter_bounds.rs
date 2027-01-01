@@ -4,7 +4,6 @@ use std::sync::LazyLock;
 
 use file_tree::Node;
 
-use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::Text;
 use crate::syntax::{fields, kinds, kinds_where, Steps};
@@ -12,7 +11,7 @@ use crate::syntax::{fields, kinds, kinds_where, Steps};
 /// The names of `<Player, Squad extends Club>` at a declaration, and nothing where it has no list or none of them is a name.
 ///
 // port: src/extractors/plugins/shared/type-parameter-bounds.ts#typeParameterNamesOf@5054510e4c6e
-pub fn type_parameter_names_of<'t>(_: &Index<'t>, declaration: Node<'t>) -> Vec<Text<'t>> {
+pub fn type_parameter_names_of<'t>(declaration: Node<'t>) -> Vec<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let list = declaration.child(f.type_parameters).or_else(|| declaration.named_children().find(|child| child.is(k.type_parameters)));
     let entries = list.into_iter().flat_map(Node::named_children).filter(|entry| entry.is(k.type_parameter));
@@ -36,8 +35,8 @@ mod tests {
     #[test]
     fn a_list_binds_its_names() {
         with_tree("function pick<const Player, Squad extends Club = Club>() {}", |index| {
-            assert_eq!(type_parameter_names_of(index, first(index, kinds().function_declaration)), ["Player", "Squad"]);
+            assert_eq!(type_parameter_names_of(first(index, kinds().function_declaration)), ["Player", "Squad"]);
         });
-        with_tree("function pick() {}", |index| assert!(type_parameter_names_of(index, first(index, kinds().function_declaration)).is_empty()));
+        with_tree("function pick() {}", |index| assert!(type_parameter_names_of(first(index, kinds().function_declaration)).is_empty()));
     }
 }

@@ -119,7 +119,7 @@ pub fn http_request<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec<
     // `http.request("POST", url)`: the verb comes first.
     if let [stated, address, ..] = positional.as_slice() {
         let is_open = sender.is_trusted && js_regex!(r"^(?:request|needle)$", "i").test(name);
-        let stated_verb = is_open.then_some(*stated).and_then(|stated| literal_string(index, Some(stated))).filter(|stated| is_verb(stated));
+        let stated_verb = is_open.then_some(*stated).and_then(|stated| literal_string(Some(stated))).filter(|stated| is_verb(stated));
         if let Some(stated) = stated_verb {
             verb = stated.to_lowercase().into();
             first = Some(*address);
@@ -139,7 +139,7 @@ pub fn http_request<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec<
         } else if (is_fetch && (positional.len() == 1 || options.is_some_and(|options| states_no_method(options)))) || is_of_sdk {
             verb = "get".into();
         } else if is_bare && js_regex!(r"^fetch$", "i").test(name) {
-            method_param = options.and_then(|options| conditional_method_param(index, options, call));
+            method_param = options.and_then(|options| conditional_method_param(options, call));
         }
     }
     // `request(app).get("/clubs")`: the verb behind it is the request.
@@ -173,7 +173,7 @@ pub fn http_request<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec<
         client_unconfirmed: is_open,
         method_param,
         request_body,
-        response_reads: reads_for(index, call, name),
+        response_reads: reads_for(call, name),
         expected_response_fields: expected_for(index, call, name),
         order: ORDER.to_vec(),
         ..DataSource::default()

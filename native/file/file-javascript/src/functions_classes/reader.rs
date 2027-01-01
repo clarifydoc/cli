@@ -1,5 +1,6 @@
 //! The walk that finds functions and classes, and one function of it.
 
+use crate::shared::node_helpers::{declares_variables, given, is_function_expression, unwrap_expression};
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupSet;
@@ -10,7 +11,7 @@ use crate::call_hooks::callback_target;
 use crate::commonjs_exports::{common_js_export, CommonJsExport};
 use crate::destructured_params::param_name_set;
 use crate::di::{injection_of, Injection};
-use crate::functions_classes::bodies::{accessor_of, composable_getter_of, composable_locals, finish_body, handed_back, typed_local_names, unwrap_value};
+use crate::functions_classes::bodies::{accessor_of, composable_getter_of, composable_locals, finish_body, handed_back, typed_local_names};
 use crate::functions_classes::members::{
     add_other_classes, add_other_functions, collect_js_class_like, component_factory_object, extract_call_argument_members, extract_decorators,
     extract_namespace_functions, extract_store_call_actions, extract_vue_options_members, factory_object, function_object_returned, namespace_of,
@@ -25,13 +26,13 @@ use crate::index::{Index, Skip};
 use crate::jsdoc::{js_doc_param_types, js_doc_return_type, preceding_js_doc};
 use crate::member_effects::{member_effects_of, with_js_doc_throws, Effects};
 use crate::name_binding::declared_field;
-use crate::node_utils::is_name;
+use crate::node_utils::{is_composable, is_member_path, is_name};
 use crate::records::{Call, Class, Function, Param, Returned, Text};
 use crate::responses::responses_of;
 use crate::shared::call_graph::extract_calls;
 use crate::syntax::{fields, kinds, Steps};
 use crate::type_binders::function_type_names;
-use crate::wrapped_functions::{exported_function, handler_of, is_function_expression, nested_handler_of, wrapped_callee_name, wrapped_function};
+use crate::wrapped_functions::{exported_function, handler_of, nested_handler_of, wrapped_callee_name, wrapped_function};
 
 /// How deep the objects of a namespace stand in one another whose members have a name (`api.clubs.admin.get`).
 ///
@@ -68,7 +69,7 @@ pub fn states_types_in_comments(index: &Index) -> bool {
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#JavaScriptExtractor.jsdocOf@8832663994f3
 pub fn jsdoc_of<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<&'t str> {
-    node.filter(|_| *index.states_types_in_comments()).and_then(|node| preceding_js_doc(index, node))
+    node.filter(|_| *index.states_types_in_comments()).and_then(|node| preceding_js_doc(node))
 }
 
 /// What is left to read of a file.
@@ -180,7 +181,7 @@ impl<'t> Reader<'_, '_, 't> {
             self.functions.push(parse_js_function(self.index, node, seen.is_exported));
             self.result_of_factory(node, seen);
             self.below([node.child(fields().body)]);
-        } else if node.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
+        } else if declares_variables(node) {
             self.next(node.children().filter(|child| child.is(k.variable_declarator)).map(|child| Step::Name(node, child, seen)));
         } else if !node.is_one_of(&[k.class_declaration, k.abstract_class_declaration, k.class_body]) {
             self.below([Some(node)]);
@@ -206,7 +207,7 @@ impl<'t> Reader<'_, '_, 't> {
         let declaration = node.child_of(f.declaration, k.function_declaration).filter(|_| is_default);
         // `export default function clubForm() { return { save() { … } } }`: a template calls its members.
         if let Some((name, declaration)) = declaration.and_then(|declaration| Some((declaration.text_of(f.name)?, declaration))) {
-            if !name.is_empty() && !js_regex!(r"^use[A-Z]").test(name) {
+            if !name.is_empty() && !is_composable(name) {
                 self.members(Some(name), component_factory_object(declaration), true);
             }
         }
@@ -216,7 +217,7 @@ impl<'t> Reader<'_, '_, 't> {
         let (k, f, index) = (kinds(), fields(), self.index);
         self.members(None, returned_object(value), true);
         let is_call = value.is(k.call_expression);
-        if let Some(wrapped) = is_call.then_some(value).and_then(|value| wrapped_function(index, value)) {
+        if let Some(wrapped) = is_call.then_some(value).and_then(|value| wrapped_function(value)) {
             // `export default memo(function ClubBadge() { … })`
             let name = wrapped.text_of(f.name).filter(|name| wrapped.is(k.function_expression) && !name.is_empty());
             if let Some(name) = name {
@@ -226,7 +227,7 @@ impl<'t> Reader<'_, '_, 't> {
             let anonymous = if is_function_expression(value) && value.child(f.name).is_none() {
                 Some(value)
             } else {
-                is_call.then_some(value).and_then(|value| handler_of(index, value, true))
+                is_call.then_some(value).and_then(|value| handler_of(value, true))
             };
             if let Some(function) = anonymous.filter(|_| !has(self.functions, "default")) {
                 self.hold("default", function, true);
@@ -249,7 +250,7 @@ impl<'t> Reader<'_, '_, 't> {
             let factory = call.filter(registers).and_then(|call| call.child(f.arguments)?.named_child(1));
             self.members(None, factory.and_then(returned_object), false);
 
-            exported = common_js_export(index, expression);
+            exported = common_js_export(expression);
             if let Some(CommonJsExport { name: None, value }) = exported {
                 if let Some(options) = vue_component_options(value) {
                     extract_vue_options_members(index, options, self.functions);
@@ -283,7 +284,7 @@ impl<'t> Reader<'_, '_, 't> {
         let (k, f) = (kinds(), fields());
         let left = assignment.child_of(f.left, k.member_expression).map(|left| without_space(left.text())).unwrap_or_default();
         let right = assignment.child(f.right);
-        if let Some((export, function)) = exported.and_then(|export| exported_function(self.index, export.value).map(|function| (export, function))) {
+        if let Some((export, function)) = exported.and_then(|export| exported_function(export.value).map(|function| (export, function))) {
             let is_value = function == export.value;
             // A function that is the module has its own name, and `default` where it has none.
             let own_name = || function.text_of(f.name).filter(|_| is_value).map(Text::from);
@@ -295,7 +296,7 @@ impl<'t> Reader<'_, '_, 't> {
             }
         }
         let Some(right) = right.filter(|right| is_function_expression(*right)) else { return false };
-        if js_regex!(r"^(?:module\.)?exports\b|^this\.").test(&*left) || !js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$").test(&*left) {
+        if js_regex!(r"^(?:module\.)?exports\b|^this\.").test(&*left) || !is_member_path(&left) {
             return false;
         }
         let parts: Vec<&str> = left.split('.').collect();
@@ -366,7 +367,7 @@ impl<'t> Reader<'_, '_, 't> {
         if !seen.in_module && is_name(name) && value.is(k.object) && handed_back(index, declarator, name) {
             extract_object_members(index, Some(name), value, self.functions, false, 1, true);
         }
-        if let Some(store) = (seen.in_module && self.has_stores).then_some(declarator).and_then(|node| pinia_store_of(index, node)) {
+        if let Some(store) = (seen.in_module && self.has_stores).then_some(declarator).and_then(|node| pinia_store_of(node)) {
             self.functions.push(pinia_store_function(index, &store, declarator, seen.is_exported));
             return;
         }
@@ -378,13 +379,13 @@ impl<'t> Reader<'_, '_, 't> {
             }
             return;
         }
-        let handler = || if seen.in_module { handler_of(index, value, seen.is_exported) } else { nested_handler_of(index, value, Some(name)) };
-        if let Some(wrapped) = wrapped_function(index, value).or_else(handler) {
+        let handler = || if seen.in_module { handler_of(value, seen.is_exported) } else { nested_handler_of(value, Some(name)) };
+        if let Some(wrapped) = wrapped_function(value).or_else(handler) {
             // `const save = useCallback(async () => { … }, [club])`
             self.hold(name, wrapped, seen.is_exported);
             return;
         }
-        if let Some(callee) = wrapped_callee_name(index, value).filter(|callee| !callee.is_empty() && is_name(name)) {
+        if let Some(callee) = wrapped_callee_name(value).filter(|callee| !callee.is_empty() && is_name(name)) {
             // `const onSearch = useDebounceFn(search, 300)`
             let mut call = Call { name: callee.clone(), line: index.line(value), ..Call::default() };
             declared_field(index, &mut call, value, &callee);
@@ -395,12 +396,12 @@ impl<'t> Reader<'_, '_, 't> {
         if !seen.in_module || declarator.child_of(fields().name, k.identifier).is_none() {
             return;
         }
-        if let Some(object) = unwrap_value(Some(value)).filter(|object| object.is(k.object)) {
+        if let Some(object) = unwrap_expression(Some(value)).filter(|object| object.is(k.object)) {
             // `const Clubs = { get: (id) => requests.get(…) }`
             self.members(Some(name), Some(object), seen.is_exported);
         } else if name == "actions" && value.is(k.call_expression) {
             // `const actions = defineActions({ async load() { … } })`
-            let arguments = value.child(fields().arguments).into_iter().flat_map(Node::named_children);
+            let arguments = given(value);
             for object in arguments.filter(|argument| argument.is(k.object)) {
                 self.members(Some(name), Some(object), seen.is_exported);
             }
@@ -436,7 +437,7 @@ pub fn standing<'t>(index: &Index<'t>, node: Node<'t>) -> Function<'t> {
 }
 
 /// The type that a function returns: as it is written, or as the comment above it says it.
-pub fn return_type_of<'t>(function: Node<'t>, doc: Option<&'t str>) -> Option<Text<'t>> {
+fn return_type_of<'t>(function: Node<'t>, doc: Option<&'t str>) -> Option<Text<'t>> {
     type_behind(function.child(fields().return_type)).map(Text::from).or_else(|| js_doc_return_type(doc?))
 }
 
@@ -449,7 +450,7 @@ pub fn parse_js_function<'t>(index: &Index<'t>, node: Node<'t>, is_exported: boo
     let function = Function {
         name: name.into(),
         is_exported,
-        decorators: extract_decorators(index, node),
+        decorators: extract_decorators(node),
         iife_local: iife_local(index, node, name),
         local_to: anonymous_holder(index, node, name),
         accessor: accessor_of(node),
@@ -474,7 +475,7 @@ pub fn parse_js_arrow_or_expr<'t>(index: &Index<'t>, name: Text<'t>, node: Node<
     let named = declarator.filter(|declarator| declarator.text_of(f.name) == Some(&*name));
     let function = Function {
         is_exported,
-        decorators: declaration.map(|declaration| extract_decorators(index, declaration)).unwrap_or_default(),
+        decorators: declaration.map(|declaration| extract_decorators(declaration)).unwrap_or_default(),
         iife_local: named.is_some_and(|declarator| iife_local(index, declarator, &name)),
         local_to: named.and_then(|declarator| anonymous_holder(index, declarator, &name)),
         name,
@@ -497,7 +498,7 @@ fn read_whole<'t>(
 ) -> Function<'t> {
     function.return_type = return_type_of(node, doc);
     function.is_async = node.text().starts_with("async ");
-    function.type_parameter_names = function_type_names(index, node);
+    function.type_parameter_names = function_type_names(node);
 
     let names = param_name_set(&params);
     let mut found = UrlTemplateFound::default();
@@ -586,7 +587,7 @@ pub fn extract_object_members<'t>(
             functions.push(function);
             continue;
         }
-        let Some(value) = unwrap_value(member.child(f.value)) else { continue };
+        let Some(value) = unwrap_expression(member.child(f.value)) else { continue };
         if is_function_expression(value) {
             let mut function = parse_js_arrow_or_expr(index, name.into(), value, is_exported, None);
             if value.is(k.function_expression) {
@@ -597,7 +598,7 @@ pub fn extract_object_members<'t>(
             extract_object_members(index, Some(&name), value, functions, is_exported, depth + 1, false);
         } else if key == "actions" && depth < MAX_NAMESPACE_DEPTH {
             // `actions: Object.assign({}, baseActions, { save() { … } })`
-            for object in object_assign_args(index, Some(value)).into_iter().filter(|argument| argument.is(k.object)) {
+            for object in object_assign_args(Some(value)).into_iter().filter(|argument| argument.is(k.object)) {
                 extract_object_members(index, Some(&name), object, functions, is_exported, depth + 1, false);
             }
         }

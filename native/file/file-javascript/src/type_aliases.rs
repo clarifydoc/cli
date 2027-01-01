@@ -1,5 +1,6 @@
 //! Names that stand for a type or for another name.
 
+use crate::shared::node_helpers::{declarators, declared_by};
 use file_tree::Node;
 use js_regex::js_regex;
 
@@ -22,8 +23,7 @@ pub const MEMBER_PRESERVING_WRAPPERS: [&str; 3] = ["Readonly", "Partial", "Requi
 
 /// The declarations at the top of a file, exported or not.
 pub fn top_declarations<'t>(index: &Index<'t>) -> impl Iterator<Item = Node<'t>> + use<'t> {
-    let (k, f) = (kinds(), fields());
-    index.tree.root().named_children().filter_map(move |top| if top.is(k.export_statement) { top.child(f.declaration) } else { Some(top) })
+    index.tree.root().named_children().filter_map(declared_by)
 }
 
 /// `type Repo = ClubRepository`, where it names one type (`Garage<T>`, `league.Club`, `Club | null`) and no object or function;
@@ -59,7 +59,7 @@ pub fn extract_js_name_aliases<'t>(index: &Index<'t>) -> Vec<NameAlias<'t>> {
     let (k, f) = (kinds(), fields());
     let mut aliases = Vec::new();
     let constants = top_declarations(index).filter(|top| top.is(k.lexical_declaration) && top.child_at(0).is_some_and(|word| word.is_word("const")));
-    for declarator in constants.flat_map(Node::named_children).filter(|declarator| declarator.is(k.variable_declarator)) {
+    for declarator in constants.flat_map(declarators) {
         let (name, value) = (declarator.child_of(f.name, k.identifier), declarator.child_of(f.value, k.identifier));
         let Some((name, value)) = name.zip(value).filter(|(_, value)| value.text() != "undefined") else { continue };
         aliases.push(NameAlias { name: name.text().into(), target: value.text().into(), line: index.line(declarator) });

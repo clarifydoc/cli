@@ -8,7 +8,7 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{trim, trim_start};
 
-use crate::node_utils::is_name;
+use crate::node_utils::{is_capital, is_name};
 use crate::records::{Analysis, Function, FunctionProp, Text, SETUP};
 use crate::shared::text_scan::{matching_bracket, LineStarts};
 
@@ -82,7 +82,7 @@ impl<'c, 'a: 'c> Options<'c, 'a> {
 
     /// `/^on[A-Z]\w*$/` is asked of the key.
     fn handed(&self, entry: &Entry<'c>) -> Option<(&'c str, &'c str, u32)> {
-        let is_event = entry.key.strip_prefix("on").is_some_and(|name| name.starts_with(|first: char| first.is_ascii_uppercase()) && !name.contains('$'));
+        let is_event = entry.key.strip_prefix("on").is_some_and(|name| is_capital(name) && !name.contains('$'));
         if !is_event {
             return None;
         }

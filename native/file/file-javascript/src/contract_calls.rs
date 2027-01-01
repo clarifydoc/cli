@@ -9,7 +9,7 @@ use model::compare;
 use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::{ContractCall, Text};
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{declarators, declared_by, declares_variables, first_given, has_spread, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/contract-calls.ts#contractCalls@c49f3fa790f5
@@ -57,7 +57,7 @@ fn deployed<'t>(index: &Index<'t>) -> LookupMap<&'t str, &'t str> {
     for (name, value) in index.of(kinds().variable_declarator).filter_map(held) {
         let deploys = |name| matches!(name, "deployContract" | "getContractAt" | "getContractFactory" | "deployProxy");
         if value.is(kinds().call_expression) && callee_name(value).is_some_and(deploys) {
-            let contract = first_argument(value).and_then(literal).filter(|contract| is_name(contract));
+            let contract = first_given(value).and_then(literal).filter(|contract| is_name(contract));
             contract.map(|contract| contracts.insert(name, contract));
         }
     }
@@ -66,12 +66,12 @@ fn deployed<'t>(index: &Index<'t>) -> LookupMap<&'t str, &'t str> {
 
 /// The objects of the module that another can spread: `const league = { address, abi: clubAbi } as const`.
 fn module_objects<'t>(index: &Index<'t>) -> LookupMap<&'t str, Node<'t>> {
-    let (k, f) = (kinds(), fields());
+    let k = kinds();
     let mut objects = LookupMap::new();
     for statement in index.tree.root().named_children() {
-        let declaration = if statement.is(k.export_statement) { statement.child(f.declaration) } else { Some(statement) };
-        let declaration = declaration.filter(|declaration| declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]));
-        let declared = declaration.into_iter().flat_map(Node::named_children).filter(|declared| declared.is(k.variable_declarator));
+        let declaration = declared_by(statement);
+        let declaration = declaration.filter(|declaration| declares_variables(*declaration));
+        let declared = declaration.into_iter().flat_map(declarators);
         for (name, value) in declared.filter_map(held).filter(|(_, value)| value.is(k.object)) {
             objects.insert(name, value);
         }
@@ -126,7 +126,7 @@ fn on_instances<'t>(index: &Index<'t>, objects: &LookupMap<&'t str, Node<'t>>, f
                 bound.insert(name, abi.and_then(abi_name));
             }
         } else if value.is(k.call_expression) && callee_name(value) == Some("getContract") {
-            let options = first_argument(value).filter(|options| options.is(k.object));
+            let options = first_given(value).filter(|options| options.is(k.object));
             bound.insert(name, options.and_then(|options| abi_of_object(options, objects, 0)));
         }
     }
@@ -208,7 +208,7 @@ fn is_of_library_object(method: &str) -> bool {
 /// How many values a list has. A spread one leaves that open.
 fn count(list: Node<'_>) -> Option<u32> {
     let k = kinds();
-    let is_open = list.named_children().any(|item| item.is(k.spread_element));
+    let is_open = has_spread(list);
     (!is_open).then(|| list.named_children().filter(|item| !item.is(k.comment)).count() as u32)
 }
 
@@ -295,10 +295,6 @@ fn callee_name(call: Node<'_>) -> Option<&str> {
     } else {
         callee.text_of(f.property).filter(|_| callee.is(k.member_expression))
     }
-}
-
-fn first_argument(call: Node<'_>) -> Option<Node<'_>> {
-    call.child(fields().arguments)?.named_child(0)
 }
 
 #[cfg(test)]

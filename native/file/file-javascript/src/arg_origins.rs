@@ -6,6 +6,7 @@
 //! (`clubStore.clubs[props.clubId].id`), answered by a function for it (`getSeasonId(props.clubId)`), or a member of what a
 //! composable answers for it (`const { club } = useClub(() => props.clubId)`).
 
+use crate::node_utils::{is_capital, is_key};
 use std::cell::{Cell, OnceCell};
 
 use file_tree::Node;
@@ -16,8 +17,9 @@ use model::without_space;
 use crate::index::{Index, Names};
 use crate::per_node::PerNode;
 use crate::records::{ArgumentOrigin, DerivedLocal, Origin, Step, Text};
-use crate::shared::node_helpers::{is_function, unquoted};
-use crate::string_constants::{is_key, without_quote_marks};
+use crate::shared::node_helpers::{
+    arguments_of, declarators, declared_by, declares_variables, first_argument, is_function, is_function_expression, parts_of, unquoted, without_quote_marks,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 mod own_kinds {
@@ -144,7 +146,7 @@ pub fn arg_origins_of<'t>(index: &Index<'t>, node: Node<'t>) -> Vec<ArgumentOrig
     if !node.is_one_of(&[k.call_expression, k.new_expression]) {
         return Vec::new();
     }
-    let given = arguments_of(node);
+    let given = arguments_of(node).collect::<Vec<_>>();
     if given.is_empty() || given.len() > 8 || given.iter().any(|argument| argument.is(k.spread_element)) {
         return Vec::new();
     }
@@ -160,8 +162,8 @@ pub fn arg_origins_of<'t>(index: &Index<'t>, node: Node<'t>) -> Vec<ArgumentOrig
         }
         // `useSquad(() => props.clubId)`: a getter that the composable reads with `toValue`.
         let (value, transform) = match getter_body(argument) {
-            Some(body) => (unwrap(index, body).0, Some("getter".into())),
-            None => unwrap(index, argument),
+            Some(body) => (unwrap(body).0, Some("getter".into())),
+            None => unwrap(argument),
         };
         out.extend(reader.origin_of(value, 0).map(|found| found.argument(at, None, transform)));
     }
@@ -269,7 +271,7 @@ const REACTIVE_WRAPPERS: &[&str] = &["computed", "ref", "toRef", "unref", "toVal
 /// What stands under the wrappers of a value, and the name of the outermost.
 ///
 // port: src/extractors/plugins/javascript/arg-origins.ts#unwrap@693d713970d6
-pub fn unwrap<'t>(_: &Index<'t>, node: Node<'t>) -> (Node<'t>, Option<Text<'t>>) {
+pub fn unwrap<'t>(node: Node<'t>) -> (Node<'t>, Option<Text<'t>>) {
     let k = kinds();
     let mut node = node;
     let mut transform: Option<&str> = None;
@@ -292,7 +294,7 @@ fn wrapped_by_call(call: Node<'_>) -> Option<(&str, Node<'_>)> {
         return None;
     }
     let name = call.child_of(f.function, k.identifier)?.text();
-    let given = arguments_of(call);
+    let given = arguments_of(call).collect::<Vec<_>>();
     let first = *given.first()?;
     if WRAPPERS.contains(&name) {
         return Some((name, first));
@@ -344,13 +346,24 @@ struct Reader<'i, 't> {
     watching: Cell<u32>,
 }
 
+fn unwrapped(node: Node<'_>) -> Node<'_> {
+    unwrap(node).0
+}
+
+/// `null`, `undefined`, `[]`, `{}` or a literal: what a ref begins as or is set back to.
+///
+// port: src/extractors/plugins/javascript/arg-origins.ts#emptyValue@a6852f502094
+fn is_empty_value<'t>(node: Node<'t>) -> bool {
+    let k = kinds();
+    let value = unwrapped(node);
+    value.is_one_of(&[k.null, k.undefined, k.string, k.number, k.true_word, k.false_word])
+        || (value.is(k.identifier) && value.text() == "undefined")
+        || (value.is_one_of(&[k.array, k.object]) && parts_of(value).next().is_none())
+}
+
 impl<'i, 't> Reader<'i, 't> {
     fn new(index: &'i Index<'t>) -> Self {
         Reader { index, in_composable: false, watching: Cell::new(0) }
-    }
-
-    fn unwrapped(&self, node: Node<'t>) -> Node<'t> {
-        unwrap(self.index, node).0
     }
 
     /// Whether the file has a word of the router or of the props of a component. No declaration is read for one that has none.
@@ -375,7 +388,7 @@ impl<'i, 't> Reader<'i, 't> {
             // `mutateAsync({ ...club.value, archived: true })`: the record stands for the properties that it holds.
             if part.is(k.spread_element) && depth > 0 {
                 let spread = parts_of(part).next().filter(|_| prefix.is_empty());
-                let found = spread.and_then(|spread| self.origin_of(self.unwrapped(spread), 0));
+                let found = spread.and_then(|spread| self.origin_of(unwrapped(spread), 0));
                 if let Some(found) = found.filter(Found::is_whole_record) {
                     // It may overwrite what stands before it.
                     out.retain(|earlier| earlier.index != at);
@@ -405,7 +418,7 @@ impl<'i, 't> Reader<'i, 't> {
                 self.field_origins(value, at, &format!("{prefix}{key}."), depth + 1, out);
                 continue;
             }
-            let (value, transform) = unwrap(self.index, value);
+            let (value, transform) = unwrap(value);
             let found = self.origin_of(value, 0);
             out.extend(found.map(|found| found.argument(at, Some(format!("{prefix}{key}").into()), transform)));
         }
@@ -457,13 +470,13 @@ impl<'i, 't> Reader<'i, 't> {
             let is_parameter = self.parameter_of(holder, holder.text()).is_some();
             match if is_parameter { None } else { self.binding_of(holder, holder.text()) } {
                 Some(Binding { value, key: None }) => {
-                    let (held, transform) = unwrap(self.index, value);
+                    let (held, transform) = unwrap(value);
                     let origin = self.origin_of(held, depth + 1);
                     // `ref(0)` is state that the component changes: what it holds first is no origin.
                     return origin.filter(|origin| !(origin.is_literal() && transform.as_deref() == Some("ref")));
                 }
                 // `const { clubId } = toRefs(props)` and `clubId.value`: the prop.
-                Some(Binding { value, key: Some(key) }) if self.is_props_source(self.unwrapped(value), depth + 1) => {
+                Some(Binding { value, key: Some(key) }) if self.is_props_source(unwrapped(value), depth + 1) => {
                     return Some(Found::named(PROP, key));
                 }
                 _ => {}
@@ -493,7 +506,7 @@ impl<'i, 't> Reader<'i, 't> {
         // `clubState.club`, `clubState = useClub(() => props.clubId)`: a member of what a composable answers for the value.
         let free = holder.filter(|holder| self.parameter_of(*holder, holder.text()).is_none());
         let held = free.and_then(|holder| self.binding_of(holder, holder.text())).and_then(Binding::whole);
-        let member = held.and_then(|value| self.returned_member_of(self.unwrapped(value), name, depth));
+        let member = held.and_then(|value| self.returned_member_of(unwrapped(value), name, depth));
         // `club.value.id`, `club.id`: a property of what was looked up by a known value.
         member.or_else(|| self.origin_of(object, depth + 1)?.read_off(name))
     }
@@ -505,7 +518,7 @@ impl<'i, 't> Reader<'i, 't> {
         if callee.is(k.identifier) {
             // `toRef(props, "clubId")`: that prop.
             if callee.text() == "toRef" {
-                let given = arguments_of(call);
+                let given = arguments_of(call).collect::<Vec<_>>();
                 let name = string_value(given.get(1).copied()).filter(|name| !name.is_empty());
                 if let Some(name) = name.filter(|_| self.is_props_object(given[0], depth + 1)) {
                     return Some(Found::named(PROP, name));
@@ -544,10 +557,10 @@ impl<'i, 't> Reader<'i, 't> {
         if self.parameters_object(collection, depth + 1).is_some() || self.is_props_object(collection, depth + 1) {
             return None;
         }
-        let key = self.origin_of(self.unwrapped(index), depth + 1).filter(|key| !key.is_literal())?;
+        let key = self.origin_of(unwrapped(index), depth + 1).filter(|key| !key.is_literal())?;
         let head = object.split_once('.').map(|(head, _)| head).filter(|head| *head != "this");
         let head = head.filter(|head| self.parameter_of(node, head).is_none());
-        let held = head.and_then(|head| self.binding_of(node, head)).and_then(Binding::whole).map(|value| self.unwrapped(value));
+        let held = head.and_then(|head| self.binding_of(node, head)).and_then(Binding::whole).map(|value| unwrapped(value));
         let factory = held.filter(|held| held.is(k.call_expression)).and_then(|held| held.child_of(f.function, k.identifier));
         Some(key.then(Step {
             kind: LOOKUP,
@@ -566,7 +579,7 @@ impl<'i, 't> Reader<'i, 't> {
         if WRAPPERS.contains(&name) || name == "defineProps" || name == "withDefaults" {
             return None;
         }
-        let given = arguments_of(call);
+        let given = arguments_of(call).collect::<Vec<_>>();
         if given.is_empty() || given.len() > 4 || !self.reads_address() {
             return None;
         }
@@ -575,7 +588,7 @@ impl<'i, 't> Reader<'i, 't> {
             if argument.is(kinds().spread_element) {
                 return None;
             }
-            let origin = self.origin_of(self.unwrapped(argument), depth + 1)?;
+            let origin = self.origin_of(unwrapped(argument), depth + 1)?;
             if !origin.is_literal() && known.replace((at, origin)).is_some() {
                 return None;
             }
@@ -593,7 +606,7 @@ impl<'i, 't> Reader<'i, 't> {
             return parameter;
         }
         let bound = self.binding_of(node, name)?;
-        let held = self.unwrapped(bound.value);
+        let held = unwrapped(bound.value);
         let Some(key) = bound.key else { return self.origin_of(held, depth + 1) };
         // `const { clubId } = defineProps<…>()`, `= toRefs(props)`, `= props`: the prop.
         if self.is_props_source(held, depth + 1) {
@@ -637,7 +650,7 @@ impl<'i, 't> Reader<'i, 't> {
             Some("data") => &path,
             Some(_) => return None,
         };
-        self.query_result_of(self.unwrapped(bound.value), read, depth)
+        self.query_result_of(unwrapped(bound.value), read, depth)
     }
 
     /// What `useQuery(options)` fetches: the origin of the value that its options are made for. The function that makes them is
@@ -661,7 +674,7 @@ impl<'i, 't> Reader<'i, 't> {
         } else {
             answered(first).unwrap_or(first)
         };
-        let mut found = self.origin_of(self.unwrapped(options), depth + 1).filter(|found| !found.is_literal())?;
+        let mut found = self.origin_of(unwrapped(options), depth + 1).filter(|found| !found.is_literal())?;
         let last = found.steps.last_mut().filter(|last| last.kind == HELPER && last.field.is_none())?;
         let read = path.strip_prefix(&["value"]).unwrap_or(path);
         last.field = (!read.is_empty()).then(|| read.join(".").into());
@@ -679,7 +692,7 @@ impl<'i, 't> Reader<'i, 't> {
             return None;
         }
         let name = call.child_of(f.function, k.identifier)?.text();
-        let given = arguments_of(call);
+        let given = arguments_of(call).collect::<Vec<_>>();
         if WRAPPERS.contains(&name) || NOT_COMPOSABLES.contains(&name) || given.is_empty() || given.len() > 4 || !self.reads_address() {
             return None;
         }
@@ -688,7 +701,7 @@ impl<'i, 't> Reader<'i, 't> {
             if argument.is(k.spread_element) {
                 return None;
             }
-            let origin = self.origin_of(self.unwrapped(getter_body(argument).unwrap_or(argument)), depth + 1);
+            let origin = self.origin_of(unwrapped(getter_body(argument).unwrap_or(argument)), depth + 1);
             if let Some(origin) = origin.filter(|origin| !origin.is_literal()) {
                 if known.replace((at, origin)).is_some() {
                     return None;
@@ -759,7 +772,7 @@ impl<'i, 't> Reader<'i, 't> {
         }
         let bound = self.binding_of(node, node.text())?;
         match bound.key {
-            None => self.parameters_object(self.unwrapped(bound.value), depth + 1),
+            None => self.parameters_object(unwrapped(bound.value), depth + 1),
             // `const { params } = useRoute()`, `const { query } = useRouter()`.
             Some("params") => {
                 let is_match = || js_regex!(r"^(?:this\.)?(?:props\.)?match$").test(bound.value.text());
@@ -775,7 +788,7 @@ impl<'i, 't> Reader<'i, 't> {
         if !name.is(kinds().identifier) || self.parameter_of(name, name.text()).is_some() {
             return None;
         }
-        self.binding_of(name, name.text())?.whole().map(|value| self.unwrapped(value))
+        self.binding_of(name, name.text())?.whole().map(|value| unwrapped(value))
     }
 
     /// `useRoute()`, `this.$route`, or a local that holds one.
@@ -853,7 +866,7 @@ impl<'i, 't> Reader<'i, 't> {
         if self.watching.get() > 2 || !self.watches_values() {
             return None;
         }
-        let given = arguments_of(call);
+        let given = arguments_of(call).collect::<Vec<_>>();
         let first = *given.first()?;
         let source = match element {
             None => Some(first).filter(|first| !first.is(k.array)),
@@ -861,7 +874,7 @@ impl<'i, 't> Reader<'i, 't> {
         };
         let source = source.filter(|source| given.get(1) == Some(&function) && !source.is(k.spread_element))?;
         self.watching.set(self.watching.get() + 1);
-        let found = self.origin_of(self.unwrapped(getter_body(source).unwrap_or(source)), 1);
+        let found = self.origin_of(unwrapped(getter_body(source).unwrap_or(source)), 1);
         self.watching.set(self.watching.get() - 1);
         found.filter(|found| !found.is_literal())
     }
@@ -898,7 +911,7 @@ impl<'i, 't> Reader<'i, 't> {
             return site.index == 0 && site.is_whole && is_component(site.function);
         }
         let held = self.binding_of(node, node.text()).and_then(Binding::whole);
-        held.is_some_and(|value| self.is_props_object(self.unwrapped(value), depth + 1))
+        held.is_some_and(|value| self.is_props_object(unwrapped(value), depth + 1))
     }
 
     /// Where a name is declared in the nearest scope around a node. A parameter hides what is declared outside of its function.
@@ -948,7 +961,7 @@ impl<'i, 't> Reader<'i, 't> {
             let found = if rest.len() <= 2 { self.identifier_origin(anchor, head, 0) } else { None };
             return rest.iter().try_fold(found?, |found, name| found.read_off(name));
         }
-        let value = self.unwrapped(bound.value);
+        let value = unwrapped(bound.value);
         match rest {
             [name] if self.is_props_object(value, 1) => prop(name),
             // `club.id`, where `club = computed(() => clubStore.clubs[props.clubId])`.
@@ -968,19 +981,19 @@ impl<'i, 't> Reader<'i, 't> {
         let mut values = Vec::new();
         match declared.text_of(f.function)? {
             "computed" => {
-                let held = self.unwrapped(declared);
+                let held = unwrapped(declared);
                 // `computed(() => { return query.data.value?.squad })`: a block that only answers.
                 values.push(if held == declared { first_argument(declared).and_then(single_return)? } else { held });
             }
             "ref" | "shallowRef" => {
-                values.extend(first_argument(declared).filter(|first| !self.is_empty_value(*first)));
+                values.extend(first_argument(declared).filter(|first| !is_empty_value(*first)));
                 self.assigned_values(body, local, &mut values)?;
             }
             _ => return None,
         }
         let mut agreed = None;
         for value in values {
-            let found = self.origin_of(self.unwrapped(without_await(value)), 0).filter(|found| found.origin.kind == PARAMETER)?;
+            let found = self.origin_of(unwrapped(without_await(value)), 0).filter(|found| found.origin.kind == PARAMETER)?;
             // The parameter of the composable itself, by its place: not one of a callback with the same name.
             let at = found.origin.index?;
             if parameters.get(at as usize).copied() != found.origin.name.as_deref() {
@@ -993,17 +1006,6 @@ impl<'i, 't> Reader<'i, 't> {
             agreed = Some(here);
         }
         agreed
-    }
-
-    /// `null`, `undefined`, `[]`, `{}` or a literal: what a ref begins as or is set back to.
-    ///
-    // port: src/extractors/plugins/javascript/arg-origins.ts#emptyValue@a6852f502094
-    fn is_empty_value(&self, node: Node<'t>) -> bool {
-        let k = kinds();
-        let value = self.unwrapped(node);
-        value.is_one_of(&[k.null, k.undefined, k.string, k.number, k.true_word, k.false_word])
-            || (value.is(k.identifier) && value.text() == "undefined")
-            || (value.is_one_of(&[k.array, k.object]) && parts_of(value).next().is_none())
     }
 
     /// Adds what is assigned to `local.value` in a body, in the functions inside it too. Nothing is answered where the local is
@@ -1021,7 +1023,7 @@ impl<'i, 't> Reader<'i, 't> {
                 continue;
             }
             let right = assignment.child(f.right).filter(|_| is_member && assignment.is(k.assignment_expression))?;
-            if !self.is_empty_value(right) {
+            if !is_empty_value(right) {
                 values.push(right);
             }
         }
@@ -1126,7 +1128,7 @@ fn parameter_site<'t>(at: Node<'t>, name: &str) -> Option<ParameterSite<'t>> {
 // port: src/extractors/plugins/javascript/arg-origins.ts#isComponentFunction@283fef465c9c
 fn is_component(function: Node) -> bool {
     let (k, f) = (kinds(), fields());
-    let is_capital = |node: Node| node.text_of(f.name).is_some_and(|name| name.starts_with(|first: char| first.is_ascii_uppercase()));
+    let is_capital = |node: Node| node.text_of(f.name).is_some_and(is_capital);
     if function.is(k.method_definition) {
         return function.text_of(f.name) == Some("setup");
     }
@@ -1176,9 +1178,9 @@ fn declares(pattern: Node, name: &str) -> bool {
 fn bindings_in(scope: Node<'_>) -> LookupMap<&str, Binding<'_>> {
     let (k, f) = (kinds(), fields());
     let mut bindings = LookupMap::new();
-    let declarations = scope.named_children().filter_map(|part| if part.is(k.export_statement) { part.child(f.declaration) } else { Some(part) });
-    let declarations = declarations.filter(|part| part.is_one_of(&[k.lexical_declaration, k.variable_declaration]));
-    for declarator in declarations.flat_map(Node::named_children).filter(|part| part.is(k.variable_declarator)) {
+    let declarations = scope.named_children().filter_map(declared_by);
+    let declarations = declarations.filter(|part| declares_variables(*part));
+    for declarator in declarations.flat_map(declarators) {
         let (Some(target), Some(value)) = (declarator.child(f.name), declarator.child(f.value)) else { continue };
         let mut add = |name, key| {
             bindings.entry(name).or_insert(Binding { value, key });
@@ -1204,23 +1206,6 @@ fn bindings_in(scope: Node<'_>) -> LookupMap<&str, Binding<'_>> {
     bindings
 }
 
-/// The children of a node that are no comments.
-pub fn parts_of(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    node.named_children().filter(|part| !part.is(kinds().comment))
-}
-
-/// What a call is given, without the comments between.
-pub fn arguments_of(call: Node<'_>) -> Vec<Node<'_>> {
-    call.child(fields().arguments).into_iter().flat_map(parts_of).collect()
-}
-
-/// The first argument of a call.
-///
-// port: src/extractors/plugins/javascript/held-functions.ts#firstArgument@0b01f54004a1
-pub fn first_argument(call: Node<'_>) -> Option<Node<'_>> {
-    call.child(fields().arguments).and_then(|list| parts_of(list).next())
-}
-
 /// The texts of some nodes in one.
 fn joined<'t>(nodes: impl Iterator<Item = Node<'t>>) -> Text<'t> {
     nodes.fold(Text::default(), |text, node| text + node.text())
@@ -1240,7 +1225,7 @@ fn string_value(node: Option<Node<'_>>) -> Option<Text<'_>> {
 // port: src/extractors/plugins/javascript/arg-origins.ts#singleReturn@5a6eda3a0bed
 fn single_return(function: Node<'_>) -> Option<Node<'_>> {
     let (k, f) = (kinds(), fields());
-    if !function.is_one_of(&[k.arrow_function, k.function_expression]) {
+    if !is_function_expression(function) {
         return None;
     }
     let mut statements = parts_of(function.child_of(f.body, k.statement_block)?);
@@ -1252,7 +1237,7 @@ fn single_return(function: Node<'_>) -> Option<Node<'_>> {
 ///
 // port: src/extractors/plugins/javascript/arg-origins.ts#expressionOrigin@d38527bde84a
 pub fn expression_origin<'t>(index: &Index<'t>, node: Node<'t>) -> Option<FoundOrigin<'t>> {
-    let (value, transform) = unwrap(index, node);
+    let (value, transform) = unwrap(node);
     Some(Reader::new(index).origin_of(value, 0)?.found(transform))
 }
 
@@ -1289,9 +1274,9 @@ pub fn derived_locals_of<'t>(index: &Index<'t>, function: Node<'t>, locals: &[Te
 ///
 // port: src/extractors/plugins/javascript/arg-origins.ts#declaredValue@37c176afa5dc
 fn declared_value<'t>(body: Node<'t>, name: &str) -> Option<Node<'t>> {
-    let (k, f) = (kinds(), fields());
-    let declarations = body.named_children().filter(|part| part.is_one_of(&[k.lexical_declaration, k.variable_declaration]));
-    let mut declarators = declarations.flat_map(Node::named_children).filter(|part| part.is(k.variable_declarator));
+    let f = fields();
+    let declarations = body.named_children().filter(|part| declares_variables(*part));
+    let mut declarators = declarations.flat_map(declarators);
     declarators.find(|declarator| declarator.text_of(f.name) == Some(name))?.child(f.value)
 }
 

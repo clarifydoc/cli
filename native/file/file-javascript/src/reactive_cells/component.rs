@@ -5,15 +5,14 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::same_cell;
 
-use super::options::{is_falsy_write, written_target};
+use super::options::is_falsy_write;
 use super::parts::{
-    arguments_of, callback_of, cell_path, chain_of, field_name, getter_of, import_sources, is_deep, is_falsy, is_function_value, is_of_vue, is_option,
-    is_scope, is_truthy_only, owner_class, plain_key, read_path, scope_of, steps_path, subscribe_chain, whole, within, Callback, Source, MUTATORS, VUE_EFFECT,
-    VUE_WATCH,
+    callback_of, cell_path, chain_of, field_name, getter_of, import_sources, is_deep, is_falsy, is_of_vue, is_option, is_scope, is_truthy_only, owner_class,
+    read_path, scope_of, steps_path, subscribe_chain, whole, within, Callback, Source, MUTATORS, VUE_EFFECT, VUE_WATCH,
 };
 use super::{held_name, numbered, CellFacts, Cells, TemplateStatement, Trigger, Write};
 use crate::index::Index;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted, without_quote_marks, written_target};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Calls that answer a cell of Vue.
@@ -178,7 +177,7 @@ impl<'t> Declared<'t> {
                     cells.insert(if cell.kind == CellKind::Reactive { cell.key.clone() + "*" } else { cell.key.clone() }.into());
                     cells.extend(cell.reads.iter().cloned());
                 }
-            } else if is_function_value(node) {
+            } else if is_function_expression(node) {
                 cells.extend(self.reads_of(node.child(fields().body), None));
             } else if node.is(k.member_expression) {
                 cells.extend(self.reads_of(Some(node), None).iter().map(|cell| whole(cell).into()));
@@ -391,7 +390,7 @@ impl<'t> Reader<'_, 't> {
         let Some(state) = state.filter(|state| !state.opaque && state.kind == CellKind::Reactive).map(|state| state.key.clone()) else { return false };
         if hook == "toRefs" && name.is(k.object_pattern) {
             for (local, key) in pattern_names(name) {
-                let key = plain_key(key.unwrap_or_default());
+                let key = without_quote_marks(key.unwrap_or_default());
                 if !key.is_empty() {
                     self.declared.declare_as(scope, local, CellKind::Ref, format!("{state}.{key}"));
                 }
@@ -591,7 +590,7 @@ fn stays_on_page(given: Node) -> bool {
             continue;
         }
         let is_same_page = || js_regex!(r"^(?:route|this\.\$route)\.(?:name|path)$").test(member.text_of(f.value).unwrap_or_default());
-        match member.text_of(f.key).map(plain_key) {
+        match member.text_of(f.key).map(without_quote_marks) {
             Some("query") => has_query = true,
             Some("params") => return false,
             Some("name" | "path") if !is_same_page() => return false,
@@ -616,7 +615,7 @@ fn observed_signal<'t>(index: &Index<'t>, call: Node<'t>, class: Node<'t>) -> Op
     if !root.is(k.call_expression) || root.text_of(f.function) != Some("toObservable") {
         return None;
     }
-    let signal = arguments_of(root).next().filter(|signal| signal.is(k.member_expression) && signal.child_of(f.object, k.this).is_some())?;
+    let signal = first_argument(root).filter(|signal| signal.is(k.member_expression) && signal.child_of(f.object, k.this).is_some())?;
     Some((signal.text_of(f.property).filter(|name| !name.is_empty())?, source))
 }
 

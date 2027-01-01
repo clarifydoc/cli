@@ -10,7 +10,7 @@ use js_regex::{js_regex, units};
 use lookup::LookupMap;
 
 use crate::index::Index;
-use crate::node_utils::is_name;
+use crate::node_utils::is_dotted;
 use crate::records::{StoreModule, Text};
 use crate::shared::node_helpers::unquoted;
 use crate::syntax::{fields, kinds, Steps};
@@ -234,7 +234,7 @@ fn joined(before: &[String], behind: &[String]) -> Option<Vec<String>> {
 fn hole_of<'t>(index: &Index<'t>, node: Node<'t>) -> Option<Vec<String>> {
     let text = node.text();
     let head = text.split('.').next().unwrap_or(text);
-    if !text.split('.').all(is_name) || matches!(head, "this" | "props" | "undefined") {
+    if !is_dotted(text) || matches!(head, "this" | "props" | "undefined") {
         return None;
     }
     let is_bound = |scope: Node<'t>| index.scoped_declarations().contains_key(&(scope.index(), head)) || takes(scope, head);

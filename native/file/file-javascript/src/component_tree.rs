@@ -1,9 +1,10 @@
 //! The components that JSX shows, one in another.
 
+use crate::node_utils::is_capital;
 use file_tree::Node;
 
 use crate::index::Index;
-use crate::jsx::{attributes, is_component, is_event_prop, jsx_kinds, tag_name};
+use crate::jsx::{attributes, is_event_prop, jsx_kinds, tag_name};
 use crate::records::TemplateNode;
 use crate::sub_components::jsx_props;
 use crate::syntax::{fields, kinds, Steps};
@@ -69,7 +70,7 @@ pub fn extract_jsx_component_tree<'t>(index: &Index<'t>) -> Vec<TemplateNode<'t>
 fn shown<'t>(index: &Index<'t>, tag: Node<'t>, repeated: bool) -> Option<TemplateNode<'t>> {
     let name = tag_name(tag)?;
     let node = TemplateNode { name: name.into(), props: jsx_props(tag), line: index.line(tag), repeated, ..Default::default() };
-    if is_component(name) {
+    if is_capital(name) {
         return Some(node);
     }
     let lower = name.to_lowercase();

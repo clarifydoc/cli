@@ -16,7 +16,7 @@ use model::{without_space, Writer};
 use crate::index::Index;
 use crate::records::{Call, Column, Json, Route, RouteFact, Text};
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::{given, is_function, strip_quotes};
+use crate::shared::node_helpers::{first_given, is_function, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What a function is served as that a builder makes.
@@ -167,7 +167,7 @@ impl<'t> Handler<'t> {
     fn of(call: Node<'t>) -> Self {
         let (k, f) = (kinds(), fields());
         let runs = |function| Handler { function: Some(function), name: None };
-        let Some(given) = given(call).next() else { return Handler::default() };
+        let Some(given) = first_given(call) else { return Handler::default() };
         if is_function(given) {
             return runs(given);
         }
@@ -252,7 +252,7 @@ pub fn visit_convex_http_route<'t>(index: &Index<'t>, node: Node<'t>, constants:
     let (k, f) = (kinds(), fields());
     let is_route =
         node.is(k.call_expression) && node.child_of(f.function, k.member_expression).is_some_and(|callee| callee.text_of(f.property) == Some("route"));
-    let options = given(node).next().filter(|options| is_route && options.is(k.object));
+    let options = first_given(node).filter(|options| is_route && options.is(k.object));
     let Some(options) = options else { return };
     let mut path: Option<Text> = None;
     let mut method = "GET".to_string();

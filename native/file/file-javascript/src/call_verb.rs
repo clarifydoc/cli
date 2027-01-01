@@ -4,7 +4,6 @@
 use file_tree::Node;
 use js_regex::js_regex;
 
-use crate::index::Index;
 use crate::syntax::{fields, kinds, Steps};
 
 /// The function that a call runs through a word.
@@ -90,7 +89,7 @@ fn is_inside_member(call: Node, name: &str) -> bool {
 // port: src/extractors/plugins/javascript/call-verb.ts#verbCallee@70465998ad51
 // port: src/extractors/plugins/javascript/call-verb.ts#CHAIN@b057bf1044bb
 // port: src/extractors/plugins/javascript/call-verb.ts#PLUMBING@1119fdee71da
-pub fn verb_callee<'t>(index: &Index<'t>, call: Node<'t>) -> Option<VerbCallee<'t>> {
+pub fn verb_callee<'t>(call: Node<'t>) -> Option<VerbCallee<'t>> {
     let (k, f) = (kinds(), fields());
     if !call.is(k.call_expression) {
         return None;
@@ -110,7 +109,7 @@ pub fn verb_callee<'t>(index: &Index<'t>, call: Node<'t>) -> Option<VerbCallee<'
     }
     // A method that only has the name `call` or `apply` (`rpc.call("kickoff", match)`) is another thing: the word for the
     // function has a receiver first, and `apply` a list behind it or `this`, `null` or `undefined` alone.
-    let arguments = argument_nodes(index, call);
+    let arguments = argument_nodes(call);
     let first = *arguments.first()?;
     if first.is(k.spread_element) || is_data(first) {
         return None;
@@ -135,7 +134,7 @@ pub fn verb_callee<'t>(index: &Index<'t>, call: Node<'t>) -> Option<VerbCallee<'
 /// The arguments of a call without the comments between them.
 ///
 // port: src/extractors/plugins/javascript/call-verb.ts#argumentNodes@9a7887831547
-pub fn argument_nodes<'t>(_: &Index<'t>, call: Node<'t>) -> Vec<Node<'t>> {
+pub fn argument_nodes<'t>(call: Node<'t>) -> Vec<Node<'t>> {
     let Some(list) = call.child(fields().arguments) else { return Vec::new() };
     list.named_children().filter(|argument| !argument.is(kinds().comment)).collect()
 }
@@ -144,9 +143,9 @@ pub fn argument_nodes<'t>(_: &Index<'t>, call: Node<'t>) -> Vec<Node<'t>> {
 /// list is one value.
 ///
 // port: src/extractors/plugins/javascript/call-verb.ts#receivedArguments@6908fd2050b1
-pub fn received_arguments<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Vec<Node<'t>>> {
-    let mut arguments = argument_nodes(index, call);
-    match verb_callee(index, call) {
+pub fn received_arguments<'t>(call: Node<'t>) -> Option<Vec<Node<'t>>> {
+    let mut arguments = argument_nodes(call);
+    match verb_callee(call) {
         None => {}
         Some(VerbCallee { verb: "apply", .. }) => return None,
         Some(_) => drop(arguments.remove(0)),
@@ -172,8 +171,8 @@ mod tests {
         ] {
             with_tree(call, |index| {
                 let node = at(index, call);
-                let read = verb_callee(index, node).map(|VerbCallee { target, verb }| {
-                    (target.text(), verb == "call", received_arguments(index, node).map(|given| given.into_iter().map(Node::text).collect()))
+                let read = verb_callee(node).map(|VerbCallee { target, verb }| {
+                    (target.text(), verb == "call", received_arguments(node).map(|given| given.into_iter().map(Node::text).collect()))
                 });
                 assert_eq!(read, expected, "{call}");
             });
@@ -184,7 +183,7 @@ mod tests {
     fn the_arguments_leave_comments_out() {
         with_tree("kick(ball, /* hard */ 1, ...more)", |index| {
             let call = at(index, "kick(ball, /* hard */ 1, ...more)");
-            assert_eq!(argument_nodes(index, call).into_iter().map(Node::text).collect::<Vec<_>>(), ["ball", "1", "...more"]);
+            assert_eq!(argument_nodes(call).into_iter().map(Node::text).collect::<Vec<_>>(), ["ball", "1", "...more"]);
         });
     }
 }

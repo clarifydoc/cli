@@ -1,5 +1,6 @@
 //! Files of Svelte.
 
+use crate::node_utils::each_once;
 use file_core::File;
 use js_regex::js_regex;
 use lookup::LookupSet;
@@ -10,7 +11,7 @@ use crate::prepare::{Outcome, Prepared};
 use crate::records::{Analysis, Export, FunctionProp, Keyed, SubComponent, TemplateNode, Text};
 use crate::routes::file_routes::route_from_segments;
 use crate::shared::destructuring::destructured_props;
-use crate::svelte_sfc::{each_once, SvelteMarkup};
+use crate::svelte_sfc::SvelteMarkup;
 use crate::template_tree::{extract_script_blocks, flatten_template_components, ScriptBlock};
 use crate::vue_sfc::{script_language, Blanked};
 

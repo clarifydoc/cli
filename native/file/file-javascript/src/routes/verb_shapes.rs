@@ -8,7 +8,7 @@ use super::express;
 use super::path_helpers::{enclosing_function, names_in, required_in};
 use crate::block_scope::NameSet;
 use crate::index::Index;
-use crate::shared::node_helpers::{is_function, param_names, unquoted};
+use crate::shared::node_helpers::{arguments_of, declared_by, declares_variables, given, is_function, is_function_expression, param_names, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The calls of the file that are routes, by the places of their nodes, and the line of each.
@@ -47,15 +47,10 @@ pub fn is_no_router_or_client(small: &str) -> bool {
     is_no_router(small) || small.ends_with("client")
 }
 
-// port: src/extractors/plugins/javascript/routes/verb-shapes.ts#FUNCTION_NODE_TYPES@4e385de179ba
-pub fn is_function_value(node: Node) -> bool {
-    node.is_one_of(&[kinds().arrow_function, kinds().function_expression])
-}
-
 /// Whether what a verb is called on has the name of a client.
 ///
 // port: src/extractors/plugins/javascript/routes/verb-shapes.ts#HTTP_RECEIVER_RE@7239970e8ec9
-pub fn is_http_receiver(name: &str) -> bool {
+fn is_http_receiver(name: &str) -> bool {
     js_regex!(r"^\$?(http|axios|ky|got|api|request|requests|needle)(client|service)?$", "i").test(name)
 }
 
@@ -94,15 +89,15 @@ pub fn import_shape<'t>(index: &Index<'t>) -> ImportShape<'t> {
     let has_require = index.text.contains("require(");
     let is_of_project = |source: &str| source.starts_with('.') || js_regex!(r"^(?:@|~|#)\/").test(source);
     for top in index.tree.root().named_children() {
-        let statement = if top.is(k.export_statement) { top.child(f.declaration).unwrap_or(top) } else { top };
+        let statement = declared_by(top).unwrap_or(top);
         if statement.is(k.function_declaration) {
             statement.text_of(f.name).into_iter().for_each(|name| _ = shape.functions.insert(name));
             continue;
         }
-        let is_declaration = statement.is_one_of(&[k.lexical_declaration, k.variable_declaration]);
+        let is_declaration = declares_variables(statement);
         for declarator in statement.named_children().filter(|_| is_declaration) {
             let Some(name) = declarator.child(f.name) else { continue };
-            let is_function = declarator.is(k.variable_declarator) && declarator.child(f.value).is_some_and(is_function_value);
+            let is_function = declarator.is(k.variable_declarator) && declarator.child(f.value).is_some_and(is_function_expression);
             if is_function && name.is(k.identifier) {
                 shape.functions.insert(name.text());
             } else {
@@ -137,7 +132,7 @@ fn binds<'t>(index: &Index<'t>, function: Node<'t>, name: &str) -> bool {
     let bound = index.bound_in_functions().of(function, || {
         let mut bound: NameSet = NameSet::default();
         let list = [fields().parameters, fields().parameter].into_iter().find_map(|field| function.child(field));
-        let given = param_names(index, function);
+        let given = param_names(function);
         // Each of them is the text of a node in the list.
         for parameter in list.into_iter().flat_map(|list| index.below(list, kinds().identifier)) {
             if given.iter().any(|given| given == parameter.text()) {
@@ -168,11 +163,11 @@ pub fn is_client_shaped<'t>(index: &Index<'t>, receiver: Option<Node<'t>>, call:
     if !receiver.is(k.identifier) || shape.has_server || !shape.of_project.contains(receiver.text()) {
         return false;
     }
-    if enclosing_function(index, call).is_some_and(|function| function.has_parameter(receiver.text())) {
+    if enclosing_function(call).is_some_and(|function| function.has_parameter(receiver.text())) {
         return false;
     }
-    let Some(last) = call.child(f.arguments).and_then(|arguments| arguments.named_children().filter(|given| !given.is(k.comment)).last()) else { return false };
-    if is_function_value(last) {
+    let Some(last) = arguments_of(call).last() else { return false };
+    if is_function_expression(last) {
         return false;
     }
     let is_payload = |name: &str| {
@@ -184,8 +179,8 @@ pub fn is_client_shaped<'t>(index: &Index<'t>, receiver: Option<Node<'t>>, call:
         return is_payload(last.text());
     }
     if last.is(k.call_expression) {
-        let is_handler = |given: Node<'t>| is_function_value(given) || (given.is(k.identifier) && !is_payload(given.text()));
-        return last.child_of(f.function, k.identifier).is_none() || !last.child(f.arguments).is_some_and(|given| given.named_children().any(is_handler));
+        let is_handler = |given: Node<'t>| is_function_expression(given) || (given.is(k.identifier) && !is_payload(given.text()));
+        return last.child_of(f.function, k.identifier).is_none() || !given(last).any(is_handler);
     }
     !last.is(k.member_expression) || last.child_of(f.object, k.identifier).is_none() || last.text_of(f.property) == Some("value")
 }
@@ -204,8 +199,8 @@ pub fn is_server_route<'t>(index: &Index<'t>, call: Node<'t>) -> bool {
     if matches!(head, "needle" | "https" | "superagent") {
         return false;
     }
-    let holds_function = |call: Node<'t>| call.child(f.arguments).is_some_and(|given| given.named_children().any(is_function_value));
-    let is_handler = |given: Node<'t>| is_function_value(given) || (given.is(k.call_expression) && holds_function(given));
+    let holds_function = |call: Node<'t>| given(call).any(is_function_expression);
+    let is_handler = |given: Node<'t>| is_function_expression(given) || (given.is(k.call_expression) && holds_function(given));
     call.child(f.arguments).is_some_and(|given| given.named_children().any(is_handler))
 }
 
@@ -217,7 +212,7 @@ pub fn is_plugin_server<'t>(call: Node<'t>) -> bool {
     let (k, f) = (kinds(), fields());
     let receiver = call.child_of(f.function, k.member_expression).and_then(|member| member.child_of(f.object, k.identifier));
     let Some(receiver) = receiver.map(Node::text) else { return false };
-    let is_scope = |node: &Node| is_function_value(*node) || node.is_one_of(&[k.function_declaration, k.method_definition]);
+    let is_scope = |node: &Node| is_function_expression(*node) || node.is_one_of(&[k.function_declaration, k.method_definition]);
     let list = call.around().find(is_scope).and_then(|scope| scope.child(f.parameters));
     let mut parameters = list.into_iter().flat_map(|list| list.named_children()).filter(|parameter| !parameter.is(k.comment));
     let name_of = |parameter: Node<'t>| parameter.child(f.pattern).unwrap_or(parameter).text();
@@ -229,8 +224,8 @@ pub fn is_plugin_server<'t>(call: Node<'t>) -> bool {
     if !has_options || is_http_receiver(receiver) || js_regex!(r"client$", "i").test(receiver) {
         return false;
     }
-    let given: Vec<_> = call.child(f.arguments).into_iter().flat_map(|given| given.named_children()).filter(|given| !given.is(k.comment)).collect();
-    given.len() >= 2 && given.last().is_some_and(|last| last.is_one_of(&[k.identifier, k.member_expression]) || is_function_value(*last))
+    let given: Vec<_> = arguments_of(call).collect();
+    given.len() >= 2 && given.last().is_some_and(|last| last.is_one_of(&[k.identifier, k.member_expression]) || is_function_expression(*last))
 }
 
 /// The names to which a file gives a router or an application of a server: `const reports = Router()`.

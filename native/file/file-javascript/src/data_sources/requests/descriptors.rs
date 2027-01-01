@@ -14,17 +14,13 @@ use super::{has_prop, literal_string, object_prop_value};
 use crate::data_sources::stores::{callee_leaf, ds, is_jquery_ajax, looks_like_url, member_root};
 use crate::index::Index;
 use crate::records::{DataSource, PathValue, Text};
-use crate::shared::node_helpers::{enclosing_function_node, unwrap_expression};
+use crate::shared::node_helpers::{enclosing_function_node, first_given, has_spread, unwrap_expression};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The keys that only a request has beside its address.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#REQUEST_KEYS@8acb27dd77d1
 const REQUEST_KEYS: [&str; 9] = ["data", "body", "params", "queryParams", "headers", "dataType", "contentType", "traditional", "timeout"];
-
-fn has_spread(object: Node) -> bool {
-    object.named_children().any(|member| member.is(kinds().spread_element))
-}
 
 fn short_key<'t>(object: Node<'t>, key: &str) -> Option<Node<'t>> {
     object.named_children().find(|member| member.is(kinds().shorthand_property_identifier) && member.text() == key)
@@ -43,9 +39,9 @@ fn constant<'t>(index: &Index<'t>, name: Node<'t>) -> Option<Node<'t>> {
 // port: src/extractors/plugins/javascript/data-sources.ts#heldLiteral@5706e16919ee
 pub fn held_literal<'t>(index: &Index<'t>, object: Node<'t>, key: &str) -> Option<Text<'t>> {
     let value = object_prop_value(object, key);
-    literal_string(index, value).or_else(|| {
+    literal_string(value).or_else(|| {
         let name = value.filter(|value| value.is(kinds().identifier)).or_else(|| short_key(object, key))?;
-        literal_string(index, Some(constant(index, name)?))
+        literal_string(Some(constant(index, name)?))
     })
 }
 
@@ -57,7 +53,7 @@ pub fn options_method<'t>(index: &Index<'t>, options: Option<Node<'t>>) -> Optio
     let k = kinds();
     let mut options = options?;
     if options.is(k.call_expression) {
-        options = options.child(fields().arguments)?.named_child(0)?;
+        options = first_given(options)?;
     }
     if options.is(k.identifier) {
         options = constant(index, options).filter(|value| value.is(k.object) && !has_spread(*value))?;
@@ -77,15 +73,15 @@ pub fn states_no_method(options: Node<'_>) -> bool {
 /// `{ ...(method === undefined ? {} : { method }) }`.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#conditionalMethodParam@ad0ea11ddbc1
-pub fn conditional_method_param<'t>(index: &Index<'t>, options: Node<'t>, call: Node<'t>) -> Option<u32> {
+pub fn conditional_method_param<'t>(options: Node<'t>, call: Node<'t>) -> Option<u32> {
     let (k, f) = (kinds(), fields());
     if !options.is(k.object) || has_prop(options, "method") {
         return None;
     }
     let mut with_method = None;
     for spread in options.named_children().filter(|member| member.is(k.spread_element)) {
-        let choice = unwrap_expression(index, spread.named_child(0)).filter(|choice| choice.is(k.ternary_expression))?;
-        let arm = |arm: u16| unwrap_expression(index, choice.child(arm)).filter(|arm| arm.is(k.object));
+        let choice = unwrap_expression(spread.named_child(0)).filter(|choice| choice.is(k.ternary_expression))?;
+        let arm = |arm: u16| unwrap_expression(choice.child(arm)).filter(|arm| arm.is(k.object));
         let arms = [arm(f.consequence)?, arm(f.alternative)?];
         if arms.iter().any(|arm| has_prop(*arm, "method")) && with_method.replace((choice, arms)).is_some() {
             return None;
@@ -108,16 +104,16 @@ pub fn conditional_method_param<'t>(index: &Index<'t>, options: Node<'t>, call: 
     if !choice.text_of(f.condition).is_some_and(|condition| without_space(condition).contains(name)) {
         return None;
     }
-    let parameters = enclosing_function_node(index, call)?.child(f.parameters)?;
+    let parameters = enclosing_function_node(call)?.child(f.parameters)?;
     let mut parameters = parameters.named_children().filter(|parameter| !parameter.is(k.comment));
     let at = parameters.position(|parameter| parameter.child(f.pattern).unwrap_or(parameter).text() == name && parameter.child(f.value).is_none());
     at.map(|at| at as u32)
 }
 
 /// The name that an address begins with, or that it is.
-fn head_of<'t>(index: &Index<'t>, address: Node<'t>) -> Option<Node<'t>> {
+fn head_of<'t>(address: Node<'t>) -> Option<Node<'t>> {
     let k = kinds();
-    let address = unwrap_expression(index, Some(address))?;
+    let address = unwrap_expression(Some(address))?;
     if address.is(k.identifier) {
         return Some(address);
     }
@@ -130,10 +126,10 @@ fn head_of<'t>(index: &Index<'t>, address: Node<'t>) -> Option<Node<'t>> {
 // port: src/extractors/plugins/javascript/data-sources.ts#urlCondition@316d67459b2b
 fn choice_of<'t>(index: &Index<'t>, address: Node<'t>) -> Option<Node<'t>> {
     let is_choice = |node: &Node| node.is(kinds().ternary_expression);
-    let own = unwrap_expression(index, Some(address)).filter(is_choice);
+    let own = unwrap_expression(Some(address)).filter(is_choice);
     own.or_else(|| {
-        let head = head_of(index, address).filter(|head| !declared_param_in_scope(head.text(), *head))?;
-        unwrap_expression(index, local_initializer(index, head)).filter(is_choice)
+        let head = head_of(address).filter(|head| !declared_param_in_scope(head.text(), *head))?;
+        unwrap_expression(local_initializer(index, head)).filter(is_choice)
     })
 }
 
@@ -142,17 +138,17 @@ fn choice_of<'t>(index: &Index<'t>, address: Node<'t>) -> Option<Node<'t>> {
 // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.conditionalRequests@b3ecfd6ff301
 fn conditional_requests<'t>(index: &Index<'t>, object: Node<'t>) -> Option<[(Text<'t>, Text<'t>); 2]> {
     let (k, f) = (kinds(), fields());
-    let method = unwrap_expression(index, object_prop_value(object, "method")).filter(|method| method.is(k.ternary_expression))?;
+    let method = unwrap_expression(object_prop_value(object, "method")).filter(|method| method.is(k.ternary_expression))?;
     let address = object_prop_value(object, "url").filter(|_| !has_spread(object))?;
-    let verb = |arm: u16| literal_string(index, method.child(arm)).map(|verb| verb.to_lowercase()).filter(|verb| is_verb(verb));
+    let verb = |arm: u16| literal_string(method.child(arm)).map(|verb| verb.to_lowercase()).filter(|verb| is_verb(verb));
     let verbs = [verb(f.consequence)?, verb(f.alternative)?];
     let question = without_space(method.text_of(f.condition)?);
     let choice = choice_of(index, address).filter(|_| verbs[0] != verbs[1])?;
     if question.is_empty() || without_space(choice.text_of(f.condition)?) != question {
         return None;
     }
-    let whole = unwrap_expression(index, Some(address))?;
-    let head = head_of(index, whole).filter(|_| whole.is(k.template_string));
+    let whole = unwrap_expression(Some(address))?;
+    let head = head_of(whole).filter(|_| whole.is(k.template_string));
     let url = |arm: u16| {
         let url = Urls::of(index).urls_of(choice.child(arm)?, false).into_iter().next()?;
         let url = match head {
@@ -192,13 +188,13 @@ fn handed_to<'t>(index: &Index<'t>, object: Node<'t>) -> Option<Node<'t>> {
 /// Which parameter of the function fills the holes of the address, where the object spreads it: `{ url: "/clubs/{id}", ...options }`.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#spreadPathValues@725ee128e6e9
-fn spread_path_values<'t>(index: &Index<'t>, object: Node<'t>, url: &str) -> Option<PathValue<'t>> {
+fn spread_path_values<'t>(object: Node<'t>, url: &str) -> Option<PathValue<'t>> {
     let (k, f) = (kinds(), fields());
     if !js_regex!(r"\{[A-Za-z_$][\w$]*\}").test(url) {
         return None;
     }
     let spread = object.named_children().find(|member| member.is(k.spread_element))?.named_child(0).filter(|spread| spread.is(k.identifier))?;
-    let function = enclosing_function_node(index, object)?;
+    let function = enclosing_function_node(object)?;
     let at = if let Some(only) = function.child(f.parameter) {
         (only.is(k.identifier) && only.text() == spread.text()).then_some(0)?
     } else {
@@ -225,7 +221,7 @@ pub fn request_descriptors<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut 
     let handed_to = if given.is_some() { given.and_then(Node::parent) } else { handed_to(index, node) };
     let function = handed_to.and_then(|call| call.child(f.function));
     let callee = function.and_then(|function| callee_leaf(Some(function))).filter(|callee| !callee.is_empty());
-    let stated = held_literal(index, node, "method").or_else(|| literal_string(index, object_prop_value(node, "type")));
+    let stated = held_literal(index, node, "method").or_else(|| literal_string(object_prop_value(node, "type")));
     let of_callee = || callee.as_ref().filter(|callee| is_verb(callee) && object_prop_value(node, "url").is_some());
     let method = stated.filter(|verb| is_verb(verb)).or_else(|| of_callee().cloned()).map(|verb| verb.to_lowercase());
     let is_read_elsewhere = || has_prop(node, "handler") || is_of_slice(index, node);
@@ -262,7 +258,7 @@ pub fn request_descriptors<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut 
     let body = ["data", "json", "body"].into_iter().find_map(|key| object_prop_value(node, key));
     sources.push(ds(DataSource {
         request_body: body.and_then(|body| body_schema(index, body, 0)),
-        path_values: spread_path_values(index, node, &url),
+        path_values: spread_path_values(node, &url),
         target_alternatives: urls.collect(),
         client: client.filter(|client| !client.is_empty() && !is_root(client) && !is_global(client)),
         order: vec![("requestBody", "endpoint"), ("targetAlternatives", "pathValues")],

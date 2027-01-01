@@ -226,8 +226,7 @@ fn the_top_of_a_file_states_lists_texts_and_types() {
         assert!(!index.module_strings().contains_key("at"));
         let lists = index.module_collections();
         assert!(lists.contains_key("kinds") && ["open", "typed", "full"].iter().all(|name| !lists.contains_key(*name)));
-        assert_eq!(*index.module_typed_in_order(), ["kinds", "open", "typed", "full", "car"]);
-        assert!(index.module_typed().contains("car") && !index.module_typed().contains("inner"));
+        assert_eq!(*index.module_typed(), ["kinds", "open", "typed", "full", "car"]);
         assert!(index.declared_names().contains("inner") && index.declared_names().contains("go") && !index.declared_names().contains("Club"));
     });
 }
@@ -294,7 +293,7 @@ fn a_copy_of_a_member_begins_with_this_or_a_parameter() {
 fn a_module_with_an_error_is_still_the_module() {
     with_tree("const clubs = [{ name: 'a' }];\nrun('x', () => {\n  play('y', async () => {\n    kick(club.kit).then({\n", |index| {
         let root = index.tree.root();
-        assert!(!root.is(kinds().program) && index.module_typed_in_order().contains(&"clubs"));
+        assert!(!root.is(kinds().program) && index.module_typed().contains(&"clubs"));
         let scanned = scan_body(index, Some(root), &Names::default(), &[], None);
         assert_eq!(scanned.local_types.iter().map(written).collect::<Vec<_>>(), NONE);
     });

@@ -1,6 +1,7 @@
 //! The routes of React Router as elements, `<Route path="/clubs" element={<Clubs />} />`: the page that each shows, those that
 //! only send the reader on, and those that are made of a table by `map`, which may stand in another file.
 
+use crate::node_utils::is_capital;
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupMap;
@@ -9,9 +10,9 @@ use model::{first_units, is_word_byte, trim, Writer};
 use crate::index::Index;
 use crate::jsx::{attribute, is_element, is_tag, jsx_kinds, tag_name, tag_of};
 use crate::records::{Column, Json, Keyed, Route, RouteFact, Text};
-use crate::routes::objects::{declared_at_top, pairs, untyped, Declared};
+use crate::routes::objects::{declared_at_top, pairs, Declared};
 use crate::routes::vue_router::{literal_path, path_hole, path_of_record};
-use crate::shared::node_helpers::{strip_quotes, unquoted};
+use crate::shared::node_helpers::{declarators, declares_variables, first_given, is_function_expression, strip_quotes, unquoted, untyped};
 use crate::shared::route_paths::join_route_path;
 use crate::syntax::{fields, kinds, Steps};
 
@@ -88,10 +89,6 @@ fn name_of_module(specifier: &str) -> &str {
     }
 }
 
-pub fn is_capital(text: &str) -> bool {
-    text.starts_with(|first: char| first.is_ascii_uppercase())
-}
-
 /// Whether a tag can be a component that a name of the file means: `<Club>`, neither `<h1>` nor `<League.Club>`.
 fn is_component_name(tag: &str) -> bool {
     is_capital(tag) && tag.bytes().all(|byte| is_word_byte(byte) || byte == b'$')
@@ -157,7 +154,7 @@ fn member_with_head(path: Node<'_>) -> Option<(Node<'_>, &str)> {
 /// The `map` in whose function a route stands: what the function calls an element, and what is gone through.
 fn mapped_by(tag: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
     let (k, f) = (kinds(), fields());
-    let function = tag.around().find(|node| node.is_one_of(&[k.arrow_function, k.function_expression]))?;
+    let function = tag.around().find(|node| is_function_expression(*node))?;
     let parameters = function.child(f.parameters).or_else(|| function.child(f.parameter))?;
     let first = if parameters.is(k.identifier) { parameters } else { parameters.named_child(0)? };
     let element = if first.is(k.required_parameter) { first.named_child(0)? } else { first };
@@ -199,7 +196,7 @@ fn mapped_entry<'t>(tag: Node<'t>) -> Option<RouteMap<'t>> {
     names.next().filter(|key| key.is(k.identifier) && key.text() == path.text())?;
     let value = names.next().filter(|value| value.is(k.identifier)).map(Node::text);
     let entries = Some(source).filter(|source| source.is(k.call_expression) && source.text_of(f.function) == Some("Object.entries"))?;
-    let array = entries.child(f.arguments)?.named_child(0).filter(|array| array.is(k.identifier))?.text();
+    let array = first_given(entries).filter(|array| array.is(k.identifier))?.text();
     let property = |value| shown_names(tag).find_map(|name| if name == value { Some("$value") } else { member_of(name, value) });
     Some(RouteMap { array, path_prop: "$key", component_prop: value.and_then(property), ..RouteMap::default() })
 }
@@ -348,15 +345,16 @@ fn functions_at_top<'t>(index: &Index<'t>) -> LookupMap<&'t str, Node<'t>> {
     let (k, f) = (kinds(), fields());
     let mut functions = LookupMap::new();
     for statement in index.tree.root().named_children() {
+        // The first part of an `export` that is no comment, a value or a decorator too: not what `declared_by` answers.
         let exported = || statement.named_children().find(|child| !child.is(k.comment));
         let Some(declaration) = (if statement.is(k.export_statement) { exported() } else { Some(statement) }) else { continue };
         if declaration.is(k.function_declaration) {
             if let Some(name) = declaration.text_of(f.name) {
                 functions.insert(name, declaration);
             }
-        } else if declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
-            for declarator in declaration.named_children().filter(|child| child.is(k.variable_declarator)) {
-                let function = declarator.child(f.value).filter(|value| value.is_one_of(&[k.arrow_function, k.function_expression]));
+        } else if declares_variables(declaration) {
+            for declarator in declarators(declaration) {
+                let function = declarator.child(f.value).filter(|value| is_function_expression(*value));
                 if let (Some(name), Some(function)) = (declarator.child_of(f.name, k.identifier), function) {
                     functions.insert(name.text(), function);
                 }

@@ -1,5 +1,6 @@
 //! What a module reads while it loads.
 
+use crate::shared::node_helpers::{declarators, declared_by, declares_variables};
 use file_tree::Node;
 use lookup::LookupMap;
 
@@ -84,13 +85,13 @@ fn run_with<'t>(node: Node<'t>, onto: &mut Vec<Node<'t>>) {
 // port: src/extractors/plugins/javascript/load-time.ts#declaredValue@d48a65795fa4
 fn declared_values<'t>(statement: Node<'t>, mut add: impl FnMut(&'t str, Node<'t>)) {
     let (k, f) = (kinds(), fields());
-    let declaration = if statement.is(k.export_statement) { statement.child(f.declaration).unwrap_or(statement) } else { statement };
+    let declaration = declared_by(statement).unwrap_or(statement);
     if is_function(declaration) || is_class(declaration) {
         if let Some(name) = declaration.text_of(f.name) {
             add(name, declaration);
         }
-    } else if declaration.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
-        for declarator in declaration.named_children().filter(|child| child.is(k.variable_declarator)) {
+    } else if declares_variables(declaration) {
+        for declarator in declarators(declaration) {
             let value = declarator.child(f.value).filter(|value| is_function(*value) || is_class(*value) || value.is(k.object));
             if let (Some(value), Some(name)) = (value, declarator.child_of(f.name, k.identifier)) {
                 add(name.text(), value);

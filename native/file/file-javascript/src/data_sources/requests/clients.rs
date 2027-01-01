@@ -1,5 +1,6 @@
 //! Requests that a library sends for a function of its own: Convex, RTK Query, `httpResource` of Angular, tRPC.
 
+use crate::node_utils::each_once;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
@@ -8,14 +9,16 @@ use model::without_space;
 use super::descriptors::held_literal;
 use super::facts::Trigger;
 use super::receivers::{is_verb, plain_chain};
-use super::urls::{each_once, is_hole, Urls};
+use super::urls::{is_hole, Urls};
 use super::{has_prop, literal_string, object_prop_value, resolve_url_arg};
 use crate::convex_data::{convex_db_access, convex_reference};
 use crate::data_sources::stores::{ds, option_string, refetch_binding, returned_values};
 use crate::data_sources::visit::Asked;
 use crate::index::Index;
 use crate::records::{DataSource, Text};
-use crate::shared::node_helpers::{enclosing_function_node, is_function, strip_quotes};
+use crate::shared::node_helpers::{
+    enclosing_function_node, first_argument, first_given, is_function, is_function_expression, strip_quotes, unwrap_parenthesized,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A call as a request, with nothing said yet of where it goes.
@@ -63,7 +66,7 @@ fn of_hook(name: &str) -> Option<String> {
 /// The path that a hook of the project is given in its options.
 fn path_of_hook<'t>(call: Node<'t>) -> Option<(Node<'t>, Text<'t>)> {
     let k = kinds();
-    let options = call.child(fields().arguments)?.named_children().find(|given| !given.is(k.comment)).filter(|options| options.is(k.object))?;
+    let options = first_argument(call).filter(|options| options.is(k.object))?;
     let path = option_string(options, &|key| matches!(key, "path" | "url"))?;
     js_regex!(r"^\/|^\$\{[\w$.]+\}\/").test(&*path).then_some((options, path))
 }
@@ -92,7 +95,7 @@ pub fn triggers<'t>(index: &Index<'t>) -> LookupMap<&'t str, Vec<Trigger<'t>>> {
         if path_of_hook(call).is_some() || (said.convex && convex_reference(call).is_some()) {
             continue;
         }
-        let scope = enclosing_function_node(index, declarator);
+        let scope = enclosing_function_node(declarator);
         let (start, end) = scope.map_or((0, usize::MAX), |scope| (scope.start(), scope.end()));
         triggers.entry(name.text()).or_default().push(Trigger { from: call.index(), hook, endpoint, start, end });
     }
@@ -149,7 +152,7 @@ fn declared_in_slice<'t>(index: &Index<'t>, call: Node<'t>, callee: Node<'t>, na
     let slice = index.slices();
     let endpoint = call.parent().filter(|pair| pair.is(k.pair)).and_then(|pair| pair.text_of(f.key)).filter(|key| !key.is_empty());
     let Some(endpoint) = endpoint.filter(|_| slice.slice && callee.child_of(f.object, k.identifier).is_some()) else { return false };
-    let stated = call.child(f.arguments).and_then(|given| given.named_child(0)).filter(|stated| stated.is(k.object));
+    let stated = first_given(call).filter(|stated| stated.is(k.object));
     let query = stated.and_then(|stated| {
         let is_query = |member: &Node| member.is(k.method_definition) && member.text_of(f.name) == Some("query");
         object_prop_value(stated, "query").or_else(|| stated.named_children().find(is_query))
@@ -157,14 +160,14 @@ fn declared_in_slice<'t>(index: &Index<'t>, call: Node<'t>, callee: Node<'t>, na
     let (mut paths, mut verb) = (Vec::new(), None);
     for value in query.filter(|query| is_function(*query)).into_iter().flat_map(|query| returned_values(index, query)) {
         let object = Some(value).filter(|value| value.is(k.object));
-        let written = literal_string(index, object.map_or(Some(value), |object| object_prop_value(object, "url")));
+        let written = literal_string(object.map_or(Some(value), |object| object_prop_value(object, "url")));
         let urls = match (written, object) {
             (Some(written), _) => vec![written],
             (None, Some(object)) => Urls::of(index).of_key(object, "url"),
             (None, None) => Urls::of(index).urls_of(value, false),
         };
         paths.extend(urls.into_iter().filter(|url| !is_hole(url)));
-        verb = verb.or_else(|| object.and_then(|object| literal_string(index, object_prop_value(object, "method"))));
+        verb = verb.or_else(|| object.and_then(|object| literal_string(object_prop_value(object, "method"))));
     }
     let base = slice.base.trim_end_matches('/');
     let mut targets = each_once(paths.into_iter().map(|path| {
@@ -221,15 +224,15 @@ pub fn http_resource_call<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mu
     if !is_named(asked) || !callee.is_some_and(|callee| callee.is(k.identifier) && index.request_facts().is_resource(index, callee.text())) {
         return false;
     }
-    let mut value = asked.call.child(f.arguments).and_then(|given| given.named_children().find(|given| !given.is(k.comment)));
-    if let Some(function) = value.filter(|value| value.is_one_of(&[k.arrow_function, k.function_expression])) {
+    let mut value = first_argument(asked.call);
+    if let Some(function) = value.filter(|value| is_function_expression(*value)) {
         value = function.child(f.body);
         if let Some(body) = value.filter(|body| body.is(k.statement_block)) {
             let mut returns = body.named_children().filter(|statement| statement.is(k.return_statement));
             value = returns.next().filter(|_| returns.next().is_none()).and_then(|returned| returned.named_child(0));
         }
     }
-    value = value.and_then(|value| value.under(&[k.parenthesized_expression]));
+    value = value.and_then(unwrap_parenthesized);
     let mut verb: Text = "get".into();
     if let Some(options) = value.filter(|value| value.is(k.object)) {
         if has_prop(options, "method") {

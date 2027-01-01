@@ -27,6 +27,12 @@ pub fn strip_quotes(text: &str) -> &str {
     }
 }
 
+/// A key without a quote before it and one behind it: `replace(/^['"]|['"]$/g, "")`.
+pub fn without_quote_marks(key: &str) -> &str {
+    let key = key.strip_prefix(['\'', '"']).unwrap_or(key);
+    key.strip_suffix(['\'', '"']).unwrap_or(key)
+}
+
 /// Where the comments of a tree stand, in order.
 ///
 // port: src/extractors/shared/node-helpers.ts#commentsOf@1027c514f6c6
@@ -41,13 +47,6 @@ pub fn comments_of(index: &Index) -> Vec<(usize, usize)> {
     spans
 }
 
-/// Whether a child is code: a comment stands among the children wherever one is written, between the parts of a chain too.
-///
-// port: src/extractors/shared/node-helpers.ts#isCode@c308577a650a
-pub fn is_code(node: Node) -> bool {
-    !node.is_one_of(&[kinds().comment, kinds().html_comment])
-}
-
 /// The text of a node without the comments in it. A comment goes with the white space on one side of it, so that one on a line
 /// of its own takes the line along, and two words that it alone kept apart stay apart.
 ///
@@ -60,7 +59,7 @@ pub fn code_text<'t>(index: &Index<'t>, node: Node<'t>) -> Text<'t> {
 ///
 // port: src/extractors/shared/node-helpers.ts#codeOfSpan@71ac2f9fd02e
 // port: src/extractors/shared/node-helpers.ts#MAY_HOLD_COMMENT@de065aa5c509
-pub fn code_of_span<'t>(index: &Index<'t>, start: usize, end: usize) -> Text<'t> {
+fn code_of_span<'t>(index: &Index<'t>, start: usize, end: usize) -> Text<'t> {
     let text = &index.text[start..end];
     if !js_regex!(r"\/[/*]|#|<!--|\(\*|\{").test(text) {
         return text.into();
@@ -112,17 +111,40 @@ pub fn is_function(node: Node) -> bool {
     ])
 }
 
+/// A function that is written as a value and has no `*`.
+///
+// port: src/extractors/plugins/javascript/wrapped-functions.ts#FUNCTION_EXPRESSIONS@abc52f5e76ab
+// port: src/extractors/plugins/javascript/reactive-cells.ts#FUNCTION_VALUES@81aeb1f71a69
+// port: src/extractors/plugins/javascript/routes/verb-shapes.ts#FUNCTION_NODE_TYPES@4e385de179ba
+// port: src/extractors/plugins/javascript/test-cases.ts#isFunction@791ac3538f96
+pub fn is_function_expression(node: Node) -> bool {
+    node.is_one_of(&[kinds().arrow_function, kinds().function_expression])
+}
+
 /// The function that a node stands in, nothing at the top of a module.
 ///
 // port: src/extractors/shared/node-helpers.ts#enclosingFunctionNode@892057491e10
-pub fn enclosing_function_node<'t>(_: &Index<'t>, node: Node<'t>) -> Option<Node<'t>> {
+pub fn enclosing_function_node<'t>(node: Node<'t>) -> Option<Node<'t>> {
     node.around().find(|node| is_function(*node))
+}
+
+/// The parameters of a function: its list, or the one name before the arrow.
+///
+// port: src/extractors/plugins/javascript/angularjs.ts#paramsOf@2411c4024d31
+pub fn parameter_list(function: Node<'_>) -> Option<Node<'_>> {
+    function.child(fields().parameters).or_else(|| function.child(fields().parameter))
+}
+
+/// The first parameter of a function, as it is written.
+pub fn first_parameter(function: Node<'_>) -> Option<Node<'_>> {
+    let list = function.child(fields().parameters);
+    list.and_then(|list| list.named_child(0)).or_else(|| function.child(fields().parameter))
 }
 
 /// The names that a function binds as parameters, in their order. One that is taken apart is empty.
 ///
 // port: src/extractors/shared/node-helpers.ts#paramNames@49fce24bb8b7
-pub fn param_names<'t>(_: &Index<'t>, function: Node<'t>) -> Vec<Text<'t>> {
+pub fn param_names<'t>(function: Node<'t>) -> Vec<Text<'t>> {
     let (k, f) = (kinds(), fields());
     if let Some(single) = function.child(f.parameter) {
         return vec![single.text().into()];
@@ -140,45 +162,137 @@ pub fn param_names<'t>(_: &Index<'t>, function: Node<'t>) -> Vec<Text<'t>> {
 // port: src/extractors/plugins/javascript/routes/cdk.ts#args@d9a14ab40528
 // port: src/extractors/plugins/javascript/entry-points.ts#args@d9a14ab40528
 // port: src/extractors/plugins/javascript/routes/graphql-code-first.ts#args@d9a14ab40528
+// port: src/extractors/plugins/javascript/di-bindings.ts#argsOf@22bc84a9dd85
+// port: src/extractors/plugins/javascript/routes/express-mounted-routers.ts#argsOf@d9a14ab40528
 pub fn given(call: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     call.child(fields().arguments).into_iter().flat_map(Node::named_children)
+}
+
+/// The first of them.
+///
+// port: src/extractors/plugins/javascript/routes/tanstack-router.ts#firstArg@804e55192640
+pub fn first_given(call: Node<'_>) -> Option<Node<'_>> {
+    call.child(fields().arguments)?.named_child(0)
+}
+
+/// The children of a node that are no comments.
+pub fn parts_of(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    node.named_children().filter(|part| !part.is(kinds().comment))
+}
+
+/// What a call is given, without the comments between.
+///
+// port: src/extractors/plugins/javascript/reactive-cells.ts#argumentsOf@acb37698c999
+pub fn arguments_of(call: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    call.child(fields().arguments).into_iter().flat_map(parts_of)
+}
+
+/// The first argument of a call.
+///
+// port: src/extractors/plugins/javascript/held-functions.ts#firstArgument@0b01f54004a1
+pub fn first_argument(call: Node<'_>) -> Option<Node<'_>> {
+    arguments_of(call).next()
 }
 
 /// The expression under `x as T`, `x satisfies T`, `(x)` and `x!`.
 ///
 // port: src/extractors/shared/node-helpers.ts#unwrapExpression@aa54fa79b568
-pub fn unwrap_expression<'t>(_: &Index<'t>, node: Option<Node<'t>>) -> Option<Node<'t>> {
+// port: src/extractors/plugins/javascript/library-callbacks.ts#unwrap@585d4c60bbc5
+// port: src/extractors/plugins/javascript/library-callbacks.ts#WRAPPERS@271bc0736f60
+// port: src/extractors/plugins/javascript/member-values.ts#WRAPPERS@271bc0736f60
+// port: src/extractors/plugins/javascript/functions-classes.ts#unwrapValue@b1b2be830818
+// port: src/extractors/plugins/javascript/functions-classes.ts#VALUE_WRAPPERS@84150f05f121
+pub fn unwrap_expression<'t>(node: Option<Node<'t>>) -> Option<Node<'t>> {
     let k = kinds();
     node?.under(&[k.as_expression, k.satisfies_expression, k.parenthesized_expression, k.non_null_expression])
+}
+
+/// The expression under `x as T`, `x satisfies T` and `(x)`, not under `x!`.
+// port: src/extractors/plugins/javascript/functions-classes.ts#typeOnlyUnwrapped@fe88ef9c7ed5
+pub fn untyped(value: Node<'_>) -> Option<Node<'_>> {
+    value.under(&[kinds().as_expression, kinds().satisfies_expression, kinds().parenthesized_expression])
 }
 
 /// The expression in parentheses.
 ///
 // port: src/extractors/shared/node-helpers.ts#unwrapParenthesized@02d1d5d797e2
+// port: src/extractors/plugins/javascript/value-capture.ts#unparenthesized@1a14012aa321
 pub fn unwrap_parenthesized(node: Node<'_>) -> Option<Node<'_>> {
     node.under(&[kinds().parenthesized_expression])
+}
+
+/// What stands in one pair of parentheses, or the node itself.
+pub fn without_brackets(node: Node<'_>) -> Option<Node<'_>> {
+    if node.is(kinds().parenthesized_expression) {
+        node.named_child(0)
+    } else {
+        Some(node)
+    }
+}
+
+/// Whether an object or a list takes in another one: `{ ...club }`.
+pub fn has_spread(node: Node) -> bool {
+    node.named_children().any(|member| member.is(kinds().spread_element))
+}
+
+/// What an assignment, `+=` or `++` gives a value.
+pub fn written_target(node: Node<'_>) -> Option<Node<'_>> {
+    let (k, f) = (kinds(), fields());
+    if node.is(k.update_expression) {
+        return node.child(f.argument);
+    }
+    node.child(f.left).filter(|_| node.is_one_of(&[k.assignment_expression, k.augmented_assignment_expression]))
+}
+
+/// What a statement declares, exported or not. An `export` of something else declares nothing.
+pub fn declared_by(statement: Node<'_>) -> Option<Node<'_>> {
+    if statement.is(kinds().export_statement) {
+        statement.child(fields().declaration)
+    } else {
+        Some(statement)
+    }
+}
+
+/// `let`, `const` or `var`.
+pub fn declares_variables(node: Node) -> bool {
+    node.is_one_of(&[kinds().lexical_declaration, kinds().variable_declaration])
+}
+
+/// The variables of such a statement: a name or a pattern each, with its value.
+pub fn declarators(declaration: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    declaration.named_children().filter(|child| child.is(kinds().variable_declarator))
 }
 
 /// The text of a string literal, also under `as const`, `satisfies`, parentheses and `!`. With `holes` a template that has some
 /// is one too, as it is written, and with `replace` what stands under `.replace('{id}', id)`.
 ///
 // port: src/extractors/shared/node-helpers.ts#literalString@eb1c135569ca
-pub fn literal_string<'t>(index: &Index<'t>, node: Option<Node<'t>>, holes: bool, replace: bool) -> Option<Text<'t>> {
+pub fn literal_string<'t>(node: Option<Node<'t>>, holes: bool, replace: bool) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
-    let mut node = unwrap_expression(index, node)?;
+    let mut node = unwrap_expression(node)?;
     while replace && node.is(k.call_expression) {
         let callee = node.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("replace"));
         let Some(callee) = callee else { break };
-        node = unwrap_expression(index, callee.child(f.object))?;
+        node = unwrap_expression(callee.child(f.object))?;
     }
     let is_whole = || holes || !node.named_children().any(|part| part.is(k.template_substitution));
     (node.is(k.string) || (node.is(k.template_string) && is_whole())).then(|| strip_quotes(node.text()).into())
 }
 
+/// The text of a string literal that has no holes.
+///
+// port: src/extractors/plugins/javascript/cdk-resources.ts#str@82cb30920ce3
+// port: src/extractors/plugins/javascript/routes/cdk.ts#str@82cb30920ce3
+// port: src/extractors/plugins/javascript/dev-proxies.ts#stringValue@290b6bb84ae8
+// port: src/extractors/plugins/javascript/kubb.ts#stringOf@290b6bb84ae8
+pub fn plain_string(node: Option<Node<'_>>) -> Option<Text<'_>> {
+    literal_string(node, false, false)
+}
+
 /// The word that says who may use a declaration.
 ///
 // port: src/extractors/shared/node-helpers.ts#getVisibility@431e522dde24
-pub fn get_visibility<'t>(_: &Index<'t>, node: Node<'t>) -> Option<&'static str> {
+pub fn get_visibility<'t>(node: Node<'t>) -> Option<&'static str> {
     let f = fields();
     // The word stands in the head, before the name or the body, never in a member: a public class with a private field is public.
     let end = node.child(f.name).or_else(|| node.child(f.body));
@@ -196,7 +310,7 @@ pub fn get_visibility<'t>(_: &Index<'t>, node: Node<'t>) -> Option<&'static str>
 /// between two of them is part of the run, any other named node ends it.
 ///
 // port: src/extractors/shared/node-helpers.ts#extractJsDecorators@4098695074eb
-pub fn extract_js_decorators<'t>(_: &Index<'t>, node: Node<'t>) -> Vec<Text<'t>> {
+pub fn extract_js_decorators<'t>(node: Node<'t>) -> Vec<Text<'t>> {
     let before = std::iter::successors(node.previous_named_sibling(), |sibling| sibling.previous_named_sibling());
     let run = before.take_while(|sibling| sibling.is_one_of(&[kinds().decorator, kinds().comment])).filter(|sibling| sibling.is(kinds().decorator));
     let written = |decorator: Node<'t>| {
@@ -212,6 +326,13 @@ pub fn extract_js_decorators<'t>(_: &Index<'t>, node: Node<'t>) -> Vec<Text<'t>>
 mod tests {
     use super::*;
     use crate::testkit::{at, first, with_tree};
+
+    #[test]
+    fn a_key_loses_one_quote_at_each_end() {
+        for text in ["'club'", "\"club\"", "club", "'club", "club\"", "''club''", "'", "''", "", "🏆'"] {
+            assert_eq!(without_quote_marks(text), js_regex!(r#"^['"]|['"]$"#, "g").replace(text, ""), "{text}");
+        }
+    }
 
     #[test]
     fn the_code_of_a_node_has_no_comments() {
@@ -235,7 +356,7 @@ mod tests {
         ] {
             with_tree(&format!("kick({text})"), |index| {
                 let given = first(index, kinds().arguments).named_child(0);
-                assert_eq!(literal_string(index, given, holes, replace).as_deref(), expected, "{text}");
+                assert_eq!(literal_string(given, holes, replace).as_deref(), expected, "{text}");
             });
         }
     }
@@ -247,9 +368,9 @@ mod tests {
                 .named_children()
                 .filter(|member| member.is_one_of(&[kinds().public_field_definition, kinds().method_definition]))
                 .collect();
-            assert_eq!(members.iter().map(|member| get_visibility(index, *member)).collect::<Vec<_>>(), [Some("public"), Some("private"), None]);
-            assert_eq!(extract_js_decorators(index, members[1]), ["On('goal')", "Once()"]);
-            assert!(extract_js_decorators(index, members[2]).is_empty());
+            assert_eq!(members.iter().map(|member| get_visibility(*member)).collect::<Vec<_>>(), [Some("public"), Some("private"), None]);
+            assert_eq!(extract_js_decorators(members[1]), ["On('goal')", "Once()"]);
+            assert!(extract_js_decorators(members[2]).is_empty());
         });
     }
 
@@ -257,8 +378,8 @@ mod tests {
     fn a_function_has_its_names_and_the_one_around_it() {
         with_tree("function kick(ball, { far }: Aim, hard = 1, ...rest) { return ball + 0; }", |index| {
             let function = first(index, kinds().function_declaration);
-            assert_eq!(param_names(index, function)[0], "ball");
-            assert!(enclosing_function_node(index, at(index, "ball + 0")) == Some(function) && enclosing_function_node(index, function).is_none());
+            assert_eq!(param_names(function)[0], "ball");
+            assert!(enclosing_function_node(at(index, "ball + 0")) == Some(function) && enclosing_function_node(function).is_none());
         });
     }
 }

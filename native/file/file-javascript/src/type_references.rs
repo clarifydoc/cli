@@ -180,7 +180,7 @@ struct Scope<'t> {
 ///
 // port: src/extractors/plugins/javascript/type-references.ts#extractTsTypeReferences@0fa73e3a5b0e
 // port: src/extractors/plugins/javascript/type-references.ts#walkTsLike@bed9c95287f2
-pub fn extract_ts_type_references<'t>(index: &Index<'t>) -> Vec<NamedType<'t>> {
+fn extract_ts_type_references<'t>(index: &Index<'t>) -> Vec<NamedType<'t>> {
     let (k, f, o) = (kinds(), fields(), own::kinds());
     // port: src/extractors/plugins/javascript/type-references.ts#GENERIC_SCOPES@0cbb0f6caa9d
     let generic = [
@@ -212,8 +212,8 @@ pub fn extract_ts_type_references<'t>(index: &Index<'t>) -> Vec<NamedType<'t>> {
         }
         let binds = node.kind() == k.variable_declarator || node.is_one_of(&casts);
         let placeholders = match binds {
-            true => type_binder_names(index, stated_type(node)),
-            false if node.is_one_of(&generic) => type_parameter_names_of(index, node),
+            true => type_binder_names(stated_type(node)),
+            false if node.is_one_of(&generic) => type_parameter_names_of(node),
             false => Vec::new(),
         };
         let (symbol, class) = scopes.last().map_or((None, None), |scope| (scope.symbol, scope.class));

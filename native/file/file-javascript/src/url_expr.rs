@@ -2,7 +2,6 @@
 
 use file_tree::Node;
 
-use crate::index::Index;
 use crate::records::Text;
 use crate::shared::node_helpers::{strip_quotes, unwrap_expression};
 use crate::syntax::{fields, kinds, Steps};
@@ -36,7 +35,7 @@ type Part = (Option<String>, bool);
 ///
 // port: src/extractors/plugins/javascript/url-expr.ts#renderUrlExpr@6a3344bb6438
 // port: src/extractors/plugins/javascript/url-expr.ts#hasLiteral@e0b43fb5f502
-pub fn render_url_expr<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<Text<'t>> {
+pub fn render_url_expr<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let mut steps = vec![Step::Read(node?)];
     let mut parts: Vec<Part> = Vec::new();
@@ -50,7 +49,7 @@ pub fn render_url_expr<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<
                 add(left, right)
             }
             Step::Wrapped => (parts.pop().unwrap_or_default().0, false),
-            Step::Read(written) => match unwrap_expression(index, Some(written)) {
+            Step::Read(written) => match unwrap_expression(Some(written)) {
                 Some(node) if node != written => {
                     steps.extend([Step::Wrapped, Step::Read(node)]);
                     continue;
@@ -114,7 +113,7 @@ mod tests {
     fn address(expression: &str) -> Option<String> {
         with_tree(&format!("kick({expression})"), |index| {
             let list = first(index, kinds().arguments);
-            render_url_expr(index, list.named_child(0)).map(Text::into_owned)
+            render_url_expr(list.named_child(0)).map(Text::into_owned)
         })
     }
 

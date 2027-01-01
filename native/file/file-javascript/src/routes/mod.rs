@@ -70,7 +70,7 @@ pub fn extract_routes<'t>(index: &Index<'t>) -> (Vec<Route<'t>>, Vec<RouteFact<'
             azure_functions::visit_azure_function(index, node, &mut objects);
         }
         react_router::visit_react_router_route(index, node, &mut react, &mut facts);
-        nestjs::visit_nestjs_route(index, node, &mut nest, &mut facts);
+        nestjs::visit_nestjs_route(index, node, &mut nest);
         vue_router::visit_vue_router_route(index, node, &mut vue, &mut facts);
         if may_be_angular_js {
             angularjs::visit_angular_js_route(index, node, &mut vue);

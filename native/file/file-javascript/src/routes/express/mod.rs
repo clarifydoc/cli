@@ -23,12 +23,12 @@ use file_tree::Node;
 use crate::block_scope::NameSet;
 use crate::index::Index;
 use crate::records::{RequestParam, Route, RouteFact, Text};
-use crate::shared::node_helpers::{enclosing_function_node, param_names};
+use crate::shared::node_helpers::{enclosing_function_node, is_function_expression, param_names};
 use crate::syntax::{fields, kinds, Steps};
 
 pub use chains::is_hono;
 pub use middleware::{composed_middleware, guard_of, is_authenticate, named_callees};
-pub use paths::{is_route_path, join_prefix, regex_route_paths};
+pub use paths::{is_route_path, join_prefix};
 pub use registration::{handler_parameters, inline_handler_params, method_of, validated_body};
 
 /// What a route was registered with, for the guards and the mounts of its router.
@@ -211,9 +211,9 @@ pub fn small(text: &str) -> Cow<'_, str> {
 /// Whether a function has a parameter of this name with the type of a router: `function registerClubs(router: Router)`.
 ///
 // port: src/extractors/plugins/javascript/routes/express.ts#typedRouterParam@d70cadbfc59d
-fn is_typed_router<'t>(index: &Index<'t>, call: Node<'t>, name: &str) -> bool {
+fn is_typed_router<'t>(call: Node<'t>, name: &str) -> bool {
     let f = fields();
-    let list = enclosing_function_node(index, call).and_then(|function| function.child(f.parameters));
+    let list = enclosing_function_node(call).and_then(|function| function.child(f.parameters));
     let is_router = |written: &str| js_regex::js_regex!(r"^\??\s*:\s*(?:express\.)?I?Router$").test(written);
     list.is_some_and(|list| list.named_children().any(|given| given.text_of(f.pattern) == Some(name) && given.text_of(f.type_name).is_some_and(is_router)))
 }
@@ -224,17 +224,17 @@ fn is_typed_router<'t>(index: &Index<'t>, call: Node<'t>, name: &str) -> bool {
 // port: src/extractors/plugins/javascript/routes/express.ts#heldFromImportedCall@70586fa190da
 fn is_held_from_import<'t>(index: &Index<'t>, call: Node<'t>, name: &str) -> bool {
     let (k, f) = (kinds(), fields());
-    let Some(function) = enclosing_function_node(index, call).filter(|_| *index.reads_as_express()) else { return false };
+    let Some(function) = enclosing_function_node(call).filter(|_| *index.reads_as_express()) else { return false };
     let is_imported_call = |call: Node<'t>| {
         let Some(callee) = call.child(f.function).filter(|_| call.is(k.call_expression)) else { return false };
         let head = if callee.is(k.member_expression) { callee.child(f.object) } else { Some(callee) };
         head.is_some_and(|head| head.is(k.identifier) && index.relative_bindings().names.contains(head.text()))
     };
-    if let Some(arguments) = function.parent().filter(|holder| holder.is(k.arguments) && super::verb_shapes::is_function_value(function)) {
-        return param_names(index, function).iter().any(|parameter| parameter == name) && arguments.parent().is_some_and(is_imported_call);
+    if let Some(arguments) = function.parent().filter(|holder| holder.is(k.arguments) && is_function_expression(function)) {
+        return param_names(function).iter().any(|parameter| parameter == name) && arguments.parent().is_some_and(is_imported_call);
     }
     let held = index.held_routers().of(function, || {
-        let is_own = |node: &Node<'t>| enclosing_function_node(index, *node).is_some_and(|around| around == function);
+        let is_own = |node: &Node<'t>| enclosing_function_node(*node).is_some_and(|around| around == function);
         let returns = index.below(function, k.return_statement).filter(is_own);
         let returned: NameSet = returns.filter_map(|statement| statement.named_child(0)).filter(|value| value.is(k.identifier)).map(Node::text).collect();
         let mut held = NameSet::default();

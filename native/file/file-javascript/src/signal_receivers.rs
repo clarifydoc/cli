@@ -1,27 +1,27 @@
 //! Signals of Angular that a call reads its receiver from.
 
+use crate::shared::node_helpers::first_given;
 use file_tree::Node;
 use js_regex::js_regex;
 use model::trim;
 
 use crate::di::{container_lookup, names_receiver_type, InjectedType};
-use crate::index::Index;
 use crate::syntax::{fields, kinds, Steps};
 
 /// The type of what a call is made on where that is what a signal holds: `ClubService` for `this.clubs().rename(…)` with
 /// `clubs = input.required<ClubService>()`. A field that states no type, and one that is no signal, says nothing.
 ///
 // port: src/extractors/plugins/javascript/signal-receivers.ts#signalReceiverTypeOfCall@c8ffdf7d9aa7
-pub fn signal_receiver_type_of_call<'t>(index: &Index<'t>, call: Node<'t>) -> Option<InjectedType<'t>> {
+pub fn signal_receiver_type_of_call<'t>(call: Node<'t>) -> Option<InjectedType<'t>> {
     let (k, f) = (kinds(), fields());
     let callee = call.child_of(f.function, k.member_expression).filter(|_| call.is(k.call_expression))?;
-    signal_receiver_type(index, callee.child_of(f.object, k.call_expression)?)
+    signal_receiver_type(callee.child_of(f.object, k.call_expression)?)
 }
 
 /// The type that the field of `this.clubs()` holds. A plain `clubs()` calls a function.
 ///
 // port: src/extractors/plugins/javascript/signal-receivers.ts#signalReceiverType@11a587b059b6
-fn signal_receiver_type<'t>(index: &Index<'t>, read: Node<'t>) -> Option<InjectedType<'t>> {
+fn signal_receiver_type<'t>(read: Node<'t>) -> Option<InjectedType<'t>> {
     let (k, f) = (kinds(), fields());
     if read.child(f.arguments).is_some_and(|arguments| arguments.named_child_count() > 0) {
         return None;
@@ -32,7 +32,7 @@ fn signal_receiver_type<'t>(index: &Index<'t>, read: Node<'t>) -> Option<Injecte
     let body = read.around().find(|around| around.is(k.class_body))?;
     let is_named = |member: &Node<'t>| member.child(f.name).or_else(|| member.child(f.property)).is_some_and(|word| word.text() == name);
     let member = body.named_children().find(|member| member.is_one_of(&[k.public_field_definition, k.field_definition]) && is_named(member))?;
-    annotated_signal(member.child(f.type_name)).or_else(|| created_signal(index, member.child(f.value)))
+    annotated_signal(member.child(f.type_name)).or_else(|| created_signal(member.child(f.value)))
 }
 
 /// The type in the annotation of a field: `clubs: Signal<ClubService>`.
@@ -53,7 +53,7 @@ fn annotated_signal(annotation: Option<Node<'_>>) -> Option<InjectedType<'_>> {
 ///
 // port: src/extractors/plugins/javascript/signal-receivers.ts#createdSignal@36027124f89f
 // port: src/extractors/plugins/javascript/signal-receivers.ts#SIGNAL_FACTORIES@95ad0c6c445f
-fn created_signal<'t>(index: &Index<'t>, value: Option<Node<'t>>) -> Option<InjectedType<'t>> {
+fn created_signal<'t>(value: Option<Node<'t>>) -> Option<InjectedType<'t>> {
     let (k, f) = (kinds(), fields());
     let call = value?.under(&[k.parenthesized_expression, k.as_expression, k.non_null_expression]).filter(|call| call.is(k.call_expression))?;
     if !js_regex!(r"^(?:signal|input|input\.required|model|model\.required|computed|linkedSignal)$").test(call.text_of(f.function)?) {
@@ -63,15 +63,15 @@ fn created_signal<'t>(index: &Index<'t>, value: Option<Node<'t>>) -> Option<Inje
     if stated.is_some() {
         return stated;
     }
-    let first = call.child(f.arguments)?.named_child(0)?;
+    let first = first_given(call)?;
     if first.is(k.call_expression) {
-        return container_lookup(index, first);
+        return container_lookup(first);
     }
     let mut result = first.child(f.body).filter(|_| first.is(k.arrow_function))?;
     if result.is(k.statement_block) {
         result = model::only(result.named_children().filter(|statement| statement.is(k.return_statement)))?.named_child(0)?;
     }
-    container_lookup(index, result).filter(|_| result.is(k.call_expression))
+    container_lookup(result).filter(|_| result.is(k.call_expression))
 }
 
 /// The one class that a type names, without `null` and `undefined`.
@@ -90,7 +90,7 @@ mod tests {
     /// The type of what `rename` is called on in a class with this field.
     fn holds(field: &str, call: &str) -> Option<String> {
         with_tree(&format!("class Page {{ {field}; save() {{ {call}; }} }}"), |index| {
-            signal_receiver_type_of_call(index, at(index, call)).map(|found| found.of.into_owned())
+            signal_receiver_type_of_call(at(index, call)).map(|found| found.of.into_owned())
         })
     }
 

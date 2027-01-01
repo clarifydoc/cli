@@ -7,7 +7,7 @@ use model::trim;
 
 use crate::index::Index;
 use crate::records::{BrowserNavigation, Text};
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{declarators, first_argument, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 mod parts {
@@ -38,7 +38,7 @@ pub fn extract_browser_navigations<'t>(index: &Index<'t>) -> Vec<BrowserNavigati
         if !is_driver {
             return None;
         }
-        let address = call.child(f.arguments)?.named_children().find(|argument| !argument.is(k.comment))?;
+        let address = first_argument(call)?;
         let written = if address.is(k.identifier) { constant_value(address) } else { path_text(address) }?;
         Some(BrowserNavigation { path: app_path(&written)?.into(), line: index.line(call) })
     };
@@ -98,7 +98,7 @@ fn constant_value<'t>(name: Node<'t>) -> Option<Text<'t>> {
             let is_exported = statement.is(k.export_statement);
             let declaration = if is_exported { statement.named_children().find(|child| child.is(k.lexical_declaration)) } else { Some(statement) };
             let Some(declaration) = declaration.filter(|found| found.is(k.lexical_declaration) && found.text().starts_with("const")) else { continue };
-            let mut bound = declaration.named_children().filter(|child| child.is(k.variable_declarator));
+            let mut bound = declarators(declaration);
             if let Some(bound) = bound.find(|declarator| declarator.text_of(f.name) == Some(name.text())) {
                 return bound.child(f.value).and_then(path_text);
             }

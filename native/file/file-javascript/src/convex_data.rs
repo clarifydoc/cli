@@ -1,11 +1,12 @@
 //! What a function of Convex reads and writes.
 
+use crate::node_utils::is_key;
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use model::without_space;
 
 use crate::records::Text;
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{first_given, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 pub struct ConvexReference<'t> {
@@ -13,7 +14,6 @@ pub struct ConvexReference<'t> {
     pub target: Text<'t>,
 }
 pub struct ConvexAccess<'t> {
-    pub op: Text<'t>,
     pub table: Option<Text<'t>>,
     /// `read` or `write`.
     pub access: &'static str,
@@ -64,7 +64,7 @@ pub fn convex_db_access<'t>(call: Node<'t>) -> Option<ConvexAccess<'t>> {
     // A chain can be long: what the method is called on is asked for first.
     let chain = callee.text_of(f.object).filter(|object| object.ends_with("db")).map(|_| without_space(callee.text()))?;
     let op = js_regex!(r"^(?:[\w$]+\.)?db\.(query|get|insert|patch|replace|delete)$").first_group(&*chain)?;
-    let first = call.child(f.arguments).and_then(|all| all.named_child(0));
+    let first = first_given(call);
     let table = match first {
         Some(name) if name.is_one_of(&[k.string, k.template_string]) => {
             // Any other text is for a client of something else: `db.query("SELECT …")`.
@@ -75,7 +75,7 @@ pub fn convex_db_access<'t>(call: Node<'t>) -> Option<ConvexAccess<'t>> {
         _ => None,
     };
     let access = if matches!(op, "query" | "get") { "read" } else { "write" };
-    Some(ConvexAccess { chain: format!("ctx.db.{op}").into(), op: op.to_owned().into(), table, access })
+    Some(ConvexAccess { chain: format!("ctx.db.{op}").into(), table, access })
 }
 
 /// The table that a key is of: from its check (`clubId: v.id("clubs")`), its type (`Id<"clubs">`) or the row it was made with.
@@ -85,7 +85,7 @@ fn table_of_id<'t>(call: Node<'t>, id: Node<'t>) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let text = exported_around(call)?.text();
     let name = if id.is(k.member_expression) { id.text_of(f.property) } else { id.is(k.identifier).then_some(id.text()) };
-    let name = escape(name.filter(|name| js_regex!(r"^[\w$]+$").test(*name))?);
+    let name = escape(name.filter(|name| is_key(name))?);
     let ways = [
         dynamic(&format!(r#"\b{name}\s*:\s*v\s*\.\s*(?:optional\s*\(\s*)?id\s*\(\s*["'](\w+)["']"#), ""),
         dynamic(&format!(r#"\b{name}\s*\??\s*:\s*Id\s*<\s*["'](\w+)["']\s*>"#), ""),
@@ -118,7 +118,7 @@ mod tests {
     fn accesses(text: &str) -> Vec<String> {
         with_tree(text, |index| {
             let calls = index.of(kinds().call_expression).filter_map(|call| convex_db_access(call));
-            calls.map(|call| format!("{} {} {} {}", call.chain, call.op, call.table.as_deref().unwrap_or("-"), call.access)).collect()
+            calls.map(|call| format!("{} {} {}", call.chain, call.table.as_deref().unwrap_or("-"), call.access)).collect()
         })
     }
 
@@ -140,14 +140,14 @@ const none = (ctx, id: Id<'clubs'>) => ctx.db.get(id);";
         assert_eq!(
             accesses(text),
             [
-                "ctx.db.insert insert players write",
-                "ctx.db.patch patch players write",
-                "ctx.db.delete delete clubs write",
-                "ctx.db.query query matches read",
-                "ctx.db.get get - read",
-                "ctx.db.get get - read",
-                "ctx.db.get get coaches read",
-                "ctx.db.get get - read"
+                "ctx.db.insert players write",
+                "ctx.db.patch players write",
+                "ctx.db.delete clubs write",
+                "ctx.db.query matches read",
+                "ctx.db.get - read",
+                "ctx.db.get - read",
+                "ctx.db.get coaches read",
+                "ctx.db.get - read"
             ]
         );
     }

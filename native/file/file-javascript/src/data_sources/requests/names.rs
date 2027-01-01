@@ -6,7 +6,7 @@ use lookup::LookupMap;
 use crate::index::Index;
 use crate::mentions::mentions;
 use crate::records::Text;
-use crate::shared::node_helpers::{enclosing_function_node, is_function};
+use crate::shared::node_helpers::{declares_variables, enclosing_function_node, first_given, is_function};
 use crate::shared::value_resolver::{fold_value, to_app_relative_url, FoldOptions};
 use crate::syntax::{fields, kinds, Steps};
 use crate::value_capture::ast_to_value_expr;
@@ -63,7 +63,7 @@ pub fn written<'t>(index: &Index<'t>) -> Written<'t> {
         if !is_declared {
             continue;
         }
-        let statement = node.parent().filter(|parent| parent.is_one_of(&[k.lexical_declaration, k.variable_declaration]));
+        let statement = node.parent().filter(|parent| declares_variables(*parent));
         if let Some(block) = statement.and_then(Node::parent).filter(|block| block.is_one_of(&[k.statement_block, k.program])) {
             written.of_blocks.entry((name.text(), block.index())).or_insert(node);
         }
@@ -129,7 +129,7 @@ pub fn address_of<'t>(index: &Index<'t>, name: &str, at: Node<'t>) -> Option<Res
 // port: src/extractors/plugins/javascript/data-sources.ts#UrlBindings.fold@06f481097835
 fn folded<'t>(index: &Index<'t>, value: Option<Node<'t>>) -> Option<ResolvedUrl<'t>> {
     let scope = index.request_facts().scope(index);
-    let folded = fold_value(&ast_to_value_expr(index, value, true), scope, FoldOptions::default());
+    let folded = fold_value(&ast_to_value_expr(value, true), scope, FoldOptions::default());
     let (url, base_env) = match folded.text? {
         Text::Borrowed(text) => {
             let address = to_app_relative_url(text);
@@ -145,7 +145,7 @@ fn folded<'t>(index: &Index<'t>, value: Option<Node<'t>>) -> Option<ResolvedUrl<
 
 /// What is written to a name in the function around a node, up to the node, and this function.
 pub fn written_before<'t>(index: &Index<'t>, name: &str, at: Node<'t>) -> Vec<Node<'t>> {
-    let function = enclosing_function_node(index, at);
+    let function = enclosing_function_node(at);
     let all = &index.request_facts().written(index).all;
     before(all.get(&(name, place_of(function))), at).to_vec()
 }
@@ -160,7 +160,7 @@ pub fn url_object_path<'t>(index: &Index<'t>, argument: Node<'t>) -> Option<Node
     let name = if argument.is(k.call_expression) {
         let callee = argument.child(f.function)?;
         if callee.is(k.identifier) && callee.text() == "String" {
-            argument.child(f.arguments)?.named_child(0)
+            first_given(argument)
         } else {
             member(callee, "toString")
         }

@@ -4,13 +4,11 @@ use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
-use super::parts::{
-    cell_path, chain_of, getter_of, groups, is_falsy, is_function_value, is_object_of, is_option, member_key, read_path, steps_path, whole, Callback, MUTATORS,
-};
+use super::parts::{cell_path, chain_of, getter_of, groups, is_falsy, is_object_of, is_option, member_key, read_path, steps_path, whole, Callback, MUTATORS};
 use super::{options_watchers, CellFacts, Cells, TemplateStatement, Trigger, Watch, WatchCallback, Write};
 use crate::index::Index;
 use crate::node_utils::is_name;
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{is_function_expression, unquoted, written_target};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The names in a component's other groups: a watcher of the same name is another function.
@@ -28,7 +26,7 @@ pub fn watch_of<'t>(index: &Index<'t>, member: Node<'t>, taken: &LookupSet<&str>
     let Some(key) = member_key(member).filter(|key| js_regex!(r"^[\w$]+(?:\.[\w$]+)*$").test(*key)) else { return Vec::new() };
     let is_named = is_name(key) && !taken.contains(key);
     let callback = |node: Node<'t>, direct: bool| {
-        if node.is(k.method_definition) || is_function_value(node) {
+        if node.is(k.method_definition) || is_function_expression(node) {
             let name = if direct && is_named { key.into() } else { format!("<watch@{}>", index.line(node)).into() };
             return Some(WatchCallback { name: Some(name), node: Some(node), callee: None });
         }
@@ -188,11 +186,6 @@ pub fn add_options_api<'t>(index: &Index<'t>, facts: &mut CellFacts<'t>, templat
             }
         }
     }
-}
-
-/// What an assignment, `+=` or `++` gives a value.
-pub fn written_target(node: Node<'_>) -> Option<Node<'_>> {
-    node.child(if node.is(kinds().update_expression) { fields().argument } else { fields().left })
 }
 
 /// Whether an assignment only switches something off.

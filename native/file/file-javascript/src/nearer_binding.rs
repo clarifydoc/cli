@@ -3,17 +3,16 @@
 //! `clubs.forEach((club) => club.save())` inside `run(club: Garage)` is a call on the parameter of the callback. The scopes are
 //! read from the call upward, so only those around it count.
 
+use crate::shared::node_helpers::{declarators, parameter_list};
 use file_tree::Node;
 use model::collection_element::collection_element_text;
 
-use crate::block_scope::{
-    declaration_at, declarators_in, declarators_of, declared_in, head_binds, is_boundary, is_symbol_boundary, parameter_list, parameters_of, vars_of,
-};
+use crate::block_scope::{declaration_at, declarators_in, declarators_of, declared_in, head_binds, is_boundary, is_symbol_boundary, parameters_of, vars_of};
 use crate::di::{bare_type_name, expression_type, stated_name};
 use crate::element_types::{hands_element, keeps_elements};
 use crate::functions_classes::bodies::member_chain_text;
 use crate::index::Index;
-use crate::node_utils::is_name;
+use crate::node_utils::{is_capital, is_dotted, is_name};
 use crate::records::Text;
 use crate::shared::call_graph::call_chain_text;
 use crate::syntax::{fields, kinds, Steps};
@@ -217,7 +216,7 @@ fn declaration_stated<'t>(index: &Index<'t>, declarators: impl IntoIterator<Item
     if value.is(k.new_expression) {
         return NearerReceiver::typed(value.text_of(f.constructor).map(bare_type_name).filter(|class| is_class_path(class)).map(Text::Borrowed));
     }
-    if let Some(cast) = expression_type(index, value).filter(|cast| !cast.of.is_empty()) {
+    if let Some(cast) = expression_type(value).filter(|cast| !cast.of.is_empty()) {
         return NearerReceiver::typed(cast.qualifier.is_none().then_some(cast.of));
     }
     let is_awaited = value.is(k.await_expression);
@@ -228,7 +227,7 @@ fn declaration_stated<'t>(index: &Index<'t>, declarators: impl IntoIterator<Item
 
 /// Names with dots between them, of which the last begins with a capital: `League.Club`.
 fn is_class_path(text: &str) -> bool {
-    text.split('.').all(is_name) && text.rsplit('.').next().is_some_and(|last| last.starts_with(|first: char| first.is_ascii_uppercase()))
+    is_dotted(text) && text.rsplit('.').next().is_some_and(is_capital)
 }
 
 /// What the head of a loop states of a variable that it binds.
@@ -237,7 +236,7 @@ fn is_class_path(text: &str) -> bool {
 fn loop_stated<'t>(index: &Index<'t>, head: Node<'t>, name: &str, spelled: Spelled<'_, 't>) -> NearerReceiver<'t> {
     let (k, f) = (kinds(), fields());
     if head.is(k.for_statement) {
-        let declarators = head.child(f.initializer).into_iter().flat_map(Node::named_children).filter(|declarator| declarator.is(k.variable_declarator));
+        let declarators = head.child(f.initializer).into_iter().flat_map(declarators);
         return declaration_stated(index, declarators, name, spelled);
     }
     if head.text_of(f.left) != Some(name) || head.text_of(f.operator) != Some("of") {
@@ -249,7 +248,7 @@ fn loop_stated<'t>(index: &Index<'t>, head: Node<'t>, name: &str, spelled: Spell
 /// The name that the receiver of a call begins with: `club` of `club?.coach.rest`. Nothing where it is no plain name.
 ///
 // port: src/extractors/shared/nearer-binder.ts#receiverHead@0640f2214e46
-pub fn receiver_head(call: &str) -> Option<&str> {
+fn receiver_head(call: &str) -> Option<&str> {
     // Without a dot the last unit is left out, as it is where the name ends there.
     let head = call.find('.').map_or_else(|| model::first_units(call, js_regex::units(call).saturating_sub(1)), |dot| call[..dot].trim_end_matches(['?', '!']));
     Some(head).filter(|head| is_name(head) && !matches!(*head, "this" | "super"))

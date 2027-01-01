@@ -1,5 +1,6 @@
 //! Classes that are written as functions with a prototype.
 
+use crate::shared::node_helpers::{first_given, given, without_quote_marks};
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
@@ -8,9 +9,8 @@ use model::without_space;
 use crate::functions_classes::origins::PrototypeClass;
 use crate::functions_classes::reader::parse_js_arrow_or_expr;
 use crate::index::Index;
-use crate::node_utils::is_name;
+use crate::node_utils::{is_capital, is_name};
 use crate::records::{Class, Text};
-use crate::server_listens::without_quotes;
 use crate::syntax::{fields, kinds, Steps};
 
 /// A member of such a class.
@@ -99,7 +99,7 @@ impl<'t> Reading<'_, 't> {
                 self.declared.entry(name).or_insert(declaration);
             }
             let function = if is_function { Some(declaration) } else { declaration.child_of(f.value, k.function_expression) };
-            let Some(function) = function.filter(|_| name.starts_with(|first: char| first.is_ascii_uppercase())) else { continue };
+            let Some(function) = function.filter(|_| is_capital(name)) else { continue };
             if !self.places.contains_key(name) {
                 self.places.insert(name, self.constructors.len());
                 self.constructors.push(Constructor { name, function, members: Vec::new(), base: None, is_class: false });
@@ -179,10 +179,10 @@ impl<'t> Reading<'_, 't> {
         if call.text_of(f.function) != Some("Object.defineProperty") || object_is_shadowed(call) {
             return;
         }
-        let mut arguments = call.child(f.arguments).into_iter().flat_map(Node::named_children);
+        let mut arguments = given(call);
         let (Some(of), Some(name), Some(descriptor)) = (arguments.next(), arguments.next(), arguments.next()) else { return };
         let Some(owner) = self.owner(Some(of)) else { return };
-        let Some(name) = Some(name).filter(|name| name.is(k.string)).map(|name| without_quotes(name.text())).filter(|name| is_name(name)) else { return };
+        let Some(name) = Some(name).filter(|name| name.is(k.string)).map(|name| without_quote_marks(name.text())).filter(|name| is_name(name)) else { return };
         if let Some(method) = self.described_method(descriptor) {
             self.add(owner, name, method, true);
         }
@@ -221,13 +221,13 @@ impl<'t> Reading<'_, 't> {
         let (owner, base) = if expression.is(k.assignment_expression) {
             let right = expression.child(f.right)?;
             let base = if right.is(k.call_expression) && right.text_of(f.function) == Some("Object.create") {
-                right.child(f.arguments).and_then(|arguments| arguments.named_child(0))
+                first_given(right)
             } else {
                 right.child(f.constructor).filter(|_| right.is(k.new_expression))
             };
             (self.owner(expression.child(f.left)), base)
         } else if expression.is(k.call_expression) && matches!(expression.text_of(f.function), Some("util.inherits" | "inherits" | "Object.setPrototypeOf")) {
-            let mut arguments = expression.child(f.arguments).into_iter().flat_map(Node::named_children);
+            let mut arguments = given(expression);
             let owner = arguments.next().map(|owner| {
                 let owner = owner.text();
                 let owner = owner.strip_suffix(".prototype").unwrap_or(owner);

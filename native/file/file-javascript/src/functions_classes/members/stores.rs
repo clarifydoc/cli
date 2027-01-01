@@ -12,10 +12,10 @@ use crate::functions_classes::reader::extract_object_members;
 use crate::index::Index;
 use crate::name_binding::declared_field;
 use crate::records::{Call, Class, Function, Text};
-use crate::shared::node_helpers::unwrap_parenthesized;
+use crate::shared::node_helpers::{declarators, declares_variables, is_function_expression, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 use crate::url_expr::render_url_expr;
-use crate::wrapped_functions::{is_function_expression, wrapped_function};
+use crate::wrapped_functions::wrapped_function;
 
 /// What the binding of a store returns, as a class. The actions and getters of its options are the methods, and the texts that its state
 /// begins with are what the fields hold (`${this.url}` in a request). Of a store that a function sets up, the methods are the functions
@@ -55,7 +55,7 @@ fn add_option<'t>(index: &Index<'t>, member: Node<'t>, methods: &mut Vec<Functio
         Some("state") => {
             for entry in pinia_state_object(member).into_iter().flat_map(Node::named_children).filter(|entry| entry.is(k.pair)) {
                 let Some(field) = object_key_name(entry.child(f.key)).filter(|field| !field.is_empty()) else { continue };
-                if let Some(value) = render_url_expr(index, entry.child(f.value)).filter(|value| units(value) <= 300) {
+                if let Some(value) = render_url_expr(entry.child(f.value)).filter(|value| units(value) <= 300) {
                     values.put(field, value);
                 }
             }
@@ -74,9 +74,9 @@ fn returned_functions<'t>(index: &Index<'t>, setup: Node<'t>) -> Vec<Function<'t
             if let Some(name) = statement.text_of(f.name).filter(|name| !name.is_empty()) {
                 declared.insert(name);
             }
-        } else if statement.is_one_of(&[k.lexical_declaration, k.variable_declaration]) {
-            for declarator in statement.named_children().filter(|declarator| declarator.is(k.variable_declarator)) {
-                let value = declarator.child(f.value).filter(|value| is_function_expression(*value) || wrapped_function(index, *value).is_some());
+        } else if declares_variables(statement) {
+            for declarator in declarators(statement) {
+                let value = declarator.child(f.value).filter(|value| is_function_expression(*value) || wrapped_function(*value).is_some());
                 if let Some(name) = declarator.child_of(f.name, k.identifier).filter(|_| value.is_some()) {
                     declared.insert(name.text());
                 }

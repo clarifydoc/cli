@@ -1,5 +1,6 @@
 //! Who listens to a stream that an injected service holds.
 
+use crate::shared::node_helpers::first_argument;
 use std::rc::Rc;
 
 use file_tree::Node;
@@ -7,8 +8,8 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use super::parts::{
-    arguments_of, callback_of, field_name, fields_of, has_call, import_sources, in_constructor, injected_locals, is_of_framework, member_types, owner_class,
-    pipe_source, subscribe_chain, Source,
+    callback_of, field_name, fields_of, has_call, import_sources, in_constructor, injected_locals, is_of_framework, member_types, owner_class, pipe_source,
+    subscribe_chain, Source,
 };
 use super::{CellFacts, SubjectListener};
 use crate::index::Index;
@@ -134,7 +135,7 @@ impl<'t> Listeners<'_, 't> {
 
     /// The callback a subscription is given, if it calls something.
     fn last_callback(call: Node<'t>) -> Option<Node<'t>> {
-        callback_of(arguments_of(call).next()).node.filter(|callback| has_call(*callback))
+        callback_of(first_argument(call)).node.filter(|callback| has_call(*callback))
     }
 
     /// `this.leagueSvc.changes$.pipe(…).subscribe(run)`, and in a constructor `leagueSvc.changes$`.
@@ -159,7 +160,7 @@ impl<'t> Listeners<'_, 't> {
         for call in self.index.of(k.call_expression) {
             let is_signal = call.child_of(f.function, k.identifier).is_some_and(|callee| callee.text() == "toSignal");
             let source = if is_signal {
-                arguments_of(call).next().map(|stream| (pipe_source(stream), None))
+                first_argument(call).map(|stream| (pipe_source(stream), None))
             } else {
                 let source = subscribe_chain(call).filter(|source| own_member(source.root).is_some());
                 source.map(|source| (source, Self::last_callback(call)))

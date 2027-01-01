@@ -8,9 +8,9 @@ use crate::arg_origins::expression_origin;
 use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::{Origin, Text};
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{arguments_of, is_function_expression, unquoted, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
-use crate::wrapped_functions::{is_function_expression, peel_types};
+use crate::wrapped_functions::peel_types;
 
 mod more {
     file_tree::kinds! {
@@ -67,16 +67,18 @@ struct MapKeys<'t> {
 ///
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#NAMED_VALUE@30b3c57d44f0
 // port: src/extractors/plugins/javascript/member-values.ts#NAMED_VALUE@30b3c57d44f0
+// port: src/extractors/plugins/javascript/call-hooks.ts#JSX_PASSED_NAME@9aa6788d6460
 pub fn is_named_value(text: &str) -> bool {
     js_regex!(r"^(?!undefined$|null$|true$|false$)[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").test(text)
 }
 
-/// What stands under parentheses and what only says a type (`{ … } as const`).
+/// What stands under parentheses and what only says a type (`{ … } as const`), under `<Club>club` too, which the `untyped` of the other
+/// readers keeps. Where nothing stands below, it is the wrapper itself.
 ///
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#TYPE_WRAPPERS@4b3372d6ceef
-fn untyped<'t>(index: &Index<'t>, value: Option<Node<'t>>) -> Option<Node<'t>> {
+fn untyped<'t>(value: Option<Node<'t>>) -> Option<Node<'t>> {
     let k = kinds();
-    value.map(|value| peel_types(index, value, Some(&[k.parenthesized_expression, k.satisfies_expression, k.as_expression, k.type_assertion])))
+    value.map(|value| peel_types(value, Some(&[k.parenthesized_expression, k.satisfies_expression, k.as_expression, k.type_assertion])))
 }
 
 /// The name that a `const` binds, for a declarator of one.
@@ -92,30 +94,30 @@ fn constant_name(declarator: Node<'_>) -> Option<&str> {
 /// with a spread or with another object in it holds data. Whether a value is a function is not known here.
 ///
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#dispatchMapEntries@e26c783191ae
-pub fn dispatch_map_entries<'t>(index: &Index<'t>, declarator: Node<'t>) -> Option<DispatchMap<'t>> {
-    let (holder, map) = read_map(index, declarator)?;
+pub fn dispatch_map_entries<'t>(declarator: Node<'t>) -> Option<DispatchMap<'t>> {
+    let (holder, map) = read_map(declarator)?;
     (!map.entries.is_empty()).then_some(DispatchMap { holder, entries: map.entries })
 }
 
 /// The same with the functions written in place, and also where there is nothing but those.
 ///
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#readMap@819e7989dba1
-fn read_map<'t>(index: &Index<'t>, declarator: Node<'t>) -> Option<(&'t str, ExportedMap<'t>)> {
+fn read_map<'t>(declarator: Node<'t>) -> Option<(&'t str, ExportedMap<'t>)> {
     let holder = constant_name(declarator)?;
-    let object = untyped(index, declarator.child(fields().value)).filter(|value| value.is(kinds().object))?;
+    let object = untyped(declarator.child(fields().value)).filter(|value| value.is(kinds().object))?;
     Some((holder, map_of_object(object)?))
 }
 
 /// The object that a file exports by default without a name, where it is such a table: `export default { save: saveClub }`.
 ///
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#defaultExportMap@6716bd051284
-pub fn default_export_map<'t>(index: &Index<'t>, statement: Node<'t>) -> Option<ExportedMap<'t>> {
+pub fn default_export_map<'t>(statement: Node<'t>) -> Option<ExportedMap<'t>> {
     let k = kinds();
     let is_of_file = statement.is(k.export_statement) && statement.parent().is_some_and(|around| around.is(k.program));
     if !is_of_file || !statement.children().any(|child| child.is_word("default")) {
         return None;
     }
-    untyped(index, statement.child(fields().value)).filter(|value| value.is(k.object)).and_then(map_of_object)
+    untyped(statement.child(fields().value)).filter(|value| value.is(k.object)).and_then(map_of_object)
 }
 
 /// The members of an object, or nothing where one is no function.
@@ -158,7 +160,7 @@ pub fn map_names<'t>(index: &Index<'t>) -> MapNames<'t> {
     let mut names = MapNames::default();
     read_imported(index, &mut names);
     for declarator in index.of(kinds().variable_declarator) {
-        if let Some((holder, map)) = read_map(index, declarator) {
+        if let Some((holder, map)) = read_map(declarator) {
             let keys = names.maps.entry(holder).or_default();
             for entry in map.entries {
                 keys.entries.insert(entry.key);
@@ -167,7 +169,7 @@ pub fn map_names<'t>(index: &Index<'t>) -> MapNames<'t> {
                 keys.inline.insert(entry.key);
             }
         }
-        if let Some(record) = record_entries(index, declarator) {
+        if let Some(record) = record_entries(declarator) {
             names.records.insert(record.holder);
         }
     }
@@ -239,9 +241,9 @@ fn is_computed(key: Option<Node>) -> bool {
 }
 
 /// A call of a name or of a member, under what says a type of it.
-fn named_call<'t>(index: &Index<'t>, value: Option<Node<'t>>) -> Option<Node<'t>> {
+fn named_call<'t>(value: Option<Node<'t>>) -> Option<Node<'t>> {
     let k = kinds();
-    let call = untyped(index, value).filter(|value| value.is(k.call_expression))?;
+    let call = untyped(value).filter(|value| value.is(k.call_expression))?;
     let callee = call.child(fields().function)?;
     (callee.is_one_of(&[k.identifier, k.member_expression]) && is_named_value(callee.text())).then_some(call)
 }
@@ -250,13 +252,13 @@ fn named_call<'t>(index: &Index<'t>, value: Option<Node<'t>>) -> Option<Node<'t>
 /// run time (`stores[props.kind]`) gives what one of the calls did.
 ///
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#recordEntries@e054dc5fcb0f
-pub fn record_entries<'t>(index: &Index<'t>, declarator: Node<'t>) -> Option<CallRecord<'t>> {
+pub fn record_entries<'t>(declarator: Node<'t>) -> Option<CallRecord<'t>> {
     let (k, f) = (kinds(), fields());
     let holder = constant_name(declarator)?;
-    let object = untyped(index, declarator.child(f.value)).filter(|value| value.is(k.object))?;
+    let object = untyped(declarator.child(f.value)).filter(|value| value.is(k.object))?;
     let mut entries = Vec::new();
     for member in object.named_children().filter(|member| !member.is(k.comment)) {
-        let call = named_call(index, member.child(f.value)).filter(|_| member.is(k.pair))?;
+        let call = named_call(member.child(f.value)).filter(|_| member.is(k.pair))?;
         entries.push((call, member.child(f.key).and_then(entry_key)));
     }
     (!entries.is_empty()).then_some(CallRecord { holder, entries })
@@ -322,7 +324,7 @@ pub fn switch_record_entries<'t>(index: &Index<'t>, declarator: Node<'t>) -> Opt
     let (k, f) = (kinds(), fields());
     let holder = constant_name(declarator)?;
     let call = declarator.child_of(f.value, k.call_expression)?;
-    let arguments: Vec<_> = call.child(f.arguments).into_iter().flat_map(|arguments| arguments.named_children()).filter(|child| !child.is(k.comment)).collect();
+    let arguments: Vec<_> = arguments_of(call).collect();
     let parameters = |function: Node<'t>| function.child(f.parameters).or_else(|| function.child(f.parameter));
     let function = call.child(f.function)?.under(&[k.parenthesized_expression])?;
     let (switch, origin) = if is_function_expression(function) {
@@ -342,14 +344,14 @@ pub fn switch_record_entries<'t>(index: &Index<'t>, declarator: Node<'t>) -> Opt
         (switch, prop_origin(index, Some(argument)).filter(|_| subject.is(k.identifier) && subject.text() == name.text()))
     };
     let origin = origin?;
-    Some((CallRecord { holder, entries: switch_arms(index, switch)? }, origin))
+    Some((CallRecord { holder, entries: switch_arms(switch)? }, origin))
 }
 
 /// The origin of a property, in parentheses or not.
 ///
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#propOrigin@8a5ee56e024b
 fn prop_origin<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<Origin<'t>> {
-    plain_prop(index, node?.under(&[kinds().parenthesized_expression])?)
+    plain_prop(index, unwrap_parenthesized(node?)?)
 }
 
 /// The one `switch` that the body of a function is.
@@ -385,7 +387,7 @@ fn local_function<'t>(root: Node<'t>, name: &str) -> Option<Node<'t>> {
 /// The entries of a `switch` whose every arm gives what a call gives, or throws.
 ///
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#switchArms@cce56682dfe9
-fn switch_arms<'t>(index: &Index<'t>, switch: Node<'t>) -> Option<Vec<(Node<'t>, Option<Text<'t>>)>> {
+fn switch_arms<'t>(switch: Node<'t>) -> Option<Vec<(Node<'t>, Option<Text<'t>>)>> {
     let (k, f) = (kinds(), fields());
     let is_code = |node: &Node| !node.is(k.comment);
     let mut entries = Vec::new();
@@ -411,7 +413,7 @@ fn switch_arms<'t>(index: &Index<'t>, switch: Node<'t>) -> Option<Vec<(Node<'t>,
             waiting.clear();
             continue;
         }
-        let call = named_call(index, only.named_children().find(is_code)).filter(|_| only.is(k.return_statement))?;
+        let call = named_call(only.named_children().find(is_code)).filter(|_| only.is(k.return_statement))?;
         entries.extend(waiting.drain(..).map(|key| (call, key)));
     }
     (waiting.is_empty() && !entries.is_empty()).then_some(entries)
@@ -465,7 +467,7 @@ mod tests {
     fn a_table_holds_functions_by_their_keys() {
         let text = "const ACTIONS = ({ save: saveClub, 'list': clubs.load, remove, /* late */ add() {}, kick: () => 1 } as const);";
         with_tree(text, |index| {
-            let map = dispatch_map_entries(index, first(index, kinds().variable_declarator)).unwrap();
+            let map = dispatch_map_entries(first(index, kinds().variable_declarator)).unwrap();
             assert_eq!((map.holder, shown(&map.entries)), ("ACTIONS", vec![("save", "saveClub"), ("list", "clubs.load"), ("remove", "remove")]));
             for (name, with_inline, is_member) in [
                 ("ACTIONS.save", false, true),
@@ -480,18 +482,18 @@ mod tests {
         });
         let others = ["let A = { save: saveClub }", "const A = { save: 1 }", "const A = { ...b, save }", "const { A } = { save }", "const A = { on: true }"];
         for text in others.into_iter().chain(["const A = { save: () => 1 }", "const A = {}", "var A = { save }", "const A = { save: a?.b }"]) {
-            with_tree(text, |index| assert!(dispatch_map_entries(index, first(index, kinds().variable_declarator)).is_none(), "{text}"));
+            with_tree(text, |index| assert!(dispatch_map_entries(first(index, kinds().variable_declarator)).is_none(), "{text}"));
         }
     }
 
     #[test]
     fn a_table_is_exported_without_a_name() {
         with_tree("export default { save: saveClub, list: () => load(), 4: kick } satisfies Actions", |index| {
-            let map = default_export_map(index, first(index, kinds().export_statement)).unwrap();
+            let map = default_export_map(first(index, kinds().export_statement)).unwrap();
             assert_eq!((shown(&map.entries), shown(&map.inline)), (vec![("save", "saveClub"), ("4", "kick")], vec![("list", "() => load()")]));
         });
         for text in ["export default { name: 'Club' }", "export const a = { save }", "export default saveClub"] {
-            with_tree(text, |index| assert!(default_export_map(index, first(index, kinds().export_statement)).is_none(), "{text}"));
+            with_tree(text, |index| assert!(default_export_map(first(index, kinds().export_statement)).is_none(), "{text}"));
         }
     }
 
@@ -519,7 +521,7 @@ mod tests {
             "const stores = { [Kind.Club]: useClubs(), 'player': api.usePlayers(id) as Store, ['']: useA(), [a + b]: useB(), 7: useC(), ['car']: useD() };
             stores[props.kind].actions.save(); stores['club'].load(); stores[kind](); other[kind].load();";
         with_tree(text, |index| {
-            let record = record_entries(index, first(index, kinds().variable_declarator)).unwrap();
+            let record = record_entries(first(index, kinds().variable_declarator)).unwrap();
             let keys: Vec<_> = record.entries.iter().map(|(call, key)| (call.child(fields().function).unwrap().text(), key.as_deref())).collect();
             let expected = [
                 ("useClubs", Some("Kind.Club")),
@@ -537,14 +539,14 @@ mod tests {
             }
         });
         for text in ["const a = { b: load }", "const a = { b: load()() }", "const a = { ...load() }", "const a = {}", "let a = { b: load() }"] {
-            with_tree(text, |index| assert!(record_entries(index, first(index, kinds().variable_declarator)).is_none(), "{text}"));
+            with_tree(text, |index| assert!(record_entries(first(index, kinds().variable_declarator)).is_none(), "{text}"));
         }
     }
 
     /// The entries of the first `switch` of a text.
     fn arms(text: &str) -> Option<Vec<(String, Option<String>)>> {
         with_tree(text, |index| {
-            let arms = switch_arms(index, first(index, more::kinds().switch_statement))?;
+            let arms = switch_arms(first(index, more::kinds().switch_statement))?;
             Some(arms.into_iter().map(|(call, key)| (call.text().to_string(), key.map(Text::into_owned))).collect())
         })
     }

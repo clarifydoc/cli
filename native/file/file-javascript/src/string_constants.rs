@@ -1,11 +1,12 @@
 //! Constants that are a text.
 
+use crate::node_utils::is_key;
 use file_tree::Node;
 use js_regex::{js_regex, units};
 
 use crate::index::Index;
 use crate::records::{Keyed, Text};
-use crate::shared::node_helpers::{unquoted, unwrap_expression};
+use crate::shared::node_helpers::{declarators, declared_by, first_given, unquoted, unwrap_expression, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 mod own_kinds {
@@ -39,22 +40,22 @@ const LONGEST: usize = 120;
 // port: src/extractors/plugins/javascript/string-constants.ts#WRAPPERS@b0e15248a6ab
 pub fn extract_string_constants<'t>(index: &Index<'t>) -> Keyed<'t, Text<'t>> {
     let (k, f) = (kinds(), fields());
-    let mut constants = Constants { index, found: Keyed::default(), count: 0 };
+    let mut constants = Constants { found: Keyed::default(), count: 0 };
     if !js_regex!(r"\b(?:const|enum)\b").test(index.text) {
         return constants.found;
     }
     for statement in index.tree.root().named_children() {
-        let declared = if statement.is(k.export_statement) { statement.child(f.declaration) } else { Some(statement) };
+        let declared = declared_by(statement);
         let Some(declared) = declared else { continue };
         if declared.is(k.lexical_declaration) && declared.children().next().is_some_and(|word| word.is_word("const")) {
-            for declarator in declared.named_children().filter(|child| child.is(k.variable_declarator)) {
+            for declarator in declarators(declared) {
                 if let Some(name) = declarator.child_of(f.name, k.identifier) {
                     constants.collect(name.text().into(), declarator.child(f.value), 0);
                 }
             }
         } else if declared.is(k.enum_declaration) {
             for (name, key, value) in members_of_enum(declared).filter(|(_, key, _)| is_key(key)) {
-                constants.put(format!("{name}.{key}").into(), value.and_then(|value| literal(index, value)));
+                constants.put(format!("{name}.{key}").into(), value.and_then(|value| literal(value)));
             }
         }
     }
@@ -71,24 +72,12 @@ pub fn members_of_enum<'t>(declaration: Node<'t>) -> impl Iterator<Item = (&'t s
     })
 }
 
-/// A key without a quote before it and one behind it: `text.replace(/^['"]|['"]$/g, "")`.
-pub fn without_quote_marks(key: &str) -> &str {
-    let key = key.strip_prefix(['\'', '"']).unwrap_or(key);
-    key.strip_suffix(['\'', '"']).unwrap_or(key)
-}
-
-/// `/^[\w$]+$/`.
-pub fn is_key(text: &str) -> bool {
-    js_regex!(r"^[\w$]+$").test(text)
-}
-
-struct Constants<'i, 't> {
-    index: &'i Index<'t>,
+struct Constants<'t> {
     found: Keyed<'t, Text<'t>>,
     count: usize,
 }
 
-impl<'t> Constants<'_, 't> {
+impl<'t> Constants<'t> {
     fn put(&mut self, key: Text<'t>, value: Option<&'t str>) {
         let is_kept = |value: &&str| units(value) <= LONGEST && js_regex!(r#"^[^\s'"`\\]+$"#).test(*value);
         let Some(value) = value.filter(is_kept).filter(|_| self.count < MOST) else { return };
@@ -99,14 +88,14 @@ impl<'t> Constants<'_, 't> {
     /// Takes a value, or those in an object. It calls itself for the objects in one, two levels deep.
     fn collect(&mut self, key: Text<'t>, value: Option<Node<'t>>, depth: usize) {
         let (k, f) = (kinds(), fields());
-        let mut value = unwrap_expression(self.index, value);
+        let mut value = unwrap_expression(value);
         if let Some(call) = value.filter(|value| value.is(k.call_expression) && value.text_of(f.function) == Some("Object.freeze")) {
-            let given = call.child(f.arguments).and_then(|arguments| arguments.named_child(0));
-            value = unwrap_expression(self.index, given);
+            let given = first_given(call);
+            value = unwrap_expression(given);
         }
         let Some(value) = value else { return };
         if !value.is(k.object) {
-            return self.put(key, literal(self.index, value));
+            return self.put(key, literal(value));
         }
         if depth >= 2 {
             return;
@@ -122,9 +111,9 @@ impl<'t> Constants<'_, 't> {
 }
 
 /// The text of a string or of a template without a hole.
-fn literal<'t>(index: &Index<'t>, value: Node<'t>) -> Option<&'t str> {
+fn literal<'t>(value: Node<'t>) -> Option<&'t str> {
     let k = kinds();
-    let value = unwrap_expression(index, Some(value))?;
+    let value = unwrap_expression(Some(value))?;
     let is_whole = || value.is(k.template_string) && !value.named_children().any(|part| part.is(k.template_substitution));
     (value.is(k.string) || is_whole()).then(|| unquoted(value.text()))
 }
