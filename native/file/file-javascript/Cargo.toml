@@ -12,8 +12,18 @@ faults = ["file-module/faults"]
 
 [dependencies]
 file-core = { workspace = true }
+file-schema = { workspace = true }
 file-module = { workspace = true }
+file-program = { workspace = true }
+file-syntax = { workspace = true }
+file-taint = { workspace = true }
 file-tree = { workspace = true }
+js_regex = { workspace = true }
+lookup = { workspace = true }
+model = { workspace = true }
 javascript_grammar = { path = "grammars/javascript" }
 tsx_grammar = { path = "grammars/tsx" }
 typescript_grammar = { path = "grammars/typescript" }
+
+[dev-dependencies]
+file-core = { workspace = true, features = ["testing"] }

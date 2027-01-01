@@ -169,8 +169,15 @@ version = "0.1.0"
 dependencies = [
  "file-core",
  "file-module",
+ "file-program",
+ "file-schema",
+ "file-syntax",
+ "file-taint",
  "file-tree",
  "javascript_grammar",
+ "js_regex",
+ "lookup",
+ "model",
  "tsx_grammar",
  "typescript_grammar",
 ]

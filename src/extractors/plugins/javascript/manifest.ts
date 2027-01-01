@@ -198,6 +198,7 @@ export const typescriptManifest: LanguagePluginManifest = {
   // `process.env.X` / `import.meta.env.X` bases; `.env` files are never read.
   serviceConfig: jsServiceConfig,
   parsing: "tree-sitter",
+  readInRust: "file-javascript",
   extensions: [".ts", ".tsx", ".mts", ".cts", ".vue", ".svelte", ".astro"],
   componentExtensions: COMPONENT_EXTENSIONS,
   // Markdown pages under a `pages/` folder: not every README.
@@ -277,6 +278,7 @@ export const javascriptManifest: LanguagePluginManifest = {
   // `process.env.X` / `import.meta.env.X` bases; `.env` files are never read.
   serviceConfig: jsServiceConfig,
   parsing: "tree-sitter",
+  readInRust: "file-javascript",
   extensions: [".js", ".jsx", ".mjs", ".cjs"],
   componentExtensions: COMPONENT_EXTENSIONS,
   // A field is only reached through the instance (`this.x`); a bare name never is one.

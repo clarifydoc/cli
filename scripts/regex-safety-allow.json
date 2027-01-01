@@ -9,5 +9,8 @@
   "src/extractors/plugins/springxml/orm-mappings.ts:comment:<!--[\\s\\S]*?-->": "XML: a comment ends only at -->",
   "src/extractors/plugins/xaml/index.ts:comment:<!--[\\s\\S]*?-->": "XML: a comment ends only at -->",
   "src/core/quadratic-whitespace.test.ts:separator:(?<![\\w:])((?:[A-Za-z_]\\w*\\s*(?:<[^<>]*>)?\\s*::\\s*)+)(~?[A-Za-z_]\\w*)": "the previous spelling of keepTypeScopes, kept as the equivalence oracle of its test (run on short samples only)",
-  "native/link/link-api/src/shared.rs:unread:source": "the patterns are data of the plugin table, whose TypeScript literals this check reads"
+  "native/link/link-api/src/shared.rs:unread:source": "the patterns are data of the plugin table, whose TypeScript literals this check reads",
+  "native/file/file-javascript/src/template_tree.rs:comment:<!--[\\s\\S]*?-->|\\{#each\\b[^}]*\\}|\\{\\/each\\}|<\\/?[A-Za-z][A-Za-z0-9.\\-_]*(?:\"[^\"]*\"|'[^']*'|\\{[^{}]*\\}|[^>'\"{])*?\\/?>": "reads as src/parsers/template-tree.ts does, whose comment ends only at -->",
+  "native/file/file-javascript/src/template_tree.rs:comment:<!--[\\s\\S]*?-->|<\\/?[A-Za-z][A-Za-z0-9.\\-_]*(?:\"[^\"]*\"|'[^']*'|\\{[^{}]*\\}|[^>'\"{])*?\\/?>": "reads as src/parsers/template-tree.ts does, whose comment ends only at -->",
+  "native/file/file-javascript/src/data_sources/stores.rs:adjacent:(?:^|[\\s,;({])(?:this\\.)?([A-Za-z_$][\\w$]*)\\s*(?:[?!]?:\\s*[\\w$.<>]+\\s*)?=\\s*(?:new\\s+)?(?:Queue|Bull)\\s*(?:<[^>]*>)?\\s*\\(\\s*['\"`]([^'\"`]+)['\"`]": "reads as src/extractors/plugins/javascript/data-sources.ts does, which this rule does not follow"
 }

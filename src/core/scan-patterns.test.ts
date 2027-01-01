@@ -81,10 +81,12 @@ describe("the patterns and words of what Rust reads of a file", () => {
   });
 
   it("are those of the TypeScript, from the first sign to the flags", () => {
-    /** `closers` behind its `end`, the run of blanks that is one longer than what is read of it, what stands for no name at all, and a module and an assignment of any name, where the TypeScript looks for one. */
+    /** `closers` behind its `end`, the run of blanks that is one longer than what is read of it, what stands for no name at all, a module and an assignment of any name, where the TypeScript looks for one, and what stands behind a name: a loader's, whose default export is read, and a field's, which is given a value. */
     const assignment = composed(read("../extractors/plugins/rust/locals.ts")).filter((pattern) => pattern.includes("${name}") && pattern.includes("<<|>>"));
     expect(assignment).toHaveLength(1);
-    const made = [plain(assignment[0]!).replaceAll("\\\\", "\\").replace("${name}", String.raw`(\w+)`).replace(/\/g$/, "/"), "/(?!)/", "/\\bmod\\s+(\\w+)\\s*\\{/", `/^${REGEX_COMPLEXITY_DEFAULT.closers.source.replace("\\bend", "")}/`, `/\\s{${Number(/= (\d+)/.exec(constant("../extractors/shared/source-lines.ts", "MAX_READ_RUN"))![1]) + 1},}/`];
+    const loaded = /\$\{id\}([^`]*default[^`]*)`/.exec(read("../extractors/plugins/javascript/loaded-members.ts"))![1]!.replaceAll("\\\\", "\\");
+    const given = /escapeRegex\(field\) \+ String\.raw`([^`]+)`/.exec(read("../extractors/plugins/javascript/descriptor-values.ts"))![1]!;
+    const made = [plain(assignment[0]!).replaceAll("\\\\", "\\").replace("${name}", String.raw`(\w+)`).replace(/\/g$/, "/"), "/(?!)/", "/\\bmod\\s+(\\w+)\\s*\\{/", `/^${REGEX_COMPLEXITY_DEFAULT.closers.source.replace("\\bend", "")}/`, `/\\s{${Number(/= (\d+)/.exec(constant("../extractors/shared/source-lines.ts", "MAX_READ_RUN"))![1]) + 1},}/`, `/^${loaded}/`, `/${given}/`];
     expect(strangers().map(({ pattern }) => pattern).sort()).toEqual(made.sort());
   });
 
