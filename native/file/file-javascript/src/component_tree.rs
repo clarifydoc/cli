@@ -8,7 +8,7 @@ use crate::node_utils::is_capital;
 use crate::records::TemplateNode;
 use crate::sub_components::jsx_props;
 use crate::syntax::{fields, kinds, Steps};
-use crate::template_tree::{interactive_html, nested};
+use crate::template_tree::{interactive_html, nested, DEEPEST_NODES};
 
 /// What a node stands in.
 #[derive(Clone, Copy, Default)]
@@ -17,14 +17,16 @@ struct Around {
     end: usize,
     /// The nearest component or control around it.
     parent: Option<usize>,
+    /// How many components and controls hold what is put into that one, one in another.
+    above: usize,
     /// It is shown once for each item of a list.
     is_repeated: bool,
 }
 
 /// Components, and the controls of HTML that take an event. What only wraps them is not told, and what stands in an attribute
 /// is not shown.
-// port: src/extractors/plugins/javascript/component-tree.ts#extractJsxComponentTree@f397b2c2958b
-// port: src/extractors/plugins/javascript/component-tree.ts#read@6731b598cbba
+// port: src/extractors/plugins/javascript/component-tree.ts#extractJsxComponentTree@99a395d37e62
+// port: src/extractors/plugins/javascript/component-tree.ts#read@9762fe8cf309
 // port: src/extractors/plugins/javascript/component-tree.ts#contentChildren@f64df740fff9
 pub fn extract_jsx_component_tree<'t>(index: &Index<'t>) -> Vec<TemplateNode<'t>> {
     let (k, jsx) = (kinds(), jsx_kinds());
@@ -52,7 +54,10 @@ pub fn extract_jsx_component_tree<'t>(index: &Index<'t>) -> Vec<TemplateNode<'t>
             let tag = if node.is(jsx.jsx_element) { node.children().find(|child| child.is(jsx.jsx_opening_element)) } else { Some(node) };
             if let Some(shown) = tag.and_then(|tag| shown(index, tag, inside.is_repeated)) {
                 nodes.push((shown, inside.parent));
-                inside.parent = Some(nodes.len() - 1);
+                if inside.above < DEEPEST_NODES {
+                    inside.parent = Some(nodes.len() - 1);
+                    inside.above += 1;
+                }
             }
             if node.is(jsx.jsx_self_closing_element) {
                 passed = node.end_index();
@@ -106,6 +111,18 @@ mod tests {
         with_tree(text, |index| {
             let tree = extract_jsx_component_tree(index);
             assert_eq!(said(&tree), "Page@1[title](Card*@1[head](button*@1[onClick,...spread]()) Foot@2[]()) B@3[]()");
+        });
+    }
+
+    #[test]
+    fn the_last_that_may_hold_others_holds_all_that_is_deeper() {
+        let text = format!("const page = {}{};", "<Club>".repeat(300), "</Club>".repeat(300));
+        with_tree(&text, |index| {
+            let (mut nodes, mut depth) = (&extract_jsx_component_tree(index), 0);
+            while !nodes[0].children.is_empty() {
+                (nodes, depth) = (&nodes[0].children, depth + 1);
+            }
+            assert_eq!((depth, nodes.len()), (DEEPEST_NODES, 300 - DEEPEST_NODES));
         });
     }
 }

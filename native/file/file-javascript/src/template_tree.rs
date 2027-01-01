@@ -169,10 +169,10 @@ const BLOCK_CLOSES: &str = r"\{\/each\}";
 const TAG: &str = r#"<\/?[A-Za-z][A-Za-z0-9.\-_]*(?:"[^"]*"|'[^']*'|\{[^{}]*\}|[^>'"{])*?\/?>"#;
 
 /// How many nodes hold others, one in another: the tree is written and walked by calls that go down with it. All that stands
-/// deeper is held by the last of them.
+/// deeper is held by the last of them. Each is a list and an object of the 200 that the linker reads in one another.
 ///
-// port: src/parsers/template-tree.ts#DEEPEST_NODES@7e4eed4af9e8
-const DEEPEST_NODES: usize = 200;
+// port: src/parsers/template-tree.ts#DEEPEST_NODES@ac90bd71b481
+pub const DEEPEST_NODES: usize = 90;
 
 /// A tag that is open, or a block that is one.
 struct Frame<'m> {
@@ -367,8 +367,8 @@ mod tests {
             }
             (depth, nodes)
         };
-        assert_eq!(depth(200), (200, 200));
-        assert_eq!(depth(201), (201, 201));
-        assert_eq!(depth(20_000), (201, 20_000));
+        assert_eq!(depth(90), (90, 90));
+        assert_eq!(depth(91), (91, 91));
+        assert_eq!(depth(20_000), (91, 20_000));
     }
 }

@@ -141,6 +141,18 @@ describe("the linker in Rust", () => {
     expect(chosen("rust")).toEqual(chosen("ts"));
   });
 
+  it("reads a file whose components stand in one another thousands of times", async () => {
+    const nested = (tag: string) => `<${tag}>`.repeat(3000) + `</${tag}>`.repeat(3000);
+    const deep = await analysesOf({
+      "Stand.vue": `<template>${nested("SeatRow")}</template>\n`,
+      "Stand.svelte": nested("SeatRow"),
+      "Stand.tsx": `export const Stand = () => ${`<SeatRow>`.repeat(400)}${`</SeatRow>`.repeat(400)};\n`,
+      "stand.component.html": nested("seat-row"),
+    });
+    expect(deep.length).toBe(4);
+    expect(link("rust", { ...leagueInput([]), analyses: deep, pendingLinks: [] }).warnings).toEqual([]);
+  });
+
   it("leaves a project to the TypeScript that it cannot read, with one warning and a whole result", () => {
     const own = input();
     const stranger = { ...PAIR, targetFile: "engine/lost.h" };

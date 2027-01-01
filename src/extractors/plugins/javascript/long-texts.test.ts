@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeFileOutcome } from "../../../core/file-analyzer.js";
 import { parseSource } from "../../../parsers/parser-manager.js";
 import { getLanguageForFile } from "../../../parsers/language-map.js";
-import type { FileAnalysis } from "../../../types/analysis.js";
+import type { FileAnalysis, TemplateComponentNode } from "../../../types/analysis.js";
 import { loadAllPlugins } from "../../registry.js";
 import { componentSubscriptions } from "./component-subscriptions.js";
 import { objectTypesOf } from "./destructured-params.js";
@@ -127,11 +127,20 @@ describe("what many names stand for", () => {
 });
 
 describe("the components of a template", () => {
-  it("hold one another two hundred deep, and the last of them all that is deeper", async () => {
-    const { templateTree, subComponents } = await read("Club.vue", ["<template>", "<ClubCard>".repeat(20_000), "</ClubCard>".repeat(20_000), "<KitCard/>", "</template>"]);
+  const shape = (tree: TemplateComponentNode[]): [number, number] => {
     let depth = 0;
-    let nodes = templateTree!;
-    for (; nodes[0]!.children.length > 0; nodes = nodes[0]!.children) depth++;
-    expect([depth, nodes.length, templateTree!.map(({ name }) => name), subComponents.map(({ name }) => name)]).toEqual([200, 19_800, ["ClubCard", "KitCard"], ["ClubCard", "KitCard"]]);
+    for (; tree[0]!.children.length > 0; tree = tree[0]!.children) depth++;
+    return [depth, tree.length];
+  };
+
+  it("hold one another ninety deep, and the last of them all that is deeper", async () => {
+    const { templateTree, subComponents } = await read("Club.vue", ["<template>", "<ClubCard>".repeat(20_000), "</ClubCard>".repeat(20_000), "<KitCard/>", "</template>"]);
+    expect(shape(templateTree!)).toEqual([90, 19_910]);
+    expect([templateTree, subComponents].map((list) => list!.map(({ name }) => name))).toEqual([["ClubCard", "KitCard"], ["ClubCard", "KitCard"]]);
+  });
+
+  it("do so in JSX", async () => {
+    const { templateTree } = await read("Club.tsx", ["export const Club = () =>", "<ClubCard>".repeat(300), "</ClubCard>".repeat(300), ";"]);
+    expect(shape(templateTree!)).toEqual([90, 210]);
   });
 });

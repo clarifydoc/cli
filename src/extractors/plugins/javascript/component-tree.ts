@@ -7,6 +7,7 @@ import type {
 import { extractJsxProps } from "./sub-components.js";
 import { INTERACTIVE_TAGS, isEventProp } from "./interactive-elements.js";
 import { ownValue } from "../../shared/own-value.js";
+import { DEEPEST_NODES } from "../../../parsers/template-tree.js";
 
 /**
  * Build a framework-neutral nested component tree from a React JSX/TSX AST —
@@ -26,7 +27,7 @@ export function extractJsxComponentTree(
 ): TemplateComponentNode[] {
   if (language !== "typescript" && language !== "javascript") return [];
   const roots: TemplateComponentNode[] = [];
-  const open: Place[] = [{ node: tree.rootNode, siblings: roots, repeated: false }];
+  const open: Place[] = [{ node: tree.rootNode, siblings: roots, above: 0, repeated: false }];
   for (let place = open.pop(); place; place = open.pop()) {
     const { nodes, ...below } = read(place);
     for (let i = nodes.length - 1; i >= 0; i--) open.push({ node: nodes[i]!, ...below });
@@ -41,27 +42,29 @@ const LOOP_METHODS = new Set(["map", "flatMap"]);
 interface Place {
   node: Node;
   siblings: TemplateComponentNode[];
+  /** How many components and controls hold that list, one in another. */
+  above: number;
   repeated: boolean;
 }
 
 /** Reads one node; answers the nodes below it that are to be read, and where their components go. */
-function read({ node, siblings, repeated }: Place): { nodes: readonly Node[]; siblings: TemplateComponentNode[]; repeated: boolean } {
+function read({ node, siblings, above, repeated }: Place): Omit<Place, "node"> & { nodes: readonly Node[] } {
   if (node.type === "jsx_element" || node.type === "jsx_self_closing_element") {
     const el = elementInfo(node);
     if (el) {
       const treeNode = makeNode(el, repeated);
       if (treeNode) {
         siblings.push(treeNode);
-        // Nest content under this node.
-        return { nodes: contentChildren(node), siblings: treeNode.children, repeated };
+        // Nest content under this node, unless as many as may hold others do.
+        if (above < DEEPEST_NODES) return { nodes: contentChildren(node), siblings: treeNode.children, above: above + 1, repeated };
       }
     }
     // Structural HTML (div/span/…): not a node — recurse keeping the same parent.
-    return { nodes: contentChildren(node), siblings, repeated };
+    return { nodes: contentChildren(node), siblings, above, repeated };
   }
 
   // A `.map(...)` call marks every JSX element in its callback as looped.
-  return { nodes: node.children, siblings, repeated: repeated || isLoopCall(node) };
+  return { nodes: node.children, siblings, above, repeated: repeated || isLoopCall(node) };
 }
 
 interface ElInfo {

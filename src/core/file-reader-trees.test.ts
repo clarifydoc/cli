@@ -523,7 +523,7 @@ const MARKUP: Record<string, string[]> = {
     "    <Part key={1} onPick={onSave} />", "    <Kit.Shirt {...club} render={() => <Boot />}>{club.players.map((p) => <li key={p.id} onClick={() => { pick(p); close(); }}>{p.name}</li>)}</Kit.Shirt>",
     "    <button type=\"submit\" disabled={!club} onClick={isOpen ? shut : () => open(club)}>é🏆 {label}</button><input name='size' onChange={(e) => setSize(e.target.value)} aria-label=\"Size\" />", "    <Suspense fallback={<Wait />}><Lazy /></Suspense>", "    <a href={`/clubs/${club.id}`} onClick={track}>go</a>", "  </>);", "}",
   ],
-  "deep.vue": ["<template>", "<ClubCard>".repeat(200), "<KitCard><BallCard/></KitCard><FanCard/>", "</ClubCard>".repeat(200), "<CarCard/>", "</template>"],
+  "deep.vue": ["<template>", "<ClubCard>".repeat(90), "<KitCard><BallCard/></KitCard><FanCard/>", "</ClubCard>".repeat(90), "<CarCard/>", "</template>"],
   "circle.vue": ["<template><ClubCard :club=\"club\" /></template>", "<script setup lang=\"ts\">", "type Home = Away & { kit: Kit };", "type Away = Home;", "interface Away { club: string }", "defineProps<Home>();", "</script>"],
 };
 
@@ -586,7 +586,7 @@ describe("the components and the markup of a script", () => {
     expect((await of("queries.ts")).securityIssues?.map(({ line }) => line)).toEqual(expect.arrayContaining([8, 9, 14]));
     expect((await of("page.tsx")).templateTree?.map(({ name }) => name).slice(0, 2)).toEqual(["Part", "Kit.Shirt"]);
     let last = (await of("deep.vue")).templateTree!;
-    for (let depth = 0; depth < 200; depth++) last = last[0]!.children;
+    for (let depth = 0; depth < 90; depth++) last = last[0]!.children;
     expect(last.map(({ name, children }) => `${name} ${children.length}`)).toEqual(["KitCard 0", "BallCard 0", "FanCard 0"]);
   });
 });
