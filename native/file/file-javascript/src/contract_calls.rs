@@ -7,7 +7,7 @@ use lookup::{LookupMap, LookupSet};
 use model::compare;
 
 use crate::index::Index;
-use crate::node_utils::{is_name, key_of};
+use crate::node_utils::{is_name, key_of, leaf_of};
 use crate::records::{ContractCall, Text};
 use crate::shared::node_helpers::{declarators, declared_by, declares_variables, first_given, has_spread, parts_of, unquoted};
 use crate::syntax::{fields, kinds, Steps};
@@ -280,13 +280,7 @@ fn states(member: Node<'_>, key: &str) -> bool {
 
 // port: src/extractors/plugins/javascript/contract-calls.ts#calleeName@54b352435f28
 fn callee_name(call: Node<'_>) -> Option<&str> {
-    let (k, f) = (kinds(), fields());
-    let callee = call.child(f.function)?;
-    if callee.is(k.identifier) {
-        Some(callee.text())
-    } else {
-        callee.text_of(f.property).filter(|_| callee.is(k.member_expression))
-    }
+    leaf_of(call.child(fields().function)?)
 }
 
 #[cfg(test)]

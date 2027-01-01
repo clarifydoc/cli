@@ -11,10 +11,11 @@ use super::receivers::{is_global, is_handed_to_client, is_root, is_verb};
 use super::templates::filled;
 use super::urls::{is_param_hole, Urls};
 use super::{has_prop, literal_string, object_prop_value, request, short_key};
-use crate::data_sources::stores::{callee_leaf, ds, is_jquery_ajax, looks_like_url, member_root};
+use crate::data_sources::stores::{ds, is_jquery_ajax, looks_like_url, member_root};
 use crate::index::Index;
+use crate::node_utils::leaf_of;
 use crate::records::{DataSource, PathValue, Text};
-use crate::shared::node_helpers::{enclosing_function_node, first_given, has_spread, is_function, unwrap_expression};
+use crate::shared::node_helpers::{enclosing_function_node, first_given, has_spread, is_function, parts_of, unwrap_expression};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The keys that only a request has beside its address.
@@ -101,7 +102,7 @@ pub fn conditional_method_param<'t>(options: Node<'t>, call: Node<'t>) -> Option
         return None;
     }
     let parameters = enclosing_function_node(call)?.child(f.parameters)?;
-    let mut parameters = parameters.named_children().filter(|parameter| !parameter.is(k.comment));
+    let mut parameters = parts_of(parameters);
     let at = parameters.position(|parameter| parameter.child(f.pattern).unwrap_or(parameter).text() == name && parameter.child(f.value).is_none());
     at.map(|at| at as u32)
 }
@@ -194,7 +195,7 @@ fn spread_path_values<'t>(object: Node<'t>, url: &str) -> Option<PathValue<'t>> 
     let at = if let Some(only) = function.child(f.parameter) {
         (only.is(k.identifier) && only.text() == spread.text()).then_some(0)?
     } else {
-        let mut parameters = function.child(f.parameters)?.named_children().filter(|parameter| !parameter.is(k.comment));
+        let mut parameters = parts_of(function.child(f.parameters)?);
         parameters.position(|parameter| parameter.child(f.pattern).unwrap_or(parameter).text() == spread.text())?
     };
     Some(PathValue { index: at as u32, field: "path".into() })
@@ -216,10 +217,10 @@ pub fn request_descriptors<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut 
     let given = node.parent().filter(|parent| parent.is(k.arguments));
     let handed_to = if given.is_some() { given.and_then(Node::parent) } else { handed_to(index, node) };
     let function = handed_to.and_then(|call| call.child(f.function));
-    let callee = function.and_then(|function| callee_leaf(Some(function))).filter(|callee| !callee.is_empty());
+    let callee = function.and_then(leaf_of).filter(|callee| !callee.is_empty());
     let stated = held_literal(index, node, "method").or_else(|| literal_string(object_prop_value(node, "type")));
-    let of_callee = || callee.as_ref().filter(|callee| is_verb(callee) && object_prop_value(node, "url").is_some());
-    let method = stated.filter(|verb| is_verb(verb)).or_else(|| of_callee().cloned()).map(|verb| verb.to_lowercase());
+    let of_callee = || callee.filter(|callee| is_verb(callee) && object_prop_value(node, "url").is_some());
+    let method = stated.filter(|verb| is_verb(verb)).or_else(|| of_callee().map(Text::from)).map(|verb| verb.to_lowercase());
     let is_read_elsewhere = || has_prop(node, "handler") || is_of_slice(index, node);
     let row = |name, target| request(index, node, name, Some(target));
     if let Some(both) = method.is_none().then_some(node).and_then(|node| conditional_requests(index, node)) {
@@ -237,7 +238,7 @@ pub fn request_descriptors<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut 
     // Without a method it is a request where it is handed on with what only a request has.
     let is_request = || {
         let is_named = || given.is_some() && REQUEST_KEYS.iter().any(|key| has_prop(node, key));
-        let is_sent = || is_jquery_ajax(function) || callee.as_deref().is_some_and(is_sender_name);
+        let is_sent = || is_jquery_ajax(function) || callee.is_some_and(is_sender_name);
         handed_to.is_some() && (looks_like_url(&url) || is_param_hole(&url, node)) && (is_named() || is_sent())
     };
     if method.is_none() && !is_request() {

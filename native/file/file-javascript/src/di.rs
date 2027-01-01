@@ -14,7 +14,7 @@ use crate::index::Index;
 use crate::narrowing::narrowed_type;
 use crate::per_node::PerNode;
 use crate::records::Text;
-use crate::shared::node_helpers::{declarators, declared_by, declared_variables, first_given, given, is_function_expression, strip_quotes};
+use crate::shared::node_helpers::{called_member, declarators, declared_by, declared_variables, first_given, given, is_function_expression, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A type with the token that a lookup or a decorator names. The type is empty where only a token is known.
@@ -129,7 +129,7 @@ pub fn constructed_class<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Optio
 // port: src/extractors/plugins/javascript/di.ts#loadedThenConstruction@15aac9a4c3fe
 fn constructed_later<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
-    let callee = call.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("then"))?;
+    let callee = called_member(call, "then")?;
     let loader = callee.child_of(f.object, k.call_expression)?.child_of(f.function, k.identifier)?;
     if !index.module_loaders().contains_key(loader.text()) {
         return None;

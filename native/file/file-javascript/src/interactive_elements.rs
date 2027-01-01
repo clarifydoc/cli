@@ -8,7 +8,7 @@ use crate::index::Index;
 use crate::jsx::{attributes, is_event_prop, jsx_kinds, tag_name};
 use crate::node_utils::{is_capital, is_dotted};
 use crate::records::{InteractiveElement, Keyed, Text};
-use crate::shared::node_helpers::is_function_expression;
+use crate::shared::node_helpers::{is_function_expression, is_reference};
 use crate::shared::text_scan::matching_bracket;
 use crate::syntax::{fields, kinds, Steps};
 use crate::template_tree::interactive_html;
@@ -92,7 +92,7 @@ const NOISE_CALLS: [&str; 16] = [
 fn first_call<'t>(index: &Index<'t>, body: Node<'t>) -> Option<&'t str> {
     let callees = || {
         let callees = index.below(body, kinds().call_expression).filter_map(|call| call.child(fields().function));
-        callees.filter(|callee| callee.is_one_of(&[kinds().identifier, kinds().member_expression])).map(last_name).filter(|name| !name.is_empty())
+        callees.filter(|callee| is_reference(*callee)).map(last_name).filter(|name| !name.is_empty())
     };
     callees().find(|name| !NOISE_CALLS.contains(name)).or_else(|| callees().next())
 }

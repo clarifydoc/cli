@@ -167,7 +167,7 @@ pub fn collect_plugin_prefixes<'t>(index: &Index<'t>, mounts: &mut Vec<Route<'t>
         for (plugin, prefix) in registered(call).into_iter().filter(|(_, prefix)| is_route_path(prefix)) {
             let module = source_of_require(plugin);
             let lines = if is_function_expression(plugin) {
-                Some(lines_of(index, plugin))
+                Some(index.lines_of(plugin))
             } else if module.is_none() && plugin.is(k.identifier) {
                 declared.get_or_insert_with(|| declared_functions(index)).get(plugin.text()).copied()
             } else {
@@ -184,10 +184,6 @@ pub fn collect_plugin_prefixes<'t>(index: &Index<'t>, mounts: &mut Vec<Route<'t>
     scopes
 }
 
-fn lines_of(index: &Index, node: Node) -> Lines {
-    Lines { line: index.line(node), end_line: index.end_line(node) }
-}
-
 /// The functions at the top of the file by name.
 ///
 // port: src/extractors/plugins/javascript/routes/fastify-hapi.ts#declaredFunctions@085b5976f8f3
@@ -200,13 +196,13 @@ fn declared_functions<'t>(index: &Index<'t>) -> LookupMap<&'t str, Lines> {
         let Some(declaration) = declaration else { continue };
         if declaration.is_one_of(&[k.function_declaration, k.generator_function_declaration]) {
             if let Some(name) = declaration.text_of(f.name) {
-                functions.insert(name, lines_of(index, declaration));
+                functions.insert(name, index.lines_of(declaration));
             }
         } else if declares_variables(declaration) {
             for declarator in declaration.named_children() {
                 let function = declarator.child(f.value).filter(|value| is_function_expression(*value));
                 if let (Some(name), Some(function)) = (declarator.child_of(f.name, k.identifier), function) {
-                    functions.insert(name.text(), lines_of(index, function));
+                    functions.insert(name.text(), index.lines_of(function));
                 }
             }
         }

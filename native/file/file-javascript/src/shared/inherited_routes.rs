@@ -4,12 +4,12 @@
 
 use file_tree::Node;
 use js_regex::js_regex;
-use model::Writer;
 
 use super::class_guards::{innermost_first, write_guards, Declared};
 use super::route_paths::join_rooted_path;
 use crate::index::Index;
-use crate::records::{Json, Route, RouteFact};
+use crate::records::{Route, RouteFact};
+use crate::routes::fact;
 
 pub struct RoutedClass<'t> {
     pub node: Node<'t>,
@@ -65,32 +65,30 @@ pub fn collect_inherited_route_facts<'t>(index: &Index<'t>, classes: &[RoutedCla
         if own.is_empty() && !(class.controller && class.derived) {
             continue;
         }
-        let data = Writer::text_of(|out| {
-            out.object(|out| {
-                out.key("controller").boolean(class.controller);
-                out.key("abstract").boolean(class.abstract_class);
-                out.key("mountsOwnRows").boolean(class.mounts_own);
-                out.key("prefix").text(&class.prefix);
-                if class.prefix_is_name {
-                    out.key("prefixIsRef").boolean(true);
-                }
-                write_guards(out, &class.guards);
-                out.key("versions").list(&class.versions, |out, version| out.text(version));
-                out.key("routes").list(&own, |out, route| {
-                    let tail = match route.path_template {
-                        _ if class.prefix_is_name => behind_name(route),
-                        Some(ref template) if !template.is_empty() => None,
-                        _ => behind(&class.prefix, &route.path),
-                    };
-                    out.object(|out| {
-                        out.key("line").whole(route.line.into());
-                        out.key("httpMethod").text_or_null(route.http_method.as_deref());
-                        out.key("handler").text_or_null(route.handler.as_deref());
-                        out.key("tail").text_or_null(tail);
-                    });
+        let of_class = fact("inherited-routes", index.line(class.node), |out| {
+            out.key("controller").boolean(class.controller);
+            out.key("abstract").boolean(class.abstract_class);
+            out.key("mountsOwnRows").boolean(class.mounts_own);
+            out.key("prefix").text(&class.prefix);
+            if class.prefix_is_name {
+                out.key("prefixIsRef").boolean(true);
+            }
+            write_guards(out, &class.guards);
+            out.key("versions").list(&class.versions, |out, version| out.text(version));
+            out.key("routes").list(&own, |out, route| {
+                let tail = match route.path_template {
+                    _ if class.prefix_is_name => behind_name(route),
+                    Some(ref template) if !template.is_empty() => None,
+                    _ => behind(&class.prefix, &route.path),
+                };
+                out.object(|out| {
+                    out.key("line").whole(route.line.into());
+                    out.key("httpMethod").text_or_null(route.http_method.as_deref());
+                    out.key("handler").text_or_null(route.handler.as_deref());
+                    out.key("tail").text_or_null(tail);
                 });
             });
         });
-        facts.push(RouteFact { kind: "inherited-routes", line: index.line(class.node), owner: Some(class.name.into()), data: Json(data) });
+        facts.push(RouteFact { owner: Some(class.name.into()), ..of_class });
     }
 }

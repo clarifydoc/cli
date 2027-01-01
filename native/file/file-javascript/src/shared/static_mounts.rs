@@ -1,10 +1,10 @@
 //! Folders that a server gives out as they are.
 
 use js_regex::js_regex;
-use model::Writer;
 
 use crate::index::Index;
-use crate::records::{Json, RouteFact};
+use crate::records::RouteFact;
+use crate::routes::fact;
 
 /// The folders of a file, each with the path that it is given out under: `app.use("/docs", express.static("site"))`.
 ///
@@ -26,14 +26,10 @@ pub fn static_mount_facts<'t>(index: &Index<'t>) -> Vec<RouteFact<'t>> {
         if folder.is_empty() || js_regex!(r"^[a-z]+:|^\/", "i").test(folder) {
             return None;
         }
-        let data = Writer::text_of(|out| {
-            out.object(|out| {
-                out.key("prefix").text(mount.get(2).unwrap_or("/"));
-                out.key("dir").text(folder);
-            });
-        });
-        let line = index.line_of(mount.start());
-        Some(RouteFact { kind: "static-mount", line, data: Json(data), ..RouteFact::default() })
+        Some(fact("static-mount", index.line_of(mount.start()), |out| {
+            out.key("prefix").text(mount.get(2).unwrap_or("/"));
+            out.key("dir").text(folder);
+        }))
     });
     facts.collect()
 }

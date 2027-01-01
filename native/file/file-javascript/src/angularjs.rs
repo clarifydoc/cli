@@ -15,7 +15,7 @@ use crate::index::Index;
 use crate::node_utils::{is_name, key_of, pairs_of};
 use crate::per_node::PerNode;
 use crate::records::{ScopeRegistration, Text};
-use crate::shared::node_helpers::{enclosing_function_node, parameter_list, plain_string};
+use crate::shared::node_helpers::{enclosing_function_node, parameter_list, parts_of, plain_string};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The methods of a module that register a function the injector calls.
@@ -105,7 +105,7 @@ fn is_rooted_at_module(receiver: Node, variables: &LookupSet<&str>) -> bool {
 
 // port: src/extractors/plugins/javascript/angularjs.ts#nonComments@5e0db2078848
 fn without_comments(node: Option<Node<'_>>) -> Vec<Node<'_>> {
-    node.into_iter().flat_map(Node::named_children).filter(|child| !child.is(kinds().comment)).collect()
+    node.into_iter().flat_map(parts_of).collect()
 }
 
 /// The first function of each name.

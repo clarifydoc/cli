@@ -333,6 +333,11 @@ pub fn declared_variables(statement: Node<'_>) -> impl Iterator<Item = Node<'_>>
     Some(statement).filter(|statement| declares_variables(*statement)).into_iter().flat_map(declarators)
 }
 
+/// The `import` statements at the top of the file.
+pub fn import_statements<'t>(index: &Index<'t>) -> impl Iterator<Item = Node<'t>> {
+    index.tree.root().named_children().filter(|statement| statement.is(kinds().import_statement))
+}
+
 /// Whether a declaration is one with `const`.
 pub fn declares_constants(declaration: Node) -> bool {
     declaration.is(kinds().lexical_declaration) && declaration.child_at(0).is_some_and(|word| word.is_word("const"))
@@ -352,8 +357,7 @@ pub fn literal_string<'t>(node: Option<Node<'t>>, holes: bool, replace: bool) ->
     let (k, f) = (kinds(), fields());
     let mut node = unwrap_expression(node)?;
     while replace && node.is(k.call_expression) {
-        let callee = node.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("replace"));
-        let Some(callee) = callee else { break };
+        let Some(callee) = called_member(node, "replace") else { break };
         node = unwrap_expression(callee.child(f.object))?;
     }
     let is_whole = || holes || !node.named_children().any(|part| part.is(k.template_substitution));

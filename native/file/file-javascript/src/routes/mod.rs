@@ -42,7 +42,7 @@ use crate::shared::static_mounts::static_mount_facts;
 use crate::shared::thrift_handlers::thrift_handler_facts;
 
 /// A fact of no owner, whose data is an object.
-fn fact<'t>(kind: &'static str, line: u32, write: impl FnOnce(&mut Writer)) -> RouteFact<'t> {
+pub fn fact<'t>(kind: &'static str, line: u32, write: impl FnOnce(&mut Writer)) -> RouteFact<'t> {
     RouteFact { kind, line, data: Json(Writer::text_of(|out| out.object(write))), ..RouteFact::default() }
 }
 

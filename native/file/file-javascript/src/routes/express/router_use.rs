@@ -125,8 +125,7 @@ impl<'t> Uses<'t> {
             return;
         }
         let functions = [k.arrow_function, k.function_expression, k.function_declaration, k.method_definition, k.generator_function];
-        let scope =
-            call.around().find(|around| around.is_one_of(&functions)).map(|around| Lines { line: index.line(around), end_line: index.end_line(around) });
+        let scope = call.around().find(|around| around.is_one_of(&functions)).map(|around| index.lines_of(around));
         let reach = Reach { receiver, line: index.line(call), scope, path: None };
         let names = named_callees(&[hook]);
         if !names.is_empty() {

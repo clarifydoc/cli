@@ -3,7 +3,7 @@
 use file_core::File;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::{LookupMap, LookupSet};
-use model::is_space;
+use model::{is_space, outside, Hidden};
 
 use crate::descriptor_values::add_descriptor_calls;
 use crate::index::Names;
@@ -206,16 +206,9 @@ fn is_project_call<'t>(call: &Call<'t>, rxjs: &Names<'t>) -> bool {
 ///
 // port: src/extractors/plugins/javascript/rxjs-subjects.ts#statementEnd@a7721c100a72
 fn statement_end(source: &str, from: usize) -> usize {
-    let bytes = source.as_bytes();
-    let (mut depth, mut at) = (0, from);
-    while let Some(&byte) = bytes.get(at) {
+    let mut depth = 0;
+    for (at, byte) in outside(source, from, Hidden::ESCAPED) {
         match byte {
-            b'"' | b'\'' | b'`' => {
-                at += 1;
-                while bytes.get(at).is_some_and(|inside| *inside != byte) {
-                    at += if bytes[at] == b'\\' { 2 } else { 1 };
-                }
-            }
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => {
                 depth -= 1;
@@ -227,7 +220,6 @@ fn statement_end(source: &str, from: usize) -> usize {
             b'\n' if depth == 0 && !goes_on(&source[at + 1..]) => return at,
             _ => {}
         }
-        at += 1;
     }
     source.len()
 }

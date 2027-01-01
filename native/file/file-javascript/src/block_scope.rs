@@ -19,8 +19,8 @@ use crate::node_utils::{is_name, key_word};
 use crate::per_node::PerNode;
 use crate::records::{ExportedName, Span, Text};
 use crate::shared::node_helpers::{
-    declarators, declared_variables, declares_variables, enclosing_function_node, is_function_declaration, is_function_expression, parameter_list, unquoted,
-    untyped,
+    callee_name, declarators, declared_variables, declares_variables, enclosing_function_node, is_function_declaration, is_function_expression, parameter_list,
+    unquoted, untyped,
 };
 use crate::syntax::{fields, kinds, kinds_where, Steps};
 
@@ -477,7 +477,7 @@ fn is_parameter_shadowed<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> b
 ///
 // port: src/extractors/plugins/javascript/block-scope.ts#injectedFactory@23a52ebaf6f2
 fn is_injected(function: Node) -> bool {
-    let (k, f) = (kinds(), fields());
+    let k = kinds();
     // A list of such names holds strings only, and the function last.
     let has_names = |list: Node| list.named_child(0).is_some() && list.named_children().all(|item| item.is(k.string) || item == function);
     let is_last = |list: Node| list.named_children().last() == Some(function);
@@ -488,9 +488,8 @@ fn is_injected(function: Node) -> bool {
     if !holder.is(k.arguments) || !is_last(holder) || !holder.named_children().any(|argument| argument.is(k.array) && has_names(argument)) {
         return false;
     }
-    let Some(callee) = holder.parent().and_then(|call| call.child(f.function)) else { return false };
-    let verb = if callee.is(k.member_expression) { callee.text_of(f.property) } else { Some(callee.text()) };
-    verb.is_some_and(|verb| INJECTING_CALLS.contains(&verb))
+    let Some(callee) = holder.parent().and_then(callee_name) else { return false };
+    INJECTING_CALLS.contains(&callee)
 }
 
 /// The calls that hand a function what it needs by the names beside it.

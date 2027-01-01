@@ -6,7 +6,7 @@ use js_regex::js_regex;
 
 use crate::index::{Index, Skip};
 use crate::records::{Function, TestCase, Text};
-use crate::shared::node_helpers::{arguments_of, is_function_expression, unquoted};
+use crate::shared::node_helpers::{arguments_of, is_function_expression, is_reference, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Makes the function of a case: its name, its node, and what is none of its own.
@@ -111,7 +111,7 @@ fn title_of(argument: Node<'_>) -> Option<Text<'_>> {
     if argument.is_one_of(&[k.string, k.template_string]) {
         return Some(one_spaced(unquoted(argument.text()))).filter(|title| !title.is_empty());
     }
-    argument.is_one_of(&[k.identifier, k.member_expression]).then(|| argument.text().into())
+    is_reference(argument).then(|| argument.text().into())
 }
 
 #[cfg(test)]

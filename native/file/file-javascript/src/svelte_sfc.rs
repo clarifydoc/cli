@@ -4,7 +4,7 @@ use js_regex::js_regex;
 use model::{closing, Hidden};
 
 use crate::jsx::is_event_prop;
-use crate::node_utils::{is_capital, is_name};
+use crate::node_utils::{is_capital, is_name, owned};
 use crate::records::{ElementRequest, FunctionProp, InteractiveElement, TemplateNode, Text};
 use crate::shared::text_scan::LineStarts;
 use crate::template_tree::{build_html_template_tree, resolve_interactive_element_kind, Dialect};
@@ -83,10 +83,6 @@ impl SvelteMarkup {
     pub fn has_components(&self) -> bool {
         js_regex!(r"<[A-Z]|<[a-z]\w*\.").test(&*self.text)
     }
-}
-
-fn owned<'t>(text: &str) -> Text<'t> {
-    text.to_string().into()
 }
 
 fn is_component(tag: &str) -> bool {

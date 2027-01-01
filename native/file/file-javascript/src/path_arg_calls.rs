@@ -11,9 +11,11 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use crate::index::Index;
-use crate::node_utils::{each_once, is_member_path};
+use crate::node_utils::{each_once, is_member_path, leaf_of};
 use crate::records::{PathCall, Text};
-use crate::shared::node_helpers::{arguments_of, declarators, declared_by, declares_variables, enclosing_function_node, param_names, strip_quotes, unquoted};
+use crate::shared::node_helpers::{
+    arguments_of, declarators, declared_by, declares_variables, enclosing_function_node, param_names, strip_quotes, text_without_hole, unquoted,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Functions whose texts are labels and keys, never paths: of translation, of the page, of stores, of events and of tests.
@@ -155,7 +157,7 @@ impl<'t> Reader<'_, 't> {
         let (k, f) = (kinds(), fields());
         let function = call.child(f.function)?;
         let member = Some(function).filter(|function| function.is(k.member_expression));
-        let callee = if function.is(k.identifier) { function.text() } else { member?.text_of(f.property)? };
+        let callee = leaf_of(function)?;
         let object = member.and_then(|member| member.child(f.object));
         // `fetch(…)`, `axios.get(…)` and `http.post(…)` are requests. `signedUrlService.fetch(url)` is a method of that object.
         let receiver = object.filter(|object| {
@@ -251,9 +253,7 @@ impl<'t> Reader<'_, 't> {
     ///
     // port: src/extractors/plugins/javascript/path-arg-calls.ts#localString@c759deefe6a7
     fn local_string(&self, function: Node<'t>, call: Node<'t>, name: &str) -> Option<&'t str> {
-        let value = self.constant(function, call, name)?;
-        let is_plain = value.is(kinds().string) || (value.is(kinds().template_string) && !value.text().contains("${"));
-        is_plain.then(|| strip_quotes(value.text()))
+        text_without_hole(self.constant(function, call, name)?)
     }
 
     /// The addresses that an address with one open hole stands for, where the hole is a constant that a condition gives one of

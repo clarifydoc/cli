@@ -22,7 +22,9 @@ use crate::node_utils::{is_capital, is_name};
 use crate::records::{Call, Cell, Flow, Invoked, Param, Text};
 use crate::shared::call_graph::generic_resolve_call_name;
 use crate::shared::destructuring::destructured_props;
-use crate::shared::node_helpers::{declarators, declares_variables, first_argument, first_given, parameter_list, parts_of, unquoted};
+use crate::shared::node_helpers::{
+    declarators, declares_variables, first_argument, first_given, import_statements, is_reference, parameter_list, parts_of, unquoted,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 mod more {
@@ -291,8 +293,7 @@ fn called_word(call: Node<'_>) -> Option<&str> {
 
 /// The imports of a file that bind names, each with what it binds.
 pub fn import_clauses<'t>(index: &Index<'t>) -> impl Iterator<Item = (Node<'t>, Node<'t>)> {
-    let statements = index.tree.root().named_children().filter(|statement| statement.is(kinds().import_statement));
-    statements.filter_map(|statement| Some((statement, statement.named_children().find(|child| child.is(kinds().import_clause))?)))
+    import_statements(index).filter_map(|statement| Some((statement, statement.named_children().find(|child| child.is(kinds().import_clause))?)))
 }
 
 /// The names that the file can bind to a function.
@@ -679,7 +680,7 @@ impl<'i, 't> Values<'i, 't> {
         if value.is(k.call_expression) {
             return self.context_argument(value).filter(|name| !is_no_value(name)).map(cell);
         }
-        self.place_of(Some(value).filter(|value| value.is_one_of(&[k.identifier, k.member_expression])))
+        self.place_of(Some(value).filter(|value| is_reference(*value)))
     }
 
     /// `useContext(ClubContext)`: `ClubContext`.

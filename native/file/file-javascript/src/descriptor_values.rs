@@ -6,7 +6,7 @@
 
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
-use model::trim;
+use model::{outside, trim, Hidden};
 
 use crate::index::Index;
 use crate::records::{Analysis, Call, Function};
@@ -147,34 +147,25 @@ fn object_literals(raw: &str, start: usize) -> Vec<&str> {
 /// The members of an object, each as its key and the text of its value.
 ///
 // port: src/extractors/plugins/javascript/descriptor-values.ts#entries@b776283eac05
-fn entries(body: &str) -> Vec<(&str, &str)> {
-    let bytes = body.as_bytes();
-    let (mut out, mut from, mut at, mut depth) = (Vec::new(), 0, 0, 0);
-    while at <= bytes.len() {
-        match bytes.get(at) {
-            Some(quote @ (b'"' | b'\'' | b'`')) => {
-                at += 1;
-                while bytes.get(at).is_some_and(|inside| inside != quote) {
-                    at += if bytes[at] == b'\\' { 2 } else { 1 };
-                }
-                // The string is not closed, and the last member ends with the text.
-                at = at.min(bytes.len() - 1);
-            }
-            Some(b'(' | b'[' | b'{') => depth += 1,
-            Some(b')' | b']' | b'}') => depth -= 1,
-            Some(b',') if depth != 0 => {}
-            Some(b',') | None => {
-                let part = &body[from..at];
-                if let Some(key) = js_regex!(r#"^\s*(?:["']([\w$-]+)["']|([A-Za-z_$][\w$]*))\s*:\s*"#).exec(part, 0) {
-                    out.extend(key.first_of(1..=2).map(|name| (name, &part[key.end()..])));
-                }
+fn entries<'b>(body: &'b str) -> Vec<(&'b str, &'b str)> {
+    let (mut parts, mut from, mut depth) = (Vec::new(), 0, 0);
+    for (at, byte) in outside(body, 0, Hidden::ESCAPED) {
+        match byte {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b',' if depth == 0 => {
+                parts.push(&body[from..at]);
                 from = at + 1;
             }
-            Some(_) => {}
+            _ => {}
         }
-        at += 1;
     }
-    out
+    parts.push(&body[from..]);
+    let entry = |part: &'b str| {
+        let key = js_regex!(r#"^\s*(?:["']([\w$-]+)["']|([A-Za-z_$][\w$]*))\s*:\s*"#).exec(part, 0)?;
+        Some((key.first_of(1..=2)?, &part[key.end()..]))
+    };
+    parts.into_iter().filter_map(entry).collect()
 }
 
 /// The calls of members of `this` that a value makes: the first one of a chain, or all in a function. Other values hold none.

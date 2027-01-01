@@ -11,9 +11,10 @@ use lookup::{LookupMap, LookupSet};
 use model::trim;
 
 use super::fact;
-use crate::cdk_resources::{last_name, uses_cdk};
+use crate::cdk_resources::uses_cdk;
 use crate::iife_locals::is_function_value;
 use crate::index::Index;
+use crate::node_utils::last_of;
 use crate::records::{RouteFact, Text};
 use crate::shared::node_helpers::{callee_name, first_given, given, plain_string};
 use crate::syntax::{fields, kinds, Steps};
@@ -85,7 +86,7 @@ fn folder_and_name(path: &str) -> (&str, &str) {
 ///
 // port: src/extractors/plugins/javascript/routes/cdk.ts#FUNCTION_CTOR@66ac6ba160e9
 fn function_construct<'t>(made: Node<'t>) -> Option<&'t str> {
-    let name = last_name(made.text_of(fields().constructor)?);
+    let name = last_of(made.text_of(fields().constructor)?);
     matches!(name, "Function" | "NodejsFunction" | "PythonFunction" | "SingletonFunction").then_some(name)
 }
 
@@ -237,10 +238,10 @@ impl<'t> Stack<'t> {
             if let Some(function) = self.integrated(Some(value)).filter(|function| !function.is_empty()) {
                 self.integrations.insert(name, function);
             }
-        } else if matches!(last_name(construct), "RestApi" | "LambdaRestApi" | "SpecRestApi" | "HttpApi") {
+        } else if matches!(last_of(construct), "RestApi" | "LambdaRestApi" | "SpecRestApi" | "HttpApi") {
             self.apis.insert(name);
             // One that hands on every request.
-            let hands_on = last_name(construct) == "LambdaRestApi" && property(props, "proxy").is_none_or(|proxy| proxy.text() != "false");
+            let hands_on = last_of(construct) == "LambdaRestApi" && property(props, "proxy").is_none_or(|proxy| proxy.text() != "false");
             if let Some(handler) = property(props, "handler").filter(|handler| hands_on && handler.is(k.identifier)) {
                 facts.push(self.fact(index.line(declared), None, "/{proxy+}", Some(handler.text())));
             }
@@ -261,7 +262,7 @@ impl<'t> Stack<'t> {
                 let options = first_given(call);
                 let Some(path) = plain_string(property(options, "path")) else { return };
                 let function = self.integrated(property(options, "integration"));
-                let methods = property(options, "methods").into_iter().flat_map(Node::named_children).map(|method| last_name(method.text()).to_uppercase());
+                let methods = property(options, "methods").into_iter().flat_map(Node::named_children).map(|method| last_of(method.text()).to_uppercase());
                 let mut methods: Vec<_> = methods.filter(|method| is_http_verb(method) || method == "ANY").collect();
                 if methods.is_empty() {
                     methods.push("ANY".to_string());

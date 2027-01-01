@@ -17,7 +17,7 @@ use crate::response_reads::{response_reads_of, BodyStyle};
 use crate::routes::verb_shapes::is_server_router;
 use crate::shared::call_graph::extract_calls;
 use crate::shared::node_helpers::{
-    arguments_of, code_text, enclosing_function_node, first_argument, first_given, parameter_list, strip_quotes, unquoted, without_brackets,
+    arguments_of, code_text, enclosing_function_node, first_argument, first_given, is_reference, parameter_list, strip_quotes, unquoted, without_brackets,
     without_quote_marks,
 };
 use crate::syntax::{fields, kinds, Steps};
@@ -871,7 +871,6 @@ pub fn expected_for<'t>(index: &Index<'t>, node: Node<'t>, name: &str) -> Vec<Te
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#queueTarget@9cd83c5095c7
 pub fn queue_target<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
-    let k = kinds();
     if let Some(address) = stated(node) {
         let last = address.rsplit(['/', ':']).find(|part| !part.is_empty()).map(str::to_owned);
         return Some(last.map_or(address, Text::from));
@@ -881,7 +880,7 @@ pub fn queue_target<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
     if let Some(setting) = setting {
         return setting.first_of(1..=2).map(Text::from);
     }
-    node.is_one_of(&[k.identifier, k.member_expression]).then(|| last_of(node.text()).into())
+    is_reference(node).then(|| last_of(node.text()).into())
 }
 
 /// The names that hold an emitter which the file makes, and `this` where a class of it is one.
@@ -1104,18 +1103,6 @@ pub fn member_root<'t>(function: Node<'t>) -> Option<Text<'t>> {
     }
     let name = if object.is(k.identifier) { Some(object.text()) } else { default_instance(object) };
     name.map(Text::from)
-}
-
-/// The last part of the name of what is called.
-///
-// port: src/extractors/plugins/javascript/data-sources.ts#calleeLeaf@b4e42a708499
-pub fn callee_leaf<'t>(function: Option<Node<'t>>) -> Option<Text<'t>> {
-    let k = kinds();
-    let function = function?;
-    if function.is(k.identifier) {
-        return Some(function.text().into());
-    }
-    function.is(k.member_expression).then(|| function.text_of(fields().property)).flatten().map(Text::from)
 }
 
 /// What a call does to a collection of a store of vectors.
@@ -1354,7 +1341,7 @@ pub fn drizzle_table<'t>(node: Node<'t>, name: &str) -> Option<Text<'t>> {
     if !matches!(next, Some("values" | "set" | "where" | "returning")) {
         return None;
     }
-    let table = first_given(node).filter(|table| table.is_one_of(&[k.identifier, k.member_expression]))?;
+    let table = first_given(node).filter(|table| is_reference(*table))?;
     Some(last_of(table.text()).into())
 }
 

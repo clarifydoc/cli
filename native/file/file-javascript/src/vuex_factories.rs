@@ -12,10 +12,11 @@ use model::Writer;
 
 use crate::functions_classes::members::object_assign_args;
 use crate::index::Index;
-use crate::node_utils::each_once;
-use crate::reactive_cells::parts::option_key;
+use crate::node_utils::{each_once, option_key};
 use crate::records::{Column, Keyed, Shape, ShapeEntry, ShapeFunction, StoreShapes, Text};
-use crate::shared::node_helpers::{arguments_of, declarators, declares_variables, given, is_function, is_function_expression};
+use crate::shared::node_helpers::{
+    arguments_of, declarators, declares_variables, given, is_function, is_function_expression, is_reference, key_node, parts_of,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The deepest expression that is kept.
@@ -169,7 +170,7 @@ impl<'t> Reader<'_, 't> {
         let (k, f) = (kinds(), fields());
         let mut kept = ShapeFunction::default();
         kept.params.extend(function.child_of(f.parameter, k.identifier).map(|only| Some(only.text().into())));
-        let parameters = function.child(f.parameters).into_iter().flat_map(Node::named_children).filter(|parameter| !parameter.is(k.comment));
+        let parameters = function.child(f.parameters).into_iter().flat_map(parts_of);
         for (place, parameter) in parameters.enumerate() {
             let pattern = parameter.child(f.pattern).unwrap_or(parameter);
             let target = if pattern.is(k.assignment_pattern) { pattern.child(f.left) } else { Some(pattern) };
@@ -360,7 +361,7 @@ fn shape<'t>(index: &Index<'t>, node: Option<Node<'t>>, depth: u32) -> Option<Sh
         return Some(Shape::Member(of(node.child(f.object)).map(Rc::new), key.text().into()));
     }
     if node.is(k.call_expression) {
-        let callee = node.child(f.function).and_then(unwrapped).filter(|callee| callee.is_one_of(&[k.identifier, k.member_expression]))?;
+        let callee = node.child(f.function).and_then(unwrapped).filter(|callee| is_reference(*callee))?;
         let given = arguments_of(node).map(|argument| of(Some(argument).filter(|argument| !argument.is(k.spread_element)))).collect();
         return Some(Shape::Call(of(Some(callee)).map(Box::new), given));
     }
@@ -373,7 +374,7 @@ fn shape<'t>(index: &Index<'t>, node: Option<Node<'t>>, depth: u32) -> Option<Sh
                 return Some(ShapeEntry::Spread(of(entry.named_child(0))));
             }
             let is_method = entry.is(k.method_definition);
-            let key = option_key(entry.child(if is_method { f.name } else { f.key })).filter(|key| !key.is_empty() && (is_method || entry.is(k.pair)))?;
+            let key = option_key(key_node(entry)).filter(|key| !key.is_empty() && (is_method || entry.is(k.pair)))?;
             let value = if is_method { Some(function_at(index, entry, None)) } else { of(entry.child(f.value)) };
             Some(ShapeEntry::Key(key.into(), value))
         };

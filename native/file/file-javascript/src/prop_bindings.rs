@@ -14,10 +14,9 @@ use crate::jsx::is_event_prop;
 use crate::library_callbacks::{
     default_import_source, derived_member_keys, derived_object_at, imported_binding, library_object_at, ImportedBinding, ITERATORS,
 };
-use crate::member_values::names_function;
 use crate::node_utils::{is_capital, is_constant, is_name, is_own_member};
 use crate::records::{Call, FunctionProp, Import, Imported, InteractiveElement, Origin, PropBinding, PropElement, Text, UnreadPropBinding};
-use crate::shared::node_helpers::{first_argument, given, is_function_expression, nth_parameter, strip_quotes, unquoted};
+use crate::shared::node_helpers::{first_argument, given, import_statements, is_function_expression, nth_parameter, strip_quotes, unquoted};
 use crate::shared::text_scan::LineStarts;
 use crate::syntax::{fields, kinds, Steps};
 use crate::vue_elements::camel_case;
@@ -317,8 +316,7 @@ fn imports_name(index: &Index, chain: &str) -> bool {
         return false;
     }
     let head = chain.split('.').next();
-    let imports = index.tree.root().named_children().filter(|child| child.is(k.import_statement));
-    imports
+    import_statements(index)
         .filter(|import| !js_regex!(r"^import\s+type\b").test(import.text()))
         .any(|import| index.below(import, k.identifier).any(|name| Some(name.text()) == head))
 }
@@ -444,7 +442,7 @@ impl<'t> Site<'_, 't> {
     /// The functions behind the members of an object of a library that a name is. `before` stands before each member.
     fn library(&self, name: &str, before: &str) -> Option<Vec<FunctionProp<'t>>> {
         let index = self.index;
-        let members = library_object_at(index, self.node, name, &|node| held_function(index, node), &|site, name| names_function(index, site, name))?;
+        let members = library_object_at(index, self.node, name)?;
         Some(members.into_iter().map(|member| self.at.member(&[before, &member.method].concat(), member.name)).collect())
     }
 
@@ -459,7 +457,7 @@ impl<'t> Site<'_, 't> {
     fn held_by(&self, name: &str, iterates: bool) -> Option<Vec<FunctionProp<'t>>> {
         let index = self.index;
         let derived = || {
-            let members = derived_object_at(index, self.node, name, &|node| held_function(index, node), &|site, name| names_function(index, site, name))?;
+            let members = derived_object_at(index, self.node, name)?;
             let mut props = Vec::new();
             for member in members {
                 let keys = derived_member_keys(&self.at.prop, &member.method).into_iter();

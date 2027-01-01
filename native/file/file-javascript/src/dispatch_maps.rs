@@ -9,7 +9,9 @@ use crate::iife_locals::is_function_value;
 use crate::index::Index;
 use crate::node_utils::{is_name, key_word};
 use crate::records::{Origin, Text};
-use crate::shared::node_helpers::{arguments_of, declares_constants, is_function_expression, parameter_list, unquoted, unwrap_parenthesized};
+use crate::shared::node_helpers::{
+    arguments_of, declares_constants, import_statements, is_function_expression, is_reference, parameter_list, parts_of, unquoted, unwrap_parenthesized,
+};
 use crate::syntax::{fields, kinds, Steps};
 use crate::wrapped_functions::peel_types;
 
@@ -75,7 +77,7 @@ pub fn is_named_value(text: &str) -> bool {
 
 /// Whether a value is such a name.
 pub fn names_value(value: Node) -> bool {
-    value.is_one_of(&[kinds().identifier, kinds().member_expression]) && is_named_value(value.text())
+    is_reference(value) && is_named_value(value.text())
 }
 
 /// What stands under parentheses and what only says a type (`{ … } as const`), under `<Club>club` too, which the `untyped` of the other
@@ -187,7 +189,7 @@ pub fn map_names<'t>(index: &Index<'t>) -> MapNames<'t> {
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#importedNames@cf2ad9f220df
 fn read_imported<'t>(index: &Index<'t>, names: &mut MapNames<'t>) {
     let (k, f) = (kinds(), fields());
-    for statement in index.tree.root().named_children().filter(|child| child.is(k.import_statement)) {
+    for statement in import_statements(index) {
         let source = statement.text_of(f.source).map_or("", unquoted);
         let of_project = js_regex!(r"^(?:\.{1,2}\/|[@~#]\/)").test(source);
         let named = index.below(statement, k.import_specifier).filter_map(|specifier| specifier.child(f.alias).or_else(|| specifier.child(f.name)));
@@ -259,7 +261,7 @@ pub fn record_entries<'t>(declarator: Node<'t>) -> Option<CallRecord<'t>> {
     let holder = constant_name(declarator)?;
     let object = untyped(declarator.child(f.value)).filter(|value| value.is(k.object))?;
     let mut entries = Vec::new();
-    for member in object.named_children().filter(|member| !member.is(k.comment)) {
+    for member in parts_of(object) {
         let call = named_call(member.child(f.value)).filter(|_| member.is(k.pair))?;
         entries.push((call, member.child(f.key).and_then(entry_key)));
     }
@@ -360,7 +362,7 @@ fn prop_origin<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<Origin<'
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#soleSwitch@b23cef0578a0
 fn sole_switch(function: Node<'_>) -> Option<Node<'_>> {
     let body = function.child_of(fields().body, kinds().statement_block)?;
-    model::only(body.named_children().filter(|child| !child.is(kinds().comment))).filter(|only| only.is(more::kinds().switch_statement))
+    model::only(parts_of(body)).filter(|only| only.is(more::kinds().switch_statement))
 }
 
 /// A function that the file declares at its top by this name.
@@ -400,10 +402,9 @@ pub fn functions_at_top<'t>(index: &Index<'t>) -> LookupMap<&'t str, Node<'t>> {
 // port: src/extractors/plugins/javascript/dispatch-maps.ts#switchArms@cce56682dfe9
 fn switch_arms<'t>(switch: Node<'t>) -> Option<Vec<(Node<'t>, Option<Text<'t>>)>> {
     let (k, f) = (kinds(), fields());
-    let is_code = |node: &Node| !node.is(k.comment);
     let mut entries = Vec::new();
     let mut waiting: Vec<Option<Text>> = Vec::new();
-    for arm in switch.child(f.body).into_iter().flat_map(|body| body.named_children()).filter(is_code) {
+    for arm in switch.child(f.body).into_iter().flat_map(parts_of) {
         let label = arm.child(f.value);
         waiting.push(if arm.is(k.switch_case) {
             Some(label.filter(|label| label.is(k.string)).and_then(|label| quoted_key(label.text()))?)
@@ -412,19 +413,19 @@ fn switch_arms<'t>(switch: Node<'t>) -> Option<Vec<(Node<'t>, Option<Text<'t>>)>
         } else {
             return None;
         });
-        let mut statements = arm.named_children().filter(|child| is_code(child) && Some(*child) != label);
+        let mut statements = parts_of(arm).filter(|child| Some(*child) != label);
         let Some(mut only) = statements.next() else { continue };
         if statements.next().is_some() {
             return None;
         }
         if only.is(k.statement_block) {
-            only = model::only(only.named_children().filter(is_code))?;
+            only = model::only(parts_of(only))?;
         }
         if only.is(k.throw_statement) {
             waiting.clear();
             continue;
         }
-        let call = named_call(only.named_children().find(is_code)).filter(|_| only.is(k.return_statement))?;
+        let call = named_call(parts_of(only).next()).filter(|_| only.is(k.return_statement))?;
         entries.extend(waiting.drain(..).map(|key| (call, key)));
     }
     (waiting.is_empty() && !entries.is_empty()).then_some(entries)

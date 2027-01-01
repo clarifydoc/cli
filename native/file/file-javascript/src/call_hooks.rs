@@ -24,12 +24,12 @@ use crate::library_callbacks::{
     library_object_members, library_subscription_callee, LibraryObject, LibraryObjectMember,
 };
 use crate::loaded_members::loaded_member_call;
-use crate::member_values::{array_map_entries, member_assignment, names_function};
+use crate::member_values::{array_map_entries, member_assignment};
 use crate::node_utils::{each_once, is_capital, is_key, is_name, is_own_member, leaf_of};
 use crate::records::{ArgumentOrigin, ExportedName, Origin, Text};
 use crate::shared::call_graph::{generic_name, without_breaks, Callee};
 use crate::shared::node_helpers::{
-    arguments_of, declared_by, declared_variables, enclosing_function_node, first_given, given, is_function_expression, param_names, unquoted,
+    arguments_of, called_member, declared_by, declared_variables, enclosing_function_node, first_given, given, is_function_expression, param_names, unquoted,
     unwrap_parenthesized, without_quote_marks,
 };
 use crate::signal_receivers::signal_receiver_type_of_call;
@@ -116,9 +116,7 @@ fn declared_members<'t>(index: &Index<'t>, declarator: Node<'t>, found: &mut Vec
         let entries = list.entries.into_iter();
         found.extend(entries.map(|entry| Extra::held(entry.name, entry.node, format!("{}[].{}", list.holder, entry.key))));
     }
-    let held = |node: Node<'t>| held_function(index, node);
-    let names = |site: Node<'t>, name: &str| names_function(index, site, name);
-    let object = library_object_members(index, declarator, &held, &names);
+    let object = library_object_members(index, declarator);
     let methods = |of: &LibraryObject<'t>, found: &mut Vec<Extra<'t>>| {
         let holder = |method: &str| format!("{}.{method}", of.holder);
         found.extend(of.members.iter().map(|member| library_member(member, holder(&member.method))));
@@ -126,7 +124,7 @@ fn declared_members<'t>(index: &Index<'t>, declarator: Node<'t>, found: &mut Vec
     if let Some(object) = &object {
         methods(object, found);
     }
-    for object in library_destructured_members(index, declarator, &held, &names) {
+    for object in library_destructured_members(index, declarator) {
         methods(&object, found);
     }
     let Some(object) = object.filter(|object| object.members.iter().any(|member| member.method.contains('.'))) else { return };
@@ -181,9 +179,7 @@ fn library_method_at<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Text<'t>>
     }
     let object = value.child_of(f.object, k.identifier)?;
     let method = value.text_of(f.property)?;
-    let held = |node: Node<'t>| held_function(index, node);
-    let names = |site: Node<'t>, name: &str| names_function(index, site, name);
-    let members = library_object_at(index, value, object.text(), &held, &names)?;
+    let members = library_object_at(index, value, object.text())?;
     members.iter().any(|member| member.method == method).then(|| value.text().into())
 }
 
@@ -294,7 +290,7 @@ pub fn passed_arguments<'t>(call: Node<'t>) -> Vec<Passed<'t>> {
         } else if argument.is(k.identifier) && !starts_plain(argument) && is_named_value(argument.text()) {
             found.push(Passed::of(argument, false));
         } else if argument.is(k.call_expression) {
-            let bind = argument.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("bind"));
+            let bind = called_member(argument, "bind");
             match bind.and_then(|callee| callee.child(f.object)) {
                 Some(bound) if is_own_method(bound) => found.push(Passed::of(bound, true)),
                 Some(bound) if bound.is(k.identifier) => found.push(Passed::of(bound, false)),

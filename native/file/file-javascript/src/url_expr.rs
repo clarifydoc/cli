@@ -3,7 +3,7 @@
 use file_tree::Node;
 
 use crate::records::Text;
-use crate::shared::node_helpers::{strip_quotes, unwrap_expression};
+use crate::shared::node_helpers::{is_reference, strip_quotes, unwrap_expression};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A step of the reading. A sum of many parts is as deep as it is long, so the steps wait in a list.
@@ -61,7 +61,7 @@ pub fn render_url_expr<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
                     steps.extend(pieces.into_iter().rev());
                     continue;
                 }
-                Some(node) if node.is_one_of(&[k.identifier, k.member_expression]) => (Some(format!("${{{}}}", model::without_space(node.text()))), false),
+                Some(node) if is_reference(node) => (Some(format!("${{{}}}", model::without_space(node.text()))), false),
                 Some(node) if node.is(k.binary_expression) => match (node.text_of(f.operator), node.child(f.left), node.child(f.right)) {
                     // The default of a setting is what the source says.
                     (Some("??" | "||"), _, Some(right)) => (right.is(k.string).then(|| strip_quotes(right.text()).to_string()), right.is(k.string)),

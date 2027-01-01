@@ -5,7 +5,7 @@ use js_regex::js_regex;
 
 use crate::records::Text;
 use crate::routes::path_helpers::is_constant_name;
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{is_reference, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A path begins with `/` or is `*`: `.get('minSpotColor')` asks for a value.
@@ -19,7 +19,7 @@ pub fn is_route_path(path: &str) -> bool {
 ///
 // port: src/extractors/plugins/javascript/routes/express.ts#constantRoutePath@8de105efe838
 fn constant_path(given: Node<'_>) -> Option<String> {
-    if !given.is_one_of(&[kinds().member_expression, kinds().identifier]) || !is_constant_name(given.text()) {
+    if !is_reference(given) || !is_constant_name(given.text()) {
         return None;
     }
     let says_path = |part: &str| js_regex!(r"(?:paths?|routes?|urls?|endpoints?)$", "i").test(part);

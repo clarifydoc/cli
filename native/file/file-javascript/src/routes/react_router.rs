@@ -13,7 +13,9 @@ use crate::node_utils::{is_capital, is_key};
 use crate::records::{Column, Keyed, Route, RouteFact, Text};
 use crate::routes::objects::{declared_at_top, pairs, Declared};
 use crate::routes::vue_router::{literal_path, path_hole, path_of_record};
-use crate::shared::node_helpers::{called_member, declarators, declares_variables, first_given, is_function_expression, strip_quotes, unquoted, untyped};
+use crate::shared::node_helpers::{
+    called_member, declarators, declares_variables, first_given, is_function_expression, is_reference, parameter_list, strip_quotes, unquoted, untyped,
+};
 use crate::shared::route_paths::join_route_path;
 use crate::syntax::{fields, kinds, Steps};
 
@@ -153,7 +155,7 @@ fn member_with_head(path: Node<'_>) -> Option<(Node<'_>, &str)> {
 fn mapped_by(tag: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
     let (k, f) = (kinds(), fields());
     let function = tag.around().find(|node| is_function_expression(*node))?;
-    let parameters = function.child(f.parameters).or_else(|| function.child(f.parameter))?;
+    let parameters = parameter_list(function)?;
     let first = if parameters.is(k.identifier) { parameters } else { parameters.named_child(0)? };
     let element = if first.is(k.required_parameter) { first.named_child(0)? } else { first };
     let call = function.parent().filter(|arguments| arguments.is(k.arguments))?.parent().filter(|call| call.is(k.call_expression))?;
@@ -170,7 +172,7 @@ fn shown_names<'t>(tag: Node<'t>) -> impl Iterator<Item = &'t str> {
         if is_element(inner) {
             tag_of(inner).and_then(tag_name)
         } else {
-            Some(inner).filter(|inner| inner.is_one_of(&[k.member_expression, k.identifier])).map(Node::text)
+            Some(inner).filter(|inner| is_reference(*inner)).map(Node::text)
         }
     })
 }

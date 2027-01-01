@@ -6,7 +6,7 @@ use js_regex::{js_regex, units};
 use crate::index::Index;
 use crate::node_utils::{is_key, key_of};
 use crate::records::{Keyed, Text};
-use crate::shared::node_helpers::{declarators, declared_by, first_given, is_whole_text, unquoted, unwrap_expression, without_quote_marks};
+use crate::shared::node_helpers::{declarators, declared_by, declares_constants, first_given, is_whole_text, unquoted, unwrap_expression, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 mod own_kinds {
@@ -46,7 +46,7 @@ pub fn extract_string_constants<'t>(index: &Index<'t>) -> Keyed<'t, Text<'t>> {
     }
     for statement in index.tree.root().named_children() {
         let Some(declared) = declared_by(statement) else { continue };
-        if declared.is(k.lexical_declaration) && declared.children().next().is_some_and(|word| word.is_word("const")) {
+        if declares_constants(declared) {
             for declarator in declarators(declared) {
                 if let Some(name) = declarator.child_of(f.name, k.identifier) {
                     constants.collect(name.text().into(), declarator.child(f.value), 0);

@@ -18,8 +18,8 @@ use crate::node_utils::is_dotted;
 use crate::records::{Call, Calls, DerivedLocal, Flow, Function, Local, Param, Returned, Text};
 use crate::shared::call_graph::call_chain_text;
 use crate::shared::node_helpers::{
-    declarators, declares_variables, first_argument, has_spread, is_function, is_function_expression, parameter_list, parts_of, strip_quotes, untyped,
-    unwrap_expression, unwrap_parenthesized,
+    declarators, declares_constants, declares_variables, first_argument, has_spread, is_function, is_function_expression, parameter_list, parts_of,
+    strip_quotes, untyped, unwrap_expression, unwrap_parenthesized,
 };
 use crate::syntax::{fields, kinds, Steps};
 use crate::type_aliases::top_declarations;
@@ -150,10 +150,7 @@ pub fn module_literal_collections<'t>(index: &Index<'t>) -> LookupMap<&'t str, C
         return found;
     }
     let mut written = None;
-    for declaration in top_declarations(index).filter(|statement| statement.is(kinds().lexical_declaration)) {
-        if !declaration.child_at(0).is_some_and(|word| word.is_word("const")) {
-            continue;
-        }
+    for declaration in top_declarations(index).filter(|statement| declares_constants(*statement)) {
         for (name, declarator) in bound_names(declaration).filter(|(_, declarator)| !is_annotated(*declarator)) {
             let Some(element) = declarator.child(fields().value).and_then(literal_element_type) else { continue };
             if !is_written_to(index.text, name, written.get_or_insert_with(|| written_names(index.text))) {

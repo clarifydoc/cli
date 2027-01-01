@@ -9,7 +9,7 @@ use crate::index::Index;
 use crate::reactive_cells::parts::is_of_vue;
 use crate::reactive_cells::pattern_names;
 use crate::records::{ContextValue, Text};
-use crate::shared::node_helpers::{arguments_of, own_member, plain_string, unquoted};
+use crate::shared::node_helpers::{arguments_of, import_statements, own_member, plain_string, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A function that is given and one that is taken, and the same for a value by its type.
@@ -111,7 +111,7 @@ fn value_by_type<'t>(index: &Index<'t>, call: Node<'t>, gives: bool, arguments: 
 // port: src/extractors/plugins/javascript/provide-inject.ts#importedFromElsewhere@1fa00a6d71e9
 fn imported_from_elsewhere(index: &Index, name: &str) -> bool {
     let (k, f) = (kinds(), fields());
-    index.tree.root().named_children().filter(|statement| statement.is(k.import_statement)).any(|import| {
+    import_statements(index).any(|import| {
         let source = unquoted(import.text_of(f.source).unwrap_or_default());
         !is_of_vue(source) && index.below(import, k.identifier).any(|identifier| identifier.text() == name)
     })

@@ -19,7 +19,7 @@ use super::options::option;
 use crate::index::Index;
 use crate::records::{Route, Text};
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::{declares_variables, first_given, given, strip_quotes, unwrap_parenthesized};
+use crate::shared::node_helpers::{declares_variables, first_given, given, parts_of, strip_quotes, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 
 mod more {
@@ -244,7 +244,7 @@ fn resolve_string<'t>(node: Node<'t>, constants: &Constants<'t>) -> Option<Text<
             node.text().into()
         } else if node.is(k.template_string) {
             let first = waiting.len();
-            for part in node.named_children().filter(|part| !part.is(k.comment)) {
+            for part in parts_of(node) {
                 waiting.push(match part {
                     part if part.is(k.template_substitution) => part.named_child(0)?,
                     part if part.is(m.string_fragment) => part,

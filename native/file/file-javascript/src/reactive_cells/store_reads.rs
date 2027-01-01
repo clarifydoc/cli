@@ -17,7 +17,9 @@ use super::{CellFacts, StoreTrigger, StoreValue, TemplateStatement};
 use crate::index::Index;
 use crate::node_utils::add_new;
 use crate::records::StoreRead;
-use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, nth_parameter, unquoted, without_quote_marks, written_target};
+use crate::shared::node_helpers::{
+    arguments_of, called_member, first_argument, is_function_expression, nth_parameter, unquoted, without_quote_marks, written_target,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What stands for the store of Vuex, which no name of the project can be. Its paths begin at the root state.
@@ -309,7 +311,7 @@ fn store_writes_of<'t>(index: &Index<'t>, stores: &mut Stores<'_, 't>, template:
     let (k, f) = (kinds(), fields());
     // `store.$patch((state) => …)`: the parameter is the store.
     for call in index.of(k.call_expression) {
-        let callee = call.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("$patch"));
+        let callee = called_member(call, "$patch");
         let Some(factory) = callee.and_then(|callee| stores.factory(callee.child(f.object))) else { continue };
         let Some(change) = first_argument(call).filter(|given| is_function_expression(*given)) else { continue };
         if let Some(name) = nth_parameter(change, 0).filter(|name| name.is(k.identifier)) {

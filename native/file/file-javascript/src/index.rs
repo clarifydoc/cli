@@ -34,7 +34,7 @@ use crate::name_binding::{BindingAnswers, Declarations};
 use crate::per_node::{none_yet, PerNode};
 use crate::prop_bindings::Given;
 use crate::reactive_cells::CellFacts;
-use crate::records::Text;
+use crate::records::{Lines, Text};
 use crate::routes::express::Carried;
 use crate::routes::path_helpers::{MadeRouters, RelativeBindings};
 use crate::routes::verb_shapes::ImportShape;
@@ -48,12 +48,6 @@ pub type Names<'t> = LookupSet<Text<'t>>;
 
 /// The nodes that a walk leaves out with all below them, for the one who asks.
 pub type Skip<'s, 't> = Option<&'s dyn Fn(Node<'t>) -> bool>;
-
-/// The name by which a function is held, by the one who asks.
-pub type HeldName<'s, 't> = &'s dyn Fn(Node<'t>) -> Option<Text<'t>>;
-
-/// Whether a name means a function at a node.
-pub type NamesFunction<'s, 't> = &'s dyn Fn(Node<'t>, &str) -> bool;
 
 /// Declares the tables. Each is made by its function when it is first asked for, and so may ask for others but not for itself.
 macro_rules! tables {
@@ -238,6 +232,10 @@ impl<'t> Index<'t> {
 
     pub fn end_line(&self, node: Node) -> u32 {
         node.end_row() as u32 + 1
+    }
+
+    pub fn lines_of(&self, node: Node) -> Lines {
+        Lines { line: self.line(node), end_line: self.end_line(node) }
     }
 
     /// The column at which a node begins, from 0.

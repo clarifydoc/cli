@@ -13,12 +13,14 @@ use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
-use crate::index::{HeldName, Index, NamesFunction};
+use crate::held_functions::held_function;
+use crate::index::Index;
+use crate::member_values::names_function;
 use crate::node_utils::{is_name, key_text};
 use crate::records::{Call, Function, FunctionProp, Keyed, Text};
 use crate::shared::node_helpers::{
-    declarations_around, declared_by, declared_variables, first_argument, is_function, is_function_declaration, is_function_expression, parameter_list,
-    unquoted, unwrap_expression,
+    declarations_around, declared_by, declared_variables, first_argument, import_statements, is_function, is_function_declaration, is_function_expression,
+    parameter_list, parts_of, unquoted, unwrap_expression,
 };
 use crate::syntax::{fields, kinds, Steps};
 
@@ -154,10 +156,6 @@ const LIBRARIES: &[Library] = &[
         members: &[],
     },
 ];
-
-fn import_statements<'t>(index: &Index<'t>) -> impl Iterator<Item = Node<'t>> {
-    index.tree.root().named_children().filter(|statement| statement.is(kinds().import_statement))
-}
 
 /// The module of an import, where it names one.
 fn module_of(statement: Node<'_>) -> Option<&str> {
@@ -300,12 +298,7 @@ pub fn library_callback_name<'t>(index: &Index<'t>, function: Node<'t>) -> Optio
 /// function nor the name of one is left out.
 ///
 // port: src/extractors/plugins/javascript/library-callbacks.ts#libraryObjectMembers@8120f6b4c55d
-pub fn library_object_members<'t>(
-    index: &Index<'t>,
-    declarator: Node<'t>,
-    held_name: HeldName<'_, 't>,
-    names_function: NamesFunction<'_, 't>,
-) -> Option<LibraryObject<'t>> {
+pub fn library_object_members<'t>(index: &Index<'t>, declarator: Node<'t>) -> Option<LibraryObject<'t>> {
     let (k, f) = (kinds(), fields());
     if !index.library_factory() || !declarator.is(k.variable_declarator) {
         return None;
@@ -314,7 +307,7 @@ pub fn library_object_members<'t>(
     let built = library_object_call(index, unwrap_expression(declarator.child(f.value)))?;
     let mut members = Vec::new();
     for stated in stated_callbacks(&built) {
-        let Some(name) = callback_name(index, stated.value, held_name, names_function) else { continue };
+        let Some(name) = callback_name(index, stated.value) else { continue };
         let option: Text = format!("{}:{}", built.factory, stated.option).into();
         members.extend(stated.methods.into_iter().map(|method| LibraryObjectMember { method, name: name.clone(), node: stated.value, option: option.clone() }));
     }
@@ -324,14 +317,14 @@ pub fn library_object_members<'t>(
 /// The function that is the value of an option: one that is written there, or one that it names.
 ///
 // port: src/extractors/plugins/javascript/library-callbacks.ts#callbackName@1dd738502ebc
-fn callback_name<'t>(index: &Index<'t>, value: Node<'t>, held_name: HeldName<'_, 't>, names_function: NamesFunction<'_, 't>) -> Option<Text<'t>> {
+fn callback_name<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Text<'t>> {
     let k = kinds();
     let name = if is_function_expression(value) {
-        held_name(value)
+        held_function(index, value)
     } else if value.is(k.member_expression) {
         imported_member_name(index, value)
     } else {
-        let is_named = value.is_one_of(&[k.identifier, k.shorthand_property_identifier]) && names_function(value, value.text());
+        let is_named = value.is_one_of(&[k.identifier, k.shorthand_property_identifier]) && names_function(index, value, value.text());
         is_named.then(|| value.text().into())
     };
     name.filter(|name| !name.is_empty())
@@ -394,17 +387,12 @@ fn pattern_members<'t>(pattern: Node<'t>) -> Vec<(&'t str, Text<'t>)> {
 /// `const { mutate, mutateAsync: save } = useMutation({ mutationFn })`: each name is a holder with one method.
 ///
 // port: src/extractors/plugins/javascript/library-callbacks.ts#libraryDestructuredMembers@e21c08c79f90
-pub fn library_destructured_members<'t>(
-    index: &Index<'t>,
-    declarator: Node<'t>,
-    held_name: HeldName<'_, 't>,
-    names_function: NamesFunction<'_, 't>,
-) -> Vec<LibraryObject<'t>> {
+pub fn library_destructured_members<'t>(index: &Index<'t>, declarator: Node<'t>) -> Vec<LibraryObject<'t>> {
     let mut objects = Vec::new();
     let Some((pattern, built)) = destructured_call(index, declarator) else { return objects };
     let bound = pattern_members(pattern);
     for stated in stated_callbacks(&built) {
-        let Some(name) = callback_name(index, stated.value, held_name, names_function) else { continue };
+        let Some(name) = callback_name(index, stated.value) else { continue };
         for (local, key) in bound.iter().filter(|(_, key)| stated.methods.contains(key)) {
             let option = format!("{}:{}", built.factory, stated.option).into();
             let member = LibraryObjectMember { method: key.clone(), name: name.clone(), node: stated.value, option };
@@ -558,18 +546,12 @@ pub fn library_bound_name<'t>(index: &Index<'t>, site: Node<'t>) -> Option<Text<
 /// The object of a library that a name of the markup is: what the nearest block around it declares under the name.
 ///
 // port: src/extractors/plugins/javascript/library-callbacks.ts#libraryObjectAt@5ced1278576b
-pub fn library_object_at<'t>(
-    index: &Index<'t>,
-    site: Node<'t>,
-    name: &str,
-    held_name: HeldName<'_, 't>,
-    names_function: NamesFunction<'_, 't>,
-) -> Option<Vec<LibraryObjectMember<'t>>> {
+pub fn library_object_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> Option<Vec<LibraryObjectMember<'t>>> {
     if !index.library_factory() {
         return None;
     }
     let declarator = declarations_around(site).flat_map(declared_variables).find(|declarator| declarator.text_of(fields().name) == Some(name))?;
-    library_object_members(index, declarator, held_name, names_function).map(|object| object.members)
+    library_object_members(index, declarator).map(|object| object.members)
 }
 
 /// The holder and the method of a call that stands for a method of a library's object.
@@ -668,7 +650,7 @@ fn iteration_of(function: Node<'_>) -> Option<Iteration<'_>> {
         return None;
     }
     let root = root_identifier(callee.child(f.object)).filter(|root| !root.is_empty())?;
-    let first = function.child(f.parameter).or_else(|| function.child(f.parameters)?.named_children().find(|first| !first.is(k.comment)))?;
+    let first = function.child(f.parameter).or_else(|| parts_of(function.child(f.parameters)?).next())?;
     let name = if first.is(k.identifier) { Some(first) } else { first.child(f.pattern) };
     Some(Iteration { parameter: name.filter(|name| name.is(k.identifier))?.text(), root, call })
 }
@@ -691,13 +673,7 @@ pub fn derived_locals_in<'t>(scope: Node<'t>, holder: &str) -> Vec<Text<'t>> {
 /// The object that a name comes from which an iteration around it binds: `headers.map((header) => <Cell header={header} />)`.
 ///
 // port: src/extractors/plugins/javascript/library-callbacks.ts#derivedObjectAt@a8f6fe2e0754
-pub fn derived_object_at<'t>(
-    index: &Index<'t>,
-    site: Node<'t>,
-    name: &str,
-    held_name: HeldName<'_, 't>,
-    names_function: NamesFunction<'_, 't>,
-) -> Option<Vec<LibraryObjectMember<'t>>> {
+pub fn derived_object_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> Option<Vec<LibraryObjectMember<'t>>> {
     const HOPS: usize = 200;
     if !index.library_factory() {
         return None;
@@ -705,7 +681,7 @@ pub fn derived_object_at<'t>(
     let (mut site, mut name) = (site, name);
     loop {
         let iteration = site.around().take(HOPS).filter_map(iteration_of).find(|iteration| iteration.parameter == name)?;
-        let object = library_object_at(index, iteration.call, iteration.root, held_name, names_function);
+        let object = library_object_at(index, iteration.call, iteration.root);
         if object.is_some() {
             return object;
         }
@@ -759,22 +735,14 @@ mod tests {
     use super::*;
     use crate::testkit::{at, first, with_tree};
 
-    fn held<'t>(index: &Index<'t>, function: Node<'t>) -> Option<Text<'t>> {
-        library_callback_name(index, function)
-    }
-
-    fn names(_: Node, name: &str) -> bool {
-        name != "count"
-    }
-
     const TABLE: &str = "import { useVueTable as make } from '@tanstack/vue-table';\nimport Gateway, * as all from './gateway';\n";
 
     /// `holder.method = name` for each member that a declarator holds.
     fn members(text: &str) -> Vec<String> {
         with_tree(&[TABLE, text].concat(), |index| {
             let declarator = first(index, kinds().variable_declarator);
-            let object = library_object_members(index, declarator, &|function| held(index, function), &names);
-            let objects = library_destructured_members(index, declarator, &|function| held(index, function), &names);
+            let object = library_object_members(index, declarator);
+            let objects = library_destructured_members(index, declarator);
             let rows = object.into_iter().chain(objects).flat_map(|object| object.members.into_iter().map(move |member| (object.holder.clone(), member)));
             rows.map(|(holder, member)| format!("{holder}.{} = {} ({})", member.method, member.name, member.option)).collect()
         })
@@ -782,7 +750,7 @@ mod tests {
 
     #[test]
     fn a_table_runs_the_options_it_is_given() {
-        let told = members("const table = make({ onSortingChange: (sort) => load(sort), data, count, onExpandedChange: count } as Options)");
+        let told = members("const table = make({ onSortingChange: (sort) => load(sort), data, count, onExpandedChange: count } as Options); const count = 1;");
         let of = |method: &str| format!("table.{method} = <useVueTable:onSortingChange@3> (useVueTable:onSortingChange)");
         assert_eq!(told, ["setSorting", "resetSorting", "column.toggleSorting", "column.clearSorting", "column.getToggleSortingHandler"].map(of));
         assert_eq!(
@@ -853,9 +821,9 @@ mod tests {
         let text = "function Club() { const table = make({ onSortingChange: sort }); table.getHeaderGroups().map((group) => group.headers.map(function (header: Header) { return header.column + 0; })); others.map((other) => other + 0); all.sort((one) => one + 0) }";
         with_tree(&[TABLE, text].concat(), |index| {
             assert_eq!(derived_locals_in(index.tree.root(), "table"), ["group", "header"]);
-            let read = |site, name| derived_object_at(index, at(index, site), name, &|_| None, &names).map(|members| members.len());
+            let read = |site, name| derived_object_at(index, at(index, site), name).map(|members| members.len());
             assert_eq!((read("header.column + 0", "header"), read("other + 0", "other"), read("one + 0", "one")), (Some(5), None, None));
-            assert_eq!(library_object_at(index, at(index, "header.column + 0"), "table", &|_| None, &names).map(|members| members.len()), Some(5));
+            assert_eq!(library_object_at(index, at(index, "header.column + 0"), "table").map(|members| members.len()), Some(5));
         });
     }
 

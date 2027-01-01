@@ -6,6 +6,7 @@ use super::{requests, stores};
 use crate::data_mutations;
 use crate::generated_clients::generated_client_call;
 use crate::index::Index;
+use crate::node_utils::leaf_of;
 use crate::records::{DataSource, Mutation, Text};
 use crate::shared::graphql_operations::extract_gql_operation_calls;
 
@@ -105,8 +106,8 @@ pub fn callee_of<'t>(call: Node<'t>) -> Option<Node<'t>> {
 fn visit_call<'t>(index: &Index<'t>, call: Node<'t>, sources: &mut Vec<DataSource<'t>>) {
     let callee = callee_of(call);
     let injected_fetch = callee.is_some_and(|callee| requests::is_injected_fetch(index, callee));
-    let name = if injected_fetch { Some("fetch".into()) } else { stores::callee_leaf(callee) };
-    let mut asked = Asked { call, callee, name, injected_fetch, requested: false };
+    let name = if injected_fetch { Some("fetch") } else { callee.and_then(leaf_of) };
+    let mut asked = Asked { call, callee, name: name.map(Text::from), injected_fetch, requested: false };
     if CLIENTS.iter().any(|case| case(index, &asked, sources)) {
         return;
     }

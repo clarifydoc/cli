@@ -6,7 +6,7 @@ use lookup::LookupMap;
 
 use crate::index::Index;
 use crate::records::Text;
-use crate::shared::node_helpers::{has_spread, strip_quotes, unwrap_parenthesized};
+use crate::shared::node_helpers::{has_spread, is_reference, strip_quotes, unwrap_parenthesized};
 use crate::shared::value_resolver::{Scope, ValueExpr};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -108,7 +108,7 @@ fn joined_array<'t>(call: Node<'t>) -> Option<(Vec<Node<'t>>, &'t str)> {
     };
     let (mut list, separator) = method(call, "join").filter(|(_, separator)| separator.is(k.string))?;
     while let Some(mapped) = list.filter(|list| list.is(k.call_expression)) {
-        list = method(mapped, "map").filter(|(_, each)| each.is_one_of(&[k.identifier, k.member_expression]))?.0;
+        list = method(mapped, "map").filter(|(_, each)| is_reference(*each))?.0;
     }
     let list = list.filter(|list| list.is(k.array) && !has_spread(*list))?;
     let items: Vec<_> = list.named_children().filter(|item| !item.is(k.comment)).take(9).collect();

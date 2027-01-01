@@ -3,7 +3,8 @@
 use js_regex::js_regex;
 use model::trim;
 
-use crate::records::{Base, Text};
+use crate::node_utils::owned;
+use crate::records::Base;
 
 /// What an expression for a base address reads: `process.env.CLUB_URL` and its like, one of them with an address for where
 /// it is not set, or the address itself.
@@ -34,10 +35,6 @@ pub fn js_base_ref_of<'t>(expression: &str) -> Option<Base<'t>> {
 pub fn either_of(text: &str) -> Option<(&str, &str)> {
     let either = js_regex!(r"^([\s\S]+?)\s*(?:\|\||\?\?)\s*([\s\S]+)$").exec(text, 0)?;
     Some((either.get(1)?, either.get(2)?))
-}
-
-fn owned<'t>(text: &str) -> Text<'t> {
-    text.to_string().into()
 }
 
 /// The text of a string without a hole and without an escape.

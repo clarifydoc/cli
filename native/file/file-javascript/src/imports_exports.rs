@@ -551,7 +551,7 @@ fn binding_lines(index: &Index, declarator: Node, function: Node) -> Lines {
     let k = kinds();
     let block = declarator.parent().filter(|statement| statement.is(k.lexical_declaration)).and_then(Node::parent);
     let scope = block.filter(|block| block.is(k.statement_block) && block.parent() != Some(function)).unwrap_or(function);
-    Lines { line: index.line(scope), end_line: index.end_line(scope) }
+    index.lines_of(scope)
 }
 
 /// The module of a name and the one that it has there, nothing where two rows disagree.

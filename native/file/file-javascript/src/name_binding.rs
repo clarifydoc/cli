@@ -19,7 +19,7 @@ use crate::di::is_class_like;
 use crate::index::Index;
 use crate::per_node::PerNode;
 use crate::records::{Call, Span};
-use crate::shared::node_helpers::given;
+use crate::shared::node_helpers::{given, is_reference};
 use crate::syntax::{fields, kinds, kinds_where, Steps};
 use crate::wrapped_functions::{handler_of, wrapped_callee_name, wrapped_function};
 
@@ -152,7 +152,7 @@ fn object_holder(object: Node<'_>) -> Option<Holder<'_>> {
             // A value beside it may be the global object: `Object.assign(window, { lap() {} })`.
             for beside in around.named_children().filter(|beside| *beside != node && !beside.is_one_of(&[k.string, k.comment])) {
                 holder.is_global = true;
-                if beside.is_one_of(&[k.identifier, k.member_expression]) {
+                if is_reference(beside) {
                     holder.names.push(beside);
                 }
             }

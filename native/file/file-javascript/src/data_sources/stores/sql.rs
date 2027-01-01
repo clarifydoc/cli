@@ -10,7 +10,7 @@ use crate::index::{Index, Names};
 use crate::node_utils::is_name;
 use crate::node_utils::last_of;
 use crate::records::{DataSource, Text};
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{is_reference, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 mod types {
@@ -75,7 +75,7 @@ pub fn tagged<'t>(index: &Index<'t>, node: Node<'t>) -> Option<(Node<'t>, Node<'
     } else if node.is(k.binary_expression) {
         let template = node.child_of(f.right, k.template_string).filter(|_| node.text_of(f.operator) == Some(">"))?;
         let left = node.child_of(f.left, k.binary_expression).filter(|left| left.text_of(f.operator) == Some("<"))?;
-        left.child(f.right).filter(|argument| argument.is_one_of(&[k.identifier, k.member_expression]))?;
+        left.child(f.right).filter(|argument| is_reference(*argument))?;
         (left.child(f.left), template)
     } else {
         return None;
@@ -102,7 +102,7 @@ fn tag_of(node: Node<'_>) -> Option<Node<'_>> {
             break;
         };
     }
-    tag.is_one_of(&[k.identifier, k.member_expression]).then_some(tag)
+    is_reference(tag).then_some(tag)
 }
 
 // port: src/extractors/plugins/javascript/data-sources.ts#isSqlTag@1f890f92c972

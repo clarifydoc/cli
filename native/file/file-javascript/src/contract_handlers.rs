@@ -14,7 +14,7 @@ use model::without_space;
 use crate::index::Index;
 use crate::node_utils::{is_dotted, is_name};
 use crate::records::Text;
-use crate::shared::node_helpers::{arguments_of, is_function_expression, parameter_list, unquoted};
+use crate::shared::node_helpers::{arguments_of, called_member, is_class, is_function_expression, is_reference, parameter_list, unquoted};
 use crate::syntax::{fields, kinds, kinds_where, Steps};
 
 /// A member that answers for a method of the contract.
@@ -142,7 +142,7 @@ pub fn handlers_of<'t>(object: Node<'t>) -> impl Iterator<Item = Handler<'t>> {
         }
         // `kick.bind(this)` is `kick`.
         if value.is(k.call_expression) {
-            let callee = value.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("bind"))?;
+            let callee = called_member(value, "bind")?;
             value = unwrapped(callee.child(f.object)?);
         }
         let written = without_space(value.text());
@@ -150,7 +150,7 @@ pub fn handlers_of<'t>(object: Node<'t>) -> impl Iterator<Item = Handler<'t>> {
         if let Some(own) = written.strip_prefix("this.").filter(|own| value.is(k.member_expression) && is_name(own)) {
             return handler(key, Does::Named([enclosing_class_name(value)?, ".", own].concat().into()), value);
         }
-        let is_path = value.is_one_of(&[k.identifier, k.member_expression]) && is_dotted(&written);
+        let is_path = is_reference(value) && is_dotted(&written);
         (is_path && !js_regex!(r"^this\b").test(&*written)).then_some(())?;
         handler(key, Does::Named(written.into_owned().into()), value)
     })
@@ -200,10 +200,9 @@ fn held_object<'t>(index: &Index<'t>, name: &str, call: Node<'t>) -> Option<Node
 // port: src/extractors/plugins/javascript/contract-handlers.ts#enclosingClassName@77d8578cd6a4
 fn enclosing_class_name<'t>(node: Node<'t>) -> Option<&'t str> {
     let k = kinds();
-    let classes = [k.class_declaration, k.abstract_class_declaration, k.class];
     let functions = [k.function_expression, k.function_declaration, k.generator_function, k.generator_function_declaration];
-    let nearest = node.around().find(|node| node.is_one_of(&classes) || node.is_one_of(&functions))?;
-    nearest.text_of(fields().name).filter(|_| nearest.is_one_of(&classes))
+    let nearest = node.around().find(|node| is_class(*node) || node.is_one_of(&functions))?;
+    nearest.text_of(fields().name).filter(|_| is_class(nearest))
 }
 
 // port: src/extractors/plugins/javascript/contract-handlers.ts#keyOf@8678ef21f4e4

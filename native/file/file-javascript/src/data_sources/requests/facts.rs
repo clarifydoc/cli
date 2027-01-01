@@ -12,7 +12,7 @@ use crate::data_sources::stores::clients::http_instances;
 use crate::index::Index;
 use crate::per_node::PerNode;
 use crate::routes::convex::names_convex;
-use crate::shared::node_helpers::given;
+use crate::shared::node_helpers::{called_member, given};
 use crate::shared::value_resolver::Scope;
 use crate::syntax::{fields, kinds, Steps};
 use crate::value_capture::build_scope;
@@ -102,7 +102,7 @@ impl<'t> RequestFacts<'t> {
         let signals = self.signals.get_or_init(|| {
             let mut signals: LookupMap<&'t str, Vec<Node<'t>>> = LookupMap::new();
             for call in index.of(k.call_expression) {
-                let set = call.child_of(f.function, k.member_expression).filter(|set| set.text_of(f.property) == Some("set"));
+                let set = called_member(call, "set");
                 let signal = set.and_then(|set| set.child_of(f.object, k.member_expression)).filter(|signal| signal.child_of(f.object, k.this).is_some());
                 if let Some(name) = signal.and_then(|signal| signal.text_of(f.property)) {
                     signals.entry(name).or_default().push(call);

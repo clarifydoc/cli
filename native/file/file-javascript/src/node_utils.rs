@@ -17,15 +17,19 @@ use crate::syntax::{fields, kinds, Steps};
 // port: src/extractors/plugins/javascript/node-utils.ts#keyOf@c495d3151948
 // port: src/extractors/plugins/javascript/contract-calls.ts#keyOf@dc4a559a55e5
 pub fn key_of<'t>(pair: Node<'t>) -> Option<Text<'t>> {
-    written_key(pair).map(Text::Borrowed)
+    option_key(pair.child(fields().key)).map(Text::Borrowed)
 }
 
-fn written_key(pair: Node<'_>) -> Option<&str> {
-    let key = pair.child(fields().key)?;
-    if key.is(kinds().string) {
+/// What such a key says.
+///
+// port: src/extractors/plugins/javascript/reactive-cells.ts#optionKey@9168f5e80529
+// port: src/extractors/plugins/javascript/vuex-factories.ts#keyName@cf5393679ba3
+pub fn option_key(key: Option<Node<'_>>) -> Option<&str> {
+    let (key, k) = (key?, kinds());
+    if key.is(k.string) {
         return Some(unquoted(key.text()));
     }
-    key.is_one_of(&[kinds().property_identifier, kinds().identifier]).then(|| key.text())
+    key.is_one_of(&[k.property_identifier, k.identifier]).then(|| key.text())
 }
 
 /// What a key says: what stands in the quotes of a string, and any other one as it is written.
@@ -38,6 +42,8 @@ pub fn key_word(key: Node<'_>) -> &str {
 }
 
 /// The last name of what is called: `kick` of `kick` and of `club.player.kick`.
+///
+// port: src/extractors/plugins/javascript/data-sources.ts#calleeLeaf@b4e42a708499
 pub fn leaf_of(callee: Node<'_>) -> Option<&str> {
     if callee.is(kinds().identifier) {
         Some(callee.text())
@@ -55,7 +61,7 @@ pub fn pairs_of<'t>(object: Node<'t>) -> Vec<(Text<'t>, Node<'t>)> {
     let mut pairs: Vec<(Text, Node)> = Vec::new();
     let mut places: LookupMap<&str, usize> = LookupMap::new();
     for pair in object.named_children().filter(|child| child.is(kinds().pair)) {
-        if let (Some(key), Some(value)) = (written_key(pair).filter(|key| !key.is_empty()), pair.child(fields().value)) {
+        if let (Some(key), Some(value)) = (option_key(pair.child(fields().key)).filter(|key| !key.is_empty()), pair.child(fields().value)) {
             let place = *places.entry(key).or_insert(pairs.len());
             if place == pairs.len() {
                 pairs.push((key.into(), value));

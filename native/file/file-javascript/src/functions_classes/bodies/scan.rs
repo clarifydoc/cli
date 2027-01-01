@@ -22,7 +22,7 @@ use crate::loaded_members::{is_import_call, is_member_loader_body, loaded_defaul
 use crate::name_binding::declared_field;
 use crate::records::{Call, Kind, Local, Param, Text};
 use crate::shared::call_graph::call_chain_text;
-use crate::shared::node_helpers::{first_given, is_function_expression, parameter_list, parts_of, untyped, unwrap_parenthesized};
+use crate::shared::node_helpers::{first_given, is_function_expression, is_reference, parameter_list, parts_of, untyped, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 
 mod more {
@@ -241,11 +241,11 @@ impl<'s, 't> Scan<'s, 't> {
 
     /// `useMutation({ mutationFn: service.update })`: the library calls the function for the body.
     fn add_option(&mut self, pair: Node<'t>) {
-        let (k, index) = (kinds(), self.index);
+        let index = self.index;
         if !pair.child_at(0).is_some_and(|key| is_function_option(key.text())) {
             return;
         }
-        let Some(value) = pair.last_child().filter(|value| value.is_one_of(&[k.identifier, k.member_expression]) && !value.text().contains('(')) else {
+        let Some(value) = pair.last_child().filter(|value| is_reference(*value) && !value.text().contains('(')) else {
             return;
         };
         let name = value.text().split(model::is_space).collect::<String>();
@@ -622,7 +622,7 @@ impl<'s, 't> Scan<'s, 't> {
         let source = if value.is(k.call_expression) {
             value.child_of(fields().function, k.member_expression).and_then(|_| call_chain_text(self.index, Some(value)))
         } else {
-            let is_chain = !awaited && value.is_one_of(&[k.identifier, k.member_expression]);
+            let is_chain = !awaited && is_reference(value);
             Some(value.text()).filter(|text| is_chain && js_regex!(r"^(?:this\.)?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").test(*text)).map(Text::from)
         };
         let Some(source) = source.filter(|source| !source.is_empty()) else { return };

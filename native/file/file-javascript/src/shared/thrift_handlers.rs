@@ -10,7 +10,8 @@ use model::{trim, trim_start, Writer};
 
 use crate::contract_handlers::ContractMember;
 use crate::node_utils::is_key;
-use crate::records::{Json, RouteFact, Text};
+use crate::records::{RouteFact, Text};
+use crate::routes::fact;
 use crate::shared::text_scan::LineStarts;
 
 /// The handlers that the text gives to servers. `members_at` has the members of the object that begins at a byte, where the tree
@@ -33,15 +34,12 @@ pub fn thrift_handler_facts<'t>(text: &'t str, members_at: &dyn Fn(usize) -> Opt
         let (Some(service), Some(argument)) = (call.get(1), call.span(2)) else { continue };
         let argument = &code[argument.start..argument.end];
         let mut tell = |handler: &str, rest: &dyn Fn(&mut Writer)| {
-            let data = Writer::text_of(|out| {
-                out.object(|out| {
-                    out.key("service").text(service);
-                    out.key("handler").text(handler);
-                    rest(out);
-                });
-            });
             // port: src/extractors/plugins/shared/thrift-handlers.ts#THRIFT_HANDLER@58b0ed5e0a27
-            facts.push(RouteFact { kind: "thrift-handler", line: lines.line(call.start()), data: Json(data), ..RouteFact::default() });
+            facts.push(fact("thrift-handler", lines.line(call.start()), |out| {
+                out.key("service").text(service);
+                out.key("handler").text(handler);
+                rest(out);
+            }));
         };
         if names_thrift && trim_start(argument).starts_with('{') {
             let at = call.end() - trim_start(argument).len();

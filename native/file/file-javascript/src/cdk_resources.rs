@@ -9,6 +9,7 @@ use lookup::LookupMap;
 
 use crate::data_sources::requests::object_prop_value;
 use crate::index::Index;
+use crate::node_utils::last_of;
 use crate::records::{DeployedEdge, DeployedResource, Text};
 use crate::shared::node_helpers::{first_given, given, plain_string, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
@@ -18,7 +19,7 @@ use crate::syntax::{fields, kinds, Steps};
 ///
 // port: src/extractors/plugins/javascript/cdk-resources.ts#CONSTRUCTS@439ac4be562c
 fn service_of(construct: &str) -> Option<(&'static str, &'static str, &'static str)> {
-    Some(match last_name(construct) {
+    Some(match last_of(construct) {
         "Queue" => ("queue", "sqs", "queueName"),
         "Topic" => ("queue", "sns", "topicName"),
         "Table" | "TableV2" => ("datastore", "dynamodb", "tableName"),
@@ -28,11 +29,6 @@ fn service_of(construct: &str) -> Option<(&'static str, &'static str, &'static s
         "CfnCacheCluster" | "CfnReplicationGroup" => ("cache", "redis", "clusterName"),
         _ => return None,
     })
-}
-
-/// What stands behind the last point of a name.
-pub fn last_name(name: &str) -> &str {
-    name.rfind('.').map_or(name, |point| &name[point + 1..])
 }
 
 /// The variable that an expression begins with: `orders` of `orders.queueUrl`, and of `this.orders`.

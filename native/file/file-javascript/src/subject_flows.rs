@@ -10,6 +10,7 @@ use crate::reactive_cells::parts::{in_constructor, injected_locals, member_types
 use crate::reactive_cells::subject_listens::{exposed_member, given_members, Exposed};
 use crate::reactive_cells::SubjectListener;
 use crate::records::{Keyed, Subject, SubjectFlows, SubjectListen, SubjectNext, Text};
+use crate::shared::node_helpers::{called_member, own_member};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What each class says of its members' types.
@@ -105,7 +106,7 @@ fn nexts<'t>(index: &Index<'t>, types: &Types<'t>, own: &LookupSet<(&'t str, &'t
     let mut locals: LookupMap<usize, LookupSet<&str>> = LookupMap::new();
     let mut nexts = Vec::new();
     for call in index.of(k.call_expression) {
-        let callee = call.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("next"));
+        let callee = called_member(call, "next");
         let Some(subject) = callee.and_then(|callee| callee.child_of(f.object, k.member_expression)) else { continue };
         let (Some(field), Some(holder), Some(class)) = (subject.text_of(f.property), subject.child(f.object), owner_class(call)) else { continue };
         let line = index.line(call);
@@ -116,8 +117,8 @@ fn nexts<'t>(index: &Index<'t>, types: &Types<'t>, own: &LookupSet<(&'t str, &'t
         }
         let via = if holder.is(k.this) {
             None
-        } else if holder.is(k.member_expression) && holder.child_of(f.object, k.this).is_some() {
-            holder.text_of(f.property)
+        } else if let Some(service) = own_member(holder) {
+            Some(service)
         } else if holder.is(k.identifier) {
             let mut is_held = || locals.entry(class.index()).or_insert_with(|| injected_locals(index, class)).contains(holder.text());
             if !in_constructor(call) && !is_held() {

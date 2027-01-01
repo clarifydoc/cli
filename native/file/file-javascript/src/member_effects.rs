@@ -4,7 +4,7 @@
 //! variable with a stated type, or of a class that is named (`Club.count`). An untyped `match.x = 1` could be any object.
 
 use crate::node_utils::is_capital;
-use crate::shared::node_helpers::parts_of;
+use crate::shared::node_helpers::{is_reference, parts_of};
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupSet;
@@ -177,7 +177,7 @@ impl<'t> Reading<'_, 't> {
     fn throw(&mut self, node: Node<'t>) {
         let (k, f) = (kinds(), fields());
         let thrown = parts_of(node).next().filter(|thrown| thrown.is(k.new_expression));
-        let of = thrown.and_then(|thrown| thrown.child(f.constructor)).filter(|of| of.is_one_of(&[k.identifier, k.member_expression]));
+        let of = thrown.and_then(|thrown| thrown.child(f.constructor)).filter(|of| is_reference(*of));
         if let Some(of) = of.map(Node::text).filter(|of| js_regex!(r"^[\w$.]+$").test(*of)) {
             self.found.throws.push(Throw { of: of.into(), line: self.index.line(node), declared: false });
         }

@@ -7,9 +7,9 @@ use model::trim;
 
 use super::Write;
 use crate::index::Index;
-use crate::node_utils::is_name;
+use crate::node_utils::{is_name, option_key};
 use crate::records::{Keyed, Text};
-use crate::shared::node_helpers::{arguments_of, first_argument, is_function, is_function_expression, unquoted};
+use crate::shared::node_helpers::{arguments_of, called_member, first_argument, import_statements, is_class, is_function, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 use crate::template_targets::TemplateTarget;
 
@@ -133,8 +133,7 @@ pub fn scope_of<'t>(index: &Index<'t>, node: Node<'t>) -> Node<'t> {
 // port: src/extractors/plugins/javascript/reactive-cells.ts#ownerClass@74e6d8aaca40
 // port: src/extractors/plugins/javascript/reactive-cells.ts#CLASSES@0c652a44b778
 pub fn owner_class(node: Node<'_>) -> Option<Node<'_>> {
-    let k = kinds();
-    node.ancestors().find(|around| around.is_one_of(&[k.class_declaration, k.class, k.abstract_class_declaration]))
+    node.ancestors().find(|around| is_class(*around))
 }
 
 /// Whether a node stands in a constructor, where a parameter is a bare name.
@@ -343,16 +342,6 @@ pub fn is_option(options: Option<Node>, name: &str) -> bool {
     })
 }
 
-// port: src/extractors/plugins/javascript/reactive-cells.ts#optionKey@9168f5e80529
-// port: src/extractors/plugins/javascript/vuex-factories.ts#keyName@cf5393679ba3
-pub fn option_key(key: Option<Node<'_>>) -> Option<&str> {
-    let (key, k) = (key?, kinds());
-    if key.is(k.string) {
-        return Some(unquoted(key.text()));
-    }
-    key.is_one_of(&[k.property_identifier, k.identifier]).then(|| key.text())
-}
-
 /// The key of a pair, or the name of a method.
 pub fn member_key(member: Node<'_>) -> Option<&str> {
     let (k, f) = (kinds(), fields());
@@ -386,7 +375,7 @@ pub fn has_call(node: Node) -> bool {
 ///
 // port: src/extractors/plugins/javascript/reactive-cells.ts#subscribeChain@7c95517f460d
 pub fn subscribe_chain(call: Node<'_>) -> Option<Source<'_>> {
-    let callee = call.child_of(fields().function, kinds().member_expression).filter(|callee| callee.text_of(fields().property) == Some("subscribe"))?;
+    let callee = called_member(call, "subscribe")?;
     Some(pipe_source(callee.child(fields().object)?))
 }
 
@@ -398,7 +387,7 @@ pub fn pipe_source(expression: Node<'_>) -> Source<'_> {
     let mut callbacks = Vec::new();
     let mut root = expression;
     while root.is(k.call_expression) {
-        let Some(callee) = root.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("pipe")) else { break };
+        let Some(callee) = called_member(root, "pipe") else { break };
         for operator in arguments_of(root).filter(|operator| operator.is(k.call_expression)) {
             callbacks.extend(arguments_of(operator).filter(|given| is_function_expression(*given) && has_call(*given)));
         }
@@ -454,7 +443,7 @@ pub fn called_locals<'a, 't>(index: &'a Index<'t>) -> impl Iterator<Item = (Node
 pub fn import_sources<'t>(index: &Index<'t>) -> LookupMap<&'t str, &'t str> {
     let (k, f) = (kinds(), fields());
     let mut sources = LookupMap::new();
-    for statement in index.tree.root().named_children().filter(|child| child.is(k.import_statement)) {
+    for statement in import_statements(index) {
         let source = statement.text_of(f.source).map(unquoted).filter(|source| !source.is_empty());
         let clause = statement.named_children().find(|child| child.is(k.import_clause));
         if let (Some(source), Some(clause)) = (source, clause) {

@@ -10,7 +10,7 @@ use crate::data_sources::requests::{declared_param_in_scope, literal_string};
 use crate::index::Index;
 use crate::node_utils::{is_capital, is_dotted, is_name};
 use crate::records::Text;
-use crate::shared::node_helpers::unwrap_expression;
+use crate::shared::node_helpers::{is_reference, unwrap_expression};
 use crate::syntax::{kinds, Steps};
 
 fn of_text<'t>(text: impl Into<Text<'t>>) -> MqttTopic<'t> {
@@ -60,7 +60,7 @@ pub fn given<'t>(index: &Index<'t>, node: Option<Node<'t>>) -> Option<MqttTopic<
     if let Some(topic) = literal_string(node).filter(|topic| !topic.is_empty()) {
         return Some(of_text(topic));
     }
-    let name = node.filter(|node| node.is_one_of(&[k.identifier, k.member_expression]))?;
+    let name = node.filter(|node| is_reference(*node))?;
     let is_parameter = declared_param_in_scope(name.text().split('.').next().unwrap_or_default(), name);
     if is_parameter {
         None

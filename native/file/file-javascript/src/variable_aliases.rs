@@ -1,6 +1,6 @@
 //! Names that hold something of another module.
 
-use crate::shared::node_helpers::{declarators, is_function_expression, without_brackets};
+use crate::shared::node_helpers::{declarators, is_function_expression, is_reference, without_brackets};
 use std::borrow::Cow;
 
 use file_tree::Node;
@@ -174,7 +174,7 @@ impl<'t> Reader<'_, 't> {
     fn declarator(&mut self, declarator: Node<'t>) {
         let (k, f) = (kinds(), fields());
         let (Some(name), Some(value)) = (declarator.child(f.name), declarator.child(f.value).map(value_of)) else { return };
-        if name.is(k.object_pattern) && value.is_one_of(&[k.identifier, k.member_expression]) {
+        if name.is(k.object_pattern) && is_reference(value) {
             return self.holders.push((name, value.text()));
         }
         // What a function loads for itself holds in that function only.

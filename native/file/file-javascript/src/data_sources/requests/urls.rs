@@ -10,7 +10,7 @@ use super::{literal_string, object_prop_value, short_key, ResolvedUrl, EXTRACTED
 use crate::index::Index;
 use crate::node_utils::{awaited_call, each_once, is_member_path};
 use crate::records::Text;
-use crate::shared::node_helpers::{enclosing_function_node, first_given, given, is_function, strip_quotes, unwrap_parenthesized};
+use crate::shared::node_helpers::{enclosing_function_node, first_given, given, is_function, is_reference, strip_quotes, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 
 mod types {
@@ -195,11 +195,10 @@ impl<'a, 't> Urls<'a, 't> {
 
     /// `new URL(path, base)`: the path, below the base where it does not begin at the root.
     fn of_address(self, node: Node<'t>) -> Option<ResolvedUrl<'t>> {
-        let k = kinds();
         let mut given = node.child(fields().arguments)?.named_children();
         let path = self.resolve(given.next()?)?;
         let base = given.next().filter(|_| !js_regex!(r"^(?:\/|[a-z][\w+.-]*:)", "i").test(&*path.url));
-        let Some(base) = base.filter(|base| base.is_one_of(&[k.identifier, k.member_expression])) else { return Some(path) };
+        let Some(base) = base.filter(|base| is_reference(*base)) else { return Some(path) };
         let below = path.url.strip_prefix("./").unwrap_or(&path.url);
         Some(ResolvedUrl::of(format!("${{{}}}/{below}", base.text()), INFERRED))
     }
@@ -387,9 +386,8 @@ impl<'a, 't> Urls<'a, 't> {
     ///
     // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.heldBuilderCall@c8a9f6b377b8
     fn held_builder_call(self, name: &str, at: Node<'t>) -> Option<Text<'t>> {
-        let k = kinds();
         let call = awaited_call(value_of(self.index, name, at))?;
-        call.child(fields().function).filter(|callee| callee.is_one_of(&[k.identifier, k.member_expression]))?;
+        call.child(fields().function).filter(|callee| is_reference(*callee))?;
         Some(hole(&spaced(call.text())))
     }
 

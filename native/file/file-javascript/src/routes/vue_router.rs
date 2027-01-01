@@ -15,7 +15,7 @@ use crate::routes::objects::{declared_at_top, pairs, property};
 use crate::routes::react_router::{component_of, imported_module, redirect_target_of, RouteMap, Shown};
 use crate::routes::tanstack_router::is_tanstack_route_options;
 use crate::shared::node_helpers::{
-    is_function_expression, is_reference, is_whole_text, strip_quotes, unquoted, untyped, without_brackets, without_quote_marks,
+    is_function_expression, is_reference, is_whole_text, parts_of, strip_quotes, unquoted, untyped, without_brackets, without_quote_marks,
 };
 use crate::syntax::{fields, kinds, Steps};
 
@@ -108,7 +108,7 @@ fn helper_hole<'t>(value: Node<'t>) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let function = Some(value).filter(|value| value.is(k.call_expression))?.child_of(f.function, k.identifier)?;
     let mut texts = Vec::new();
-    for argument in value.child(f.arguments)?.named_children().filter(|argument| !argument.is(k.comment)) {
+    for argument in parts_of(value.child(f.arguments)?) {
         let is_text = argument.is(k.string) || (argument.is(k.template_string) && argument.named_child(0).is_none());
         let text = strip_quotes(argument.text());
         if !is_text || js_regex!(r#"['"`(){}\\]"#).test(text) {
@@ -353,7 +353,7 @@ fn props_from_route<'t>(value: Node<'t>) -> Option<PropsFromRoute<'t>> {
     if !is_function_expression(value) {
         return None;
     }
-    let listed = || value.child(f.parameters)?.named_children().find(|parameter| !parameter.is(k.comment));
+    let listed = || parts_of(value.child(f.parameters)?).next();
     let first = value.child(f.parameter).or_else(listed)?;
     let pattern = first.child(f.pattern).unwrap_or(first);
     // What the values of the address are read from: `route.params`, or `params` alone when the function takes it apart.

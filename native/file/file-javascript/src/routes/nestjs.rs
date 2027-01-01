@@ -22,7 +22,7 @@ use crate::routes::objects::{pairs, property};
 use crate::routes::path_helpers::is_constant_name;
 use crate::shared::class_guards::{collect_class_guard_facts, Declared, GuardedClass, Says};
 use crate::shared::inherited_routes::{collect_inherited_route_facts, RoutedClass};
-use crate::shared::node_helpers::{called_member, callee_name, declarators, first_given, given, strip_quotes, without_quote_marks};
+use crate::shared::node_helpers::{called_member, callee_name, declarators, first_given, given, is_reference, strip_quotes, without_quote_marks};
 use crate::shared::route_metadata::{apply_route_meta, bound_param, guard_middleware_calls, inferred_param};
 use crate::shared::route_paths::join_rooted_path;
 use crate::syntax::{fields, kinds, Steps};
@@ -185,7 +185,7 @@ fn paths_of<'t>(call: Node<'t>) -> Vec<Written<'t>> {
             let is_name = |hole: Node| is_constant_name(hole.named_child(0).map_or("", Node::text));
             return if holes.all(is_name) { template(text.into()) } else { None };
         }
-        if node.is_one_of(&[k.member_expression, k.identifier]) && is_constant_name(node.text()) {
+        if is_reference(node) && is_constant_name(node.text()) {
             return template(["${", node.text(), "}"].concat().into());
         }
         None
@@ -338,7 +338,7 @@ fn controller_scope<'t>(decorators: &[Node<'t>]) -> Scope<'t> {
         if let Some(options) = first.filter(|first| first.is(k.object)) {
             scope.prefix = text_field(options, "path").unwrap_or_default();
             scope.versions.extend(text_field(options, "version").filter(|version| !version.is_empty()).map(str::to_string));
-        } else if let Some(name) = first.filter(|first| first.is_one_of(&[k.member_expression, k.identifier]) && is_constant_name(first.text())) {
+        } else if let Some(name) = first.filter(|first| is_reference(*first) && is_constant_name(first.text())) {
             scope.prefix_name = Some(name.text());
         } else {
             scope.prefix = first_string(call).unwrap_or_default();

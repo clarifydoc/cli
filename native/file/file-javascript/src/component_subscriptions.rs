@@ -9,7 +9,7 @@ use js_regex::js_regex;
 use crate::index::Index;
 use crate::node_utils::{is_capital, is_name};
 use crate::records::{ComponentSubscription, Text};
-use crate::shared::node_helpers::{first_argument, is_function_expression, parameter_list};
+use crate::shared::node_helpers::{first_argument, is_function_expression, is_reference, parameter_list};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/component-subscriptions.ts#componentSubscriptions@e4b85d1e216c
@@ -93,7 +93,7 @@ fn outcome_of<'t>(index: &Index<'t>, source: Node<'t>, call: Node<'t>) -> Option
 // port: src/extractors/plugins/javascript/component-subscriptions.ts#openedComponent@206eab3b4734
 fn opened_component<'t>(index: &Index<'t>, reference: Node<'t>, at: Node<'t>) -> Option<&'t str> {
     let (k, f) = (kinds(), fields());
-    if !reference.is_one_of(&[k.identifier, k.member_expression]) {
+    if !is_reference(reference) {
         return None;
     }
     let name = Some(reference.text());

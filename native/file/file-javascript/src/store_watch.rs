@@ -15,7 +15,7 @@ use crate::reactive_cells::parts::{cell_path, chain_of, getter_of, read_path, st
 use crate::reactive_cells::{getter_key, state_param_reads, writer_of, VUEX};
 use crate::records::{GetterReads, Keyed, StateWrite, StoreDerived, StoreWatch, StoreWatcher, StoreWrite, Text};
 use crate::shared::node_helpers::{
-    declarators, declared_by, declares_variables, first_argument, first_parameter, is_function_expression, nth_parameter, unwrap_parenthesized,
+    declarators, declared_by, declares_variables, first_argument, first_parameter, is_function_expression, key_node, nth_parameter, unwrap_parenthesized,
     without_quote_marks, written_target,
 };
 use crate::syntax::{fields, kinds, Steps};
@@ -491,7 +491,7 @@ fn vuex_getter_reads<'t>(index: &Index<'t>) -> Vec<GetterReads<'t>> {
         for member in members.named_children() {
             let is_method = member.is(k.method_definition);
             let getter = if is_method { Some(member) } else { member.child(f.value).filter(|_| member.is(k.pair)) };
-            let name = member.text_of(if is_method { f.name } else { f.key }).map(without_quote_marks).filter(|name| !name.is_empty());
+            let name = key_node(member).map(|key| without_quote_marks(key.text())).filter(|name| !name.is_empty());
             let (Some(getter), Some(name)) = (getter, name) else { continue };
             let paths = if is_method { method_reads(member) } else { state_param_reads(getter, 0) };
             let reads = GetterReads {

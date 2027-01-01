@@ -7,9 +7,9 @@ use model::without_space;
 
 use super::names::value_of;
 use super::HTTP_VERBS;
-use crate::data_sources::stores::{callee_leaf, direct_receiver, fetch_operand, is_fetch, is_http_root, member_root};
+use crate::data_sources::stores::{direct_receiver, fetch_operand, is_fetch, is_http_root, member_root};
 use crate::index::Index;
-use crate::node_utils::{is_key, is_member_path};
+use crate::node_utils::{is_key, is_member_path, leaf_of};
 use crate::shared::node_helpers::{code_text, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -185,12 +185,12 @@ pub fn is_handed_to_client(object: Node<'_>) -> bool {
     let (k, f) = (kinds(), fields());
     let call = object.parent().filter(|given| given.is(k.arguments)).and_then(Node::parent);
     let Some(function) = call.and_then(|call| call.child(f.function)) else { return false };
-    let Some(leaf) = callee_leaf(Some(function)).filter(|leaf| !leaf.is_empty()) else { return false };
+    let Some(leaf) = leaf_of(function).filter(|leaf| !leaf.is_empty()) else { return false };
     if function.is(k.identifier) {
-        return is_http_root(&leaf);
+        return is_http_root(leaf);
     }
     let receiver = function.is(k.member_expression).then(|| direct_receiver(function).or_else(|| member_root(function))).flatten();
-    receiver.is_some_and(|name| is_client_name(&name) || js_regex!(r"^https?$", "i").test(&*name)) && (is_root(&leaf) || is_verb(&leaf))
+    receiver.is_some_and(|name| is_client_name(&name) || js_regex!(r"^https?$", "i").test(&*name)) && (is_root(leaf) || is_verb(leaf))
 }
 
 /// Whether a name is that of a verb, in letters of any size.
