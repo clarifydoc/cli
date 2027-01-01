@@ -5,11 +5,44 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::trim;
 
+use super::Write;
 use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::{Keyed, Text};
 use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};
+
+/// The writes that run what watches a cell, as `same_cell` says it, from tables of the cells written.
+pub struct WritesMeeting<'w> {
+    at: LookupMap<&'w str, Vec<usize>>,
+    below: LookupMap<&'w str, Vec<usize>>,
+}
+
+impl<'w> WritesMeeting<'w> {
+    // port: src/extractors/plugins/javascript/reactive-cells.ts#writesMeeting@16a9a11bce40
+    pub fn new(writes: &'w [Write]) -> Self {
+        let mut meeting = WritesMeeting { at: LookupMap::new(), below: LookupMap::new() };
+        for (place, write) in writes.iter().enumerate() {
+            meeting.at.entry(&*write.cell).or_default().push(place);
+            cells_above(&write.cell).for_each(|cell| meeting.below.entry(cell).or_default().push(place));
+        }
+        meeting
+    }
+
+    /// The places of the writes that run what reads a cell.
+    pub fn of<'m>(&'m self, read: &'m str) -> impl Iterator<Item = usize> + 'm {
+        let whole = read.strip_suffix('*');
+        let cell = whole.unwrap_or(read);
+        let at = std::iter::once(cell).chain(cells_above(cell)).filter_map(|cell| self.at.get(cell));
+        at.chain(whole.and_then(|cell| self.below.get(cell))).flatten().copied()
+    }
+}
+
+/// The paths a cell stands below: `12:filters.league.name` has `12:filters.league` and `12:filters`.
+// port: src/extractors/plugins/javascript/reactive-cells.ts#cellsAbove@b3d794713ce7
+fn cells_above(cell: &str) -> impl Iterator<Item = &str> {
+    cell.rmatch_indices('.').map(|(at, _)| &cell[..at]).filter(|above| !above.is_empty())
+}
 
 /// Watchers that are given a source and a callback.
 ///

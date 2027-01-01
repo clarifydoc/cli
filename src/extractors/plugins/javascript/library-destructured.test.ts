@@ -158,7 +158,9 @@ describe("library results and destructured parameters", () => {
     ]);
     const tree = await parseSource("interface A { x: X } interface B extends A, C { y: Y } interface C { z: Z } interface Loop extends Loop { w: W }", "typescript");
     const types = objectTypesOf(tree.rootNode);
-    expect([...types.get("B")!.keys()].sort()).toEqual(["x", "y", "z"]);
-    expect([...types.get("Loop")!.keys()]).toEqual(["w"]);
+    const typesOf = (name: string) => ["w", "x", "y", "z"].map((key) => types.get(name)?.get(key));
+    expect(typesOf("B")).toEqual([undefined, "X", "Y", "Z"]);
+    expect(typesOf("Loop")).toEqual(["W", undefined, undefined, undefined]);
+    expect(types.get("D")).toBeUndefined();
   });
 });

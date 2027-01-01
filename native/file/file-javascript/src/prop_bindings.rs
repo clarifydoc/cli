@@ -330,7 +330,7 @@ fn imports_name(index: &Index, chain: &str) -> bool {
 /// The properties that a component of Vue declares: `defineProps<{ a: T }>()` or a named type, `defineProps({ a: … })`,
 /// `['a']`, and `props:` in the options.
 ///
-// port: src/extractors/plugins/javascript/prop-bindings.ts#declaredProps@897f65fd04b1
+// port: src/extractors/plugins/javascript/prop-bindings.ts#declaredProps@4e1ff5d2a75b
 fn declared_props<'t>(index: &Index<'t>) -> Vec<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let mut names = Vec::new();

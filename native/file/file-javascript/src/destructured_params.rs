@@ -277,7 +277,7 @@ impl ObjectTypes {
 /// The object types that the file declares, each with what it takes from others of the file: `interface Mine extends Base`,
 /// `type Mine = Base & { club: Club }`. What another file declares adds no member.
 ///
-// port: src/extractors/plugins/javascript/destructured-params.ts#objectTypesOf@7a37a54d1c78
+// port: src/extractors/plugins/javascript/destructured-params.ts#objectTypesOf@36cbd3d9ce98
 pub fn object_types_of(index: &Index) -> ObjectTypes {
     let mut types = ObjectTypes::default();
     // Only a pattern of a parameter asks for them.
@@ -393,7 +393,7 @@ fn read_off<'t>(name: &str, from: String) -> Local<'t> {
 /// another file is a member of a local with the type of the annotation (`$param0.table`). One that the body declares again is
 /// left out.
 ///
-// port: src/extractors/plugins/javascript/destructured-params.ts#destructuredParamTypes@fa6f42cc7c3a
+// port: src/extractors/plugins/javascript/destructured-params.ts#destructuredParamTypes@e4ed78693a6e
 pub(crate) fn destructured_param_types<'t>(index: &Index<'t>, params: &[Param<'t>], body: Option<Node<'t>>) -> Vec<Local<'t>> {
     let mut out: Vec<Local> = Vec::new();
     for (number, param) in params.iter().enumerate() {

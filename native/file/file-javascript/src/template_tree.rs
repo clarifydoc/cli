@@ -166,12 +166,28 @@ const BLOCK_CLOSES: &str = r"\{\/each\}";
 /// A value can hold a `>`, in quotes or in braces.
 const TAG: &str = r#"<\/?[A-Za-z][A-Za-z0-9.\-_]*(?:"[^"]*"|'[^']*'|\{[^{}]*\}|[^>'"{])*?\/?>"#;
 
+/// How many nodes hold others, one in another: the tree is written and walked by calls that go down with it. All that stands
+/// deeper is held by the last of them.
+///
+// port: src/parsers/template-tree.ts#DEEPEST_NODES@7e4eed4af9e8
+const DEEPEST_NODES: usize = 200;
+
 /// A tag that is open, or a block that is one.
 struct Frame<'m> {
     /// None for a block.
     name: Option<&'m str>,
     node: Option<usize>,
     is_loop: bool,
+    /// How many nodes are open here, this one included.
+    nodes: usize,
+}
+
+impl<'m> Frame<'m> {
+    fn inside(open: &[Frame], name: Option<&'m str>, node: Option<usize>, is_loop: bool) -> Self {
+        let above = open.last().map_or(0, |frame| frame.nodes);
+        let node = node.filter(|_| above < DEEPEST_NODES);
+        Frame { name, node, is_loop, nodes: above + usize::from(node.is_some()) }
+    }
 }
 
 /// The components of a markup, and the elements that something is bound to, each below the nearest that it stands in. `start` is
@@ -179,7 +195,7 @@ struct Frame<'m> {
 ///
 // port: src/parsers/template-tree.ts#nearestNode@7a4b7ac70d55
 // port: src/parsers/template-tree.ts#listenersField@890f8972df49
-// port: src/parsers/template-tree.ts#buildHtmlTemplateTree@fc550eca32e1
+// port: src/parsers/template-tree.ts#buildHtmlTemplateTree@8d0bc4d06714
 pub fn build_html_template_tree<'n>(template: &str, start: usize, lines: &LineStarts, dialect: &Dialect) -> Vec<TemplateNode<'n>> {
     let tokens = if dialect.has_blocks {
         built!(JsRegex::new(&[COMMENT, "|", BLOCK_OPENS, "|", BLOCK_CLOSES, "|", TAG].concat(), "g"))
@@ -197,7 +213,7 @@ pub fn build_html_template_tree<'n>(template: &str, start: usize, lines: &LineSt
         }
         if text.starts_with('{') {
             if text.starts_with("{#") {
-                open.push(Frame { name: None, node: None, is_loop: true });
+                open.push(Frame::inside(&open, None, None, true));
                 loops += 1;
             } else {
                 close(&mut open, &mut loops, |frame| frame.name.is_none());
@@ -229,7 +245,7 @@ pub fn build_html_template_tree<'n>(template: &str, start: usize, lines: &LineSt
             nodes.len() - 1
         });
         if tag.get(4) != Some("/") && !VOID_ELEMENTS.contains(&lower) {
-            open.push(Frame { name: Some(name), node, is_loop });
+            open.push(Frame::inside(&open, Some(name), node, is_loop));
             loops += usize::from(is_loop);
         }
     }
@@ -337,14 +353,20 @@ mod tests {
     }
 
     #[test]
-    fn tags_can_stand_in_each_other_as_deep_as_they_want() {
-        let template = "<Club>".repeat(20_000);
-        let mut tree = build_html_template_tree(&template, 0, &LineStarts::of(&template), &PLAIN);
-        assert_eq!(flatten_template_components(&tree).len(), 1);
-        let mut depth = 0;
-        while let Some(node) = tree.pop() {
-            (tree, depth) = (node.children, depth + 1);
-        }
-        assert_eq!(depth, 20_000);
+    fn what_stands_too_deep_is_held_by_the_last_that_holds_others() {
+        let depth = |count: usize| {
+            let template = "<Club>".repeat(count);
+            let mut tree = build_html_template_tree(&template, 0, &LineStarts::of(&template), &PLAIN);
+            assert_eq!(flatten_template_components(&tree).len(), 1);
+            let (mut depth, mut nodes) = (0, 0);
+            while let Some(node) = tree.pop() {
+                nodes += 1 + tree.len();
+                (tree, depth) = (node.children, depth + 1);
+            }
+            (depth, nodes)
+        };
+        assert_eq!(depth(200), (200, 200));
+        assert_eq!(depth(201), (201, 201));
+        assert_eq!(depth(20_000), (201, 20_000));
     }
 }

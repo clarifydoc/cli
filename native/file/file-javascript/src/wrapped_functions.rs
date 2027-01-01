@@ -282,7 +282,7 @@ fn is_handed_to_markup(scope: Node<'_>, name: &str) -> bool {
 
 /// The function that a name declares in the blocks around a place: `function wrap(run) {…}`, `const wrap = (run) => …`.
 ///
-// port: src/extractors/plugins/javascript/wrapped-functions.ts#declaredFunction@67888d7dfddb
+// port: src/extractors/plugins/javascript/wrapped-functions.ts#declaredFunction@45ca6ab5f9f2
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#enclosingScopes@a75aab83d027
 fn declared_function<'t>(site: Node<'t>, name: &str) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());

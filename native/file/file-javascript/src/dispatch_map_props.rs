@@ -126,7 +126,7 @@ pub fn dispatch_map_props<'t>(bindings: &[FunctionProp<'t>], held_of: &dyn Fn(&s
 
 /// The functions of the table that a name is at a place: that of the `const` or `let` in a block around it or in the file.
 ///
-// port: src/extractors/plugins/javascript/dispatch-map-props.ts#dispatchMapAt@6af0c2cb36f0
+// port: src/extractors/plugins/javascript/dispatch-map-props.ts#dispatchMapAt@871123a6ebf8
 // port: src/extractors/plugins/javascript/dispatch-map-props.ts#importedAs@5b79ba88a84b
 pub fn dispatch_map_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> Option<Vec<MapHeld<'t>>> {
     let (k, f) = (kinds(), fields());

@@ -51,7 +51,7 @@ Single source of truth for extension → `Language` mapping, built from the clai
 
 ## Component and form parsers
 
-`vue-sfc.ts` (returns `{ script, scriptLang, template, templateComponents }`), `svelte-sfc.ts` and `astro-sfc.ts` split a single-file component into script and template parts, `template-tree.ts` builds the template tree, and `dfm-parser.ts` / `dfm-binary.ts` read Delphi form files without tree-sitter. Their output shapes and rules are in the JavaScript and Pascal plugin files.
+`vue-sfc.ts` (returns `{ script, scriptLang, template, templateComponents }`), `svelte-sfc.ts` and `astro-sfc.ts` split a single-file component into script and template parts, `template-tree.ts` builds the template tree (at most 200 components in one another, here and in Rust: later passes walk it by calls), and `dfm-parser.ts` / `dfm-binary.ts` read Delphi form files without tree-sitter. Their output shapes and rules are in the JavaScript and Pascal plugin files.
 
 `normalize-source.ts` is the text every front end parses (BOM dropped, `\r\n`/`\r` as `\n`), so its lines are the ones `splitLines` counts.
 

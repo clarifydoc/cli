@@ -117,15 +117,79 @@ export function dispatchKeyOfArgs(args: readonly Node[]): string | null {
   return [...new Set(names)].map((n) => (root ? ROOT_KEY_PREFIX + n : n)).join(DISPATCH_KEY_SEPARATOR);
 }
 
+/** What the computed names of a file are put together from, and what is known of them already. */
+interface FileNames {
+  /** What each scope declares itself, by the id of its node: the declaration of a name, null for one of several. */
+  declared: Map<number, Map<string, Node | null>>;
+  /** The assignments to each name, in order. */
+  assigned: Map<string, Node[]>;
+  /** The words in the parameter list of a function, by its id. */
+  params: Map<number, ReadonlySet<string>>;
+  /** The first entry of each key of an object, by its id. */
+  entries: Map<number, ReadonlyMap<string, Node>>;
+  /** The names an expression, an object's values or a variable can be, by what it is and how deep it stands. */
+  names: Map<string, string[] | null>;
+}
+
+const fileNames = new WeakMap<object, FileNames>();
+
+function namesOfFile(node: Node): FileNames {
+  const known = fileNames.get(node.tree);
+  if (known) return known;
+  const declared: FileNames["declared"] = new Map();
+  const assigned: FileNames["assigned"] = new Map();
+  for (const d of node.tree.rootNode.descendantsOfType("variable_declarator")) {
+    const name = d?.childForFieldName("name")?.text;
+    const scope = d && name !== undefined ? scopeOf(d) : null;
+    if (!scope || name === undefined) continue;
+    const own = declared.get(scope.id) ?? new Map<string, Node | null>();
+    declared.set(scope.id, own.set(name, own.has(name) ? null : d));
+  }
+  for (const a of node.tree.rootNode.descendantsOfType("assignment_expression")) {
+    const name = a?.childForFieldName("left")?.text;
+    if (name !== undefined) (assigned.get(name) ?? assigned.set(name, []).get(name)!).push(a);
+  }
+  const file: FileNames = { declared, assigned, params: new Map(), entries: new Map(), names: new Map() };
+  fileNames.set(node.tree, file);
+  return file;
+}
+
+/** The names under `key`, read when nothing is known of them. One more than a dispatch may have says as much as all of them. */
+function knownNames(file: FileNames, key: string, read: () => string[] | null): string[] | null {
+  let names = file.names.get(key);
+  if (names === undefined) {
+    names = read();
+    if (names && names.length > MAX_NAMES + 1) names = names.filter((_, at) => at <= MAX_NAMES);
+    file.names.set(key, names);
+  }
+  return names;
+}
+
+/** The longest name put together of others, in bytes: parts that have parts in turn can make any length. */
+const LONGEST_NAME = 1 << 24;
+
+/** Each name of the first with each of the second behind it, null when they are too many or too long. */
+function joinedNames(before: readonly string[], behind: readonly string[]): string[] | null {
+  if (before.length * behind.length > MAX_NAMES) return null;
+  const longest = (names: readonly string[]) => names.reduce((most, name) => Math.max(most, Buffer.byteLength(name)), 0);
+  if (longest(before) + longest(behind) > LONGEST_NAME) return null;
+  return before.flatMap((a) => behind.map((b) => a + b));
+}
+
 function actionNames(node: Node | null | undefined, depth: number): string[] | null {
-  let n = node ?? null;
+  if (!node || depth > 4) return null;
+  return knownNames(namesOfFile(node), `${node.id}:${depth}`, () => readActionNames(node, depth));
+}
+
+function readActionNames(node: Node, depth: number): string[] | null {
+  let n: Node | null = node;
   while (n?.type === "parenthesized_expression") n = n.namedChildren[0] ?? null;
-  if (!n || depth > 4) return null;
+  if (!n) return null;
   switch (n.type) {
     case "string":
       return n.text.length > 2 ? [n.text.slice(1, -1)] : null;
     case "template_string": {
-      let out = [""];
+      let out: string[] | null = [""];
       for (const c of n.namedChildren) {
         if (!c) continue;
         if (c.type !== "template_substitution") {
@@ -134,8 +198,8 @@ function actionNames(node: Node | null | undefined, depth: number): string[] | n
         }
         const inner = actionNames(c.namedChildren[0], depth + 1);
         if (!inner) return null;
-        out = out.flatMap((p) => inner.map((i) => p + i));
-        if (out.length > MAX_NAMES) return null;
+        out = joinedNames(out, inner);
+        if (!out) return null;
       }
       return out.every(Boolean) ? out : null;
     }
@@ -151,7 +215,7 @@ function actionNames(node: Node | null | undefined, depth: number): string[] | n
         // `'clubs/' + action`
         const left = actionNames(n.childForFieldName("left"), depth + 1);
         const right = left ? actionNames(n.childForFieldName("right"), depth + 1) : null;
-        return left && right && left.length * right.length <= MAX_NAMES ? left.flatMap((l) => right.map((r) => l + r)) : null;
+        return left && right ? joinedNames(left, right) : null;
       }
       if (op !== "??" && op !== "||") return null;
       const fallback = actionNames(n.childForFieldName("right"), depth + 1);
@@ -166,7 +230,7 @@ function actionNames(node: Node | null | undefined, depth: number): string[] | n
       const map = obj?.type === "identifier" && prop ? declaredValue(obj) : null;
       // `'clubs/' + types.FETCH`: a constant another module declares stays a hole, filled where the project is joined.
       if (map?.type !== "object") return depth > 0 ? holeOf(n) : null;
-      const pair = map.namedChildren.find((p) => p?.type === "pair" && keyText(p) === prop);
+      const pair = entriesOf(map).get(prop!);
       return pair ? actionNames(pair.childForFieldName("value"), depth + 1) : null;
     }
     case "subscript_expression": {
@@ -174,17 +238,46 @@ function actionNames(node: Node | null | undefined, depth: number): string[] | n
       const obj = n.childForFieldName("object");
       const map = obj?.type === "identifier" ? declaredValue(obj) : null;
       if (map?.type !== "object") return null;
-      const out: string[] = [];
-      for (const p of map.namedChildren) {
-        const v = p?.type === "pair" ? actionNames(p.childForFieldName("value"), depth + 1) : null;
-        if (!v) return null;
-        out.push(...v);
-      }
-      return out.length > 0 ? out : null;
+      return knownNames(namesOfFile(map), `values:${map.id}:${depth}`, () => {
+        const out: string[] = [];
+        for (const p of map.namedChildren) {
+          const v = p?.type === "pair" ? actionNames(p.childForFieldName("value"), depth + 1) : null;
+          if (!v) return null;
+          out.push(...v);
+        }
+        return out.length > 0 ? out : null;
+      });
     }
     default:
       return null;
   }
+}
+
+/** The first `key: value` of an object under each key. */
+function entriesOf(table: Node): ReadonlyMap<string, Node> {
+  const { entries } = namesOfFile(table);
+  const known = entries.get(table.id);
+  if (known) return known;
+  const own = new Map<string, Node>();
+  for (const p of table.namedChildren) {
+    const key = p?.type === "pair" ? keyText(p) : null;
+    if (key !== null && !own.has(key)) own.set(key, p);
+  }
+  entries.set(table.id, own);
+  return own;
+}
+
+/** Whether a function has a word among its parameters. */
+function takes(scope: Node, word: string): boolean {
+  if (scope.type === "program") return false;
+  const { params } = namesOfFile(scope);
+  let words = params.get(scope.id);
+  if (!words) {
+    const text = scope.childForFieldName("parameters")?.text ?? scope.childForFieldName("parameter")?.text ?? "";
+    words = new Set(text.match(/[\w$]+/g));
+    params.set(scope.id, words);
+  }
+  return words.has(word);
 }
 
 /**
@@ -197,9 +290,7 @@ function holeOf(n: Node): string[] | null {
   const head = n.text.split(".")[0]!;
   if (head === "this" || head === "props" || head === "undefined") return null;
   for (let s = scopeOf(n); s; s = scopeOf(s)) {
-    if (s.descendantsOfType("variable_declarator").some((d) => d?.childForFieldName("name")?.text === head && scopeOf(d)?.id === s.id)) return null;
-    const params = s.childForFieldName("parameters")?.text ?? s.childForFieldName("parameter")?.text ?? "";
-    if (s.type !== "program" && (params.match(/[\w$]+/g) ?? ([] as string[])).includes(head)) return null;
+    if (namesOfFile(s).declared.get(s.id)?.has(head) || takes(s, head)) return null;
   }
   return [`\${${n.text}}`];
 }
@@ -209,14 +300,19 @@ const HOLE = /\$\{([^}]+)\}/g;
 
 /** The names a variable can hold: its declaration's value and every value assigned to it, or its parameter default. */
 function valuesOfName(id: Node, depth: number): string[] | null {
+  return knownNames(namesOfFile(id), `name:${scopeOf(id)?.id}:${depth}:${id.text}`, () => readValuesOfName(id, depth));
+}
+
+function readValuesOfName(id: Node, depth: number): string[] | null {
   const decl = declaredValue(id);
   if (decl) {
-    const out = actionNames(decl, depth + 1);
-    if (!out) return null;
+    const declared = actionNames(decl, depth + 1);
+    if (!declared) return null;
+    const out = [...declared];
     // `let action = 'create'; if (editing) action = 'update';`
     const scope = scopeOf(id);
-    for (const asg of scope?.descendantsOfType("assignment_expression") ?? []) {
-      if (asg?.childForFieldName("left")?.text !== id.text) continue;
+    for (const asg of scope ? namesOfFile(id).assigned.get(id.text) ?? [] : []) {
+      if (asg.startIndex < scope!.startIndex || asg.endIndex > scope!.endIndex) continue;
       const more = actionNames(asg.childForFieldName("right"), depth + 1);
       if (!more) return null;
       out.push(...more);
@@ -236,12 +332,10 @@ function valuesOfName(id: Node, depth: number): string[] | null {
 /** The value `const name = …` gives the name, in the innermost scope declaring it once. */
 function declaredValue(id: Node): Node | null {
   for (let s = scopeOf(id); s; s = scopeOf(s)) {
-    const decls = s.descendantsOfType("variable_declarator").filter((d) => d?.childForFieldName("name")?.text === id.text && scopeOf(d)?.id === s.id);
-    if (decls.length === 1) return decls[0]!.childForFieldName("value");
-    if (decls.length > 1) return null;
+    const decl = namesOfFile(s).declared.get(s.id)?.get(id.text);
+    if (decl !== undefined) return decl?.childForFieldName("value") ?? null;
     // A parameter of that name shadows any outer declaration.
-    const params = s.childForFieldName("parameters")?.text ?? s.childForFieldName("parameter")?.text ?? "";
-    if (s.type !== "program" && (params.match(/[\w$]+/g) ?? ([] as string[])).includes(id.text)) return null;
+    if (takes(s, id.text)) return null;
   }
   return null;
 }

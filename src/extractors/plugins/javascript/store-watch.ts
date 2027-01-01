@@ -107,7 +107,7 @@ export function vuexStateWrites(tree: Tree, functions: readonly Fn[]): StateWrit
         if (out.some((w) => w.path === joined && w.function === owner && w.line === line)) return;
         out.push({ path: joined, function: owner, line, spelling: path.find((x) => x !== "[]") ?? "", ...(falsy ? { falsy: true } : {}) });
       };
-      writesIn(body, rootOf, emit, () => {});
+      writesIn(body, rootOf, emit, () => false);
       // `Object.assign(state.filters, p)` and `Vue.set(state.byId, k, c)` write members of the target, as a mutator does.
       walk(body, (n) => {
         if (n.type !== "call_expression") return;
@@ -236,11 +236,14 @@ function targetOf(node: Node | null, rootOf: RootTest, mutated: boolean): Target
   return { path, root };
 }
 
-/** Visits `body` without entering a function that has a `this` or locals of its own (an arrow keeps both). */
-function walk(body: Node, visit: (n: Node) => void): void {
+/**
+ * Visits `body` without entering a function that has a `this` or locals of its own (an arrow keeps both), nor one in
+ * `passed`, the ids of the functions `visit` has read itself.
+ */
+function walk(body: Node, visit: (n: Node) => void, passed?: ReadonlySet<number>): void {
   const go = (n: Node): void => {
     visit(n);
-    for (const c of n.namedChildren) if (c && !FUNCTION_NODES.has(c.type)) go(c);
+    for (const c of n.namedChildren) if (c && !FUNCTION_NODES.has(c.type) && !passed?.has(c.id)) go(c);
   };
   go(body);
 }
@@ -250,13 +253,13 @@ function pushWrite(out: Write[], functions: readonly Fn[], node: Node, store: st
   const fn = innermost(functions, line);
   if (!fn) return;
   const joined = path.join(".");
-  const id = `${store}\0${joined}\0${fn}\0${line}`;
-  if (out.some((w) => `${w.store}\0${w.path}\0${w.function}\0${w.line}` === id)) return;
+  if (out.some((w) => w.line === line && w.path === joined && w.function === fn && w.store === store)) return;
   out.push({ store, path: joined, function: fn, line, spelling: (path.find((p) => p !== "[]") ?? "").replace(/^~/, ""), ...(falsy ? { falsy: true } : {}), ...(instance ? { instance: true } : {}) });
 }
 
-/** The writes of one function body, given what names the state there. */
-function writesIn(body: Node, rootOf: RootTest, emit: (node: Node, path: string[], falsy: boolean) => void, patchParam: (fn: Node) => void): void {
+/** The writes of one function body, given what names the state there. `patchParam` says whether it has read a `$patch` callback itself. */
+function writesIn(body: Node, rootOf: RootTest, emit: (node: Node, path: string[], falsy: boolean) => void, patchParam: (fn: Node) => boolean): void {
+  const read = new Set<number>();
   walk(body, (n) => {
     if (n.type === "assignment_expression" || n.type === "augmented_assignment_expression" || n.type === "update_expression") {
       const left = n.type === "update_expression" ? n.childForFieldName("argument") : n.childForFieldName("left");
@@ -279,14 +282,15 @@ function writesIn(body: Node, rootOf: RootTest, emit: (node: Node, path: string[
           if (key) emit(p!, [key], false);
           else emit(n, [], false);
         }
-      } else if (arg.type === "arrow_function" || arg.type === "function_expression" || arg.type === "function") patchParam(arg);
-      else emit(n, [], false);
+      } else if (arg.type === "arrow_function" || arg.type === "function_expression" || arg.type === "function") {
+        if (patchParam(arg)) read.add(arg.id);
+      } else emit(n, [], false);
       return;
     }
     if (!MUTATORS.has(method)) return;
     const t = targetOf(object ?? null, rootOf, true);
     if (t && t.path.length > 0 && t.path[0] !== "[]") emit(n, t.path, false);
-  });
+  }, read);
 }
 
 /** The composables a file declares: `function useClubs() {…}`, `export const useClubs = () => {…}`. */
@@ -341,13 +345,14 @@ function optionStoreWrites(store: PiniaStore, functions: readonly Fn[], out: Wri
     if (!body) continue;
     const params = new Set<string>();
     const rootOf: RootTest = (n) => (n.type === "this" ? "this" : n.type === "identifier" && params.has(n.text) ? n.text : null);
-    const patchParam = (cb: Node): void => {
+    const patchParam = (cb: Node): boolean => {
       const p = cb.childForFieldName("parameters")?.namedChildren[0] ?? cb.childForFieldName("parameter");
       const cbBody = cb.childForFieldName("body");
-      if (p?.type !== "identifier" || !cbBody) return;
+      if (p?.type !== "identifier" || !cbBody) return false;
       params.add(p.text);
       writesIn(cbBody, rootOf, emit, patchParam);
       params.delete(p.text);
+      return true;
     };
     writesIn(body, rootOf, emit, patchParam);
   }
@@ -429,39 +434,56 @@ function setupStoreWrites(store: PiniaStore, functions: readonly Fn[], out: Writ
   visitAll(body);
 }
 
+/** A name in the body of a computed: a cell, by what of it is read, or another computed. */
+type Place = { through: boolean } & ({ read: string; computed?: undefined } | { read?: undefined; computed: string });
+
 /**
  * The returned computeds of a composable and the state each reads — `const total = computed(() => clubs.value.length)`
  * is `total` → `clubs*` — through the computeds it reads in turn. A watcher on `total` in another file runs when
  * something writes `clubs`. A ref read as stated (`() => clubs.value`) is shallow, one used (`.length`, a call) is read through.
  */
 function derivedMembers(store: string, cells: ReadonlyMap<string, { reactive: boolean; opaque: boolean; shared?: true }>, computeds: ReadonlyMap<string, Node>, exposed: ReadonlyMap<string, string>, keyOf: (local: string) => string, out: Derived[]): void {
-  const readsOf = (name: string, seen: Set<string>): string[] => {
-    const body = computeds.get(name);
-    if (!body || seen.has(name)) return [];
-    seen.add(name);
+  // What the body of a computed names, in order: a cell as it is read, or another computed; `through` when more is done with it
+  // than handing it back.
+  const named = new Map<string, Place[]>();
+  const placesOf = (name: string): readonly Place[] => {
+    const known = named.get(name);
+    if (known) return known;
+    const places: Place[] = [];
+    for (const n of computeds.get(name)?.descendantsOfType("identifier") ?? []) {
+      const cell = cells.get(n.text);
+      if ((!cell && !computeds.has(n.text)) || (n.parent?.type === "member_expression" && n.parent.childForFieldName("property")?.id === n.id)) continue;
+      const { path, deep, returned } = readPath(n);
+      const through = deep || !returned;
+      // `value` of another computed: what it reads (read through when this one uses it).
+      if (!cell) places.push({ computed: n.text, through });
+      else if (cell.reactive || path[0] === "value") places.push({ read: [keyOf(n.text), ...(cell.reactive ? path : path.slice(1))].join("."), through });
+    }
+    named.set(name, places);
+    return places;
+  };
+  const readsOf = (name: string): string[] => {
+    const seen = new Set([name]);
     const reads = new Set<string>();
-    const visit = (n: Node): void => {
-      if (n.type === "identifier" && !(n.parent?.type === "member_expression" && n.parent.childForFieldName("property")?.id === n.id)) {
-        const cell = cells.get(n.text);
-        if (cell) {
-          const { path, deep, returned } = readPath(n);
-          const rest = cell.reactive ? path : path[0] === "value" ? path.slice(1) : null;
-          if (rest) reads.add([keyOf(n.text), ...rest].join(".") + (deep || !returned ? "*" : ""));
-        } else if (computeds.has(n.text)) {
-          // `value` of another computed: what it reads (read through when this one uses it).
-          const { deep, returned } = readPath(n);
-          for (const r of readsOf(n.text, seen)) reads.add(deep || !returned ? r.replace(/\*?$/, "*") : r);
-        }
-        return;
+    const open = [{ places: placesOf(name), at: 0, through: false }];
+    for (let top = open.at(-1); top; top = open.at(-1)) {
+      const place = top.places[top.at++];
+      if (!place) {
+        open.pop();
+        continue;
       }
-      for (const c of n.namedChildren) if (c) visit(c);
-    };
-    visit(body);
+      const through = top.through || place.through;
+      if (place.read !== undefined) reads.add(place.read + (through ? "*" : ""));
+      else if (!seen.has(place.computed)) {
+        seen.add(place.computed);
+        open.push({ places: placesOf(place.computed), at: 0, through });
+      }
+    }
     return [...reads];
   };
   for (const [local, member] of exposed) {
     if (!computeds.has(local)) continue;
-    const reads = readsOf(local, new Set());
+    const reads = readsOf(local);
     if (reads.length > 0) out.push({ store, member, reads });
   }
 }

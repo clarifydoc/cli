@@ -2757,7 +2757,7 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
       moduleCollections: /\[\s*\{/.test(sourceText) ? moduleLiteralCollections(tree.rootNode, sourceText) : new Map(),
       moduleTyped: /\bnew\s|\[\s*\{|:\s*[A-Z]/.test(sourceText) ? moduleTypedNames(tree.rootNode) : new Set(),
       localClasses: sourceText.includes("class ") ? localClassesOf(tree.rootNode) : new Map(),
-      objectTypes: /\(\s*\{/.test(sourceText) ? objectTypesOf(tree.rootNode) : new Map(),
+      objectTypes: /\(\s*\{/.test(sourceText) ? objectTypesOf(tree.rootNode) : undefined,
     };
   }
 

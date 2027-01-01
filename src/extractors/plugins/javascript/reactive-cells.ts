@@ -24,7 +24,6 @@
 
 import type { Node, Tree } from "web-tree-sitter";
 import type { ReactiveCells } from "../../../types/analysis.js";
-import { sameCell } from "../../../core/reactive-triggers.js";
 import { withStoreWatchers, type StoreTrigger, type StoreWrite } from "./store-reads.js";
 import { withVuexCalls, withVuexOptions } from "./vuex-state-reads.js";
 import { withAngularListeners } from "./subject-listens.js";
@@ -371,10 +370,12 @@ export function reactiveCells(tree: Tree, _sourceText: string, functions: Readon
   }
   if (out.triggers.length === 0) return null;
   const atSetup = out.triggers.some((t) => t.immediate);
-  const watched = out.triggers.flatMap((t) => t.cells);
+  const watched = new Set(out.triggers.flatMap((t) => t.cells));
+  const meeting = writesMeeting(facts.writes);
+  const met = new Set([...watched].flatMap((c) => [...meeting(c)]));
   const seen = new Set<string>();
   for (const w of facts.writes) {
-    if (!watched.some((c) => sameCell(w.cell, c))) continue;
+    if (!met.has(w)) continue;
     const line = w.line ?? w.node!.startPosition.row + 1;
     // A statement the template runs is the component's own, which its `<setup>` stands for.
     const fn = w.template ? "<setup>" : innermost(functions, line);
@@ -387,6 +388,29 @@ export function reactiveCells(tree: Tree, _sourceText: string, functions: Readon
   // The file's `<setup>` takes the template's writes and, in an Options API component, its `immediate` watchers.
   if (out.writes.some((w) => w.function === "<setup>") || out.triggers.some((t, i) => t.immediate && optionsImmediate.has(i))) out.component = true;
   return out.writes.length > 0 || atSetup ? out : null;
+}
+
+/** Asks for the writes that re-run what watches a cell, as `sameCell` says it, from tables of the cells written. */
+function writesMeeting(writes: readonly Write[]): (read: string) => Iterable<Write> {
+  const at = new Map<string, Write[]>();
+  const below = new Map<string, Write[]>();
+  const add = (to: Map<string, Write[]>, cell: string, w: Write) => (to.get(cell) ?? to.set(cell, []).get(cell)!).push(w);
+  for (const w of writes) {
+    add(at, w.cell, w);
+    for (const cell of cellsAbove(w.cell)) add(below, cell, w);
+  }
+  return function* (read) {
+    const deep = read.endsWith("*");
+    const cell = deep ? read.slice(0, -1) : read;
+    yield* at.get(cell) ?? [];
+    for (const above of cellsAbove(cell)) yield* at.get(above) ?? [];
+    if (deep) yield* below.get(cell) ?? [];
+  };
+}
+
+/** The paths a cell stands below: `12:filters.league.name` → `12:filters.league`, `12:filters`. */
+function* cellsAbove(cell: string): Generator<string> {
+  for (let at = cell.lastIndexOf("."); at > 0; at = cell.lastIndexOf(".", at - 1)) yield cell.slice(0, at);
 }
 
 /** What a statement the template runs writes (`@click="page = 2"`, `v-model="query"`), left in the parsed text as a comment by `withMarkupExpressions`. */
@@ -583,6 +607,16 @@ function read(tree: Tree, text: string, template: readonly TemplateStatement[]):
   };
   for (const p of pendingDerived) p.cell.reads = p.deps ? depCells(p.deps) : readsOf(p.body, p.cls);
 
+  // Scope node id → setter → the state it sets.
+  const setters = new Map<number, Map<string, Cell>>();
+  if (react) {
+    for (const [scope, cells] of byScope) {
+      const bySetter = new Map<string, Cell>();
+      for (const c of cells.values()) if (c.setter && !bySetter.has(c.setter)) bySetter.set(c.setter, c);
+      setters.set(scope, bySetter);
+    }
+  }
+
   const writes: Write[] = [];
   const triggers: Trigger[] = [];
   /**
@@ -618,8 +652,7 @@ function read(tree: Tree, text: string, template: readonly TemplateStatement[]):
         if (react) {
           for (let p: Node | null = n; p; p = p.parent) {
             if (!SCOPES.has(p.type) && p.type !== "program") continue;
-            const cells = byScope.get(p.id);
-            const hit = cells && [...cells.values()].find((c) => c.setter === name);
+            const hit = setters.get(p.id)?.get(name);
             if (hit) {
               const arg = argumentsOf(n);
               writes.push({ cell: hit.key, node: n, spelling: name, ...(arg.length === 1 && FALSY.test(arg[0]!.text) ? { falsy: true } : {}) });
@@ -714,7 +747,11 @@ function read(tree: Tree, text: string, template: readonly TemplateStatement[]):
 
   // A callback is held when a write elsewhere can re-run it.
   const held = new Map<number, string>();
-  const written = (t: Trigger) => writes.some((w) => [...t.cells].some((c) => sameCell(w.cell, c)) && !(t.callback && w.node && within(w.node, t.callback)) && !(w.falsy && TRUTHY_ONLY.has(t.hook)));
+  const meeting = writesMeeting(writes);
+  const written = (t: Trigger): boolean => {
+    for (const c of t.cells) for (const w of meeting(c)) if (!(t.callback && w.node && within(w.node, t.callback)) && !(w.falsy && TRUTHY_ONLY.has(t.hook))) return true;
+    return false;
+  };
   for (const t of triggers) {
     if (t.cells.size === 0 || !t.callback || !written(t)) continue;
     held.set(t.callback.id, `<${t.hook}@${t.callback.startPosition.row + 1}>`);
@@ -906,19 +943,24 @@ export function computedMembers(options: Node): Map<string, Node> {
  * The cells a computed member reads — `this.page * this.size` → `<scope>:page`, `<scope>:size` — through the computed
  * members it reads in turn. A member used whole or measured (`this.rows.length`, `this.rows.filter(…)`) is read through.
  */
-function computedReads(computed: ReadonlyMap<string, Node>, name: string, scope: number, seen: Set<string> = new Set()): string[] {
-  if (seen.has(name)) return [];
-  seen.add(name);
+function computedReads(computed: ReadonlyMap<string, Node>, name: string, scope: number): string[] {
   const out = new Set<string>();
-  for (const t of computed.get(name)?.descendantsOfType("this") ?? []) {
-    if (!t || t.parent?.type !== "member_expression" || t.parent.childForFieldName("object")?.id !== t.id) continue;
-    const { path, deep } = readPath(t);
-    const first = path[0];
-    // `$store`, `$route` and `$refs` are not the component's data; a method call (`this.helper()`) has no path.
-    if (!first || first.startsWith("$")) continue;
-    if (computed.has(first)) {
-      for (const r of computedReads(computed, first, scope, seen)) out.add(r);
-    } else out.add(cellPath(`${scope}:${first}`, path.slice(1)) + (deep ? "*" : ""));
+  // Each member once, a chain of them (`a` reads `this.b`, `b` reads `this.c`) as long as it may be.
+  const seen = new Set([name]);
+  const open = [name];
+  for (let member = open.pop(); member !== undefined; member = open.pop()) {
+    for (const t of computed.get(member)?.descendantsOfType("this") ?? []) {
+      if (!t || t.parent?.type !== "member_expression" || t.parent.childForFieldName("object")?.id !== t.id) continue;
+      const { path, deep } = readPath(t);
+      const first = path[0];
+      // `$store`, `$route` and `$refs` are not the component's data; a method call (`this.helper()`) has no path.
+      if (!first || first.startsWith("$")) continue;
+      if (!computed.has(first)) out.add(cellPath(`${scope}:${first}`, path.slice(1)) + (deep ? "*" : ""));
+      else if (!seen.has(first)) {
+        seen.add(first);
+        open.push(first);
+      }
+    }
   }
   return [...out];
 }

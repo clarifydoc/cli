@@ -180,7 +180,7 @@ impl<'t> Calls<'t> {
 impl CallList<'_> {
     /// Those that are held and called on a type count from now on. The others go.
     ///
-    // port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@82f2765a73c6
+    // port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@f7dee9934c32
     pub fn restore_on_types(&mut self) {
         self.restore(|call| type_receiver(&call.name).is_some());
     }

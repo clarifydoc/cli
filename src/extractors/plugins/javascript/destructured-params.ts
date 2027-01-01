@@ -9,8 +9,13 @@ import { MEMBER_PRESERVING_WRAPPERS } from "./type-aliases.js";
 
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
 
+/** What is asked of an object type: the type text of a member by its name, and whether it has one. */
+type TypeMembers = Pick<ReadonlyMap<string, string>, "get" | "has">;
+
 /** Members of same-file object types (`interface Props { table: Table }`), by type name. */
-export type ObjectTypes = ReadonlyMap<string, ReadonlyMap<string, string>>;
+export interface ObjectTypes {
+  get(name: string): TypeMembers | undefined;
+}
 
 /** Split at top-level `sep` characters, brackets and generics nested; an arrow's `>` closes nothing. */
 function splitDepth(text: string, seps: ReadonlySet<string>, generics = true): string[] {
@@ -147,9 +152,9 @@ function declaredMembers(body: string): Map<string, string> {
  * The file's own `interface X { … }` and `type X = { … }` declarations, with what they take from a same-file base:
  * `interface Mine extends Base` has the members of `Base` too, a `type P = Base & { n: number }` those of both.
  * A base the file does not declare (an import) adds nothing here — `destructuredParamTypes` leaves its members to
- * the linker, which reads the class that declares them.
+ * the linker, which reads the class that declares them. A member is looked up when it is asked for: a type holds its own only.
  */
-export function objectTypesOf(root: Node): Map<string, Map<string, string>> {
+export function objectTypesOf(root: Node): ObjectTypes {
   const own = new Map<string, Map<string, string>>();
   const bases = new Map<string, string[]>();
   const visit = (node: Node) => {
@@ -189,21 +194,24 @@ export function objectTypesOf(root: Node): Map<string, Map<string, string>> {
       for (const inner of child.namedChildren) visit(inner);
     } else visit(child);
   }
-  // Members of a same-file base, the type's own winning; a cycle stops where it closes.
-  const flatten = (name: string, seen: ReadonlySet<string>): Map<string, string> => {
-    const merged = new Map<string, string>();
-    for (const base of bases.get(name) ?? []) {
+  // A type's own member wins, then that of its last base. Each type is asked once, however many ways lead to it.
+  const member = (type: string, key: string): string | undefined => {
+    const open = [type];
+    const seen = new Set<string>();
+    for (let name = open.pop(); name !== undefined; name = open.pop()) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const members = own.get(name);
       // A base the file does not declare (an import, a utility type) may add members this reader cannot see.
-      if (!own.has(base)) merged.set(OPEN, "");
-      if (seen.has(base) || !own.has(base)) continue;
-      for (const [k, v] of flatten(base, new Set([...seen, base]))) merged.set(k, v);
+      const found = members ? members.get(key) : key === OPEN ? "" : undefined;
+      if (found !== undefined) return found;
+      for (const base of bases.get(name) ?? []) open.push(base);
     }
-    for (const [k, v] of own.get(name) ?? []) merged.set(k, v);
-    return merged;
+    return undefined;
   };
-  const out = new Map<string, Map<string, string>>();
-  for (const name of own.keys()) out.set(name, flatten(name, new Set([name])));
-  return out;
+  return {
+    get: (type) => (own.has(type) ? { get: (key) => member(type, key), has: (key) => member(type, key) !== undefined } : undefined),
+  };
 }
 
 /** A type name that is most likely a generic parameter (`T`, `TProps`), never a class a project declares. */
@@ -254,7 +262,7 @@ export function destructuredParamTypes(params: readonly ParamInfo[], namedTypes:
       if (out.some((l) => l.name === binding)) continue;
       if (body && new RegExp(`\\b(?:const|let|var)\\s+${escapeRegex(binding)}\\b`).test(body.text)) continue;
       // Walk the path through the object types the annotation states.
-      let level: ReadonlyMap<string, string> | undefined = members;
+      let level: TypeMembers | undefined = members;
       let memberType: string | undefined;
       // A nested level whose type is another file's: the rest of the path is that type's to say.
       let handedOn: { type: string; rest: string[]; depth: number } | undefined;

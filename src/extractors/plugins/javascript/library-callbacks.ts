@@ -26,7 +26,7 @@
 
 import type { Node, Tree } from "web-tree-sitter";
 import type { CallInfo, FunctionPropBinding } from "../../../types/analysis.js";
-import { keyText } from "./node-utils.js";
+import { declarationsIn, keyText } from "./node-utils.js";
 import { ownValue } from "../../shared/own-value.js";
 
 /**
@@ -545,13 +545,8 @@ export function libraryObjectAt(
 ): LibraryObjectMember[] | null {
   for (let p = site.parent; p; p = p.parent) {
     if (p.type !== "statement_block" && p.type !== "program") continue;
-    for (const stmt of p.namedChildren) {
-      const decl = stmt?.type === "export_statement" ? stmt.childForFieldName("declaration") : stmt;
-      if (decl?.type !== "lexical_declaration" && decl?.type !== "variable_declaration") continue;
-      for (const d of decl.namedChildren) {
-        if (d?.type === "variable_declarator" && d.childForFieldName("name")?.text === name) return libraryObjectMembers(d, heldName, namesFunction)?.members ?? null;
-      }
-    }
+    const declared = declarationsIn(p).get(name)?.find((d) => d.type === "variable_declarator");
+    if (declared) return libraryObjectMembers(declared, heldName, namesFunction)?.members ?? null;
   }
   return null;
 }

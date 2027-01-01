@@ -1,5 +1,6 @@
 import type { Node } from "web-tree-sitter";
 import { commonJsExport } from "./commonjs-exports.js";
+import { declarationsIn } from "./node-utils.js";
 import { escapeRegex } from "../shared/path-utils.js";
 
 /** Function expressions — anonymous ones run on the enclosing function's behalf. */
@@ -226,18 +227,12 @@ function* enclosingScopes(at: Node): Generator<Node> {
 /** The function a name declares in the file's scopes enclosing `site`: `function wrap(f) {…}`, `const wrap = (f) => …`, `const wrap = useCallback((f) => …, [])`. */
 function declaredFunction(site: Node, name: string): Node | null {
   for (const scope of enclosingScopes(site)) {
-    for (const stmt of scope.namedChildren) {
-      const decl = stmt.type === "export_statement" ? stmt.childForFieldName("declaration") : stmt;
-      if (!decl) continue;
-      if (decl.type === "function_declaration" && decl.childForFieldName("name")?.text === name) return decl;
-      if (decl.type !== "lexical_declaration" && decl.type !== "variable_declaration") continue;
-      for (const d of decl.namedChildren) {
-        if (d.type !== "variable_declarator" || d.childForFieldName("name")?.text !== name) continue;
-        const value = d.childForFieldName("value");
-        if (!value) return null;
-        return FUNCTION_EXPRESSIONS.has(value.type) ? value : wrappedFunction(value);
-      }
-    }
+    const declared = declarationsIn(scope).get(name)?.[0];
+    if (!declared) continue;
+    if (declared.type === "function_declaration") return declared;
+    const value = declared.childForFieldName("value");
+    if (!value) return null;
+    return FUNCTION_EXPRESSIONS.has(value.type) ? value : wrappedFunction(value);
   }
   return null;
 }

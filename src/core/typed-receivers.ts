@@ -139,6 +139,7 @@ export function restoreTypedReceiverCalls(analysis: FileAnalysis, caseInsensitiv
     restore(fn, cls ? membersOf(cls) : none, cls ? methodsOf(cls) : none, cls);
   }
   for (const cls of analysis.classes) {
+    if (cls.methods.every((m) => heldCallsOf(m.calls).length === 0)) continue;
     const members = membersOf(cls);
     const own = methodsOf(cls);
     for (const m of cls.methods) restore(m, members, own, cls);

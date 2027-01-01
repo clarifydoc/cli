@@ -15,10 +15,10 @@ use std::rc::Rc;
 
 use file_tree::Node;
 use lookup::{LookupMap, LookupSet};
-use model::{compare, same_cell};
+use model::compare;
 
 use self::options::{own_members, watch_of};
-use self::parts::{groups, is_truthy_only, Callback};
+use self::parts::{groups, is_truthy_only, Callback, WritesMeeting};
 pub use self::store_reads::VUEX;
 pub use self::vuex_state_reads::state_param_reads;
 use crate::index::Index;
@@ -209,7 +209,7 @@ pub fn options_watchers<'t>(index: &Index<'t>, options: Node<'t>) -> Vec<Watch<'
 
 /// The writes that run something and what they run, each by the function it stands in.
 ///
-// port: src/extractors/plugins/javascript/reactive-cells.ts#reactiveCells@5cc80d5694b2
+// port: src/extractors/plugins/javascript/reactive-cells.ts#reactiveCells@93e83e757e03
 pub fn reactive_cells<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Option<ReactiveCells<'t>> {
     let facts = index.cells();
     let declared: LookupSet<&str> = functions.iter().map(|function| &*function.name).collect();
@@ -229,12 +229,12 @@ pub fn reactive_cells<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Op
         triggers.push(CellTrigger { cells, function, line, truthy_only, immediate: trigger.immediate });
     }
     let watched: BTreeSet<&str> = triggers.iter().flat_map(|trigger| &trigger.cells).map(|cell| &**cell).collect();
+    let meeting = WritesMeeting::new(&facts.writes);
+    let mut is_met = vec![false; facts.writes.len()];
+    watched.iter().flat_map(|cell| meeting.of(cell)).for_each(|write| is_met[write] = true);
     let mut writes = Vec::new();
     let mut known = LookupSet::new();
-    for write in facts.writes.iter().filter(|_| !triggers.is_empty()) {
-        if !watched.iter().any(|cell| same_cell(&write.cell, cell)) {
-            continue;
-        }
+    for (write, _) in facts.writes.iter().zip(is_met).filter(|(_, is_met)| *is_met) {
         // A statement of the template is the component's own.
         let function = match write.node {
             None => Some(Text::Borrowed(SETUP)),

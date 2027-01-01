@@ -32,7 +32,7 @@ pub fn receiver_type_name<'t>(raw: &'t str, builtin_types: &[&str], wrappers: &[
 /// Puts back the calls that were held as noise where what they are called on has a type that is named: a parameter, a
 /// variable or a field. A bare one comes back where it can be a function of the project.
 ///
-// port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@82f2765a73c6
+// port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@f7dee9934c32
 pub fn restore<'t, L: Language>(draft: &mut Draft<'t>, imports: &[Import<'t>], builtin_types: &[&str]) {
     if draft.members().all(|function| function.calls.held().next().is_none()) {
         return;

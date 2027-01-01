@@ -90,7 +90,7 @@ fn outcome_of<'t>(index: &Index<'t>, source: Node<'t>, call: Node<'t>) -> Option
 /// The class that the dialog of a reference is opened with in the function around: `ref = this.modals.open(ConfirmDialog)`, or
 /// the member that holds the class (`this.editDialog`). Nothing where the reference is given anything else too.
 ///
-// port: src/extractors/plugins/javascript/component-subscriptions.ts#openedComponent@d5367ee3ad08
+// port: src/extractors/plugins/javascript/component-subscriptions.ts#openedComponent@206eab3b4734
 fn opened_component<'t>(index: &Index<'t>, reference: Node<'t>, at: Node<'t>) -> Option<&'t str> {
     let (k, f) = (kinds(), fields());
     if !reference.is_one_of(&[k.identifier, k.member_expression]) {

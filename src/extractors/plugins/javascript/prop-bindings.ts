@@ -343,16 +343,29 @@ export function attributesAfter(text: string, from: number): Array<{ name: strin
 /** The props a Vue component declares: `defineProps<{ a: T }>()` (or a named type), `defineProps({ a: … })`, `['a']`, an options `props:`. */
 function declaredProps(root: Node): Set<string> {
   const out = new Set<string>();
-  const typeMembers = (t: Node | null): void => {
-    if (!t) return;
-    if (t.type === "object_type" || t.type === "interface_body") {
-      for (const m of t.namedChildren) if (m?.type === "property_signature") out.add(m.childForFieldName("name")?.text ?? "");
-      return;
-    }
-    if (t.type === "type_identifier") {
+  /** What each name stands for in the file: the body of an interface, the value of an alias. */
+  let declarations: Map<string, Node[]> | null = null;
+  const declared = (name: string): readonly Node[] => {
+    if (!declarations) {
+      declarations = new Map();
       for (const d of root.descendantsOfType(["interface_declaration", "type_alias_declaration"])) {
-        if (d?.childForFieldName("name")?.text !== t.text) continue;
-        typeMembers(d.type === "interface_declaration" ? d.childForFieldName("body") : d.childForFieldName("value"));
+        const key = d?.childForFieldName("name")?.text;
+        const value = d?.childForFieldName(d.type === "interface_declaration" ? "body" : "value");
+        if (key !== undefined && value) (declarations.get(key) ?? declarations.set(key, []).get(key)!).push(value);
+      }
+    }
+    return declarations.get(name) ?? [];
+  };
+  // A name is read once: `type A = B; type B = A` names itself.
+  const typeMembers = (type: Node | null): void => {
+    const open = type ? [type] : [];
+    const read = new Set<string>();
+    for (let t = open.pop(); t; t = open.pop()) {
+      if (t.type === "object_type" || t.type === "interface_body") {
+        for (const m of t.namedChildren) if (m?.type === "property_signature") out.add(m.childForFieldName("name")?.text ?? "");
+      } else if (t.type === "type_identifier" && !read.has(t.text)) {
+        read.add(t.text);
+        for (const value of declared(t.text)) open.push(value);
       }
     }
   };

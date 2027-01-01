@@ -86,25 +86,41 @@ function outcomeOf(source: Node | null, call: Node): ComponentSubscription | nul
  */
 function openedComponent(ref: Node | null, at: Node): string | null {
   if (!ref || (ref.type !== "identifier" && ref.type !== "member_expression")) return null;
-  const name = ref.text;
   let scope: Node | null = at.parent;
   while (scope && !/^(?:function_declaration|function_expression|arrow_function|method_definition)$/.test(scope.type)) scope = scope.parent;
   if (!scope) return null;
   const opened = new Set<string>();
-  const visit = (n: Node): void => {
-    let value: Node | null = null;
-    if (n.type === "variable_declarator" && n.childForFieldName("name")?.text === name) value = n.childForFieldName("value");
-    else if (n.type === "assignment_expression" && n.childForFieldName("left")?.text === name) value = n.childForFieldName("right");
-    if (value?.type === "call_expression") {
-      const open = value.childForFieldName("function");
-      const first = value.childForFieldName("arguments")?.namedChildren.find((a) => a?.type !== "comment");
-      if (open?.type === "member_expression" && open.childForFieldName("property")?.text === "open" && first?.type === "identifier" && /^[A-Z]/.test(first.text)) opened.add(first.text);
-      // `open(this.editClubDialog)`: the class a field holds, which the class or a subclass assigns it.
-      else if (open?.type === "member_expression" && open.childForFieldName("property")?.text === "open" && first?.type === "member_expression" && /^this\.[A-Za-z_$][\w$]*$/.test(first.text)) opened.add(first.text);
-      else opened.add("");
-    } else if (value) opened.add("");
-    for (const c of n.namedChildren) if (c) visit(c);
-  };
-  visit(scope);
+  for (const { given, value } of valuesByName(at).get(ref.text) ?? []) {
+    if (given.startIndex >= scope.startIndex && given.endIndex <= scope.endIndex) opened.add(openedBy(value));
+  }
   return opened.size === 1 && !opened.has("") ? [...opened][0]! : null;
+}
+
+/** The component class a call opens, `""` for any other value. */
+function openedBy(value: Node): string {
+  const open = value.type === "call_expression" ? value.childForFieldName("function") : null;
+  if (open?.type !== "member_expression" || open.childForFieldName("property")?.text !== "open") return "";
+  const first = value.childForFieldName("arguments")?.namedChildren.find((a) => a?.type !== "comment");
+  // `open(this.editClubDialog)`: the class a field holds, which the class or a subclass assigns it.
+  const named = first?.type === "identifier" ? /^[A-Z]/ : first?.type === "member_expression" ? /^this\.[A-Za-z_$][\w$]*$/ : null;
+  return first && named?.test(first.text) ? first.text : "";
+}
+
+/** A declaration or an assignment with the value in it. */
+type Given = { given: Node; value: Node };
+
+const valuesOf = new WeakMap<object, ReadonlyMap<string, Given[]>>();
+
+/** What each name or member chain of a file is declared with or given, by its text. */
+function valuesByName(at: Node): ReadonlyMap<string, Given[]> {
+  const known = valuesOf.get(at.tree);
+  if (known) return known;
+  const values = new Map<string, Given[]>();
+  for (const n of at.tree.rootNode.descendantsOfType(["variable_declarator", "assignment_expression"])) {
+    const name = n?.childForFieldName(n.type === "variable_declarator" ? "name" : "left")?.text;
+    const value = n?.childForFieldName(n.type === "variable_declarator" ? "value" : "right");
+    if (name !== undefined && value) (values.get(name) ?? values.set(name, []).get(name)!).push({ given: n, value });
+  }
+  valuesOf.set(at.tree, values);
+  return values;
 }

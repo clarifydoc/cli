@@ -128,7 +128,7 @@ fn action_names<'t>(index: &Index<'t>, node: Option<Node<'t>>, depth: u32) -> Na
 
 /// The names that an expression can be.
 ///
-// port: src/extractors/plugins/javascript/vuex.ts#actionNames@32603d945f53
+// port: src/extractors/plugins/javascript/vuex.ts#actionNames@a8b6b1be7eb2
 fn read_action_names<'t>(index: &Index<'t>, node: Node<'t>, depth: u32) -> Names {
     let (k, f) = (kinds(), fields());
     let mut node = node;
@@ -197,7 +197,7 @@ fn read_action_names<'t>(index: &Index<'t>, node: Node<'t>, depth: u32) -> Names
 
 /// The names that a name can hold: what it is declared with and what it is given, or what a parameter is without an argument.
 ///
-// port: src/extractors/plugins/javascript/vuex.ts#valuesOfName@5e765fb90501
+// port: src/extractors/plugins/javascript/vuex.ts#valuesOfName@4e0ed7c20316
 fn values_of_name<'t>(index: &Index<'t>, name: Node<'t>, depth: u32) -> Names {
     let (k, f) = (kinds(), fields());
     let is_it = |node: Node, field: u16| node.text_of(field) == Some(name.text());
@@ -216,9 +216,13 @@ fn values_of_name<'t>(index: &Index<'t>, name: Node<'t>, depth: u32) -> Names {
 }
 
 /// The longest text that is put together of others. Parts that have parts in turn can make any length.
+///
+// port: src/extractors/plugins/javascript/vuex.ts#LONGEST_NAME@2f2c9481a3b4
 const LONGEST: usize = 1 << 24;
 
 /// Each name of the first with each of the second behind it. Nothing for too many of them.
+///
+// port: src/extractors/plugins/javascript/vuex.ts#joinedNames@93b756fce6e6
 fn joined(before: &[String], behind: &[String]) -> Option<Vec<String>> {
     let longest = |names: &[String]| names.iter().map(String::len).max().unwrap_or_default();
     let fits = before.len() * behind.len() <= MAX_NAMES && longest(before) + longest(behind) <= LONGEST;
@@ -230,7 +234,7 @@ fn joined(before: &[String], behind: &[String]) -> Option<Vec<String>> {
 ///
 /// `/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/` is asked of the text.
 ///
-// port: src/extractors/plugins/javascript/vuex.ts#holeOf@a468402213c9
+// port: src/extractors/plugins/javascript/vuex.ts#holeOf@817b2312fb58
 fn hole_of<'t>(index: &Index<'t>, node: Node<'t>) -> Option<Vec<String>> {
     let text = node.text();
     let head = text.split('.').next().unwrap_or(text);
@@ -243,7 +247,7 @@ fn hole_of<'t>(index: &Index<'t>, node: Node<'t>) -> Option<Vec<String>> {
 
 /// What a name is declared with, in the innermost scope that does. Nothing where the scope declares it twice.
 ///
-// port: src/extractors/plugins/javascript/vuex.ts#declaredValue@f6d701f08186
+// port: src/extractors/plugins/javascript/vuex.ts#declaredValue@c2fa4d3edea9
 fn declared_value<'t>(index: &Index<'t>, name: Node<'t>) -> Option<Node<'t>> {
     for scope in scopes_of(name) {
         if let Some(declared) = index.scoped_declarations().get(&(scope.index(), name.text())) {

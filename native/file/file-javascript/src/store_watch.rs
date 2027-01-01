@@ -91,7 +91,7 @@ struct Statements<'t> {
     walk: Walk<'t>,
 }
 
-// port: src/extractors/plugins/javascript/store-watch.ts#walk@4a046f1b3aa7
+// port: src/extractors/plugins/javascript/store-watch.ts#walk@48d5a24fa1c2
 fn statements_of(body: Node<'_>) -> Statements<'_> {
     Statements { body, walk: body.and_below() }
 }
@@ -138,7 +138,7 @@ enum Effect<'t> {
     Runs(Node<'t>),
 }
 
-// port: src/extractors/plugins/javascript/store-watch.ts#writesIn@d86e0a6fd6d0
+// port: src/extractors/plugins/javascript/store-watch.ts#writesIn@830911b6baf3
 fn effect_of<'t>(node: Node<'t>, is_root: &dyn Fn(Node<'t>) -> bool) -> Option<Effect<'t>> {
     let (k, f) = (kinds(), fields());
     if !node.is(k.call_expression) {
@@ -295,7 +295,7 @@ struct Stores<'i, 't> {
 }
 
 impl<'t> Stores<'_, 't> {
-    // port: src/extractors/plugins/javascript/store-watch.ts#pushWrite@3154fc07e916
+    // port: src/extractors/plugins/javascript/store-watch.ts#pushWrite@ddf78325fdc6
     fn write(&mut self, store: &Text<'t>, node: Node<'t>, path: &[&str], falsy: bool, instance: bool) {
         let line = self.index.line(node);
         let function = innermost(self.functions, line).map(|function| function.name.clone()).filter(|name| !name.is_empty());
@@ -322,7 +322,7 @@ impl<'t> Stores<'_, 't> {
 
     /// The actions of a store that is written with options.
     ///
-    // port: src/extractors/plugins/javascript/store-watch.ts#optionStoreWrites@239cc37254ac
+    // port: src/extractors/plugins/javascript/store-watch.ts#optionStoreWrites@16bbe9f496f7
     fn read_options(&mut self, store: &Text<'t>, options: Node<'t>) {
         let (k, f) = (kinds(), fields());
         let groups = options.named_children().filter(|member| member.is(k.pair) && member.text_of(f.key) == Some("actions"));
@@ -334,10 +334,9 @@ impl<'t> Stores<'_, 't> {
         }
     }
 
-    /// What an action does with `this`, and with the state that a function in `$patch` is given. Such a function is walked once
-    /// with its state and once as a part of what it stands in. Deep in others the first is enough.
+    /// What an action does with `this`, and with the state that a function in `$patch` is given. Such a function is read
+    /// with its state, and passed where it stands.
     fn read_action(&mut self, store: &Text<'t>, body: Node<'t>) {
-        const DEEP: usize = 4;
         let (k, f) = (kinds(), fields());
         let mut states: Vec<&str> = Vec::new();
         let mut open = vec![(statements_of(body), None)];
@@ -352,9 +351,7 @@ impl<'t> Stores<'_, 't> {
                 Some(Effect::Runs(function)) => {
                     let state = first_parameter(function).filter(|state| state.is(k.identifier));
                     if let (Some(state), Some(body)) = (state, function.child(f.body)) {
-                        if open.len() > DEEP {
-                            open.last_mut().into_iter().for_each(|(statements, _)| statements.walk.pass(function));
-                        }
+                        statements.walk.pass(function);
                         states.push(state.text());
                         open.push((statements_of(body), Some(state.text())));
                     }
@@ -390,7 +387,7 @@ impl<'t> Stores<'_, 't> {
     /// What a setup function keeps and gives a value.
     ///
     // port: src/extractors/plugins/javascript/store-watch.ts#setupStoreWrites@8541686cc19b
-    // port: src/extractors/plugins/javascript/store-watch.ts#derivedMembers@1b9a4ec92b8c
+    // port: src/extractors/plugins/javascript/store-watch.ts#derivedMembers@d5e1e63e0741
     fn read_setup(&mut self, store: &Text<'t>, function: Node<'t>, shared: Option<&[(&'t str, Cell)]>) {
         let k = kinds();
         let Some(body) = function.child_of(fields().body, k.statement_block) else { return };
@@ -434,7 +431,7 @@ fn tables<'t>(index: &Index<'t>, member: &'static str, is_variable: impl Fn(&str
 
 /// The state that each mutation of Vuex gives a value. A path is that below the module; it is empty for all of its state.
 ///
-// port: src/extractors/plugins/javascript/store-watch.ts#vuexStateWrites@af032d9f9424
+// port: src/extractors/plugins/javascript/store-watch.ts#vuexStateWrites@3b4da40c8f4c
 fn vuex_state_writes<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Vec<StateWrite<'t>> {
     let (k, f) = (kinds(), fields());
     let sources = import_sources(index);

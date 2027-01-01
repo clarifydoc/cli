@@ -1,5 +1,5 @@
 /** Small readings of JS/TS syntax nodes that several of this plugin's extractors share. */
-import type { Node } from "web-tree-sitter";
+import type { Node, Tree } from "web-tree-sitter";
 
 export function keyOf(pair: Node): string | null {
   const key = pair.childForFieldName("key");
@@ -35,6 +35,32 @@ export function awaitedCall(node: Node | null): Node | null {
   let n = node;
   while (n?.type === "parenthesized_expression" || n?.type === "await_expression") n = n.namedChild(0);
   return n?.type === "call_expression" ? n : null;
+}
+
+const DECLARATIONS = new WeakMap<Tree, Map<number, ReadonlyMap<string, readonly Node[]>>>();
+
+/**
+ * What the statements of a block or a file declare, exported or not: each name with its functions (`function_declaration`) and
+ * variables (`variable_declarator`), in their order. Read once for each scope of a tree.
+ */
+export function declarationsIn(scope: Node): ReadonlyMap<string, readonly Node[]> {
+  const ofTree = DECLARATIONS.get(scope.tree) ?? DECLARATIONS.set(scope.tree, new Map()).get(scope.tree)!;
+  const known = ofTree.get(scope.id);
+  if (known) return known;
+  const out = new Map<string, Node[]>();
+  const add = (declared: Node) => {
+    const name = declared.childForFieldName("name")?.text;
+    if (name !== undefined) (out.get(name) ?? out.set(name, []).get(name)!).push(declared);
+  };
+  for (const stmt of scope.namedChildren) {
+    const decl = stmt.type === "export_statement" ? stmt.childForFieldName("declaration") : stmt;
+    if (decl?.type === "function_declaration") add(decl);
+    else if (decl?.type === "lexical_declaration" || decl?.type === "variable_declaration") {
+      for (const d of decl.namedChildren) if (d.type === "variable_declarator") add(d);
+    }
+  }
+  ofTree.set(scope.id, out);
+  return out;
 }
 
 /** The innermost declared function holding a line: the narrowest, then the last to start. */

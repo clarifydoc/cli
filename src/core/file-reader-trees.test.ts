@@ -523,6 +523,8 @@ const MARKUP: Record<string, string[]> = {
     "    <Part key={1} onPick={onSave} />", "    <Kit.Shirt {...club} render={() => <Boot />}>{club.players.map((p) => <li key={p.id} onClick={() => { pick(p); close(); }}>{p.name}</li>)}</Kit.Shirt>",
     "    <button type=\"submit\" disabled={!club} onClick={isOpen ? shut : () => open(club)}>é🏆 {label}</button><input name='size' onChange={(e) => setSize(e.target.value)} aria-label=\"Size\" />", "    <Suspense fallback={<Wait />}><Lazy /></Suspense>", "    <a href={`/clubs/${club.id}`} onClick={track}>go</a>", "  </>);", "}",
   ],
+  "deep.vue": ["<template>", "<ClubCard>".repeat(200), "<KitCard><BallCard/></KitCard><FanCard/>", "</ClubCard>".repeat(200), "<CarCard/>", "</template>"],
+  "circle.vue": ["<template><ClubCard :club=\"club\" /></template>", "<script setup lang=\"ts\">", "type Home = Away & { kit: Kit };", "type Away = Home;", "interface Away { club: string }", "defineProps<Home>();", "</script>"],
 };
 
 it.skipIf(!hasNativeModule("file-javascript"))("a constant that is a secret is in neither answer, whoever writes the file", async () => {
@@ -583,6 +585,9 @@ describe("the components and the markup of a script", () => {
     expect((await of("reads.js")).filePathReads).toEqual([{ parts: ["./league.json"], line: 2 }, { parts: ["./kits.json"], line: 3 }, { parts: ["é", "🏆.json"], line: 4, anchor: "file" }, { parts: ["a", "b"], line: 5 }]);
     expect((await of("queries.ts")).securityIssues?.map(({ line }) => line)).toEqual(expect.arrayContaining([8, 9, 14]));
     expect((await of("page.tsx")).templateTree?.map(({ name }) => name).slice(0, 2)).toEqual(["Part", "Kit.Shirt"]);
+    let last = (await of("deep.vue")).templateTree!;
+    for (let depth = 0; depth < 200; depth++) last = last[0]!.children;
+    expect(last.map(({ name, children }) => `${name} ${children.length}`)).toEqual(["KitCard 0", "BallCard 0", "FanCard 0"]);
   });
 });
 
@@ -934,6 +939,14 @@ const CELLS: Record<string, string[]> = {
     "export class League extends EventEmitter { start() { this.emit(\"start\"); this.on(\"start\", () => count(2)); } }",
     "function count(goal) {}",
   ],
+  "around.vue": [
+    "<script>", "export default { data() { return { page: 1 } }, computed: { around() { return this.round }, round() { return this.around + this.page },",
+    ...Array.from({ length: 300 }, (_, at) => `size${at}() { return this.${at < 299 ? `size${at + 1}` : "page"} },`), "}, watch: { size0() { this.load() }, round: 'load' }, methods: { load() {}, go() { this.page = 2 } } }", "</script>",
+  ],
+  "patches.ts": [
+    "export const useClubStore = defineStore(\"club\", { state: () => ({ page: 0 }), getters: { size() { return this.width; }, width() { return this.page + this.size; } }, actions: { go() {",
+    ...Array.from({ length: 12 }, (_, at) => `this.$patch((home${at}) => { home${at}.at${at} = 1; ${at ? `home${at - 1}.in${at} = 1;` : ""}`), "home0.page = 1; this.rows = [];", ...Array.from({ length: 12 }, () => "});"), "} } });",
+  ],
 };
 
 describe("the values of a script that run something", () => {
@@ -958,6 +971,7 @@ describe("the values of a script that run something", () => {
     };
     expect(await shown("page.vue")).toEqual([["2:row load off", "2:kit.away load", "2:row <setup>"], ["2:kit.away 2:row* 2:wide load", "2:kit.away 2:row* <watchEffect@17> now"]]);
     expect(await shown("options.vue")).toEqual([["3:page load off", "3:kit.home load off", "3:page <setup>"], ["3:page page", "3:kit.home load now", "3:next 3:page load", "3:next 3:page <watch@6>", "3:rows load", "3:speed speed"]]);
+    expect(await shown("around.vue")).toEqual([["2:page <watch@303>"], ["2:page 2:size0 <watch@303>", "2:page 2:round load"]]);
     expect(await shown("page.tsx")).toEqual([["2:page next"], ["2:page <useEffect@4>"]]);
     expect(await shown("club.service.ts")).toEqual([["12:page ClubPage.load"], ["12:page <effect@17>"]]);
   });
@@ -1024,6 +1038,20 @@ const FLOWS: Record<string, string[]> = {
     "    modal.result.then((kit) => kit); modal.dismissed.subscribe(() => {}); modal.afterClosed().pipe(a).subscribe(kit => kit);", "  }", "  edit() {", "    let modal = this.modals.open(this.dialog); modal = null; modal.closed.subscribe();", "  }", "}",
   ],
   "paths.js": ["const bay = require.context('./bays', true, /\\.js$/);", "const load = (name) => import(`./clubs/${name}.vue`);", "render('pages/club.html'); path.join(__dirname, 'views', 'é🏆', 'club.pug');"],
+  "maps.js": [
+    ...Array.from({ length: 4 }, (_, level) => `const map${level} = { ${Array.from({ length: 12 }, (_entry, at) => `k${at}: ${level ? `map${level - 1}[kit]` : `"club/${at % 3}"`}`).join(", ")} };`),
+    "const few = { home: 'club/home', away: 'club/away' }, rows = { a: few[kit], b: few[kit] };",
+    "function go() { dispatch(few[kit]); dispatch(rows[kit]); dispatch(map1[kit]); dispatch(map3[kit]); dispatch(map0.k3); dispatch(`cars/${map0.k2}`); }",
+  ],
+  // 16 MB is the longest name, in bytes.
+  "long-name.js": [
+    `const kit = "${"é".repeat(256)}", cup = \`${"${kit}".repeat(128)}\`, end = "b";`, `function go() { dispatch(\`${"${cup}".repeat(256)}\`); dispatch(\`${"${cup}".repeat(256)}\${end}\`); }`,
+  ],
+  "diamond.ts": [
+    "interface Home0 { club: Club }", "interface Away0 { kit: Kit; club: Cup }",
+    ...Array.from({ length: 12 }, (_, at) => `interface Home${at + 1} extends Home${at}, Away${at} {}\ninterface Away${at + 1} extends Home${at}, Away${at}, Away${at + 1} {}`),
+    "export function wash({ club, kit }: Home12) { club.find(1); kit.fold(2); }",
+  ],
 };
 
 describe("the ways of values in a script", () => {
@@ -1059,6 +1087,9 @@ describe("the ways of values in a script", () => {
     const of = async (path: string) => JSON.parse(await flow(inRust ? "rust" : "ts", path)) as FileAnalysis;
     const keys = (await of("dispatch.js")).functions.flatMap(({ calls }) => calls.map(({ key }) => key));
     expect(keys).toEqual(["clubs/create|clubs/update", "/cars/wash|/cars/dry", "clubs/load|clubs/drop", "clubs/drop", "kits/${types.SAVE}", "kits/none", "move", undefined, "SET_CLUB"]);
+    const inMaps = async (path: string) => (await of(path)).functions.find(({ name }) => name === "go")!.calls.map(({ key }) => key);
+    expect(await inMaps("maps.js")).toEqual(["club/home|club/away", undefined, "club/0", "cars/club/2"]);
+    expect((await inMaps("long-name.js")).map((key) => key?.length)).toEqual([2 ** 23, undefined]);
     const { storeShapes, storeModules } = await of("store.js");
     expect(storeShapes!.spreads).toEqual({ baseMutations: ["base"], crudActions: ["base", "more", "late"], actions: ["crudActions", "late"], mutations: ["baseMutations"] });
     expect([storeShapes!.root, storeShapes!.namespaced, Object.keys(storeShapes!.functions!), storeModules!.map(({ name, ref }) => `${name} ${ref}`)]).toEqual([true, ["clubs"], ["makeActions"], ["clubs clubs", "cars base"]]);

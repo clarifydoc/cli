@@ -89,7 +89,7 @@ pub fn computed_members(options: Node<'_>) -> LookupMap<&str, Node<'_>> {
 /// The cells a computed member reads, also through the computed members it reads. One that is used whole or measured is read with
 /// all below it.
 ///
-// port: src/extractors/plugins/javascript/reactive-cells.ts#computedReads@278474bfa9b0
+// port: src/extractors/plugins/javascript/reactive-cells.ts#computedReads@52ffbaa381b8
 fn computed_reads<'t>(index: &Index<'t>, computed: &LookupMap<&str, Node<'t>>, name: &str, scope: u32) -> Cells {
     let mut cells = Vec::new();
     let mut known = LookupSet::from_iter([name]);

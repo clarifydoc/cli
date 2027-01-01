@@ -3,12 +3,11 @@
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
-use model::same_cell;
 
 use super::options::is_falsy_write;
 use super::parts::{
     callback_of, cell_path, chain_of, field_name, getter_of, import_sources, is_deep, is_falsy, is_of_vue, is_option, is_scope, is_truthy_only, owner_class,
-    read_path, scope_of, steps_path, subscribe_chain, whole, within, Callback, Source, MUTATORS, VUE_EFFECT, VUE_WATCH,
+    read_path, scope_of, steps_path, subscribe_chain, whole, within, Callback, Source, WritesMeeting, MUTATORS, VUE_EFFECT, VUE_WATCH,
 };
 use super::{held_name, numbered, CellFacts, Cells, TemplateStatement, Trigger, Write};
 use crate::index::Index;
@@ -274,7 +273,7 @@ struct Reader<'i, 't> {
     triggers: Vec<Trigger<'t>>,
 }
 
-// port: src/extractors/plugins/javascript/reactive-cells.ts#read@a90c4fea0be1
+// port: src/extractors/plugins/javascript/reactive-cells.ts#read@cb323e7826e5
 pub fn read<'t>(index: &Index<'t>, template: &[TemplateStatement<'t>]) -> CellFacts<'t> {
     let k = kinds();
     let uses = Frameworks::of(index.text);
@@ -520,20 +519,20 @@ impl<'t> Reader<'_, 't> {
     }
 
     /// Whether something elsewhere gives a value to what a callback waits for.
-    fn is_written(&self, trigger: &Trigger<'t>, callback: Node<'t>) -> bool {
-        self.writes.iter().any(|write| {
-            trigger.cells.iter().any(|cell| same_cell(&write.cell, cell))
-                && !write.node.is_some_and(|node| within(node, callback))
-                && !(write.falsy && is_truthy_only(trigger.hook))
+    fn is_written(&self, meeting: &WritesMeeting, trigger: &Trigger<'t>, callback: Node<'t>) -> bool {
+        trigger.cells.iter().flat_map(|cell| meeting.of(cell)).any(|write| {
+            let write = &self.writes[write];
+            !write.node.is_some_and(|node| within(node, callback)) && !(write.falsy && is_truthy_only(trigger.hook))
         })
     }
 
     /// Each callback that a write runs is a function of its own.
     fn facts(self) -> CellFacts<'t> {
+        let meeting = WritesMeeting::new(&self.writes);
         let mut names: Vec<(Node, String)> = Vec::new();
         let mut places: LookupMap<usize, usize> = LookupMap::new();
         for trigger in &self.triggers {
-            let Some(callback) = trigger.runs.node.filter(|callback| self.is_written(trigger, *callback)) else { continue };
+            let Some(callback) = trigger.runs.node.filter(|callback| self.is_written(&meeting, trigger, *callback)) else { continue };
             let place = *places.entry(callback.index()).or_insert(names.len());
             let name = held_name(trigger.hook, callback);
             if place == names.len() {

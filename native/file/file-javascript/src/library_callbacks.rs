@@ -557,7 +557,7 @@ fn declarators(declared: Node<'_>) -> impl Iterator<Item = Node<'_>> {
 
 /// The object of a library that a name of the markup is: what the nearest block around it declares under the name.
 ///
-// port: src/extractors/plugins/javascript/library-callbacks.ts#libraryObjectAt@181b907815f7
+// port: src/extractors/plugins/javascript/library-callbacks.ts#libraryObjectAt@5ced1278576b
 pub fn library_object_at<'t>(
     index: &Index<'t>,
     site: Node<'t>,

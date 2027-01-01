@@ -56,7 +56,7 @@ fn members_of<'t>(class: &Class<'t>, by_name: &LookupMap<&str, &Class<'t>>) -> M
 /// Puts back the calls that were held where what they are called on has a type that is named, is made by a function of the
 /// project, or is the instance itself.
 ///
-// port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@82f2765a73c6
+// port: src/core/typed-receivers.ts#restoreTypedReceiverCalls@f7dee9934c32
 pub fn restore_typed_receiver_calls<'t>(functions: &mut [Function<'t>], classes: &mut [Class<'t>], imports: &[Import<'t>], factory_heads: &Names<'t>) {
     let holds = |functions: &[Function]| functions.iter().any(|function| function.calls.held().next().is_some());
     if !holds(functions) && !classes.iter().any(|class| holds(&class.methods)) {

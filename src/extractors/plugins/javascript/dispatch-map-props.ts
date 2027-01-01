@@ -2,6 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { CallInfo, FunctionPropBinding, ImportInfo } from "../../../types/analysis.js";
 import { dispatchMapEntries } from "./dispatch-maps.js";
 import { importedBinding } from "./library-callbacks.js";
+import { declarationsIn } from "./node-utils.js";
 import { ownValue } from "../../shared/own-value.js";
 
 /**
@@ -121,22 +122,17 @@ export function dispatchMapProps(bindings: readonly FunctionPropBinding[], heldO
 export function dispatchMapAt(site: Node, name: string, namesFunction: (site: Node, name: string) => boolean): MapHeld[] | null {
   for (let p = site.parent; p; p = p.parent) {
     if (p.type !== "statement_block" && p.type !== "program") continue;
-    for (const stmt of p.namedChildren) {
-      const decl = stmt?.type === "export_statement" ? stmt.childForFieldName("declaration") : stmt;
-      if (decl?.type !== "lexical_declaration") continue;
-      for (const d of decl.namedChildren) {
-        if (d?.type !== "variable_declarator" || d.childForFieldName("name")?.text !== name) continue;
-        const map = dispatchMapEntries(d);
-        if (!map) return null;
-        const out: MapHeld[] = [];
-        for (const e of map.entries) {
-          if (!PLAIN_NAME.test(e.value.text) || !namesFunction(e.value, e.value.text)) continue;
-          const imp = importedAs(e.value.tree, e.value.text);
-          out.push({ key: e.key, name: e.value.text, ...(imp ? { handlerImport: imp } : {}) });
-        }
-        return out;
-      }
+    const declared = declarationsIn(p).get(name)?.find((d) => d.parent?.type === "lexical_declaration");
+    if (!declared) continue;
+    const map = dispatchMapEntries(declared);
+    if (!map) return null;
+    const out: MapHeld[] = [];
+    for (const e of map.entries) {
+      if (!PLAIN_NAME.test(e.value.text) || !namesFunction(e.value, e.value.text)) continue;
+      const imp = importedAs(e.value.tree, e.value.text);
+      out.push({ key: e.key, name: e.value.text, ...(imp ? { handlerImport: imp } : {}) });
     }
+    return out;
   }
   return null;
 }
