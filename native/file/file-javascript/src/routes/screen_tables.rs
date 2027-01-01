@@ -5,8 +5,9 @@ use file_tree::Node;
 use js_regex::{dynamic, js_regex};
 use model::Writer;
 
+use super::fact;
 use crate::index::Index;
-use crate::records::{Import, Json, RouteFact, Text};
+use crate::records::{Import, RouteFact, Text};
 use crate::routes::objects::{declared_at_top, pairs};
 use crate::shared::node_helpers::{plain_string, untyped, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
@@ -40,13 +41,10 @@ pub fn collect_screen_tables<'t>(index: &Index<'t>, facts: &mut Vec<RouteFact<'t
             }
         }
         for (key, entries) in tables.into_iter().filter(|(_, entries)| entries.len() >= 2) {
-            let data = Writer::text_of(|out| {
-                out.object(|out| {
-                    out.key("key").text(key);
-                    out.key("items").list(entries, write_entry);
-                });
-            });
-            facts.push(RouteFact { kind: "screen-table", line: index.line(declared.declarator), owner: None, data: Json(data) });
+            facts.push(fact("screen-table", index.line(declared.declarator), |out| {
+                out.key("key").text(key);
+                out.key("items").list(entries, write_entry);
+            }));
         }
     }
 }
@@ -104,18 +102,15 @@ pub fn screen_switch_facts<'t>(template: &'t str, offset_line: u32, imports: &[I
             let source_of_tag = imports.iter().find(|import| import.specifiers.contains(&tag)).map(|import| &import.source);
             let has_source = source_of_tag.is_some_and(|source| !source.is_empty());
             let bound = if has_source { None } else { lazy_bind_line(&tag, source) };
-            let data = Writer::text_of(|out| {
-                out.object(|out| {
-                    out.key("key").text(condition.get(1).unwrap_or_default());
-                    out.key("value").text(condition.get(2).unwrap_or_default());
-                    out.key("tag").text(&tag);
-                    out.key("importSource").text_or_null(source_of_tag.map(|source| &**source));
-                    if let Some(line) = bound {
-                        out.key("bindLine").whole(line);
-                    }
-                });
-            });
-            facts.push(RouteFact { kind: "screen-switch", line: offset_line + row as u32, owner: None, data: Json(data) });
+            facts.push(fact("screen-switch", offset_line + row as u32, |out| {
+                out.key("key").text(condition.get(1).unwrap_or_default());
+                out.key("value").text(condition.get(2).unwrap_or_default());
+                out.key("tag").text(&tag);
+                out.key("importSource").text_or_null(source_of_tag.map(|source| &**source));
+                if let Some(line) = bound {
+                    out.key("bindLine").whole(line);
+                }
+            }));
         }
     }
     facts

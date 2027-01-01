@@ -14,9 +14,9 @@ pub fn js_base_ref_of<'t>(expression: &str) -> Option<Base<'t>> {
     while let Some(inner) = written.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')) {
         written = trim(inner);
     }
-    if let Some(either) = js_regex!(r"^([\s\S]+?)\s*(?:\|\||\?\?)\s*([\s\S]+)$").exec(written, 0) {
-        let first = js_base_ref_of(either.get(1)?)?;
-        let fallback = literal(either.get(2)?).filter(|_| first.kind != "literal");
+    if let Some((first, second)) = either_of(written) {
+        let first = js_base_ref_of(first)?;
+        let fallback = literal(second).filter(|_| first.kind != "literal");
         return Some(Base { fallback: fallback.map(owned).or(first.fallback), ..first });
     }
     if let Some(address) = literal(written) {
@@ -28,6 +28,12 @@ pub fn js_base_ref_of<'t>(expression: &str) -> Option<Base<'t>> {
         .or_else(|| js_regex!(r#"^(?:process\.env|import\.meta\.env|Bun\.env)\[\s*['"]([A-Za-z_]\w*)['"]\s*\]$"#).first_group(written))
         .or_else(|| js_regex!(r#"^Deno\.env\.get\(\s*['"]([A-Za-z_]\w*)['"]\s*\)$"#).first_group(written))?;
     Some(Base { kind: "env", key: owned(name), ..Base::default() })
+}
+
+/// The two sides of `first || second` or `first ?? second`.
+pub fn either_of(text: &str) -> Option<(&str, &str)> {
+    let either = js_regex!(r"^([\s\S]+?)\s*(?:\|\||\?\?)\s*([\s\S]+)$").exec(text, 0)?;
+    Some((either.get(1)?, either.get(2)?))
 }
 
 fn owned<'t>(text: &str) -> Text<'t> {

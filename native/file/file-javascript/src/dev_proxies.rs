@@ -8,7 +8,8 @@ use model::trim;
 use crate::index::Index;
 use crate::node_utils::{is_name, key_of, pairs_of};
 use crate::records::{ProxyRule, Text};
-use crate::service_config::js_base_ref_of;
+use crate::routes::objects::pairs;
+use crate::service_config::{either_of, js_base_ref_of};
 use crate::shared::node_helpers::{arguments_of, plain_string};
 use crate::shared::proxy_kit::{is_http_target, prefix_of_pattern, quoted, rewrite_prefix};
 use crate::syntax::{fields, kinds, Steps};
@@ -52,8 +53,7 @@ fn helper_target<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Text<'static>>
     }
     let filled = js_regex!(r"\$\{\s*([A-Za-z_$][\w$]*)\s*\}", "g")
         .replace_with(target.text(), |hole| hole.get(1).and_then(|name| values.get(name)).map_or(hole.as_str().to_string(), ToString::to_string));
-    let either = js_regex!(r"^([\s\S]+?)\s*(?:\|\||\?\?)\s*([\s\S]+)$").exec(&*filled, 0);
-    let written: Text = match either.and_then(|either| Some((either.get(1)?, either.get(2)?))) {
+    let written: Text = match either_of(&filled) {
         Some((first, second)) if !values.contains_key(trim(first)) => second.into(),
         _ => values.get(trim(&filled)).map_or(filled.as_str().into(), |value| quoted(value)),
     };
@@ -105,7 +105,7 @@ pub fn extract_dev_proxy_rules<'t>(index: &Index<'t>) -> Vec<ProxyRule<'t>> {
     for pair in index.of(k.pair).filter(|pair| key_of(*pair).as_deref() == Some("proxy")) {
         let Some(value) = pair.child(f.value) else { continue };
         if value.is(k.object) {
-            for rule in value.named_children().filter(|rule| rule.is(k.pair)) {
+            for rule in pairs(value) {
                 let (Some(key), Some(value)) = (key_of(rule).filter(|key| !key.is_empty()), rule.child(f.value)) else { continue };
                 if value.is(k.object) {
                     let options = pairs_of(value);

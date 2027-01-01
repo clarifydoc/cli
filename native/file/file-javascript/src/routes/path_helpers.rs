@@ -11,12 +11,12 @@
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupSet;
-use model::Writer;
 
+use super::fact;
 use crate::block_scope::NameSet;
 use crate::imports_exports::source_of_require;
 use crate::index::Index;
-use crate::records::{Json, RouteFact, Text};
+use crate::records::{RouteFact, Text};
 use crate::shared::node_helpers::{declares_variables, enclosing_function_node, param_names, plain_string, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -130,13 +130,10 @@ pub fn collect_path_helper_calls<'t>(index: &Index<'t>, facts: &mut Vec<RouteFac
         }
         let texts: Vec<_> = arguments.named_children().map(|given| plain_string(Some(given))).collect();
         if texts.iter().flatten().any(|text| text.starts_with('/')) {
-            let data = Writer::text_of(|out| {
-                out.object(|out| {
-                    out.key("callee").text(callee);
-                    out.key("args").list(&texts, |out, text| out.text_or_null(text.as_deref()));
-                });
-            });
-            facts.push(RouteFact { kind: "express-path-helper-call", line: index.line(call), data: Json(data), ..RouteFact::default() });
+            facts.push(fact("express-path-helper-call", index.line(call), |out| {
+                out.key("callee").text(callee);
+                out.key("args").list(&texts, |out, text| out.text_or_null(text.as_deref()));
+            }));
         }
     }
 }

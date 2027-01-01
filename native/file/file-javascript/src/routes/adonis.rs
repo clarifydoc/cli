@@ -15,9 +15,10 @@ use model::trim;
 
 use super::express::{adopt, guard_of, join_prefix, receiver_name};
 use super::options::{string_value, strings_in};
+use crate::iife_locals::is_function_value;
 use crate::index::Index;
 use crate::records::{RequestParam, Route, Text};
-use crate::shared::node_helpers::given;
+use crate::shared::node_helpers::{given, is_reference};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/routes/adonis.ts#mayDeclareAdonisRoutes@a1ba70fd0a5f
@@ -119,8 +120,7 @@ pub fn extract_adonis_chains<'t>(index: &Index<'t>, routes: &mut Vec<Route<'t>>)
         });
     }
     for (chain, targets) in chains.iter().zip(&mut targets) {
-        let is_function = |given: &Node| given.is_one_of(&[k.arrow_function, k.function_expression, k.generator_function]);
-        if let Some(inside) = given(chain.call).find(is_function).filter(|_| chain.root == Root::Group) {
+        if let Some(inside) = given(chain.call).find(|given| is_function_value(*given)).filter(|_| chain.root == Root::Group) {
             *targets = places_in(routes, index.line(inside), index.end_line(inside));
         }
     }
@@ -206,12 +206,12 @@ fn apply<'t>(index: &Index<'t>, root: Root, step: &Step<'t>, routes: &mut [Route
 // port: src/extractors/plugins/javascript/routes/adonis.ts#resourceRoutes@c8ac4d975e01
 // port: src/extractors/plugins/javascript/routes/adonis.ts#stringList@5e013ad07f7c
 fn add_resource<'t>(index: &Index<'t>, chain: &Chain<'t>, routes: &mut Vec<Route<'t>>) -> Vec<usize> {
-    let (k, f) = (kinds(), fields());
+    let f = fields();
     let first = routes.len();
     let given: Vec<Node> = given(chain.call).collect();
     let (Some(names), Some(controller)) = (given.first().and_then(|name| string_value(*name)), given.get(1)) else { return Vec::new() };
     let names: Vec<&str> = names.split('.').filter(|name| !name.is_empty()).collect();
-    let Some((last, around)) = names.split_last().filter(|_| controller.is_one_of(&[k.identifier, k.member_expression])) else { return Vec::new() };
+    let Some((last, around)) = names.split_last().filter(|_| is_reference(*controller)) else { return Vec::new() };
     let mut base = String::new();
     for name in around {
         base.extend(["/", name, "/:", name.strip_suffix('s').unwrap_or(name), "_id"]);

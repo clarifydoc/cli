@@ -1,9 +1,9 @@
 //! Objects of a table of routes, and the names at the top of a module that hold one.
 
-use crate::shared::node_helpers::declarators;
 use file_tree::Node;
 
 use crate::index::Index;
+use crate::shared::node_helpers::{declarators, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A name that `const` or `let` binds at the top of a module.
@@ -29,6 +29,15 @@ pub fn declared_at_top<'t>(index: &Index<'t>) -> impl Iterator<Item = Declared<'
 
 pub fn pairs(object: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     object.named_children().filter(|child| child.is(kinds().pair))
+}
+
+/// The key of a pair as it is written, a string without its quotes.
+///
+// port: src/extractors/plugins/javascript/routes/convex.ts#keyOf@3d7754233471
+// port: src/extractors/plugins/javascript/routes/trpc.ts#keyOf@3d7754233471
+pub fn any_key<'t>(pair: Node<'t>) -> Option<&'t str> {
+    let key = pair.child(fields().key)?;
+    Some(if key.is(kinds().string) { strip_quotes(key.text()) } else { key.text() })
 }
 
 /// The value of the first pair whose key is written so.

@@ -3,10 +3,12 @@
 
 use file_core::is_http_verb;
 use js_regex::{dynamic, escape, js_regex};
-use model::{closing, first_units, is_word_byte, trim, trim_start, Hidden, Writer};
+use model::{closing, first_units, is_word_byte, trim, trim_start, Hidden};
 
+use super::fact;
 use crate::index::Index;
-use crate::records::{Analysis, Call, Export, Function, Json, LeadsTo, Route, RouteFact, Text, SETUP};
+use crate::node_utils::each_once;
+use crate::records::{Analysis, Call, Export, Function, LeadsTo, Route, RouteFact, Text, SETUP};
 
 /// Where a file lies: its path in its part of the project, and the frameworks of that part.
 #[derive(Clone, Copy)]
@@ -82,6 +84,10 @@ fn mapped(segment: &str) -> String {
         segment = pattern.replace(&*segment, to);
     }
     segment
+}
+
+fn is_default(export: &Export) -> bool {
+    export.name == "default" || export.kind == "default"
 }
 
 fn function<'a, 't>(analysis: &'a Analysis<'t>, name: &str) -> Option<&'a Function<'t>> {
@@ -350,14 +356,11 @@ pub fn trpc_endpoint_fact<'t>(index: &Index<'t>, place: Place) -> Option<RouteFa
     let endpoint = js_regex!(r#"\bendpoint\s*:\s*['"`](\/[^'"`]*)['"`]"#).first_group(text);
     let of_place = || js_regex!(r"^(.*)\/(?::\w+\??|\*)$").first_group(&*address.path);
     let base = endpoint.or_else(of_place).filter(|base| !base.is_empty())?;
-    let data = Writer::text_of(|out| {
-        out.object(|out| {
-            out.key("base").text(&[base.trim_end_matches('/'), "/"].concat());
-            out.key("router").text(router);
-            out.key("route").text(&address.path);
-        });
-    });
-    Some(RouteFact { kind: "trpc-endpoint", line: 1, owner: None, data: Json(data) })
+    Some(fact("trpc-endpoint", 1, |out| {
+        out.key("base").text(&[base.trim_end_matches('/'), "/"].concat());
+        out.key("router").text(router);
+        out.key("route").text(&address.path);
+    }))
 }
 
 /// A handler of the server of Nuxt: `server/api/clubs/[id].put.ts`. One that hands the request to another service is no route.
@@ -379,8 +382,7 @@ pub fn nuxt_server_route<'t>(index: &Index<'t>, place: Place, analysis: &Analysi
     let method = of_method.as_ref().and_then(|found| found.get(2)).map(verb_of);
     let folder = if found.get(1) == Some("api") { "api/" } else { "" };
 
-    let is_default = |export: &&Export| export.name == "default" || export.kind == "default";
-    let line = analysis.exports.iter().find(is_default).map_or(1, |export| export.line);
+    let line = analysis.exports.iter().find(|export| is_default(export)).map_or(1, |export| export.line);
     let handler = function(analysis, "default");
     let is_wrapper =
         |call: &Call| js_regex!(r"^(?:define(?:Cached|Lazy)?EventHandler|eventHandler|defineWebSocketHandler|defineCachedEventHandler)$").test(&*call.name);
@@ -450,10 +452,8 @@ fn with_astro_redirects<'t>(mut route: Route<'t>, source: &'t str) -> Route<'t> 
     }
     let parts = js_regex!(r"^---\s*$", "m").split(source, None);
     let [_, Some(code), markup @ ..] = &*parts else { return route };
-    let mut targets: Vec<&str> = Vec::new();
-    for found in js_regex!(r#"\bAstro\.redirect\(\s*(['"`])(\/[^'"`$]*)\1"#, "g").match_all(*code) {
-        targets.extend(found.get(2).filter(|target| !targets.contains(target)));
-    }
+    let redirects = js_regex!(r#"\bAstro\.redirect\(\s*(['"`])(\/[^'"`$]*)\1"#, "g").match_all(*code);
+    let targets = each_once(redirects.filter_map(|found| found.get(2)));
     // Without a second line that closes the code there is none.
     if markup.is_empty() || targets.is_empty() {
         return route;
@@ -630,7 +630,7 @@ pub fn flat_routes<'t>(place: Place, analysis: &Analysis<'t>) -> Vec<Route<'t>> 
         return Vec::new();
     }
     let path = flat_route_path(segments);
-    if analysis.exports.iter().any(|export| export.kind == "default" || export.name == "default") {
+    if analysis.exports.iter().any(is_default) {
         return vec![page(path, None, 1)];
     }
     let is_exported = |name: &str| {

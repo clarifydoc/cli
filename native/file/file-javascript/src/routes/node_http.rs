@@ -14,7 +14,7 @@ use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
-use super::express::{is_route_path, method_of};
+use super::express::{is_route_path, method_of, request_parameter};
 use super::options::option;
 use crate::index::Index;
 use crate::records::{Route, Text};
@@ -46,9 +46,13 @@ pub fn may_dispatch_by_hand(text: &str) -> bool {
 }
 
 // port: src/extractors/plugins/javascript/routes/node-http.ts#FUNCTION_TYPES@c4266ed5ebce
-fn is_request_function(node: Node) -> bool {
+fn request_functions() -> [u16; 4] {
     let k = kinds();
-    node.is_one_of(&[k.arrow_function, k.function_expression, k.function_declaration, k.method_definition])
+    [k.arrow_function, k.function_expression, k.function_declaration, k.method_definition]
+}
+
+fn is_request_function(node: Node) -> bool {
+    node.is_one_of(&request_functions())
 }
 
 /// The names that a file gives a text to.
@@ -110,11 +114,11 @@ pub fn extract_node_http_routes<'t>(index: &Index<'t>, routes: &mut Vec<Route<'t
     let constants = file_constants(index);
     let mut rows: Vec<Route> = Vec::new();
     for function in &listeners {
-        if let Some(request) = first_parameter(*function).filter(|name| !name.is_empty()) {
+        if let Some(request) = request_parameter(*function).filter(|name| !name.is_empty()) {
             Scope { index, constants: &constants, function: *function, request, is_listener: true }.read(&mut rows);
         }
     }
-    let functions = index.of_kinds(&[k.arrow_function, k.function_expression, k.function_declaration, k.method_definition]);
+    let functions = index.of_kinds(&request_functions());
     for function in functions.into_iter().filter(|function| !listeners.contains(function)) {
         let given = function.child(f.parameters).into_iter().flat_map(Node::named_children).take(3);
         for request in given.filter(|given| given.is(k.identifier)).map(Node::text) {
@@ -167,23 +171,12 @@ fn listener_of<'t>(call: Node<'t>, functions: &LookupMap<&'t str, Node<'t>>) -> 
     given(call).find(|given| is_request_function(*given)).or_else(named)
 }
 
-// port: src/extractors/plugins/javascript/routes/node-http.ts#firstParamName@65a16088fec8
-fn first_parameter<'t>(function: Node<'t>) -> Option<&'t str> {
-    let f = fields();
-    let first = match function.child(f.parameters) {
-        Some(list) => list.named_child(0)?,
-        None => function.child(f.parameter)?,
-    };
-    let name = if first.is(kinds().identifier) { first } else { first.child(f.pattern)? };
-    name.is(kinds().identifier).then(|| name.text())
-}
-
 /// `routes.find((route) => route.method === req.method && route.path === pathname)`.
 fn walked_by_find<'t>(index: &Index<'t>, call: Node<'t>, callee: Node<'t>) -> Option<&'t str> {
     let f = fields();
     let table = callee.child_of(f.object, kinds().identifier)?;
     let test = first_given(call).filter(|given| is_request_function(*given))?;
-    let entry = first_parameter(test).filter(|name| !name.is_empty())?;
+    let entry = request_parameter(test).filter(|name| !name.is_empty())?;
     compares_both(index, test, entry).then(|| table.text())
 }
 

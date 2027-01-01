@@ -11,12 +11,14 @@
 use file_tree::Node;
 use js_regex::{js_regex, Match};
 use lookup::LookupMap;
-use model::{without_space, Writer};
+use model::without_space;
 
+use super::fact;
 use crate::index::Index;
-use crate::records::{Call, Column, Json, Route, RouteFact, Text};
+use crate::records::{Call, Column, Route, RouteFact, Text};
+use crate::routes::objects::{any_key, pairs};
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::{first_given, is_function, strip_quotes};
+use crate::shared::node_helpers::{called_member, first_given, is_function, is_reference, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What a function is served as that a builder makes.
@@ -144,15 +146,6 @@ pub fn string_constants<'t>(text: &'t str) -> LookupMap<Text<'t>, Text<'t>> {
     texts
 }
 
-/// The key of a pair as it is written, a string without its quotes.
-///
-// port: src/extractors/plugins/javascript/routes/convex.ts#keyOf@3d7754233471
-// port: src/extractors/plugins/javascript/routes/trpc.ts#keyOf@3d7754233471
-pub fn any_key<'t>(pair: Node<'t>) -> Option<&'t str> {
-    let key = pair.child(fields().key)?;
-    Some(if key.is(kinds().string) { strip_quotes(key.text()) } else { key.text() })
-}
-
 /// What a builder is given to run: a function in its place, or the name of one.
 #[derive(Default)]
 struct Handler<'t> {
@@ -179,7 +172,7 @@ impl<'t> Handler<'t> {
             if is_function(value) {
                 return runs(value);
             }
-            if value.is_one_of(&[k.identifier, k.member_expression]) {
+            if is_reference(value) {
                 return Handler { function: None, name: Some(without_space(value.text())) };
             }
         }
@@ -192,14 +185,11 @@ impl<'t> Handler<'t> {
 }
 
 fn exported_fact<'t>(name: &str, builder: &Builder) -> RouteFact<'t> {
-    let data = Writer::text_of(|out| {
-        out.object(|out| {
-            out.key("name").text(name);
-            out.key("method").text(&builder.method);
-            out.key("internal").boolean(builder.internal);
-        });
-    });
-    RouteFact { kind: "convex-builder", line: 1, data: Json(data), ..RouteFact::default() }
+    fact("convex-builder", 1, |out| {
+        out.key("name").text(name);
+        out.key("method").text(&builder.method);
+        out.key("internal").boolean(builder.internal);
+    })
 }
 
 /// `export const list = query({ … })`.
@@ -231,17 +221,14 @@ pub fn visit_convex_function<'t>(index: &Index<'t>, node: Node<'t>, module: &Con
             ..Route::default()
         });
     } else if let Some(there) = module.imported.get(callee) {
-        let data = Writer::text_of(|out| {
-            out.object(|out| {
-                out.key("local").text(callee);
-                out.key("exported").text(there);
-                out.key("name").text(name);
-                out.key("modulePath").text(&module.path);
-                out.key("handler").text(handler.name.as_deref().unwrap_or(name));
-                handler.calls(index).write(out.key("calls"));
-            });
-        });
-        facts.push(RouteFact { kind: "convex-use", line, data: Json(data), ..RouteFact::default() });
+        facts.push(fact("convex-use", line, |out| {
+            out.key("local").text(callee);
+            out.key("exported").text(there);
+            out.key("name").text(name);
+            out.key("modulePath").text(&module.path);
+            out.key("handler").text(handler.name.as_deref().unwrap_or(name));
+            handler.calls(index).write(out.key("calls"));
+        }));
     }
 }
 
@@ -250,14 +237,12 @@ pub fn visit_convex_function<'t>(index: &Index<'t>, node: Node<'t>, module: &Con
 // port: src/extractors/plugins/javascript/routes/convex.ts#visitConvexHttpRoute@8a8262f2c964
 pub fn visit_convex_http_route<'t>(index: &Index<'t>, node: Node<'t>, constants: &LookupMap<Text<'t>, Text<'t>>, routes: &mut Vec<Route<'t>>) {
     let (k, f) = (kinds(), fields());
-    let is_route =
-        node.is(k.call_expression) && node.child_of(f.function, k.member_expression).is_some_and(|callee| callee.text_of(f.property) == Some("route"));
-    let options = first_given(node).filter(|options| is_route && options.is(k.object));
-    let Some(options) = options else { return };
+    let route = called_member(node, "route").filter(|_| node.is(k.call_expression));
+    let Some(options) = route.and_then(|_| first_given(node)).filter(|options| options.is(k.object)) else { return };
     let mut path: Option<Text> = None;
     let mut method = "GET".to_string();
     let mut handler = None;
-    for part in options.named_children().filter(|part| part.is(k.pair)) {
+    for part in pairs(options) {
         let Some(value) = part.child(f.value) else { continue };
         let text = if value.is(k.string) {
             Some(strip_quotes(value.text()))

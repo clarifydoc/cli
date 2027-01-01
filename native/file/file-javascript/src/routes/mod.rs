@@ -33,12 +33,18 @@ pub mod verb_shapes;
 pub mod vue_router;
 
 use js_regex::js_regex;
+use model::Writer;
 
 use crate::contract_handlers::contract_members_at;
 use crate::index::Index;
-use crate::records::{Route, RouteFact};
+use crate::records::{Json, Route, RouteFact};
 use crate::shared::static_mounts::static_mount_facts;
 use crate::shared::thrift_handlers::thrift_handler_facts;
+
+/// A fact of no owner, whose data is an object.
+fn fact<'t>(kind: &'static str, line: u32, write: impl FnOnce(&mut Writer)) -> RouteFact<'t> {
+    RouteFact { kind, line, data: Json(Writer::text_of(|out| out.object(write))), ..RouteFact::default() }
+}
 
 /// The routes of a file, and what it says of those of others.
 // port: src/extractors/plugins/javascript/routes/index.ts#javascriptRouteExtractor.extractRoutes@f5976b4ab5f3

@@ -8,12 +8,14 @@ use file_core::is_http_verb;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
-use model::{trim, Writer};
+use model::trim;
 
+use super::fact;
 use crate::cdk_resources::{last_name, uses_cdk};
+use crate::iife_locals::is_function_value;
 use crate::index::Index;
-use crate::records::{Json, RouteFact, Text};
-use crate::shared::node_helpers::{first_given, given, plain_string};
+use crate::records::{RouteFact, Text};
+use crate::shared::node_helpers::{callee_name, first_given, given, plain_string};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Where the handler of a function is: its folder, what that is relative to (`file` or `cwd`), and `module.export`.
@@ -49,7 +51,7 @@ fn property<'t>(object: Option<Node<'t>>, key: &str) -> Option<Node<'t>> {
     }
 }
 
-/// A path, and what it is relative to: one that is plain_string, `path.join(__dirname, …)`, `${__dirname}/…`.
+/// A path, and what it is relative to: a plain text, `path.join(__dirname, …)`, `${__dirname}/…`.
 ///
 // port: src/extractors/plugins/javascript/routes/cdk.ts#pathOf@4ff816480ce8
 fn path_of<'t>(node: Option<Node<'t>>, by: Bound<'_, 't>) -> Option<(Text<'t>, &'static str)> {
@@ -96,17 +98,18 @@ fn lambda_of<'t>(construct: &str, props: Option<Node<'t>>, by: Bound<'_, 't>) ->
     let node_of = |key: &str| bound(property(props, key), by);
     let text_of = |key: &str| plain_string(node_of(key));
     let handler = text_of("handler");
+    let exported_by = |module: &str| [module, ".", handler.as_deref().unwrap_or("handler")].concat();
     if construct == "NodejsFunction" {
         let (entry, base) = path_of(node_of("entry"), by)?;
         let (dir, name) = folder_and_name(&entry);
         let module = js_regex!(r"\.[cm]?[jt]sx?$").replace(name, "");
-        return Some(Lambda { dir: dir.to_string(), base, spec: format!("{module}.{}", handler.as_deref().unwrap_or("handler")) });
+        return Some(Lambda { dir: dir.to_string(), base, spec: exported_by(&module) });
     }
     if construct == "PythonFunction" {
         let (entry, base) = path_of(node_of("entry"), by)?;
         let module = text_of("index").unwrap_or("index.py".into());
         let module = module.strip_suffix(".py").unwrap_or(&module);
-        return Some(Lambda { dir: entry.into_owned(), base, spec: format!("{module}.{}", handler.as_deref().unwrap_or("handler")) });
+        return Some(Lambda { dir: entry.into_owned(), base, spec: exported_by(module) });
     }
     let code = node_of("code")
         .filter(|code| code.is(k.call_expression) && js_regex!(r"(?:^|\.)Code\.fromAsset$").test(code.text_of(f.function).unwrap_or_default()))?;
@@ -124,11 +127,7 @@ fn factories<'t>(index: &Index<'t>) -> LookupMap<&'t str, Factory<'t>> {
         return all;
     }
     for node in index.of_kinds(&[k.function_declaration, k.method_definition, k.variable_declarator]) {
-        let function = if node.is(k.variable_declarator) {
-            node.child(f.value).filter(|value| value.is_one_of(&[k.arrow_function, k.function_expression, k.generator_function]))
-        } else {
-            Some(node)
-        };
+        let function = if node.is(k.variable_declarator) { node.child(f.value).filter(|value| is_function_value(*value)) } else { Some(node) };
         let Some((function, name)) = function.zip(node.text_of(f.name).filter(|name| !name.is_empty())) else { continue };
         let made = function.child(f.body).and_then(|body| {
             if body.is(k.new_expression) {
@@ -138,7 +137,7 @@ fn factories<'t>(index: &Index<'t>) -> LookupMap<&'t str, Factory<'t>> {
             returned.find(|value| value.is(k.new_expression))
         });
         let Some(made) = made.filter(|made| function_construct(*made).is_some()) else { continue };
-        let params = function.child(f.parameters).into_iter().flat_map(|all| all.named_children()).map(|param| {
+        let params = function.child(f.parameters).into_iter().flat_map(Node::named_children).map(|param| {
             let own = param.child(f.pattern).or_else(|| param.child(f.name)).unwrap_or(param).text();
             trim(&own[..own.find(['?', ':']).unwrap_or(own.len())])
         });
@@ -197,31 +196,26 @@ impl<'t> Stack<'t> {
     // port: src/extractors/plugins/javascript/routes/cdk.ts#CDK_ROUTE@4b90dd8f43d9
     fn fact(&self, line: u32, method: Option<&str>, path: &str, function: Option<&str>) -> RouteFact<'t> {
         let lambda = function.and_then(|function| self.lambdas.get(function)).and_then(Option::as_ref);
-        let data = Writer::text_of(|out| {
-            out.object(|out| {
-                out.key("method").text_or_null(method.filter(|method| *method != "ANY"));
-                out.key("path").text(if path.is_empty() { "/" } else { path });
-                out.key("lambda");
-                match lambda {
-                    Some(lambda) => out.object(|out| {
-                        out.key("dir").text(&lambda.dir);
-                        out.key("base").text(lambda.base);
-                        out.key("spec").text(&lambda.spec);
-                    }),
-                    None => out.null(),
-                }
-            });
-        });
-        RouteFact { kind: "cdk:route", line, data: Json(data), ..RouteFact::default() }
+        fact("cdk:route", line, |out| {
+            out.key("method").text_or_null(method.filter(|method| *method != "ANY"));
+            out.key("path").text(if path.is_empty() { "/" } else { path });
+            out.key("lambda");
+            match lambda {
+                Some(lambda) => out.object(|out| {
+                    out.key("dir").text(&lambda.dir);
+                    out.key("base").text(lambda.base);
+                    out.key("spec").text(&lambda.spec);
+                }),
+                None => out.null(),
+            }
+        })
     }
 
     fn declare(&mut self, index: &Index<'t>, declared: Node<'t>, factories: &LookupMap<&'t str, Factory<'t>>, facts: &mut Vec<RouteFact<'t>>) {
         let (k, f) = (kinds(), fields());
         let (Some(name), Some(value)) = (declared.text_of(f.name).filter(|name| !name.is_empty()), declared.child(f.value)) else { return };
         if value.is(k.call_expression) {
-            let callee = value.child(f.function);
-            let callee = callee.and_then(|callee| if callee.is(k.member_expression) { callee.text_of(f.property) } else { Some(callee.text()) });
-            if let Some((params, made)) = callee.and_then(|callee| factories.get(callee)) {
+            if let Some((params, made)) = callee_name(value).and_then(|callee| factories.get(callee)) {
                 let mut by = LookupMap::new();
                 for (param, value) in params.iter().zip(given(value)) {
                     by.insert(*param, value);
@@ -267,8 +261,7 @@ impl<'t> Stack<'t> {
                 let options = first_given(call);
                 let Some(path) = plain_string(property(options, "path")) else { return };
                 let function = self.integrated(property(options, "integration"));
-                let methods =
-                    property(options, "methods").into_iter().flat_map(|all| all.named_children()).map(|method| last_name(method.text()).to_uppercase());
+                let methods = property(options, "methods").into_iter().flat_map(Node::named_children).map(|method| last_name(method.text()).to_uppercase());
                 let mut methods: Vec<_> = methods.filter(|method| is_http_verb(method) || method == "ANY").collect();
                 if methods.is_empty() {
                     methods.push("ANY".to_string());

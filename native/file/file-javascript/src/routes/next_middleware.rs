@@ -2,10 +2,11 @@
 //! for the paths that its `config.matcher` names.
 
 use js_regex::js_regex;
-use model::{trim, trim_start, Writer};
+use model::{trim, trim_start};
 
+use super::fact;
 use crate::index::Index;
-use crate::records::{Json, RouteFact};
+use crate::records::RouteFact;
 use crate::routes::file_routes::Place;
 use crate::shared::guard_words::names_caller_check;
 
@@ -170,17 +171,14 @@ pub fn next_middleware_fact<'t>(index: &Index<'t>, place: Place) -> Option<Route
         Matchers::These(matchers) => Some(matchers),
         Matchers::Unknown => return None,
     };
-    let data = Writer::text_of(|out| {
-        out.object(|out| {
-            out.key("guard").object(|out| out.key("text").text(place.path.rsplit('/').next().unwrap_or_default()));
-            match matchers {
-                Some(matchers) => out.key("matchers").list(matchers, |out, matcher| out.text(matcher)),
-                None => out.key("matchers").null(),
-            }
-            out.key("dir").text(if found.get(1).is_some() { "src" } else { "" });
-        });
-    });
-    Some(RouteFact { kind: "next-middleware", line: 1, owner: None, data: Json(data) })
+    Some(fact("next-middleware", 1, |out| {
+        out.key("guard").object(|out| out.key("text").text(place.path.rsplit('/').next().unwrap_or_default()));
+        match matchers {
+            Some(matchers) => out.key("matchers").list(matchers, |out, matcher| out.text(matcher)),
+            None => out.key("matchers").null(),
+        }
+        out.key("dir").text(if found.get(1).is_some() { "src" } else { "" });
+    }))
 }
 
 #[cfg(test)]

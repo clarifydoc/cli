@@ -20,10 +20,11 @@ use super::options::{option, string_value, strings_in};
 use super::verb_shapes::is_no_router_or_client;
 use crate::imports_exports::source_of_require;
 use crate::index::Index;
+use crate::node_utils::each_once;
 use crate::records::{Lines, RequestParam, Route, Text};
 use crate::responses::responses_of;
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::{declares_variables, first_given, given, is_function_expression};
+use crate::shared::node_helpers::{called_member, declares_variables, first_given, given, is_function_expression, is_reference};
 use crate::shared::route_metadata::{apply_route_meta, filter_of};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -47,11 +48,11 @@ pub fn may_register_plugins(text: &str) -> bool {
 ///
 // port: src/extractors/plugins/javascript/routes/fastify-hapi.ts#visitRouteObjects@574551166238
 pub fn visit_route_objects<'t>(index: &Index<'t>, node: Node<'t>, routes: &mut Vec<Route<'t>>) {
-    let (k, f) = (kinds(), fields());
+    let k = kinds();
     if !node.is(k.call_expression) {
         return;
     }
-    let Some(member) = node.child_of(f.function, k.member_expression).filter(|member| member.text_of(f.property) == Some("route")) else { return };
+    let Some(member) = called_member(node, "route") else { return };
     if receiver_name(member).is_some_and(|receiver| is_no_router_or_client(&receiver)) {
         return;
     }
@@ -76,7 +77,7 @@ fn routes_of_object<'t>(index: &Index<'t>, object: Node<'t>, routes: &mut Vec<Ro
     let methods = methods_of(option(object, "method"));
     let Some(given) = here_or_in_options("handler").filter(|_| !methods.is_empty()) else { return };
     let function = Some(given).filter(|given| is_function_expression(*given));
-    let handler = Some(given.text()).filter(|name| given.is_one_of(&[k.identifier, k.member_expression]) && !name.is_empty());
+    let handler = Some(given.text()).filter(|name| is_reference(given) && !name.is_empty());
     if function.is_none() && handler.is_none() {
         return;
     }
@@ -126,14 +127,7 @@ fn methods_of(node: Option<Node>) -> Vec<String> {
     let Some(node) = node else { return Vec::new() };
     let written: Option<Vec<&str>> =
         if node.is(kinds().array) { node.named_children().map(string_value).collect() } else { string_value(node).map(|one| vec![one]) };
-    let mut methods: Vec<String> = Vec::new();
-    for method in written.unwrap_or_default() {
-        let method = if method == "*" { "ALL".to_string() } else { method.to_uppercase() };
-        if !methods.contains(&method) {
-            methods.push(method);
-        }
-    }
-    methods
+    each_once(written.unwrap_or_default().into_iter().map(|method| if method == "*" { "ALL".to_string() } else { method.to_uppercase() }))
 }
 
 /// Who may call a route of hapi: `auth: 'jwt'`, `auth: { strategy: 'jwt', scope: ['coach'] }`, or `auth: false` for everyone.
@@ -163,17 +157,14 @@ fn hapi_auth(node: Node) -> Option<Guard> {
 ///
 // port: src/extractors/plugins/javascript/routes/fastify-hapi.ts#collectPluginPrefixes@ad25fe844557
 pub fn collect_plugin_prefixes<'t>(index: &Index<'t>, mounts: &mut Vec<Route<'t>>) -> Vec<PrefixScope<'t>> {
-    let (k, f) = (kinds(), fields());
+    let k = kinds();
     let mut scopes = Vec::new();
     let mut declared = None;
     for call in index.of(k.call_expression) {
-        if call.child_of(f.function, k.member_expression).and_then(|member| member.text_of(f.property)) != Some("register") {
+        if called_member(call, "register").is_none() {
             continue;
         }
-        for (plugin, prefix) in registered(call) {
-            if !is_route_path(&prefix) {
-                continue;
-            }
+        for (plugin, prefix) in registered(call).into_iter().filter(|(_, prefix)| is_route_path(prefix)) {
             let module = source_of_require(plugin);
             let lines = if is_function_expression(plugin) {
                 Some(lines_of(index, plugin))

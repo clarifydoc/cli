@@ -8,7 +8,9 @@ use super::express;
 use super::path_helpers::{enclosing_function, names_in, required_in};
 use crate::block_scope::NameSet;
 use crate::index::Index;
-use crate::shared::node_helpers::{arguments_of, declared_by, declares_variables, given, is_function, is_function_expression, param_names, unquoted};
+use crate::shared::node_helpers::{
+    arguments_of, declared_by, declares_variables, given, is_function, is_function_expression, is_reference, param_names, parameter_list, parts_of, unquoted,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The calls of the file that are routes, by the places of their nodes, and the line of each.
@@ -131,10 +133,9 @@ pub fn import_shape<'t>(index: &Index<'t>) -> ImportShape<'t> {
 fn binds<'t>(index: &Index<'t>, function: Node<'t>, name: &str) -> bool {
     let bound = index.bound_in_functions().of(function, || {
         let mut bound: NameSet = NameSet::default();
-        let list = [fields().parameters, fields().parameter].into_iter().find_map(|field| function.child(field));
         let given = param_names(function);
         // Each of them is the text of a node in the list.
-        for parameter in list.into_iter().flat_map(|list| index.below(list, kinds().identifier)) {
+        for parameter in parameter_list(function).into_iter().flat_map(|list| index.below(list, kinds().identifier)) {
             if given.iter().any(|given| given == parameter.text()) {
                 bound.insert(parameter.text());
             }
@@ -214,7 +215,7 @@ pub fn is_plugin_server<'t>(call: Node<'t>) -> bool {
     let Some(receiver) = receiver.map(Node::text) else { return false };
     let is_scope = |node: &Node| is_function_expression(*node) || node.is_one_of(&[k.function_declaration, k.method_definition]);
     let list = call.around().find(is_scope).and_then(|scope| scope.child(f.parameters));
-    let mut parameters = list.into_iter().flat_map(|list| list.named_children()).filter(|parameter| !parameter.is(k.comment));
+    let mut parameters = list.into_iter().flat_map(parts_of);
     let name_of = |parameter: Node<'t>| parameter.child(f.pattern).unwrap_or(parameter).text();
     let Some(first) = parameters.next().filter(|first| name_of(*first) == receiver) else { return false };
     if first.text_of(f.type_name).is_some_and(|written| js_regex!(r"\bFastify(?:Instance|PluginInstance)?\b").test(written)) {
@@ -224,8 +225,8 @@ pub fn is_plugin_server<'t>(call: Node<'t>) -> bool {
     if !has_options || is_http_receiver(receiver) || js_regex!(r"client$", "i").test(receiver) {
         return false;
     }
-    let given: Vec<_> = arguments_of(call).collect();
-    given.len() >= 2 && given.last().is_some_and(|last| last.is_one_of(&[k.identifier, k.member_expression]) || is_function_expression(*last))
+    let behind_path = arguments_of(call).skip(1);
+    behind_path.last().is_some_and(|last| is_reference(last) || is_function_expression(last))
 }
 
 /// The names to which a file gives a router or an application of a server: `const reports = Router()`.

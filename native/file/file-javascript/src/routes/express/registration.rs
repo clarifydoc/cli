@@ -1,6 +1,5 @@
 //! One call that registers a route: `app.get("/clubs", requireCoach, listClubs)`.
 
-use crate::node_utils::is_capital;
 use file_core::docs::one_spaced;
 use file_tree::Node;
 use js_regex::js_regex;
@@ -11,13 +10,16 @@ use super::paths::{join_prefix, path_of_name, written_paths};
 use super::{is_held_from_import, is_typed_router, path_parameters, receiver_name, small, Met, PathParameter, Registered};
 use crate::imports_exports::source_of_require;
 use crate::index::Index;
+use crate::node_utils::is_capital;
 use crate::records::{Param, RequestParam, Route, Text};
 use crate::request_access::scan_request_access;
 use crate::responses::responses_of;
+use crate::routes::objects::pairs;
+use crate::routes::options::string_value;
 use crate::routes::path_helpers::enclosing_function;
 use crate::routes::verb_shapes::{is_client_shaped, is_no_router_or_client};
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::{given, is_function_expression, strip_quotes};
+use crate::shared::node_helpers::{arguments_of, callee_name, given, is_function_expression, is_reference, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The method of a verb, nothing for one that registers no route. Behind `use` stands what is done for every method.
@@ -183,11 +185,11 @@ fn handler_of<'t>(behind: &[Node<'t>], last: Node<'t>, is_use: bool) -> Option<H
     let mut handled = Handled { handler: None, function: None, is_made: false, middleware: rest, module };
     if is_function_expression(last) {
         handled.function = Some(last);
-    } else if last.is_one_of(&[k.identifier, k.member_expression]) || module.is_some() {
+    } else if is_reference(last) || module.is_some() {
         handled.handler = Some(last.text().into());
     } else if last.is(k.call_expression) && !is_use {
         // It is named by what makes it. A guard that is made is none.
-        let made_by = last.child(f.function).filter(|callee| callee.is_one_of(&[k.identifier, k.member_expression]))?;
+        let made_by = last.child(f.function).filter(|callee| is_reference(*callee))?;
         if is_filter_call(last) || wraps_only_filters(last) {
             return None;
         }
@@ -205,17 +207,16 @@ fn handler_of<'t>(behind: &[Node<'t>], last: Node<'t>, is_use: bool) -> Option<H
 // port: src/extractors/plugins/javascript/routes/express.ts#unwrapHandler@9b706bf6c4b8
 // port: src/extractors/plugins/javascript/routes/express.ts#HANDLER_WRAPPER@654bf83ce1d3
 fn unwrap_handler<'t>(mut node: Node<'t>) -> Option<Node<'t>> {
-    let (k, f) = (kinds(), fields());
+    let k = kinds();
     loop {
         if !node.is(k.call_expression) {
             return None;
         }
-        let callee = node.child(f.function);
-        let name = callee.and_then(|callee| if callee.is(k.member_expression) { callee.text_of(f.property) } else { Some(callee.text()) });
-        let mut given = given(node).filter(|given| !given.is(k.comment));
+        let name = callee_name(node);
+        let mut given = arguments_of(node);
         let inner = given.next().filter(|_| given.next().is_none())?;
         let is_wrapper = |name: &str| js_regex!(r"handler|wrap|async|catch|safe|try|controller|route", "i").test(name);
-        if is_function_expression(inner) || (inner.is_one_of(&[k.identifier, k.member_expression]) && name.is_some_and(is_wrapper)) {
+        if is_function_expression(inner) || (is_reference(inner) && name.is_some_and(is_wrapper)) {
             return Some(inner);
         }
         node = inner;
@@ -230,7 +231,7 @@ fn adonis_action(given: Node) -> Option<String> {
     if given.is(k.array) {
         let mut parts = given.named_children();
         let (controller, action) = (parts.next()?, parts.next()?);
-        let is_action = parts.next().is_none() && controller.is_one_of(&[k.identifier, k.member_expression]) && action.is(k.string);
+        let is_action = parts.next().is_none() && is_reference(controller) && action.is(k.string);
         return is_action.then(|| [controller.text().rsplit('.').next().unwrap_or_default(), ".", strip_quotes(action.text())].concat());
     }
     if !given.is(k.string) {
@@ -250,29 +251,28 @@ fn adonis_action(given: Node) -> Option<String> {
     Some([&class, ".", action].concat())
 }
 
+/// The names of the parameters of a function, and nothing for one that is taken apart.
+fn parameters_of<'t>(function: Node<'t>) -> impl Iterator<Item = Option<&'t str>> {
+    let (k, f) = (kinds(), fields());
+    let list = function.child(f.parameters);
+    let alone = function.child(f.parameter).filter(|_| list.is_none());
+    let given = list.into_iter().flat_map(Node::named_children).chain(alone);
+    given.map(|given| if given.is(k.identifier) { Some(given) } else { given.child_of(f.pattern, k.identifier) }.map(Node::text))
+}
+
 /// The parameter of the request in a handler: the first one, where it is a name.
 ///
 // port: src/extractors/plugins/javascript/routes/express.ts#requestParamName@79c7c27d3842
-fn request_parameter<'t>(function: Node<'t>) -> Option<&'t str> {
-    let (k, f) = (kinds(), fields());
-    let given = match function.child(f.parameters) {
-        Some(list) => list.named_child(0).and_then(|first| if first.is(k.identifier) { Some(first) } else { first.child(f.pattern) }),
-        None => function.child(f.parameter),
-    };
-    given.filter(|name| name.is(k.identifier)).map(Node::text)
+// port: src/extractors/plugins/javascript/routes/node-http.ts#firstParamName@65a16088fec8
+pub fn request_parameter<'t>(function: Node<'t>) -> Option<&'t str> {
+    parameters_of(function).next()?
 }
 
 /// The names of the parameters of a handler. One that is taken apart has none.
 ///
 // port: src/extractors/plugins/javascript/routes/express.ts#handlerParamNames@1ecb5837c8ec
 pub fn handler_parameters<'t>(function: Node<'t>) -> Vec<Param<'t>> {
-    let (k, f) = (kinds(), fields());
-    let given: Vec<Node> = match function.child(f.parameters) {
-        Some(list) => list.named_children().collect(),
-        None => function.child(f.parameter).into_iter().collect(),
-    };
-    let names = given.into_iter().map(|given| if given.is(k.identifier) { Some(given) } else { given.child_of(f.pattern, k.identifier) });
-    names.map(|name| Param { name: name.map_or("", Node::text).into(), ..Param::default() }).collect()
+    parameters_of(function).map(|name| Param { name: name.unwrap_or_default().into(), ..Param::default() }).collect()
 }
 
 /// What a handler takes that is written in place: the parts of its path, what it reads of the request, and the fields of a form.
@@ -308,7 +308,6 @@ fn with_schema<'t>(params: Vec<RequestParam<'t>>, schema: Option<&'t str>, path:
 // port: src/extractors/plugins/javascript/routes/express.ts#BODY_PARTS@991c57f7864c
 pub fn validated_body<'t>(validator: Node<'t>) -> Option<&'t str> {
     let (k, f) = (kinds(), fields());
-    let pairs = |object: Node<'t>| object.named_children().filter(|pair| pair.is(k.pair));
     if validator.is(k.object) {
         let schemas = pairs(validator).filter(|pair| pair.text_of(f.key) == Some("schema")).filter_map(|pair| pair.child_of(f.value, k.object));
         let mut bodies = schemas.flat_map(pairs).filter(|pair| pair.text_of(f.key) == Some("body"));
@@ -330,7 +329,7 @@ pub fn validated_body<'t>(validator: Node<'t>) -> Option<&'t str> {
     if only {
         return Some(first.text());
     }
-    if first.is(k.string) && matches!(strip_quotes(first.text()), "json" | "form" | "body") {
+    if matches!(string_value(first), Some("json" | "form" | "body")) {
         return second.filter(|second| second.is(k.identifier)).map(Node::text);
     }
     if !first.is(k.object) {

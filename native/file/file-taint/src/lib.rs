@@ -29,14 +29,14 @@ use walk::{Facts, File, Way, Ways};
 pub fn followed(root: Part, spec: &dyn TaintSpec) -> Taint<'static> {
     let mut functions = Vec::new();
     let mut by_name: LookupMap<&str, Vec<Part>> = LookupMap::new();
-    root.each_named(&mut |part| {
+    for part in root.all_named() {
         if spec.functions().contains(&part.kind()) {
             functions.push(part);
             if let Some(name) = spec.function_name(part).filter(|name| !name.is_empty()) {
                 by_name.entry(name).or_default().push(part);
             }
         }
-    });
+    }
     let mut file = File::new(spec, by_name);
     let mut findings = Vec::new();
     let mut seen = Vec::new();

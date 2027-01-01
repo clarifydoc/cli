@@ -7,7 +7,8 @@ use model::without_space;
 
 use crate::index::Index;
 use crate::records::ServerListen;
-use crate::shared::node_helpers::{first_given, is_function_expression, unquoted, without_quote_marks};
+use crate::routes::objects::pairs;
+use crate::shared::node_helpers::{called_member, first_given, is_function_expression, unquoted, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What a value makes.
@@ -48,8 +49,7 @@ pub fn extract_server_listens(index: &Index) -> Vec<ServerListen> {
     }
     let mut listens = Vec::new();
     for call in index.of(k.call_expression) {
-        let callee = call.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("listen"));
-        let Some(callee) = callee else { continue };
+        let Some(callee) = called_member(call, "listen") else { continue };
         let receiver = callee.child(f.object);
         let what = match receiver.filter(|receiver| receiver.is(k.identifier)) {
             Some(name) => made.get(name.text()).copied().unwrap_or(Made::Other),
@@ -85,12 +85,10 @@ fn made_by(value: Option<Node>, bare: Made) -> Made {
 }
 
 /// A port that is written there, or that of a constant of the file.
-fn port_of(node: Node, numbers: &LookupMap<&str, Option<u32>>) -> Option<u32> {
+fn port_of(mut node: Node, numbers: &LookupMap<&str, Option<u32>>) -> Option<u32> {
     let (k, f) = (kinds(), fields());
-    let mut node = node;
     while node.is(k.object) {
-        let is_port = |pair: &Node| pair.is(k.pair) && pair.text_of(f.key).is_some_and(|key| without_quote_marks(key) == "port");
-        node = node.named_children().find(is_port)?.child(f.value)?;
+        node = pairs(node).find(|pair| pair.text_of(f.key).map(without_quote_marks) == Some("port"))?.child(f.value)?;
     }
     if node.is(k.number) {
         port(node.text())

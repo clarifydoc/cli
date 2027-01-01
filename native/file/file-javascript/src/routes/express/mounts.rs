@@ -10,9 +10,11 @@ use super::paths::{has_named_holes, is_route_path, join_prefix};
 use super::{small, Registered};
 use crate::index::Index;
 use crate::node_utils::is_name;
-use crate::records::{Json, RouteFact, Text};
+use crate::records::{RouteFact, Text};
 use crate::routes::express_router_functions::collect_router_calls;
-use crate::shared::node_helpers::{first_given, strip_quotes};
+use crate::routes::fact;
+use crate::routes::objects::pairs;
+use crate::shared::node_helpers::{called_member, first_given, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Gives the routes the paths that they are served at, as far as this file knows them, and tells what other files have to add.
@@ -20,13 +22,10 @@ pub(super) fn compose<'t>(index: &Index<'t>, mut routes: Vec<Registered<'t>>, fa
     // The path of a route may be a parameter of its function: the calls of that one give it.
     for Registered { route, met } in &routes {
         if let Some(parameter) = &met.path_parameter {
-            let data = model::Writer::text_of(|out| {
-                out.object(|out| {
-                    out.key("fn").text(parameter.function);
-                    out.key("index").whole(parameter.at as i64);
-                });
-            });
-            facts.push(RouteFact { kind: "express-path-param", line: route.line, data: Json(data), ..RouteFact::default() });
+            facts.push(fact("express-path-param", route.line, |out| {
+                out.key("fn").text(parameter.function);
+                out.key("index").whole(parameter.at as i64);
+            }));
         }
     }
     if !routes.is_empty() && index.text.contains("prefix") {
@@ -57,7 +56,7 @@ fn put_router_prefixes<'t>(index: &Index<'t>, routes: &mut [Registered<'t>]) {
     let mut prefixes: LookupMap<Text, &str> = LookupMap::default();
     for node in index.of_kinds(&[k.variable_declarator, k.call_expression]) {
         if node.is(k.call_expression) {
-            let Some(member) = node.child_of(f.function, k.member_expression).filter(|member| member.text_of(f.property) == Some("prefix")) else { continue };
+            let Some(member) = called_member(node, "prefix") else { continue };
             let is_only = node.child(f.arguments).is_some_and(|arguments| arguments.named_child(1).is_none());
             let prefix = first_text(node).filter(|prefix| is_only && is_route_path(prefix));
             if let (Some(prefix), Some(router)) = (prefix, member.child_of(f.object, k.identifier)) {
@@ -71,7 +70,7 @@ fn put_router_prefixes<'t>(index: &Index<'t>, routes: &mut [Registered<'t>]) {
             continue;
         }
         let Some(options) = first_given(value).filter(|options| options.is(k.object)) else { continue };
-        for pair in options.named_children().filter(|pair| pair.is(k.pair) && pair.text_of(f.key) == Some("prefix")) {
+        for pair in pairs(options).filter(|pair| pair.text_of(f.key) == Some("prefix")) {
             if let Some(prefix) = pair.child_of(f.value, k.string).map(|prefix| strip_quotes(prefix.text())).filter(|prefix| is_route_path(prefix)) {
                 prefixes.insert(small(name.text()), prefix);
             }

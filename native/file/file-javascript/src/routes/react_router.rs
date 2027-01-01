@@ -1,18 +1,19 @@
 //! The routes of React Router as elements, `<Route path="/clubs" element={<Clubs />} />`: the page that each shows, those that
 //! only send the reader on, and those that are made of a table by `map`, which may stand in another file.
 
-use crate::node_utils::is_capital;
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupMap;
 use model::{first_units, is_word_byte, trim, Writer};
 
+use super::fact;
 use crate::index::Index;
 use crate::jsx::{attribute, is_element, is_tag, jsx_kinds, tag_name, tag_of};
-use crate::records::{Column, Json, Keyed, Route, RouteFact, Text};
+use crate::node_utils::{is_capital, is_key};
+use crate::records::{Column, Keyed, Route, RouteFact, Text};
 use crate::routes::objects::{declared_at_top, pairs, Declared};
 use crate::routes::vue_router::{literal_path, path_hole, path_of_record};
-use crate::shared::node_helpers::{declarators, declares_variables, first_given, is_function_expression, strip_quotes, unquoted, untyped};
+use crate::shared::node_helpers::{called_member, declarators, declares_variables, first_given, is_function_expression, strip_quotes, unquoted, untyped};
 use crate::shared::route_paths::join_route_path;
 use crate::syntax::{fields, kinds, Steps};
 
@@ -36,16 +37,13 @@ pub struct RouteMap<'t> {
 
 impl<'t> RouteMap<'t> {
     pub fn fact(self, line: u32) -> RouteFact<'t> {
-        let data = Writer::text_of(|out| {
-            out.object(|out| {
-                out.key("array").text(self.array);
-                out.key("head").text(self.head);
-                out.key("pathProp").text(self.path_prop);
-                out.key("componentProp").text_or_null(self.component_prop);
-                out.key("prefix").text_or_null(self.prefix.as_deref());
-            });
-        });
-        RouteFact { kind: "react-router-map", line, owner: None, data: Json(data) }
+        fact("react-router-map", line, |out| {
+            out.key("array").text(self.array);
+            out.key("head").text(self.head);
+            out.key("pathProp").text(self.path_prop);
+            out.key("componentProp").text_or_null(self.component_prop);
+            out.key("prefix").text_or_null(self.prefix.as_deref());
+        })
     }
 }
 
@@ -57,7 +55,7 @@ pub struct Shown<'t> {
 }
 
 impl<'t> Shown<'t> {
-    fn named(name: &'t str) -> Self {
+    pub fn named(name: &'t str) -> Self {
         Shown { name, specifier: name }
     }
 
@@ -91,7 +89,7 @@ fn name_of_module(specifier: &str) -> &str {
 
 /// Whether a tag can be a component that a name of the file means: `<Club>`, neither `<h1>` nor `<League.Club>`.
 fn is_component_name(tag: &str) -> bool {
-    is_capital(tag) && tag.bytes().all(|byte| is_word_byte(byte) || byte == b'$')
+    is_capital(tag) && is_key(tag)
 }
 
 fn is_redirect(tag: &str) -> bool {
@@ -159,7 +157,7 @@ fn mapped_by(tag: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
     let first = if parameters.is(k.identifier) { parameters } else { parameters.named_child(0)? };
     let element = if first.is(k.required_parameter) { first.named_child(0)? } else { first };
     let call = function.parent().filter(|arguments| arguments.is(k.arguments))?.parent().filter(|call| call.is(k.call_expression))?;
-    let map = call.child_of(f.function, k.member_expression).filter(|map| map.text_of(f.property) == Some("map"))?;
+    let map = called_member(call, "map")?;
     Some((element, map.child(f.object)?))
 }
 
@@ -180,8 +178,7 @@ fn shown_names<'t>(tag: Node<'t>) -> impl Iterator<Item = &'t str> {
 /// `page` of `club.page`, for the name `club`.
 fn member_of<'t>(name: &'t str, object: &str) -> Option<&'t str> {
     let member = name.strip_prefix(object)?.strip_prefix('.')?;
-    let is_name = !member.is_empty() && member.bytes().all(|byte| is_word_byte(byte) || byte == b'$');
-    is_name.then_some(member)
+    is_key(member).then_some(member)
 }
 
 /// `Object.entries(pages).map(([path, page]) => <Route path={path} element={<page.component />} />)`: the keys are the paths,
@@ -281,9 +278,8 @@ fn rendered_component(tag: Node<'_>) -> Option<Shown<'_>> {
 ///
 // port: src/extractors/plugins/javascript/routes/react-router.ts#componentOf@5e4cea41957f
 // port: src/extractors/plugins/javascript/routes/react-router.ts#componentNamed@e99827f844f7
-pub fn component_of(node: Node<'_>) -> Option<Shown<'_>> {
+pub fn component_of(mut node: Node<'_>) -> Option<Shown<'_>> {
     let (k, f) = (kinds(), fields());
-    let mut node = node;
     loop {
         node = if node.is_one_of(&[k.jsx_expression, k.parenthesized_expression]) {
             node.named_child(0)?
@@ -325,9 +321,8 @@ fn only_child(element: Node<'_>) -> Option<Node<'_>> {
 ///
 // port: src/extractors/plugins/javascript/routes/react-router.ts#redirectTargetOf@c74c050fb7f4
 // port: src/extractors/plugins/javascript/routes/react-router.ts#REDIRECT_TAGS@349840b25d48
-pub fn redirect_target_of(value: Node<'_>) -> Option<&str> {
+pub fn redirect_target_of(mut node: Node<'_>) -> Option<&str> {
     let k = kinds();
-    let mut node = value;
     while node.is_one_of(&[k.jsx_expression, k.parenthesized_expression, k.arrow_function]) {
         node = if node.is(k.arrow_function) { node.child(fields().body)? } else { node.named_child(0)? };
     }
@@ -477,16 +472,13 @@ pub fn collect_route_arrays<'t>(index: &Index<'t>, facts: &mut Vec<RouteFact<'t>
         if items.is_empty() && spreads.is_empty() {
             continue;
         }
-        let data = Writer::text_of(|out| {
-            out.object(|out| {
-                out.key("name").text(name);
-                items.write(out.key("items"));
-                if !spreads.is_empty() {
-                    spreads.write(out.key("spreads"));
-                }
-            });
-        });
-        facts.push(RouteFact { kind: "react-router-array", line: index.line(declarator), owner: None, data: Json(data) });
+        facts.push(fact("react-router-array", index.line(declarator), |out| {
+            out.key("name").text(name);
+            items.write(out.key("items"));
+            if !spreads.is_empty() {
+                spreads.write(out.key("spreads"));
+            }
+        }));
     }
 }
 

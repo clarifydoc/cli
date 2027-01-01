@@ -10,19 +10,20 @@
 //! the calls that give a router of another file to a function or to `use`. The project puts them together, and only where a router
 //! has routes something comes of it.
 
-use crate::node_utils::is_composable;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 use model::{is_space, Writer};
 
 use super::express::method_of;
+use super::fact;
 use super::path_helpers::is_no_helper;
 use crate::block_scope::NameSet;
 use crate::imports_exports::source_of_require;
 use crate::index::Index;
 use crate::mentions::places;
-use crate::records::{Json, RouteFact, Text};
+use crate::node_utils::is_composable;
+use crate::records::{RouteFact, Text};
 use crate::shared::node_helpers::{enclosing_function_node, given, is_function_expression, param_names, plain_string, unwrap_expression, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -218,10 +219,6 @@ fn returned_values<'i, 't>(index: &'i Index<'t>) -> impl Iterator<Item = (Node<'
     let returned = index.of(k.return_statement).filter_map(|statement| Some((enclosing_function_node(statement)?, statement.named_child(0)?, statement)));
     let bodies = index.of(k.arrow_function).filter_map(|function| Some((function, function.child(f.body)?, function)));
     returned.chain(bodies.filter(|(_, body, _)| !body.is(k.statement_block)))
-}
-
-fn fact<'t>(kind: &'static str, line: u32, write: impl FnOnce(&mut Writer)) -> RouteFact<'t> {
-    RouteFact { kind, line, data: Json(Writer::text_of(|out| out.object(write))), ..RouteFact::default() }
 }
 
 impl<'a, 't> Reader<'a, 't> {

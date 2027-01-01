@@ -112,13 +112,13 @@ fn struct_of(part: Option<Part<'_>>) -> Option<Struct<'_>> {
 fn local_struct<'a>(function: Part<'a>, name: &str) -> Option<Struct<'a>> {
     let mut found = None;
     let first = |part: Part<'a>, field: &str| part.field(field).and_then(Part::first_named);
-    function.each_named(&mut |part: Part<'a>| {
+    for part in function.all_named() {
         if part.is("var_spec") && part.fields("name").iter().any(|own| own.text() == name) {
             found = struct_of(part.field("type")).or_else(|| struct_of(first(part, "value")));
         } else if part.is("short_var_declaration") && part.field("left").is_some_and(|left| left.text() == name) {
             found = struct_of(first(part, "right"));
         }
-    });
+    }
     found
 }
 
@@ -131,23 +131,13 @@ fn text_fields(root: Part, of: Struct, variable: &str) -> Option<Vec<String>> {
     let body = match of {
         Struct::Unnamed(body) => body,
         Struct::Named(name) => {
-            let mut body = None;
-            root.each_named(&mut |part| {
-                if part.is("type_spec") && part.field("name").is_some_and(|own| own.text() == name) {
-                    body = part.field("type");
-                }
-            });
-            body.filter(|body| body.is("struct_type"))?
+            let is_declared = |part: &Part| part.is("type_spec") && part.field("name").is_some_and(|own| own.text() == name);
+            let declared = root.all_named().filter(is_declared).last();
+            declared?.field("type").filter(|body| body.is("struct_type"))?
         }
     };
-    let mut fields = Vec::new();
-    body.each_named(&mut |part| {
-        if part.is("field_declaration") {
-            fields.push(part);
-        }
-    });
     let mut names = Vec::new();
-    for field in fields {
+    for field in body.all_named().filter(|part| part.is("field_declaration")) {
         let own = field.fields("name");
         if own.is_empty() {
             return None;

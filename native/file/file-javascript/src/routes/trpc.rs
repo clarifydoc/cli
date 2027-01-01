@@ -7,14 +7,15 @@
 
 use file_tree::Node;
 use js_regex::js_regex;
-use model::{without_space, Writer};
+use model::without_space;
 
-use super::convex::any_key;
+use super::fact;
 use super::objects::pairs;
 use crate::index::Index;
-use crate::records::{Json, RequestParam, Route, RouteFact, Text};
+use crate::records::{RequestParam, Route, RouteFact, Text};
+use crate::routes::objects::any_key;
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::{first_given, is_function, untyped};
+use crate::shared::node_helpers::{called_member, first_given, is_function, is_reference, untyped};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Whether the file can have a router: it names tRPC, or it builds procedures.
@@ -62,8 +63,7 @@ impl<'t> Procedure<'t> {
                 member = node.text_of(f.property).filter(|name| js_regex!(r"^(?:procedure|\w+Procedure)$").test(*name)).or(member);
                 root = node.child(f.object);
             } else if node.is(k.call_expression) {
-                let takes = node.child_of(f.function, k.member_expression).is_some_and(|callee| callee.text_of(f.property) == Some("input"));
-                match first_given(node).filter(|_| takes) {
+                match called_member(node, "input").and_then(|_| first_given(node)) {
                     Some(schema) if schema.is(k.identifier) => found.input = Some(schema.text()),
                     // Only an object has fields to tell apart.
                     Some(schema) if schema.is(k.call_expression) && js_regex!(r"^\w+\s*\.\s*object\s*\(").test(schema.text()) => found.has_own_schema = true,
@@ -80,7 +80,7 @@ impl<'t> Procedure<'t> {
 
     /// The name of the function that serves it.
     fn handler_name(&self) -> Option<Text<'t>> {
-        let named = self.handler.filter(|handler| handler.is_one_of(&[kinds().identifier, kinds().member_expression]))?;
+        let named = self.handler.filter(|handler| is_reference(*handler))?;
         Some(without_space(named.text()))
     }
 }
@@ -116,7 +116,7 @@ pub fn visit_trpc_router<'t>(index: &Index<'t>, node: Node<'t>, routes: &mut Vec
     }
     let object = node.child(f.value).and_then(|value| router_object(value).or_else(|| router_record(value)));
     let Some((object, owner)) = object.zip(node.text_of(f.name).filter(|name| !name.is_empty())) else { return };
-    facts.push(RouteFact { kind: "trpc-router", line: index.line(node), owner: Some(owner.into()), data: Json("{}".to_string()) });
+    facts.push(RouteFact { owner: Some(owner.into()), ..fact("trpc-router", index.line(node), |_| {}) });
     collect(index, object, owner, "", routes, facts);
 }
 
@@ -148,14 +148,14 @@ fn collect<'t>(index: &Index<'t>, object: Node<'t>, owner: &'t str, before: &str
             });
         } else if let Some(inner) = router_object(value).or_else(|| Some(value).filter(|value| value.is(k.object))) {
             collect(index, inner, owner, &[&key, "."].concat(), routes, facts);
-        } else if value.is_one_of(&[k.identifier, k.member_expression]) {
-            let data = Writer::text_of(|out| {
-                out.object(|out| {
+        } else if is_reference(value) {
+            facts.push(RouteFact {
+                owner: Some(owner.into()),
+                ..fact("trpc-mount", index.line(pair), |out| {
                     out.key("key").text(&key);
                     out.key("router").text(value.text());
-                });
+                })
             });
-            facts.push(RouteFact { kind: "trpc-mount", line: index.line(pair), owner: Some(owner.into()), data: Json(data) });
         }
     }
 }

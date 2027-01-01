@@ -9,10 +9,11 @@ use model::trim;
 use super::express::{handler_parameters, inline_handler_params};
 use super::options::{option, string_value, strings_in};
 use crate::index::Index;
+use crate::node_utils::each_once;
 use crate::records::{Auth, Route, Text};
 use crate::responses::responses_of;
 use crate::shared::call_graph::collect_call_names;
-use crate::shared::node_helpers::{given, is_function_expression};
+use crate::shared::node_helpers::{called_member, given, is_function_expression, is_reference};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/routes/azure-functions.ts#mayDeclareAzureFunctions@d7bfb8d337c1
@@ -23,7 +24,7 @@ pub fn may_declare_azure_functions(text: &str) -> bool {
 // port: src/extractors/plugins/javascript/routes/azure-functions.ts#visitAzureFunction@b6a48754e2d5
 pub fn visit_azure_function<'t>(index: &Index<'t>, node: Node<'t>, routes: &mut Vec<Route<'t>>) {
     let (k, f) = (kinds(), fields());
-    if !node.is(k.call_expression) || node.child_of(f.function, k.member_expression).and_then(|member| member.text_of(f.property)) != Some("http") {
+    if !node.is(k.call_expression) || called_member(node, "http").is_none() {
         return;
     }
     let mut given = given(node);
@@ -32,7 +33,7 @@ pub fn visit_azure_function<'t>(index: &Index<'t>, node: Node<'t>, routes: &mut 
     let route = option(options, "route");
     let written = route.and_then(string_value);
     let function = Some(handler).filter(|handler| is_function_expression(*handler));
-    let is_named = handler.is_one_of(&[k.identifier, k.member_expression]) && !handler.text().is_empty();
+    let is_named = is_reference(handler) && !handler.text().is_empty();
     if (route.is_some() && written.is_none()) || (function.is_none() && !is_named) {
         return;
     }
@@ -75,14 +76,7 @@ fn path_of(route: &str) -> String {
 ///
 // port: src/extractors/plugins/shared/azure-functions.ts#azureMethods@ffaca89eb24e
 fn methods_of<'t>(verbs: impl Iterator<Item = &'t str>) -> Vec<String> {
-    let mut methods: Vec<String> = Vec::new();
-    for verb in verbs {
-        let method = js_regex!(r"^.*\.").replace(verb, "").to_uppercase();
-        if !methods.contains(&method) {
-            methods.push(method);
-        }
-    }
-    methods
+    each_once(verbs.map(|verb| js_regex!(r"^.*\.").replace(verb, "").to_uppercase()))
 }
 
 #[cfg(test)]

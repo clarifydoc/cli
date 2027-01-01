@@ -2,14 +2,15 @@
 //! A route in code says a path relative to its parent, `createRoute({ getParentRoute: () => users, path: "$userId" })`; one
 //! whose parents are not all in the file is left out.
 
-use crate::node_utils::is_capital;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use crate::index::Index;
+use crate::node_utils::is_capital;
 use crate::records::{Route, Text};
 use crate::routes::objects::pairs;
+use crate::routes::options::string_value;
 use crate::shared::node_helpers::{first_given, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -176,7 +177,7 @@ fn code_route<'t>(index: &Index<'t>, declarator: Node<'t>) -> Option<CodeRoute<'
             let options = first_given(value).filter(|options| options.is(k.object))?;
             let parent = option(options, "getParentRoute").filter(|parent| parent.is(k.arrow_function));
             let parent = parent.and_then(|parent| parent.child_of(f.body, k.identifier)).map(Node::text);
-            let path = option(options, "path").filter(|path| path.is(k.string)).map(|path| strip_quotes(path.text()));
+            let path = option(options, "path").and_then(string_value);
             Some(CodeRoute { name, parent, path, component: component_of(Some(options)), line: index.line(value), is_root: false })
         }
         _ => None,

@@ -1,17 +1,18 @@
 //! What an application of Koa does before each route: `app.use(checkSession)` on what `new Koa()` makes. Each route of the
 //! project stands behind it.
 
+use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupSet;
-use model::Writer;
 
 use super::express::{composed_middleware, named_callees};
+use super::fact;
 use super::verb_shapes::is_no_router;
 use crate::index::Index;
-use crate::records::{Json, RouteFact, Text};
-use crate::shared::node_helpers::given;
+use crate::node_utils::each_once;
+use crate::records::{RouteFact, Text};
+use crate::shared::node_helpers::{called_member, given};
 use crate::syntax::{fields, kinds, Steps};
-use file_tree::Node;
 
 /// Tells of what is used by name. The file has to start the server or to mount its routers too, as Express is written like this.
 ///
@@ -32,20 +33,19 @@ pub fn collect_koa_app_middleware<'t>(index: &Index<'t>, facts: &mut Vec<RouteFa
     if apps.is_empty() {
         return;
     }
-    let mut calls: Vec<Text> = Vec::new();
-    for node in index.of_kinds(&[k.call_expression, k.binary_expression]) {
+    let nodes = index.of_kinds(&[k.call_expression, k.binary_expression]);
+    let called = nodes.into_iter().filter_map(|node| {
         // What is used on a condition is named before what stands left of the condition.
         let is_condition = node.is(k.binary_expression) && node.text_of(f.operator) == Some("&&");
-        let call = if is_condition { node.child_of(f.right, k.call_expression) } else { Some(node).filter(|node| node.is(k.call_expression)) };
-        for name in call.map(|call| used_names(call, &apps)).unwrap_or_default() {
-            if !calls.contains(&name) {
-                calls.push(name);
-            }
+        if is_condition {
+            node.child_of(f.right, k.call_expression)
+        } else {
+            Some(node).filter(|node| node.is(k.call_expression))
         }
-    }
+    });
+    let calls = each_once(called.flat_map(|call| used_names(call, &apps)));
     if !calls.is_empty() {
-        let data = Writer::text_of(|out| out.object(|out| out.key("calls").list(&calls, |out, name| out.text(name))));
-        facts.push(RouteFact { kind: "koa-app-middleware", line: 1, data: Json(data), ..RouteFact::default() });
+        facts.push(fact("koa-app-middleware", 1, |out| out.key("calls").list(&calls, |out, name| out.text(name))));
     }
 }
 
@@ -54,8 +54,9 @@ pub fn collect_koa_app_middleware<'t>(index: &Index<'t>, facts: &mut Vec<RouteFa
 // port: src/extractors/plugins/javascript/routes/koa-middleware.ts#visitKoaUse@6def100d106e
 fn used_names<'t>(call: Node<'t>, apps: &LookupSet<String>) -> Vec<Text<'t>> {
     let (k, f) = (kinds(), fields());
-    let member = call.child_of(f.function, k.member_expression).filter(|member| member.text_of(f.property) == Some("use"));
-    let Some(app) = member.and_then(|member| member.child_of(f.object, k.identifier)).map(|app| app.text().to_lowercase()) else { return Vec::new() };
+    let Some(app) = called_member(call, "use").and_then(|member| member.child_of(f.object, k.identifier)).map(|app| app.text().to_lowercase()) else {
+        return Vec::new();
+    };
     if !apps.contains(&app) || is_no_router(&app) {
         return Vec::new();
     }

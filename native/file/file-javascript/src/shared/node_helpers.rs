@@ -144,6 +144,11 @@ pub fn is_callee(node: Node) -> bool {
     node.parent().is_some_and(|call| call.is(kinds().call_expression) && call.child(fields().function) == Some(node))
 }
 
+/// A name or a member: `kick`, `club.kick`.
+pub fn is_reference(node: Node) -> bool {
+    node.is_one_of(&[kinds().identifier, kinds().member_expression])
+}
+
 /// The function that a node stands in, nothing at the top of a module.
 ///
 // port: src/extractors/shared/node-helpers.ts#enclosingFunctionNode@892057491e10
@@ -198,6 +203,22 @@ pub fn param_names<'t>(function: Node<'t>) -> Vec<Text<'t>> {
 /// What a member of an object is written under: the key of a pair, the name of a method.
 pub fn key_node(member: Node<'_>) -> Option<Node<'_>> {
     member.child(if member.is(kinds().method_definition) { fields().name } else { fields().key })
+}
+
+/// What a call calls, where that is a member with this name: `app.use` of `app.use(session)`.
+pub fn called_member<'t>(call: Node<'t>, name: &str) -> Option<Node<'t>> {
+    let callee = call.child_of(fields().function, kinds().member_expression);
+    callee.filter(|callee| callee.text_of(fields().property) == Some(name))
+}
+
+/// The name of what is called, of a member its last one: `get` of `club.get()`.
+pub fn callee_name(call: Node<'_>) -> Option<&str> {
+    let callee = call.child(fields().function)?;
+    if callee.is(kinds().member_expression) {
+        callee.text_of(fields().property)
+    } else {
+        Some(callee.text())
+    }
 }
 
 /// What a call is given, the comments between too.
@@ -343,6 +364,12 @@ pub fn literal_string<'t>(node: Option<Node<'t>>, holes: bool, replace: bool) ->
 pub fn is_whole_text(node: Node) -> bool {
     let k = kinds();
     node.is(k.string) || (node.is(k.template_string) && !node.named_children().any(|part| part.is(k.template_substitution)))
+}
+
+/// What a string holds, or a template in which no `${` is written, not even behind a `\`.
+pub fn text_without_hole(node: Node<'_>) -> Option<&str> {
+    let is_text = node.is(kinds().string) || (node.is(kinds().template_string) && !node.text().contains("${"));
+    is_text.then(|| strip_quotes(node.text()))
 }
 
 /// The text of a string literal that has no holes.

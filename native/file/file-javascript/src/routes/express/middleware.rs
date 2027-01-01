@@ -7,7 +7,9 @@ use js_regex::js_regex;
 use model::without_space;
 
 use crate::records::Text;
-use crate::shared::node_helpers::{given, is_function_expression, strip_quotes};
+use crate::routes::objects::pairs;
+use crate::routes::options::string_value;
+use crate::shared::node_helpers::{given, is_function_expression, is_reference, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Whether a name is that of something that guards, and does not read, log or validate.
@@ -25,7 +27,7 @@ pub(super) fn is_named_guard(name: &str) -> bool {
 pub fn guard_of(given: Node) -> Option<Guard> {
     let (k, f) = (kinds(), fields());
     let guard = || Guard::of(one_spaced(given.text()));
-    if given.is_one_of(&[k.identifier, k.member_expression]) {
+    if is_reference(given) {
         let guard = guard();
         return is_named_guard(&guard.text).then(|| Guard { policies: vec![guard.text.clone()], ..guard });
     }
@@ -76,9 +78,7 @@ pub(super) fn form_fields<'t>(given: Node<'t>) -> Vec<&'t str> {
     }
     let method = given.child_of(f.function, k.member_expression).and_then(|callee| callee.text_of(f.property));
     match (method, given.child(f.arguments)) {
-        (Some("single" | "array"), Some(arguments)) => {
-            arguments.named_child(0).filter(|first| first.is(k.string)).map(|first| strip_quotes(first.text())).into_iter().collect()
-        }
+        (Some("single" | "array"), Some(arguments)) => arguments.named_child(0).and_then(string_value).into_iter().collect(),
         (Some("fields"), Some(_)) => js_regex!(r#"name\s*:\s*(['"`])([^'"`]+)\1"#, "g").match_all(given.text()).filter_map(|field| field.get(2)).collect(),
         _ => Vec::new(),
     }
@@ -102,9 +102,7 @@ pub(super) fn is_filter(text: &str) -> bool {
 // port: src/extractors/plugins/javascript/routes/express.ts#handsOnAHandler@54a104431536
 pub(super) fn wraps_only_filters(call: Node) -> bool {
     let k = kinds();
-    let is_handler = |given: Node| {
-        given.is_one_of(&[k.identifier, k.member_expression]) || is_function_expression(given) || (given.is(k.call_expression) && !is_filter_call(given))
-    };
+    let is_handler = |given: Node| is_reference(given) || is_function_expression(given) || (given.is(k.call_expression) && !is_filter_call(given));
     given(call).any(|given| given.is(k.call_expression)) && !given(call).any(is_handler)
 }
 
@@ -115,7 +113,7 @@ pub(super) fn wraps_only_filters(call: Node) -> bool {
 pub fn named_callees<'t>(nodes: &[Node<'t>]) -> Vec<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let called = nodes.iter().filter_map(|node| if node.is(k.call_expression) { node.child(f.function) } else { Some(*node) });
-    called.filter(|called| called.is_one_of(&[k.identifier, k.member_expression])).map(|called| without_space(called.text())).collect()
+    called.filter(|called| is_reference(*called)).map(|called| without_space(called.text())).collect()
 }
 
 /// What an argument of `use(…)` stands for: that of `compose([authenticate, rateLimit])` one by one, else itself.
@@ -163,7 +161,7 @@ pub(super) fn with_option_hooks<'t>(nodes: &[Node<'t>]) -> Vec<Node<'t>> {
             all.push(*node);
             continue;
         }
-        for pair in node.named_children().filter(|pair| pair.is(k.pair)) {
+        for pair in pairs(*node) {
             let Some(value) = pair.child(f.value).filter(|_| is_guard_hook(strip_quotes(pair.text_of(f.key).unwrap_or_default()))) else { continue };
             let is_hook = |hook: &Node| hook.is_one_of(&[k.identifier, k.member_expression, k.call_expression]);
             if value.is(k.array) {

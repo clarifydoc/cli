@@ -8,7 +8,8 @@ use model::trim;
 
 use crate::index::Index;
 use crate::records::{EntryPoint, Text};
-use crate::shared::node_helpers::{first_given, given, strip_quotes};
+use crate::routes::objects::pairs;
+use crate::shared::node_helpers::{first_given, given, strip_quotes, text_without_hole};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The receiver and the method of a call.
@@ -23,9 +24,7 @@ fn callee_of<'t>(call: Node<'t>) -> Option<(&'t str, &'t str)> {
 ///
 // port: src/extractors/plugins/javascript/entry-points.ts#isString@dc4b307d1d7f
 fn string_of<'t>(node: Option<&Node<'t>>) -> Option<&'t str> {
-    let node = node?;
-    let is_string = node.is(kinds().string) || (node.is(kinds().template_string) && !node.text().contains("${"));
-    is_string.then(|| strip_quotes(node.text()))
+    text_without_hole(*node?)
 }
 
 /// The name of a handler: `run`, also of `this.run` and `handlers.run`.
@@ -83,7 +82,7 @@ fn schedule_text<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
 fn cron_object<'t>(node: Option<Node<'t>>) -> (Option<Text<'t>>, Option<Node<'t>>) {
     let (mut schedule, mut handler) = (None, None);
     let object = node.filter(|node| node.is(kinds().object));
-    for pair in object.into_iter().flat_map(Node::named_children).filter(|child| child.is(kinds().pair)) {
+    for pair in object.into_iter().flat_map(pairs) {
         match strip_quotes(pair.text_of(fields().key).unwrap_or_default()) {
             "cronTime" => schedule = schedule_text(pair.child(fields().value)),
             "onTick" => handler = pair.child(fields().value),

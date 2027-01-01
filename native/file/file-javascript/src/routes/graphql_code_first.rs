@@ -16,6 +16,8 @@ use model::trim;
 
 use crate::index::Index;
 use crate::records::{Call, RequestParam, Route, Text};
+use crate::routes::objects::pairs;
+use crate::routes::options::string_value;
 use crate::shared::call_graph::collect_call_names;
 use crate::shared::node_helpers::{first_given, given, is_function_expression, strip_quotes, unwrap_parenthesized};
 use crate::shared::route_metadata::apply_route_meta;
@@ -73,8 +75,7 @@ fn key_name<'t>(pair: Node<'t>) -> Option<&'t str> {
 
 /// The first pair of an object with this key, and its value.
 fn pair_value<'t>(object: Node<'t>, key: &str) -> Option<Node<'t>> {
-    let mut pairs = object.named_children().filter(|part| part.is(kinds().pair));
-    pairs.find(|pair| key_name(*pair) == Some(key))?.child(fields().value)
+    pairs(object).find(|pair| key_name(*pair) == Some(key))?.child(fields().value)
 }
 
 /// What a call is made on, if on anything, and the name of what is called.
@@ -133,8 +134,7 @@ fn decorated_resolvers<'t>(index: &Index<'t>, body: Node<'t>, class: &'t str, ro
                 (call, Some("Query" | "Mutation" | "Subscription")) => {
                     is_field = true;
                     let options = call.and_then(|call| given(call).find(|one| one.is(k.object)));
-                    let pairs =
-                        options.into_iter().flat_map(|options| options.named_children()).filter(|part| part.is(k.pair) && key_name(*part) == Some("name"));
+                    let pairs = options.into_iter().flat_map(pairs).filter(|pair| key_name(*pair) == Some("name"));
                     field = pairs.filter_map(|pair| pair.child_of(f.value, k.string)).last().map(|name| strip_quotes(name.text())).or(field);
                 }
                 (_, Some("UseGuards" | "Authorized" | "Roles")) => {
@@ -146,7 +146,7 @@ fn decorated_resolvers<'t>(index: &Index<'t>, body: Node<'t>, class: &'t str, ro
             }
         }
         let Some(method) = member.text_of(f.name).filter(|name| is_field && !name.is_empty()) else { continue };
-        let params = member.child(f.parameters).into_iter().flat_map(|all| all.named_children()).filter_map(argument_of_field).collect();
+        let params = member.child(f.parameters).into_iter().flat_map(Node::named_children).filter_map(argument_of_field).collect();
         let handler = [class, ".", method].concat().into();
         routes.push(field_route(field.unwrap_or(method).into(), Some(handler), index.line(member), params, (Vec::new(), guards)));
     }
@@ -157,7 +157,7 @@ fn argument_of_field<'t>(param: Node<'t>) -> Option<RequestParam<'t>> {
     let (k, f) = (kinds(), fields());
     let (Some(call), Some("Args" | "Arg")) = decorator_name(param.named_children().find(|part| part.is(k.decorator))?) else { return None };
     let own = param.child(f.pattern).or_else(|| param.named_children().find(|part| part.is(k.identifier))).map(Node::text);
-    let written = given(call).find(|one| one.is(k.string)).map(|name| strip_quotes(name.text()));
+    let written = given(call).find_map(string_value);
     let of = param.child(f.type_name).and_then(|of| of.named_child(0)).map(|of| of.text().into());
     Some(RequestParam { name: written.or(own).unwrap_or("args").into(), of, binding: Some("body"), ..RequestParam::default() })
 }
@@ -241,7 +241,7 @@ fn before(text: &str, sign: char) -> &str {
 }
 
 fn names_root(name: Node) -> bool {
-    name.is(kinds().string) && matches!(strip_quotes(name.text()), "Query" | "Mutation" | "Subscription")
+    matches!(string_value(name), Some("Query" | "Mutation" | "Subscription"))
 }
 
 /// A call of Pothos or of Nexus is read as a whole: what stands in it is no schema of its own.

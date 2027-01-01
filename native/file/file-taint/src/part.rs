@@ -218,12 +218,13 @@ impl<'a> Part<'a> {
         })
     }
 
-    /// Calls `each` for this part and all named ones in it, in the order of the text.
-    pub fn each_named(self, each: &mut impl FnMut(Self)) {
+    /// This part and all named ones in it, in the order of the text.
+    pub fn all_named(self) -> impl Iterator<Item = Self> {
         let mut left = vec![self];
-        while let Some(part) = left.pop() {
-            each(part);
+        std::iter::from_fn(move || {
+            let part = left.pop()?;
             left.extend(part.named().into_iter().rev());
-        }
+            Some(part)
+        })
     }
 }

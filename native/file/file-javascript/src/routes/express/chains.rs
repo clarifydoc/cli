@@ -6,7 +6,8 @@ use super::paths::join_prefix;
 use super::small;
 use crate::index::Index;
 use crate::records::Text;
-use crate::shared::node_helpers::{first_given, strip_quotes};
+use crate::routes::options::string_value;
+use crate::shared::node_helpers::first_given;
 use crate::syntax::{fields, kinds, Steps};
 
 /// Whether the file loads Hono.
@@ -62,8 +63,7 @@ pub(super) fn hono_chain<'t>(call: Node<'t>) -> Option<HonoChain<'t>> {
 
 /// The first argument of a call, where it is a text.
 pub(super) fn first_text<'t>(call: Node<'t>) -> Option<&'t str> {
-    let first = first_given(call)?;
-    first.is(kinds().string).then(|| strip_quotes(first.text()))
+    first_given(call).and_then(string_value)
 }
 
 /// What `Router().use(clubs).use("/x", players)` is.

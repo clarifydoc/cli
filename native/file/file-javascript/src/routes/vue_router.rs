@@ -1,7 +1,6 @@
 //! Routes that are written as objects, `{ path: "/clubs", component: Clubs }`: those of Vue Router, of Angular, and of the data
 //! routers of React.
 
-use crate::node_utils::{is_capital, is_key};
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupMap;
@@ -10,11 +9,14 @@ use model::{without_space, Writer};
 use crate::arg_origins::unwrap;
 use crate::index::Index;
 use crate::jsx::is_element;
+use crate::node_utils::{is_capital, is_key};
 use crate::records::{Json, PropFromRoute, PropsFromRoute, Route, RouteFact, Text};
 use crate::routes::objects::{declared_at_top, pairs, property};
 use crate::routes::react_router::{component_of, imported_module, redirect_target_of, RouteMap, Shown};
 use crate::routes::tanstack_router::is_tanstack_route_options;
-use crate::shared::node_helpers::{is_function_expression, strip_quotes, unquoted, untyped, without_brackets, without_quote_marks};
+use crate::shared::node_helpers::{
+    is_function_expression, is_reference, is_whole_text, strip_quotes, unquoted, untyped, without_brackets, without_quote_marks,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 /// `<Page />`, perhaps in brackets.
@@ -64,17 +66,13 @@ fn is_route_record(object: Node, depth: usize) -> bool {
     children.is_some_and(|children| children.named_children().any(|child| child.is(kinds().object) && is_route_record(child, depth + 1)))
 }
 
-fn has_hole(template: Node) -> bool {
-    template.named_children().any(|child| child.is(kinds().template_substitution))
-}
-
 /// A path that is written, or that a constant of this file holds.
 ///
 // port: src/extractors/plugins/javascript/routes/vue-router.ts#literalPath@950113ccf776
 pub fn literal_path<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Text<'t>> {
     let k = kinds();
     let written = || Some(strip_quotes(value.text()).into());
-    if value.is(k.string) || (value.is(k.template_string) && !has_hole(value)) {
+    if is_whole_text(value) {
         return written();
     }
     if !value.is(k.template_string) {
@@ -91,7 +89,7 @@ pub fn literal_path<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Text<'t>> 
 
 /// `club?.path` as `club.path`, if a value is a name or a chain of them.
 fn dotted<'t>(value: Node<'t>) -> Option<Text<'t>> {
-    let name = Some(value).filter(|value| value.is_one_of(&[kinds().identifier, kinds().member_expression]))?.text();
+    let name = Some(value).filter(|value| is_reference(*value))?.text();
     Some(if name.contains("?.") { name.replace("?.", ".").into() } else { name.into() })
 }
 
@@ -153,7 +151,7 @@ fn add_constants<'t>(constants: &mut LookupMap<Text<'t>, &'t str>, name: Text<'t
     const LEVELS: usize = 3;
     let k = kinds();
     let Some(value) = untyped(value) else { return };
-    if value.is(k.string) || (value.is(k.template_string) && !has_hole(value)) {
+    if is_whole_text(value) {
         constants.insert(name, strip_quotes(value.text()));
     } else if value.is(k.object) && depth < LEVELS {
         for pair in pairs(value) {
@@ -260,7 +258,7 @@ impl<'t> Record<'t> {
                 Some(target) => self.redirect = Some(target),
                 None => component_of(value).into_iter().for_each(|shown| self.show(shown)),
             },
-            "Component" if value.is(k.identifier) => self.show(Shown { name: value.text(), specifier: value.text() }),
+            "Component" if value.is(k.identifier) => self.show(Shown::named(value.text())),
             "lazy" if self.handler.is_none() => imported_module(value.text()).into_iter().for_each(|from| self.show(Shown::loaded_from(from))),
             "props" => self.props = props_from_route(value),
             "index" if value.text() == "true" => self.is_index = true,

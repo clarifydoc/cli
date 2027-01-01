@@ -29,7 +29,7 @@ use crate::syntax::{fields, kinds, Steps};
 pub use chains::is_hono;
 pub use middleware::{composed_middleware, guard_of, is_authenticate, named_callees};
 pub use paths::{is_route_path, join_prefix};
-pub use registration::{handler_parameters, inline_handler_params, method_of, validated_body};
+pub use registration::{handler_parameters, inline_handler_params, method_of, request_parameter, validated_body};
 
 /// What a route was registered with, for the guards and the mounts of its router.
 #[derive(Clone, Default)]

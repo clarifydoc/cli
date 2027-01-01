@@ -8,20 +8,21 @@
 //! What guards or wraps every route of an application is a fact: `app.useGlobalGuards(new KitGuard())` where the application is
 //! made, or `{ provide: APP_GUARD, useClass: KitGuard }` in a module.
 
-use crate::node_utils::is_capital;
 use file_core::{disables_filter, Guard};
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
-use model::{trim, trim_start, without_space, Literal, Writer};
+use model::{trim, trim_start, without_space, Literal};
 
+use super::fact;
 use crate::index::Index;
-use crate::records::{Filter, Json, RequestParam, Response, Route, RouteFact, Text};
+use crate::node_utils::is_capital;
+use crate::records::{Filter, RequestParam, Response, Route, RouteFact, Text};
 use crate::routes::objects::{pairs, property};
 use crate::routes::path_helpers::is_constant_name;
 use crate::shared::class_guards::{collect_class_guard_facts, Declared, GuardedClass, Says};
 use crate::shared::inherited_routes::{collect_inherited_route_facts, RoutedClass};
-use crate::shared::node_helpers::{declarators, first_given, given, strip_quotes, without_quote_marks};
+use crate::shared::node_helpers::{called_member, callee_name, declarators, first_given, given, strip_quotes, without_quote_marks};
 use crate::shared::route_metadata::{apply_route_meta, bound_param, guard_middleware_calls, inferred_param};
 use crate::shared::route_paths::join_rooted_path;
 use crate::syntax::{fields, kinds, Steps};
@@ -97,11 +98,8 @@ fn status_of(name: &str) -> Option<u32> {
 ///
 // port: src/extractors/plugins/javascript/routes/nestjs.ts#decoratorCall@9be7a0ca0fda
 fn decorator_call<'t>(decorator: Node<'t>) -> Option<(&'t str, Node<'t>)> {
-    let (k, f) = (kinds(), fields());
-    let call = decorator.named_child(0).filter(|call| call.is(k.call_expression))?;
-    let callee = call.child(f.function)?;
-    let name = if callee.is(k.member_expression) { callee.text_of(f.property).unwrap_or_default() } else { callee.text() };
-    Some((name, call))
+    let call = decorator.named_child(0).filter(|call| call.is(kinds().call_expression))?;
+    Some((callee_name(call)?, call))
 }
 
 /// A decorator without its `@`, on one line.
@@ -226,10 +224,10 @@ fn guard_class<'t>(given: Node<'t>) -> Option<&'t str> {
 ///
 // port: src/extractors/plugins/javascript/routes/nestjs.ts#globalGuardClass@2ce12bd9f3c1
 fn global_class<'t>(node: Node<'t>) -> Option<&'t str> {
-    let (k, f) = (kinds(), fields());
+    let k = kinds();
     guard_class(node).or_else(|| {
-        let callee = node.child_of(f.function, k.member_expression).filter(|_| node.is(k.call_expression))?;
-        let first = first_given(node).filter(|first| callee.text_of(f.property) == Some("get") && first.is(k.identifier))?;
+        called_member(node, "get").filter(|_| node.is(k.call_expression))?;
+        let first = first_given(node).filter(|first| first.is(k.identifier))?;
         Some(first.text()).filter(|name| is_capital(name))
     })
 }
@@ -436,7 +434,7 @@ pub fn visit_nestjs_route<'t>(index: &Index<'t>, node: Node<'t>, routes: &mut Ve
     decorators.iter().for_each(|decorator| own.add(*decorator));
     let answer = answer_of(verb, &decorators, method);
     let handler = method.and_then(|method| method.text_of(f.name));
-    let params = method.and_then(|method| method.child(f.parameters)).into_iter().flat_map(|all| all.named_children());
+    let params = method.and_then(|method| method.child(f.parameters)).into_iter().flat_map(Node::named_children);
     let params: Vec<_> = params.filter(|param| param.is_one_of(&[k.required_parameter, k.optional_parameter])).collect();
     let versions = if own.versions.is_empty() { &class.versions } else { &own.versions };
     let guards = |of: &[Declared]| of.iter().map(|declared| declared.guard.clone()).collect::<Vec<_>>();
@@ -517,42 +515,36 @@ pub fn collect_nest_inherited_routes<'t>(index: &Index<'t>, routes: &[Route<'t>]
 ///
 // port: src/extractors/plugins/javascript/routes/nestjs.ts#NEST_GLOBAL_GUARDS@ee1a3fadd922
 fn guards_of_all<'t>(line: u32, given: &str, classes: &[&str]) -> RouteFact<'t> {
-    let data = Writer::text_of(|out| {
-        out.object(|out| {
-            out.key("guards").list(classes, |out, class| {
-                out.object(|out| {
-                    out.key("text").text(&[given, "(", class, ")"].concat());
-                    out.key("policies").list([class], |out, class| out.text(class));
-                });
+    fact("nest-global-guards", line, |out| {
+        out.key("guards").list(classes, |out, class| {
+            out.object(|out| {
+                out.key("text").text(&[given, "(", class, ")"].concat());
+                out.key("policies").list([class], |out, class| out.text(class));
             });
-            out.key("calls").list(classes, |out, class| out.text(&[class, ".canActivate"].concat()));
         });
-    });
-    RouteFact { kind: "nest-global-guards", line, owner: None, data: Json(data) }
+        out.key("calls").list(classes, |out, class| out.text(&[class, ".canActivate"].concat()));
+    })
 }
 
 /// The fact that these interceptors stand around every route.
 ///
 // port: src/extractors/plugins/javascript/routes/nestjs.ts#NEST_GLOBAL_INTERCEPTORS@d86337b963c1
 fn interceptors_of_all<'t>(line: u32, given: &str, classes: &[&str]) -> RouteFact<'t> {
-    let data = Writer::text_of(|out| {
-        out.object(|out| {
-            out.key("middleware").list(classes, |out, class| out.text(&[given, "(", class, ")"].concat()));
-            out.key("calls").list(classes, |out, class| out.text(&[class, ".intercept"].concat()));
-        });
-    });
-    RouteFact { kind: "nest-global-interceptors", line, owner: None, data: Json(data) }
+    fact("nest-global-interceptors", line, |out| {
+        out.key("middleware").list(classes, |out, class| out.text(&[given, "(", class, ")"].concat()));
+        out.key("calls").list(classes, |out, class| out.text(&[class, ".intercept"].concat()));
+    })
 }
 
 /// The calls of a method that the application is told something for all routes with, and the classes that each is given. Only a
 /// file that makes an application has one: a method with this name can be of another class.
 fn told_for_all<'t>(index: &Index<'t>, method: &str) -> Vec<(u32, Vec<&'t str>)> {
-    let (k, f) = (kinds(), fields());
+    let k = kinds();
     if !js_regex!(r"\bNestFactory\b").test(index.text) && !js_regex!(r#"['"]@nestjs\/core['"]"#).test(index.text) {
         return Vec::new();
     }
     let calls = index.of(k.call_expression);
-    let calls = calls.filter(|call| call.child_of(f.function, k.member_expression).is_some_and(|callee| callee.text_of(f.property) == Some(method)));
+    let calls = calls.filter(|call| called_member(*call, method).is_some());
     calls.map(|call| (index.line(call), given(call).filter_map(global_class).collect::<Vec<_>>())).filter(|(_, classes)| !classes.is_empty()).collect()
 }
 
@@ -639,7 +631,7 @@ pub fn collect_nest_app_guards<'t>(index: &Index<'t>, facts: &mut Vec<RouteFact<
 
 // port: src/extractors/plugins/javascript/routes/nestjs.ts#collectNestAppInterceptors@0f18d83ff5b1
 pub fn collect_nest_app_interceptors<'t>(index: &Index<'t>, facts: &mut Vec<RouteFact<'t>>) {
-    for entry in provider_lists(index).into_iter().flat_map(|list| list.named_children()).filter(|entry| entry.is(kinds().object)) {
+    for entry in provider_lists(index).into_iter().flat_map(Node::named_children).filter(|entry| entry.is(kinds().object)) {
         facts.extend(provided_for(entry, "APP_INTERCEPTOR").map(|class| interceptors_of_all(index.line(entry), "APP_INTERCEPTOR", &[class])));
     }
 }

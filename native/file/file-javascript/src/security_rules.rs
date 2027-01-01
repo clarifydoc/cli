@@ -221,6 +221,7 @@ const fn setting(mark: Mark, cwe: &'static str, severity: SecuritySeverity, patt
 }
 
 /// One finding for a file that writes to the console on more than three lines.
+///
 // port: src/extractors/plugins/javascript/meta.ts#consolePostScan@5898f9e92836
 fn console_calls(lines: &[&str]) -> Option<Finding> {
     let mut rows = (0..lines.len()).filter(|row| lines[*row].contains("console.") && js_regex!(r"console\.(log|debug|info)\(").test(lines[*row]));

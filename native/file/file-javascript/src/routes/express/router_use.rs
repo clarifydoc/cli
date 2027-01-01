@@ -10,17 +10,19 @@ use super::middleware::{composed_middleware, guard_of, is_filter, is_guard_hook,
 use super::paths::join_prefix;
 use super::{receiver_name, small, Met, Registered};
 use crate::index::Index;
+use crate::node_utils::each_once;
 use crate::records::{Lines, Route, Text};
+use crate::routes::options::string_value;
 use crate::routes::verb_shapes::is_no_router;
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{called_member, given};
 use crate::shared::route_metadata::{auth_of, filter_of};
 use crate::syntax::{fields, kinds, Steps};
 
-/// Something that is done before the routes of a router that stand behind it.
-struct Before<'t, T> {
+/// The routes that something is done before: those of a router that stand behind it.
+#[derive(Clone)]
+struct Reach<'t> {
     receiver: Text<'t>,
     line: u32,
-    what: T,
     /// The function that it is said in: what is outside of it is not meant.
     scope: Option<Lines>,
     /// The parts of the path that it is for.
@@ -29,9 +31,9 @@ struct Before<'t, T> {
 
 #[derive(Default)]
 struct Uses<'t> {
-    guards: Vec<Before<'t, Guard>>,
-    filters: Vec<Before<'t, String>>,
-    calls: Vec<Before<'t, Vec<Text<'t>>>>,
+    guards: Vec<(Reach<'t>, Guard)>,
+    filters: Vec<(Reach<'t>, String)>,
+    calls: Vec<(Reach<'t>, Vec<Text<'t>>)>,
     /// On which router each is mounted.
     parents: LookupMap<Text<'t>, Text<'t>>,
     /// The last written path at which a router is mounted.
@@ -67,12 +69,11 @@ fn uses_of<'t>(index: &Index<'t>, routes: &[Registered<'t>]) -> Uses<'t> {
 
 impl<'t> Uses<'t> {
     fn read_use(&mut self, index: &Index<'t>, call: Node<'t>, receivers: &LookupSet<Text<'t>>) {
-        let (k, f) = (kinds(), fields());
-        let Some(member) = call.child_of(f.function, k.member_expression).filter(|member| member.text_of(f.property) == Some("use")) else { return };
+        let k = kinds();
+        let Some(member) = called_member(call, "use") else { return };
         let Some(receiver) = receiver_name(member).filter(|receiver| !receiver.is_empty() && !is_no_router(receiver)) else { return };
         let mut given: Vec<Node> = given(call).collect();
         let Some(first) = given.first().copied() else { return };
-        let line = index.line(call);
         let has_path = first.is_one_of(&[k.string, k.template_string]);
         let parts = if has_path { parts_of_scope(first) } else { None };
         let path = match &parts {
@@ -97,15 +98,16 @@ impl<'t> Uses<'t> {
             let is_mount = router_of(*given).is_some() || is_receiver(*given);
             !is_mount && !(has_path && given.is(k.identifier) && is_router_name(index, given.text()))
         });
+        let reach = Reach { receiver, line: index.line(call), scope: None, path: parts };
         let names = named_callees(&before);
         if !names.is_empty() {
-            self.calls.push(Before { receiver: receiver.clone(), line, what: names, scope: None, path: parts.clone() });
+            self.calls.push((reach.clone(), names));
         }
         for given in before {
             if let Some(guard) = guard_of(given) {
-                self.guards.push(Before { receiver: receiver.clone(), line, what: guard, scope: None, path: parts.clone() });
+                self.guards.push((reach.clone(), guard));
             } else if is_filter(given.text()) {
-                self.filters.push(Before { receiver: receiver.clone(), line, what: one_spaced(given.text()).into_owned(), scope: None, path: parts.clone() });
+                self.filters.push((reach.clone(), one_spaced(given.text()).into_owned()));
             }
         }
     }
@@ -114,24 +116,24 @@ impl<'t> Uses<'t> {
     ///
     // port: src/extractors/plugins/javascript/routes/express.ts#collectFastifyHooks@ac09f96109cd
     fn read_hook(&mut self, index: &Index<'t>, call: Node<'t>) {
-        let (k, f) = (kinds(), fields());
-        let Some(member) = call.child_of(f.function, k.member_expression).filter(|member| member.text_of(f.property) == Some("addHook")) else { return };
+        let k = kinds();
+        let Some(member) = called_member(call, "addHook") else { return };
         let mut given = given(call);
         let (Some(name), Some(hook)) = (given.next(), given.next()) else { return };
         let Some(receiver) = receiver_name(member).filter(|receiver| !receiver.is_empty()) else { return };
-        if !name.is(k.string) || !is_guard_hook(strip_quotes(name.text())) {
+        if !string_value(name).is_some_and(is_guard_hook) {
             return;
         }
         let functions = [k.arrow_function, k.function_expression, k.function_declaration, k.method_definition, k.generator_function];
         let scope =
             call.around().find(|around| around.is_one_of(&functions)).map(|around| Lines { line: index.line(around), end_line: index.end_line(around) });
-        let line = index.line(call);
+        let reach = Reach { receiver, line: index.line(call), scope, path: None };
         let names = named_callees(&[hook]);
         if !names.is_empty() {
-            self.calls.push(Before { receiver: receiver.clone(), line, what: names, scope, path: None });
+            self.calls.push((reach.clone(), names));
         }
         if let Some(guard) = guard_of(hook) {
-            self.guards.push(Before { receiver, line, what: guard, scope, path: None });
+            self.guards.push((reach, guard));
         }
     }
 
@@ -155,14 +157,13 @@ impl<'t> Uses<'t> {
             }
             Some([full.to_string(), path])
         };
-        let is_before = |receiver: &Text, before: u32, scope: Option<Lines>, path: Option<&[&str]>| {
-            before < line
-                && scope.is_none_or(|scope| scope.line <= line && line <= scope.end_line)
-                && routers.contains(&receiver)
-                && path.is_none_or(|parts| covers(parts, seen_by(receiver).as_ref().map(|paths| &paths[..]), is_mount))
+        let is_before = |reach: &Reach| {
+            reach.line < line
+                && reach.scope.is_none_or(|scope| scope.line <= line && line <= scope.end_line)
+                && routers.contains(&&reach.receiver)
+                && reach.path.as_ref().is_none_or(|parts| covers(parts, seen_by(&reach.receiver).as_ref().map(|paths| &paths[..]), is_mount))
         };
-        let inherited: Vec<Guard> =
-            self.guards.iter().filter(|one| is_before(&one.receiver, one.line, one.scope, one.path.as_deref())).map(|one| one.what.clone()).collect();
+        let inherited: Vec<Guard> = self.guards.iter().filter(|(reach, _)| is_before(reach)).map(|(_, guard)| guard.clone()).collect();
         let is_guard = |step: &Text| met.guards.iter().any(|guard| guard.text == *step);
         let own: Vec<Guard> = route.middleware.iter().filter(|step| !is_guard(step)).map(|step| Guard::of(&**step)).collect();
         route.middleware.splice(0..0, inherited.iter().map(|guard| Text::from(guard.text.clone())));
@@ -176,8 +177,8 @@ impl<'t> Uses<'t> {
             route.params = std::mem::take(&mut met.params);
             met.set("params");
         }
-        let outer = self.filters.iter().filter(|one| is_before(&one.receiver, one.line, one.scope, one.path.as_deref()));
-        let outer = outer.map(|one| (Guard::of(&*one.what), true));
+        let outer = self.filters.iter().filter(|(reach, _)| is_before(reach));
+        let outer = outer.map(|(_, text)| (Guard::of(&**text), true));
         route.filters = outer.chain(own.into_iter().map(|step| (step, false))).filter_map(|(step, inherited)| filter_of(step, inherited)).collect();
         if !route.filters.is_empty() {
             met.set("filters");
@@ -185,13 +186,8 @@ impl<'t> Uses<'t> {
         if is_mount {
             return;
         }
-        let mut calls: Vec<Text> = Vec::new();
-        let outer = self.calls.iter().filter(|one| is_before(&one.receiver, one.line, one.scope, one.path.as_deref()));
-        for name in outer.flat_map(|one| &one.what).chain(&route.middleware_calls) {
-            if !calls.contains(name) {
-                calls.push(name.clone());
-            }
-        }
+        let outer = self.calls.iter().filter(|(reach, _)| is_before(reach));
+        let calls = each_once(outer.flat_map(|(_, names)| names).chain(&route.middleware_calls).cloned());
         if !calls.is_empty() {
             route.middleware_calls = calls;
             met.set("middlewareCalls");
@@ -211,14 +207,14 @@ fn is_router_name(index: &Index, name: &str) -> bool {
 ///
 // port: src/extractors/plugins/javascript/routes/express.ts#rootPath@93800d34fea9
 fn is_root(given: Node) -> bool {
-    given.is(kinds().string) && matches!(strip_quotes(given.text()), "" | "/" | "*" | "/*")
+    matches!(string_value(given), Some("" | "/" | "*" | "/*"))
 }
 
 /// The parts of a path that something is used for: `use("/coach/*", …)`. Nothing where it is not a written one, or is the root.
 ///
 // port: src/extractors/plugins/javascript/routes/express.ts#scopeSegments@0d38fcb3341a
 fn parts_of_scope<'t>(given: Node<'t>) -> Option<Vec<&'t str>> {
-    let path = Some(given).filter(|given| given.is(kinds().string)).map(|given| strip_quotes(given.text()))?;
+    let path = string_value(given)?;
     if path.contains(['\\', '(', ')', '?', '+', '[', ']', '{', '}', '$']) {
         return None;
     }

@@ -1,11 +1,12 @@
 //! What runs before each page and endpoint of Astro, `src/middleware.ts`. It is a guard if it checks the caller.
 
-use crate::node_utils::is_name;
 use js_regex::js_regex;
-use model::{trim, Writer};
+use model::trim;
 
+use super::fact;
 use crate::index::Index;
-use crate::records::{Json, RouteFact};
+use crate::node_utils::is_name;
+use crate::records::RouteFact;
 use crate::routes::file_routes::Place;
 use crate::shared::guard_words::names_caller_check;
 
@@ -49,10 +50,7 @@ pub fn astro_middleware_fact<'t>(index: &Index<'t>, place: Place) -> Option<Rout
     if !is_middleware || !checks_caller(index.text) {
         return None;
     }
-    let data = Writer::text_of(|out| {
-        out.object(|out| out.key("guard").object(|out| out.key("text").text("onRequest")));
-    });
-    Some(RouteFact { kind: "astro-middleware", line: 1, owner: None, data: Json(data) })
+    Some(fact("astro-middleware", 1, |out| out.key("guard").object(|out| out.key("text").text("onRequest"))))
 }
 
 #[cfg(test)]

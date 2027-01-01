@@ -19,6 +19,7 @@ use super::path_helpers::{enclosing_function, is_no_helper, is_router_argument, 
 use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::{Json, Route, RouteFact, Text};
+use crate::shared::node_helpers::given;
 use crate::syntax::{fields, kinds, Steps};
 
 /// Where a router of this file is mounted.
@@ -54,13 +55,7 @@ pub fn collect_router_calls<'r, 't: 'r>(index: &Index<'t>, mounts: impl Iterator
         if !name.is_some_and(|name| !name.is_empty() && !is_no_helper(name) && method_of(&small(name)).is_none()) {
             continue;
         }
-        let given: Vec<&str> = call
-            .child(f.arguments)
-            .into_iter()
-            .flat_map(|list| list.named_children())
-            .filter(|given| given.is(k.identifier))
-            .map(|given| given.text())
-            .collect();
+        let given: Vec<&str> = given(call).filter(|given| given.is(k.identifier)).map(|given| given.text()).collect();
         if !given.iter().any(|given| mounted.contains_key(given) || made.has_app(given) || is_router_argument(given)) {
             continue;
         }

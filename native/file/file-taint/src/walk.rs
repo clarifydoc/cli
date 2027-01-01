@@ -239,6 +239,12 @@ struct Level<'a> {
     then: Then<'a>,
 }
 
+impl<'a> Level<'a> {
+    fn of(parts: Vec<Part<'a>>, then: Then<'a>) -> Self {
+        Level { left: parts.into_iter(), scoped: Vec::new(), then }
+    }
+}
+
 enum Then<'a> {
     Nothing,
     /// The names that the parameters of a function hid in it are what they were.
@@ -339,14 +345,7 @@ impl<'a> Follower<'_, 'a> {
     }
 
     fn holds_file_name(&self, value: Part<'a>) -> bool {
-        let mut left = vec![value];
-        while let Some(part) = left.pop() {
-            if self.spec.call(part).is_some() && self.leaves_file_name(part.text()) {
-                return true;
-            }
-            left.extend(part.named().into_iter().rev());
-        }
-        false
+        value.all_named().any(|part| self.spec.call(part).is_some() && self.leaves_file_name(part.text()))
     }
 
     /// Whether the text that an expression puts together begins with something that is not of the request, and that says the
@@ -522,7 +521,7 @@ impl<'a> Follower<'_, 'a> {
         let scoped = if self.spec.conditionals().contains(&kind) { self.check(node) } else { Vec::new() };
         if let Some(assignment) = self.spec.assignment(node) {
             // The calls in the value come before the names have it.
-            return Some(Level { left: vec![assignment.value].into_iter(), scoped: Vec::new(), then: Then::Assigned(assignment, node.line()) });
+            return Some(Level::of(vec![assignment.value], Then::Assigned(assignment, node.line())));
         }
         self.call(node);
         Some(Level { left: node.named().into_iter(), scoped, then: Then::Nothing })
@@ -560,7 +559,7 @@ impl<'a> Follower<'_, 'a> {
         let is_own = |name: &str| own.iter().any(|parameter| is_of(name, parameter));
         let ways = self.ways.0.extract_if(.., |(name, _)| is_own(name)).collect();
         let cleared = self.cleared.extract_if(.., |name| is_own(name)).collect();
-        Some(Level { left: inner.named().into_iter(), scoped: Vec::new(), then: Then::Shown(Hidden { own, ways, cleared }) })
+        Some(Level::of(inner.named(), Then::Shown(Hidden { own, ways, cleared })))
     }
 
     fn show(&mut self, hidden: Hidden<'a>) {
@@ -645,7 +644,7 @@ impl<'a> Follower<'_, 'a> {
             }
             scoped.reads.iter().for_each(|read| add(&mut self.checked, read));
         }
-        Level { left: vec![child].into_iter(), scoped: Vec::new(), then: Then::Uncleared(child, before) }
+        Level::of(vec![child], Then::Uncleared(child, before))
     }
 
     /// What was cleared in a branch only is as it was behind it, unless the branch gave a name another value.
