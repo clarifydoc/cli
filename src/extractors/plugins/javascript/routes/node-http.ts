@@ -100,32 +100,38 @@ function unwrap(node: Node): Node {
   return n;
 }
 
+/** The signs a string may have before the rest of its parts is left unread. No path is that long. */
+const LONGEST_TEXT = 16_384;
+
 /** A string the file states: a literal, a template whose holes are file constants, a `+` of those, or a constant. */
 function resolveString(node: Node, consts: ReadonlyMap<string, string>): string | null {
-  const n = unwrap(node);
-  if (n.type === "string") return stripQuotes(n.text);
-  if (n.type === "identifier") return consts.get(n.text) ?? null;
-  if (n.type === "template_string") {
-    let out = "";
-    for (const part of n.namedChildren) {
-      if (part.type === "template_substitution") {
-        const inner = part.namedChildren[0];
-        const v = inner ? resolveString(inner, consts) : null;
-        if (v === null) return null;
-        out += v;
-      } else if (part.type === "string_fragment") out += part.text;
-      else if (part.type !== "comment") return null;
-    }
-    return out;
+  let out = "";
+  // The parts that are still to be read, the next one last.
+  const waiting: Node[] = [node];
+  for (let next = waiting.pop(); next; next = waiting.pop()) {
+    const n = unwrap(next);
+    if (n.type === "string") out += stripQuotes(n.text);
+    else if (n.type === "string_fragment") out += n.text;
+    else if (n.type === "identifier") {
+      const held = consts.get(n.text);
+      if (held === undefined) return null;
+      out += held;
+    } else if (n.type === "template_string") {
+      const parts = n.namedChildren.filter((p) => p.type !== "comment").reverse();
+      for (const p of parts) {
+        const part = p.type === "template_substitution" ? p.namedChildren[0] : p.type === "string_fragment" ? p : null;
+        if (!part) return null;
+        waiting.push(part);
+      }
+    } else if (n.type === "binary_expression" && n.childForFieldName("operator")?.text === "+") {
+      const l = n.childForFieldName("left");
+      const r = n.childForFieldName("right");
+      if (!l || !r) return null;
+      waiting.push(r, l);
+    } else return null;
+    if (waiting.length > 0 && out.length > LONGEST_TEXT) return null;
   }
-  if (n.type === "binary_expression" && n.childForFieldName("operator")?.text === "+") {
-    const l = n.childForFieldName("left");
-    const r = n.childForFieldName("right");
-    const a = l ? resolveString(l, consts) : null;
-    const b = r ? resolveString(r, consts) : null;
-    return a !== null && b !== null ? a + b : null;
-  }
-  return null;
+  return out;
 }
 
 /** String constants of the file; a name declared more than once (anywhere) is dropped. */

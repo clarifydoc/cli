@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { ClassInfo, PropertyInfo } from "../../../types/analysis.js";
 import { stripQuotes } from "../../shared/node-helpers.js";
+import { ownValue } from "../../shared/own-value.js";
 
 /**
  * zod schemas as the request types they validate.
@@ -137,6 +138,9 @@ type Dialect = "zod" | "joi" | "yup" | "typebox";
 
 const literalOf = (v: Node): string | null => (v.type === "string" ? `'${stripQuotes(v.text)}'` : v.type === "number" || v.type === "true" || v.type === "false" ? v.text : null);
 
+/** What a field of joi or yup holds, by the call that begins it; `any()` and `mixed()` say nothing. */
+const JOI_TYPES: Readonly<Record<string, string>> = { string: "string", number: "number", boolean: "boolean", bool: "boolean", date: "Date", binary: "string" };
+
 class ZodReader {
   readonly classes: ClassInfo[] = [];
   constructor(private readonly ns: ReadonlySet<string>, private readonly dialect: Dialect = "zod") {}
@@ -219,7 +223,7 @@ class ZodReader {
         this.objectClass(owner, obj, -1);
         type = owner;
       } else type = "Record<string, unknown>";
-    } else type = { string: "string", number: "number", boolean: "boolean", bool: "boolean", date: "Date", binary: "string", any: "unknown", mixed: "unknown" }[head.name] ?? "unknown";
+    } else type = ownValue(JOI_TYPES, head.name) ?? "unknown";
     return { type: nullable ? `${type} | null` : type, optional };
   }
 

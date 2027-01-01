@@ -101,7 +101,7 @@ fn chain_of(end: Node<'_>) -> Option<Chain<'_>> {
 
 /// Puts what the chains of the file say into the routes that were read, and adds those of its resources.
 ///
-// port: src/extractors/plugins/javascript/routes/adonis.ts#extractAdonisChains@17903e5be573
+// port: src/extractors/plugins/javascript/routes/adonis.ts#extractAdonisChains@92857ab07c15
 pub fn extract_adonis_chains<'t>(index: &Index<'t>, routes: &mut Vec<Route<'t>>) {
     let (k, f) = (kinds(), fields());
     let is_last = |call: &Node<'t>| call.parent().is_none_or(|parent| !parent.is(k.member_expression) || parent.child(f.object) != Some(*call));
@@ -150,7 +150,8 @@ fn apply<'t>(index: &Index<'t>, root: Root, step: &Step<'t>, routes: &mut [Route
                 routes[at].path = join_prefix(prefix, &routes[at].path).into();
             }
         }
-        ("where", Some(name)) => {
+        // What a path can call a parameter. `.where("(", …)` names none.
+        ("where", Some(name)) if js_regex!(r"^\w+$").test(name) => {
             let Some(of) = step.given.get(1).and_then(|matcher| type_of_matcher(matcher.text())) else { return };
             let Ok(part) = dynamic(&[":", name, r"\b"].concat(), "") else { return };
             for &at in targets {

@@ -242,6 +242,43 @@ describe("Express routes — routers mounted in their own file", () => {
   });
 });
 
+describe("Express routes — routers mounted in a circle and many times over", () => {
+  const head = "const app = express();\n";
+
+  it("a router used on itself, and two used on each other, keep their routes", async () => {
+    const own = await fullRoutesOf(`${head}const clubs = Router();\nclubs.use("/clubs", checkSeason, clubs);\nclubs.get("/list", list);`);
+    expect(own.filter((r) => !r.mount).map((r) => r.path)).toEqual(["/list"]);
+    const alone = await fullRoutesOf(`${head}app.use("/clubs", store, app);\napp.get("/clubs/list", list);`);
+    expect(alone.filter((r) => !r.mount).map((r) => [r.path, r.middlewareCalls])).toEqual([["/clubs/list", ["store"]]]);
+    const both = await fullRoutesOf(`${head}const clubs = Router(), cars = Router();\nclubs.get("/one", list);\ncars.get("/two", list);\nclubs.use("/cars", cars);\ncars.use("/clubs", clubs);`);
+    expect(both.map((r) => r.path)).toEqual(["/cars/clubs/one", "/cars/two"]);
+  });
+
+  it("the ways to one router are followed up to 4,096", async () => {
+    // Each of the routers in a row is mounted twice on the next: one more doubles the ways.
+    const row = (n: number) => {
+      const routers = Array.from({ length: n }, (_, i) => `r${i + 1}.use("/a", r${i}); r${i + 1}.use("/b", r${i});`);
+      return fullRoutesOf(`${head}r0.get("/clubs", list);\n${routers.join("\n")}`);
+    };
+    expect(await row(11)).toHaveLength(2048);
+    const full = await row(12);
+    expect(full).toHaveLength(4096);
+    expect(full.at(-1)!.path).toBe(`${"/b".repeat(12)}/clubs`);
+    const more = await row(30);
+    expect(more).toHaveLength(4096);
+    expect(more[1]!.path).toBe(`/b${"/a".repeat(29)}/clubs`);
+    // 17 ways to a router that is mounted 241 times are 4,097.
+    const uneven = `${head}${Array.from({ length: 17 }, (_, i) => `cups.use("/m${i}", clubs);`).join("\n")}\n${Array.from({ length: 241 }, (_, i) => `app.use("/q${i}", cups);`).join("\n")}`;
+    const paths = (await fullRoutesOf(`${head}clubs.get("/list", list);\n${uneven}`)).map((r) => r.path);
+    expect([paths.length, paths.at(-1)]).toEqual([4096, "/q239/m16/list"]);
+  });
+
+  it("a row of 8,000 routers, each mounted on the next, is followed to its end", async () => {
+    const row = Array.from({ length: 8000 }, (_, i) => `r${i + 1}.use("/a", r${i});`).join("\n");
+    expect((await fullRoutesOf(`${head}r0.get("/clubs", list);\n${row}`)).map((r) => r.path)).toEqual([`${"/a".repeat(8000)}/clubs`]);
+  });
+});
+
 describe("Express routes — a router that only mounts routers", () => {
   it("composes the whole chain", async () => {
     const routes = await fullRoutesOf(`

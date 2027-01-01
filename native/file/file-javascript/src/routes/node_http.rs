@@ -234,10 +234,12 @@ fn file_constants<'t>(index: &Index<'t>) -> Constants<'t> {
 
 /// A text that the file states: a literal, a constant, and what `+` and a template put together of those.
 ///
-// port: src/extractors/plugins/javascript/routes/node-http.ts#resolveString@2e84b66c26b4
+// port: src/extractors/plugins/javascript/routes/node-http.ts#resolveString@d3e0674eb7f4
 fn resolve_string<'t>(node: Node<'t>, constants: &Constants<'t>) -> Option<Text<'t>> {
     let (k, f, m) = (kinds(), fields(), more::kinds());
     let mut whole: Option<Text> = None;
+    // Units of UTF-16, as TypeScript counts them.
+    let mut length = 0;
     let mut waiting = vec![node];
     while let Some(node) = waiting.pop() {
         let node = unwrap_parenthesized(node)?;
@@ -264,6 +266,7 @@ fn resolve_string<'t>(node: Node<'t>, constants: &Constants<'t>) -> Option<Text<
         } else {
             return None;
         };
+        length += part.encode_utf16().count();
         whole = Some(match whole {
             Some(whole) if part.is_empty() => whole,
             Some(whole) if !whole.is_empty() => {
@@ -273,7 +276,7 @@ fn resolve_string<'t>(node: Node<'t>, constants: &Constants<'t>) -> Option<Text<
             }
             _ => part,
         });
-        if !waiting.is_empty() && whole.as_ref().is_some_and(|whole| whole.len() > LONGEST_TEXT) {
+        if !waiting.is_empty() && length > LONGEST_TEXT {
             return None;
         }
     }

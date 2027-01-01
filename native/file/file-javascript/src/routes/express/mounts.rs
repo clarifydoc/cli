@@ -195,7 +195,7 @@ impl<'t> Mounts<'_, 't> {
 /// `const api = Router(); api.get("/users", …); app.use("/api", api)`: the routes of `api` get the prefix and the guards of each
 /// of its mounts, and the mounts go.
 ///
-// port: src/extractors/plugins/javascript/routes/express.ts#composeLocalMounts@d0a8ebdd2356
+// port: src/extractors/plugins/javascript/routes/express.ts#composeLocalMounts@f045358607a7
 fn compose_local_mounts(routes: Vec<Registered<'_>>) -> Vec<Registered<'_>> {
     let receivers: LookupSet<Text> = routes.iter().filter_map(|registered| registered.met.receiver.clone()).collect();
     let mut of: LookupMap<Text, Vec<usize>> = LookupMap::default();

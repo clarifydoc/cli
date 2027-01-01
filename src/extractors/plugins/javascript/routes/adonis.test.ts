@@ -68,6 +68,15 @@ router.get('/clubs', [ClubsController, 'index'])`);
     expect(rows(await routesOf("const r = await api.get('/clubs/export', 'blob')"))).toEqual([]);
   });
 
+  it("a .where() whose name is no pattern, and a path with no parameter in it, say nothing", async () => {
+    const routes = await routesOf(`${head}
+router.get('/clubs/:id', [ClubsController, 'show']).where('(', /\\d+/).where('id', /\\d+/)
+router.get('/cups/:id', [ClubsController, 'cup']).where('[', /\\d+/)
+router.get('/cars/:-id', [ClubsController, 'car']).where('-id', /\\d+/)`);
+    expect(routes.map((r) => [r.path, r.params?.map((p) => `${p.name}:${p.type}`)])).toEqual([["/clubs/:id", ["id:number"]], ["/cups/:id", undefined], ["/cars/:-id", undefined]]);
+    expect(routes.map((r) => "params" in r)).toEqual([true, false, false]);
+  });
+
   it("types a parameter by its .where() matcher and keeps the path", async () => {
     const routes = await routesOf(`${head}
 router.get('/clubs/:id', [ClubsController, 'show']).where('id', router.matchers.number())

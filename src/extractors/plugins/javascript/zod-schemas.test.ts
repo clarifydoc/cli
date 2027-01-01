@@ -85,6 +85,16 @@ const body = Joi.object({ n: Joi.number() });`))).toEqual(["body: n?:number"]);
   });
 });
 
+describe("schemas of names that every object has", () => {
+  it.each(["toString", "constructor", "valueOf", "hasOwnProperty", "__proto__"])("Joi and yup say nothing of a type for %s()", async (name) => {
+    const fields = `{ a: Joi.${name}(), b: Joi.${name}().allow(null).required(), c: Joi.array().items(Joi.${name}()), d: Joi.string() }`;
+    const types = ["a:unknown", "b:unknown | null", "c:unknown[]", "d:string"];
+    const told = (all: Awaited<ReturnType<typeof schemasOf>>) => all.flatMap((c) => c.properties.map((p) => `${p.name}:${p.type}`));
+    expect(told(await schemasOf(`import Joi from "joi";\nconst club = Joi.object(${fields});`))).toEqual(types);
+    expect(told(await schemasOf(`import * as Joi from "yup";\nconst club = Joi.object(${fields.replace("allow(null)", "nullable()").replace("items", "of")});`))).toEqual(types);
+  });
+});
+
 describe("drizzle-zod schemas", () => {
   const tables = `import { pgTable, serial, text, varchar, integer, timestamp, boolean, uuid } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema, createUpdateSchema } from "drizzle-zod";

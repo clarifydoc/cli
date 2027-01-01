@@ -46,7 +46,7 @@ fn is_options_object(node: Node<'_>) -> bool {
 
 /// The shape of an object, also of one that a name holds or that `JSON.stringify` is given.
 ///
-// port: src/extractors/plugins/javascript/data-sources.ts#bodySchema@fd8219cb2bf7
+// port: src/extractors/plugins/javascript/data-sources.ts#bodySchema@486c4f975f06
 pub fn body_schema<'t>(index: &Index<'t>, node: Node<'t>, depth: u32) -> Option<Schema<'t>> {
     let (k, f) = (kinds(), fields());
     if depth > MOST_NESTED {

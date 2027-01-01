@@ -2660,8 +2660,9 @@ function bodySchema(n: Node, depth = 0): JsonSchemaNode | null {
   if (depth > 4) return {};
   let v: Node = n;
   while (v.type === "parenthesized_expression" || v.type === "as_expression" || v.type === "satisfies_expression" || v.type === "non_null_expression") {
-    v = v.namedChild(0) ?? v;
-    if (v === n) break;
+    const inner = v.namedChild(0);
+    if (!inner) return null;
+    v = inner;
   }
   if (v.type === "call_expression" && v.childForFieldName("function")?.text === "JSON.stringify") {
     const inner = v.childForFieldName("arguments")?.namedChildren[0];

@@ -1158,6 +1158,9 @@ describe("the addresses, answers and values of a script", () => {
 
 /** Files whose classes, stores, components and objects have members. */
 const MEMBERS: Record<string, string[]> = {
+  "schemas.js": [
+    "const Joi = require('joi');", "const kit = Joi.object({ a: Joi.toString(), b: Joi.constructor().allow(null).required(), c: Joi.array().items(Joi.__proto__()), d: Joi.any(), e: Joi.string().valid('home', 'away'), deep: Joi.object({ size: Joi.number() }) });",
+  ],
   "classes.ts": [
     "/** Buys and sells players. It is the only one that does. */",
     "@Injectable({ scope: 'é🏆' })",
@@ -1279,6 +1282,12 @@ describe("the members of classes, stores and objects in a script", () => {
       "Match interface play() score end onEnd", "Club interface sign() sell() name sell", "Stand enum North South East West", "Pitch Turf wet()", "Pitch.Line Mark interface width", "Pitch.Line Kind enum Goal", "Outer Shown",
     ]);
     expect(await functions("types.ts")).toEqual(["Pitch.mow: cut", "Pitch.roll: press"]);
+  });
+
+  it("are those of a schema", async () => {
+    expect((await of("schemas.js")).classes.map(({ name, properties }) => [name, ...properties.map((property) => `${property.name}: ${property.type}`)])).toEqual([
+      ["kit_deep", "size: number"], ["kit", "a: unknown", "b: unknown | null", "c: unknown[]", "d: unknown", "e: 'home' | 'away'", "deep: kit_deep"],
+    ]);
   });
 
   it("are those given to a prototype and to the services of AngularJS", async () => {
@@ -1510,6 +1519,14 @@ const SERVERS: Record<string, Record<string, string[]>> = {
       "const app = express();", "function setup() { app.use('/clubs', clubs); app.use('/cars', requireCoach, garage); app.use(fans.router); }",
       "for (const [path, router] of Object.entries({ '/a': clubs, '/b': garage })) app.use(path, router);", "[clubs, garage].forEach((router) => app.use('/each', router));", "export const createApp = () => { const inner = express(); inner.use('/in', clubs); return inner; };",
     ],
+    // Routers that are used on themselves and on each other, and one that is reached in more ways than are followed.
+    "express/circle.ts": [
+      "const app = express(), clubs = Router(), cars = Router(), own = Router();", "clubs.get('/one', list); cars.get('/two', list); own.get('/three', list);",
+      "clubs.use('/cars', requireFan, cars);", "cars.use('/clubs', requireCoach, clubs);", "own.use('/own', checkSeason, own);", "app.use('/own', store, app);", "app.get('/own/four', list);",
+    ],
+    "express/many.ts": [
+      "const app = express(), club = Router(), cup = Router();", "club.get('/a', list);", ...Array.from({ length: 17 }, (_, at) => `cup.use('/m${at}', club);`), ...Array.from({ length: 241 }, (_, at) => `app.use('/q${at}', cup);`),
+    ],
     "express/plugin.ts": ["export default function (app: Express, config) {", "  app.get('/a', config.show);", "  app.post('/b', multer().single('crest'), (req, res, next) => next());", "}", "export class League { constructor(private app) { this.app.get('/c', this.list.bind(this)); this.router.get('/d', this.list); this.router.use(this.guard.check); } }"],
     "express/chained.ts": ["export default Router().use(clubs).use('/x', players).get('/y', list);", "const r = express.Router().use(checkSession).get('/z', list);", "module.exports = express.Router().use('/w', w);"],
     "express/requests.ts": [
@@ -1548,6 +1565,10 @@ const SERVERS: Record<string, Record<string, string[]>> = {
     ],
   },
   adonisjs: {
+    "start/names.ts": [
+      "import router from '@adonisjs/core/services/router';", "router.get('/clubs/:id', show).where('(', /\\d+/).where('i.', /\\d+/);", "router.get('/cups/:id/:kit', show).where('id|kit', /\\d+/).where('kit', /\\d+/);",
+      "router.get('/cars/:-id', show).where('-id', /\\d+/);",
+    ],
     "start/routes.ts": [
       "import router from '@adonisjs/core/services/router';", "import { middleware } from './kernel';", "const ClubsController = () => import('#controllers/clubs_controller');",
       "router.get('/', [ClubsController, 'index']).as('home').use(middleware.auth());", "router.post('/clubs/:id', '#controllers/clubs_controller.store').where('id', router.matchers.number());", "router.get('/fans/:id/:kit', async ({ params }) => params.id).where('id', /^[0-9]+$/).where('kit', { match: /^[a-z]+$/ });",
@@ -1564,6 +1585,10 @@ const SERVERS: Record<string, Record<string, string[]>> = {
     ],
     "node/function.js": ["export function plain(req, res) { if (req.method === 'GET' && req.url === '/plain') return list(); if (req.url === '/no') no(); }", "class League { serve(a, req) { if (req.method === 'POST') { if (url === `/deep`) deep(); } } }", "const all = (req) => { if (req.method === 'GET' && req.method === 'POST' && pathname === '/never') x(); if (!(req.method === 'GET') && pathname === '/not') x(); if (pathname === '/a' || pathname === '/b') x(); };"],
     "node/typed.ts": ["export function typed(req: IncomingMessage, res: ServerResponse) { if (req.method === 'GET' && req.url === '/typed') return list(); }"],
+    "node/doubled.js": [
+      "const http = require('http'), a0 = '/é🏆';", ...Array.from({ length: 40 }, (_, at) => `const a${at + 1} = ${at % 2 ? `a${at} + a${at}` : `\`\${a${at}}\${a${at}}\``};`), `const b0 = '/${"é".repeat(16_383)}', b1 = b0 + '/a', c0 = '/${"é".repeat(16_384)}', c1 = c0 + '/a';`,
+      "http.createServer((req, res) => {", "  if (req.url === a1) one();", "  if (req.url === a13) last();", "  if (req.url === a14) none();", "  if (req.url === b1 || req.url === b1) none();", "  if (req.url === b1) two();", "  if (req.url === c1) none();", "  if (req.url === c0) three();", "  if (req.url === '/b' + c0) four();", "});",
+    ],
     "node/table.ts": [
       "const PRE = '/api';", "const routes: Row[] = [", "  { method: 'GET', path: '/clubs', handler: listClubs },", "  { method: 'POST', path: PRE + '/clubs', handler: async (req) => { add(await read(req)); } },", "  { method: 'DELETE', path: `${PRE}/clubs/:id`, handler: kit.drop },", "  { method: 'GET', path: name, handler: no }, { path: '/no' }, ...more,", "];", "const rows = [{ method: 'GET', path: '/rows', handler() { rows(); } }];",
       "export async function serve(req, res) {", "  const { pathname } = new URL(req.url);", "  const route = routes.find((route) => route.method === req.method && route.path === pathname);", "  if (route) await route.handler(req, res);", "  for (const row of rows) { if (row.method == req.method && pathname == row.path) row.handler(req); }", "}",
@@ -1592,6 +1617,8 @@ describe("the routes of a server in a script", () => {
 
   it("stand where their routers are mounted", async () => {
     expect(await routes("express", "express/mounted-last.ts")).toEqual(["GET /api/v1/clubs list", "GET /two/v1/clubs list", "GET /api/cars list", "GET /two/cars list"]);
+    expect((await routes("express", "express/circle.ts")).filter((route) => !route.startsWith("USE"))).toEqual(["GET /cars/clubs/one list", "GET /cars/two list", "GET /three list", "GET /own/four list"]);
+    expect((await routes("express", "express/many.ts")).slice(4_094)).toEqual(["GET /q238/m16/a list", "GET /q239/m16/a list"]);
     expect(await routes("koa", "koa/server.js")).toEqual(["GET /garages/:id -", "POST /cars add"]);
     expect(await routes("hapi", "hapi/server.js")).toEqual([
       "GET /clubs/{id?} -", "PUT /clubs club.save", "POST /clubs club.save", "GET /open open", "GET /try open", "GET /cups list", "USE /all require('./goals')", "USE /all kits",
@@ -1607,6 +1634,7 @@ describe("the routes of a server in a script", () => {
     expect(await routes("none", "node/listener.js")).toEqual([
       "GET /api/clubs -", "PUT /api/cars -", "PATCH /api/cars -", "ALL /fans -", "POST /goals -", "POST /cups/{param} -", "ALL /one -", "ALL /api -", "GET /serve -",
     ]);
+    expect((await routes("none", "node/doubled.js")).map((route) => route.length)).toEqual([14, 32_774, 16_392, 16_391, 16_393]);
     expect(await routes("none", "node/table.ts")).toEqual(["GET /clubs listClubs", "DELETE /api/clubs/:id drop"]);
   });
 

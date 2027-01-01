@@ -60,6 +60,9 @@ function chainOf(node: Node): Chain | null {
   return null;
 }
 
+/** What a path can call a parameter. `.where("(", …)` names none. */
+const PARAM_NAME = /^\w+$/;
+
 const lineOf = (n: Node) => n.startPosition.row + 1;
 
 export function extractAdonisChains(root: Node, routes: RouteInfo[]): void {
@@ -99,6 +102,7 @@ export function extractAdonisChains(root: Node, routes: RouteInfo[]): void {
         const type = nameArg?.type === "string" && matcher ? matcherType(matcher.text) : null;
         if (type) {
           const name = stripQuotes(nameArg!.text);
+          if (!PARAM_NAME.test(name)) continue;
           for (const r of rows) {
             if (!new RegExp(`:${name}\\b`).test(r.path)) continue;
             r.params ??= [...r.path.matchAll(/:(\w+)/g)].map((m) => ({ name: m[1]!, type: null, binding: "route" as const, inferred: true }));

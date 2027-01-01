@@ -58,6 +58,28 @@ http.createServer((req, res) => {
   });
 });
 
+describe("a path that the constants of a file put together", () => {
+  const server = (constants: string, path: string) => routesOf(`${constants}\nhttp.createServer((req, res) => { if (req.url === ${path}) list(res); });`);
+  const doubled = (times: number, next: (name: string) => string) => Array.from({ length: times }, (_, i) => `const a${i + 1} = ${next(`a${i}`)};`).join("\n");
+
+  it("is followed where other constants are doubled again and again", async () => {
+    expect(rows(await server(`const a0 = "/cup";\n${doubled(400, (a) => `${a} + ${a}`)}`, "a1"))).toEqual(["ALL /cup/cup"]);
+    expect(rows(await server(`const a0 = "/cup";\n${doubled(400, (a) => `\`\${${a}}\${${a}}\``)}`, "a1"))).toEqual(["ALL /cup/cup"]);
+  });
+
+  it("is given up once more comes behind 16,384 signs", async () => {
+    const long = (signs: number) => `const club = "/${"é".repeat(signs - 1)}";`;
+    for (const signs of [16_383, 16_384]) expect((await server(long(signs), 'club + "/a"'))[0]!.path).toHaveLength(signs + 2);
+    expect(await server(long(16_385), 'club + "/a"')).toEqual([]);
+    expect((await server(long(16_385), "club"))[0]!.path).toHaveLength(16_385);
+    expect((await server(long(16_385), '"/a" + club'))[0]!.path).toHaveLength(16_387);
+  });
+
+  it("is read from a sum of many parts", async () => {
+    expect((await server("", `"/a"${' + ("b")'.repeat(600)}`))[0]!.path).toBe(`/a${"b".repeat(600)}`);
+  });
+});
+
 describe("route modules dispatched from another file", () => {
   it("reads a verb and a path compared in a module without createServer", async () => {
     const routes = await routesOf(`

@@ -289,7 +289,7 @@ impl<'n, 't> Reader<'n, 't> {
 
     /// Joi and yup. A field can be left out unless it is said to be needed.
     ///
-    // port: src/extractors/plugins/javascript/zod-schemas.ts#ZodReader.joiField@f0e966665bc4
+    // port: src/extractors/plugins/javascript/zod-schemas.ts#ZodReader.joiField@5aee6813d6ae
     fn joi_field(&mut self, head: &Step<'t>, rest: &[Step<'t>], owner: &str) -> Field<'t> {
         let first_of = |name: &str| rest.iter().find(|step| step.name == name);
         let mut allowed: Vec<Text> = std::iter::once(head)

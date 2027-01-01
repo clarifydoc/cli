@@ -655,7 +655,8 @@ export function applyRouterLevelGuards(root: Node, routes: RouteInfo[], sourceTe
     routeMeta.delete(route);
     const recvChain = new Set<string>();
     if (meta.receiver) {
-      for (let r: string | undefined = meta.receiver; r; r = routerParent.get(r)) recvChain.add(r);
+      // A router used on itself, and routers used on each other, have no outermost one.
+      for (let r: string | undefined = meta.receiver; r && !recvChain.has(r); r = routerParent.get(r)) recvChain.add(r);
     }
     // The route's path as the guard's receiver sees it: the written one under each literal mount path up the chain to that
     // receiver (an outer router never sees the written one bare), and the composed one.
@@ -1062,6 +1063,9 @@ function unwrapHandler(node: Node): Node | null {
   return null;
 }
 
+/** The ways to one router that are followed. Thirty routers in a row, each mounted twice on the next, are a billion ways. */
+const MAX_WAYS = 4096;
+
 /**
  * Routers mounted in the file that declares them: `const api = Router();
  * api.get("/users", …); app.use("/api", api)`. The project mount pass joins a
@@ -1089,28 +1093,41 @@ function composeLocalMounts(routes: RouteInfo[]): void {
 
   interface Base { prefix: string; middleware: string[]; guards: GuardAttr[]; declaredIn?: string }
   const memo = new Map<string, Base[]>();
-  const onStack = new Set<string>();
-  const effective = (recv: string): Base[] => {
-    const cached = memo.get(recv);
-    if (cached) return cached;
-    const incoming = byTarget.get(recv);
-    if (!incoming || onStack.has(recv)) return [{ prefix: "", middleware: [], guards: [] }];
-    onStack.add(recv);
-    const out: Base[] = [];
-    for (const m of incoming) {
-      const meta = routeMeta.get(m);
-      for (const base of effective(meta?.receiver ?? "")) {
-        out.push({
-          prefix: joinPrefix(base.prefix, m.path),
-          middleware: [...base.middleware, ...m.middleware],
+  const unmounted: Base[] = [{ prefix: "", middleware: [], guards: [] }];
+  // The routers whose ways are being worked out stand in a list: a file may mount thousands of them, each on the next.
+  const effective = (router: string): Base[] => {
+    const known = memo.get(router);
+    if (known) return known;
+    const open = [{ router, done: 0, ways: [] as Base[] }];
+    const isOpen = new Set([router]);
+    for (let last = open.at(-1); last; last = open.at(-1)) {
+      const mount = byTarget.get(last.router)?.[last.done];
+      if (!mount) {
+        memo.set(last.router, last.ways);
+        isOpen.delete(last.router);
+        open.pop();
+        continue;
+      }
+      const meta = routeMeta.get(mount);
+      const parent = meta?.receiver ?? "";
+      const bases = memo.get(parent) ?? (isOpen.has(parent) || !byTarget.has(parent) ? unmounted : undefined);
+      if (!bases) {
+        open.push({ router: parent, done: 0, ways: [] });
+        isOpen.add(parent);
+        continue;
+      }
+      for (const base of bases) {
+        if (last.ways.length === MAX_WAYS) break;
+        last.ways.push({
+          prefix: joinPrefix(base.prefix, mount.path),
+          middleware: [...base.middleware, ...mount.middleware],
           guards: [...base.guards, ...(meta?.guards ?? [])],
-          declaredIn: m.declaredIn ?? base.declaredIn,
+          declaredIn: mount.declaredIn ?? base.declaredIn,
         });
       }
+      last.done++;
     }
-    onStack.delete(recv);
-    memo.set(recv, out);
-    return out;
+    return memo.get(router) ?? unmounted;
   };
 
   const composed = new Set([...byTarget.values()].flat());
