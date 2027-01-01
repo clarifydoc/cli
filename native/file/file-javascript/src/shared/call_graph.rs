@@ -103,7 +103,7 @@ pub fn collect_call_names<'t>(index: &Index<'t>, function: Node<'t>) -> Vec<Call
 
 /// The calls of a body, each once.
 ///
-// port: src/extractors/shared/call-graph.ts#extractCalls@228fc188e850
+// port: src/extractors/shared/call-graph.ts#extractCalls@e1bf8e221d59
 pub fn extract_calls<'t>(index: &Index<'t>, body: Option<Node<'t>>, skip: Skip<'_, 't>) -> Calls<'t> {
     body.map(|body| calls_in(index, body, skip)).unwrap_or_default()
 }
@@ -405,7 +405,7 @@ fn without_repeats(calls: Vec<(Call<'_>, bool)>) -> Calls<'_> {
 
 /// The calls that stand in no function: those of the module, and of what it runs in place.
 ///
-// port: src/extractors/shared/call-graph.ts#extractTopLevelCalls@1accba4dc435
+// port: src/extractors/shared/call-graph.ts#extractTopLevelCalls@bc575698e980
 pub fn extract_top_level_calls<'t>(index: &Index<'t>) -> Calls<'t> {
     let (k, f) = (kinds(), fields());
     let mut module = Module { calls: Calls::default(), seen: LookupSet::new() };

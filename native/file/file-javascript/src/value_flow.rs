@@ -332,7 +332,7 @@ pub fn project_imports<'t>(index: &Index<'t>) -> NameSet<'t> {
 
 /// What the module's own statements do with its names.
 ///
-// port: src/extractors/plugins/javascript/value-flow.ts#moduleFlowOf@c05094a5bbc5
+// port: src/extractors/plugins/javascript/value-flow.ts#moduleFlowOf@6d684d7bee23
 pub fn module_flow_of<'t>(index: &Index<'t>) -> ModuleFlow<'t> {
     let (k, f) = (kinds(), fields());
     let root = index.tree.root();
@@ -557,7 +557,7 @@ impl<'i, 't> Values<'i, 't> {
         !is_declaration(node) && !(is_function_value(node) && is_apart()) && !self.skip.is_some_and(|skip| skip(node))
     }
 
-    // port: src/extractors/plugins/javascript/value-flow.ts#Flow.visit@276eb8209062
+    // port: src/extractors/plugins/javascript/value-flow.ts#Flow.visit@245ed4c36c04
     fn visit(&mut self) {
         let k = kinds();
         let has_this = |node: Node| usize::from(node.is_one_of(&[k.function_expression, k.generator_function]));
@@ -1475,7 +1475,7 @@ fn is_within<'t>(node: Node<'t>, scope: Node<'t>) -> bool {
 
 /// How values go through the body of a function with these parameters. None where there is nothing to say.
 ///
-// port: src/extractors/plugins/javascript/value-flow.ts#valueFlowOf@699933c9c4a7
+// port: src/extractors/plugins/javascript/value-flow.ts#valueFlowOf@11fe576b5b65
 pub fn value_flow_of<'t>(index: &Index<'t>, body: Option<Node<'t>>, params: &[Param<'t>], skip: Skip<'_, 't>) -> Option<ValueFlow<'t>> {
     let body = body?;
     let named = || params.iter().filter(|param| is_name(&param.name));

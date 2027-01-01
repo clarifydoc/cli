@@ -51,7 +51,7 @@ const QUERY_RESULT_METHODS: [&str; 3] = ["refetch", "fetchNextPage", "fetchPrevi
 ///
 /// They are read in all scopes and hold for the whole file, so a name that is bound to two modules is none.
 ///
-// port: src/extractors/plugins/javascript/variable-aliases.ts#extractJsVariableAliases@3c062cf6d7c9
+// port: src/extractors/plugins/javascript/variable-aliases.ts#extractJsVariableAliases@6f0e7f6388a3
 pub fn extract_js_variable_aliases<'t>(index: &Index<'t>, imports: &[Import<'t>]) -> VariableAliases<'t> {
     // What a function loads for itself is none of the file.
     let of_file = if imports.iter().any(|import| import.scope.is_some()) {

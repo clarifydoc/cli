@@ -40,6 +40,8 @@ import { DAPR_TOPIC_RE, daprRow } from "../shared/dapr-pubsub.js";
 import { awaitedCall } from "./node-utils.js";
 import { wholeText } from "../../../core/cut-text.js";
 import { ownValue } from "../../shared/own-value.js";
+import { unionMembers } from "./type-aliases.js";
+import { SKIP, walkNamedNodes } from "../../shared/tree-walk.js";
 
 /** A resolved api-call URL: the app-relative path plus recovered provenance. */
 interface ResolvedUrl {
@@ -437,26 +439,41 @@ function localDocumentModel(node: Node, name: string): string | null {
   let scope: Node | null = node.parent;
   while (scope && !/^(?:function_declaration|function_expression|arrow_function|method_definition|program)$/.test(scope.type)) scope = scope.parent;
   if (!scope) return null;
-  for (const decl of scope.descendantsOfType("variable_declarator")) {
-    if (decl?.childForFieldName("name")?.text !== name) continue;
-    let value = decl.childForFieldName("value");
-    if (value?.type === "await_expression") value = value.namedChild(0);
-    if (value?.type === "new_expression") {
-      const ctor = value.childForFieldName("constructor");
-      return ctor?.type === "identifier" && /^[A-Z]/.test(ctor.text) ? ctor.text : null;
-    }
-    const fn = value?.type === "call_expression" ? value.childForFieldName("function") : null;
-    // `Club.findById(id).populate("owner")`: the load is the chain's first call.
-    let call: Node | null | undefined = fn;
-    while (call?.type === "member_expression" && call.childForFieldName("object")?.type === "call_expression") call = call.childForFieldName("object")!.childForFieldName("function");
-    if (call?.type === "member_expression") {
-      const obj = call.childForFieldName("object");
-      const prop = call.childForFieldName("property")?.text ?? "";
-      if (obj?.type === "identifier" && /^[A-Z]/.test(obj.text) && DOCUMENT_LOADS.test(prop)) return obj.text;
-    }
-    return null;
+  const decl = firstDeclaratorsBelow(scope).get(name);
+  if (!decl) return null;
+  let value = decl.childForFieldName("value");
+  if (value?.type === "await_expression") value = value.namedChild(0);
+  if (value?.type === "new_expression") {
+    const ctor = value.childForFieldName("constructor");
+    return ctor?.type === "identifier" && /^[A-Z]/.test(ctor.text) ? ctor.text : null;
+  }
+  const fn = value?.type === "call_expression" ? value.childForFieldName("function") : null;
+  // `Club.findById(id).populate("owner")`: the load is the chain's first call.
+  let call: Node | null | undefined = fn;
+  while (call?.type === "member_expression" && call.childForFieldName("object")?.type === "call_expression") call = call.childForFieldName("object")!.childForFieldName("function");
+  if (call?.type === "member_expression") {
+    const obj = call.childForFieldName("object");
+    const prop = call.childForFieldName("property")?.text ?? "";
+    if (obj?.type === "identifier" && /^[A-Z]/.test(obj.text) && DOCUMENT_LOADS.test(prop)) return obj.text;
   }
   return null;
+}
+
+const declaratorsBelow = new WeakMap<Node["tree"], Map<number, ReadonlyMap<string, Node>>>();
+
+/** The first declarator of each name anywhere in a function or the file, read once. */
+function firstDeclaratorsBelow(scope: Node): ReadonlyMap<string, Node> {
+  let read = declaratorsBelow.get(scope.tree);
+  if (!read) declaratorsBelow.set(scope.tree, (read = new Map()));
+  const hit = read.get(scope.id);
+  if (hit) return hit;
+  const out = new Map<string, Node>();
+  for (const decl of scope.descendantsOfType("variable_declarator")) {
+    const name = decl?.childForFieldName("name")?.text;
+    if (decl && name !== undefined && !out.has(name)) out.set(name, decl);
+  }
+  read.set(scope.id, out);
+  return out;
 }
 
 /** Classify a DB op's leaf method as read/write when known; undefined otherwise. */
@@ -542,15 +559,13 @@ function returnedValues(fn: Node): Node[] {
     return value ? [value] : [];
   }
   const out: Node[] = [];
-  const walk = (n: Node): void => {
-    for (const c of n.namedChildren) {
-      if (c.type === "return_statement") {
-        const v = c.namedChild(0);
-        if (v) out.push(v.type === "parenthesized_expression" ? v.namedChild(0) ?? v : v);
-      } else if (!FUNCTION_SCOPES.has(c.type)) walk(c);
-    }
-  };
-  walk(body);
+  walkNamedNodes(body, (n) => {
+    if (FUNCTION_SCOPES.has(n.type)) return SKIP;
+    if (n.type !== "return_statement") return;
+    const v = n.namedChild(0);
+    if (v) out.push(v.type === "parenthesized_expression" ? v.namedChild(0) ?? v : v);
+    return SKIP;
+  });
   return out;
 }
 
@@ -1054,6 +1069,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
     this.collectionReceivers = null;
     this.clientKinds = null;
     this.instances = null;
+    this.clientInstances.clear();
     this.fetchHeld = null;
     this.optionsApi = /\b(?:props|data)\s*[:(]/.test(sourceText);
   }
@@ -1420,36 +1436,33 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
     const assigned: Node[] = [];
     let augmented = false as boolean;
     let looped = false as boolean;
-    const walk = (n: Node): void => {
-      for (const c of n.namedChildren) {
-        if (c.startIndex >= at.startIndex) return;
-        if (FUNCTION_SCOPES.has(c.type)) continue;
-        if (c.type === "variable_declarator" && c.childForFieldName("name")?.text === name) {
+    const scope = fn;
+    walkNamedNodes(scope, (c) => {
+      if (c.id === scope.id) return;
+      if (c.startIndex >= at.startIndex || FUNCTION_SCOPES.has(c.type)) return SKIP;
+      if (c.type === "variable_declarator" && c.childForFieldName("name")?.text === name) {
+        declared = true;
+        init = c.childForFieldName("value");
+      } else if (c.type === "for_in_statement" && c.childForFieldName("left")?.text === name && c.endIndex > at.startIndex) {
+        // `for (const url of [a, b])`, or of a local array of URLs (either arm of a ternary): each element.
+        let list: Node | null = c.childForFieldName("right");
+        if (list?.type === "identifier") list = this.bindings()?.valueOf(list.text, list) ?? null;
+        const arrays = list?.type === "ternary_expression"
+          ? [list.childForFieldName("consequence"), list.childForFieldName("alternative")]
+          : [list];
+        if (arrays.every((x) => x?.type === "array")) {
           declared = true;
-          init = c.childForFieldName("value");
-        } else if (c.type === "for_in_statement" && c.childForFieldName("left")?.text === name && c.endIndex > at.startIndex) {
-          // `for (const url of [a, b])`, or of a local array of URLs (either arm of a ternary): each element.
-          let list: Node | null = c.childForFieldName("right");
-          if (list?.type === "identifier") list = this.bindings()?.valueOf(list.text, list) ?? null;
-          const arrays = list?.type === "ternary_expression"
-            ? [list.childForFieldName("consequence"), list.childForFieldName("alternative")]
-            : [list];
-          if (arrays.every((x) => x?.type === "array")) {
-            declared = true;
-            looped = true;
-            init = null;
-            for (const x of arrays) assigned.push(...x!.namedChildren);
-          }
-        } else if (c.type === "assignment_expression" && c.childForFieldName("left")?.text === name) {
-          const right = c.childForFieldName("right");
-          if (right) assigned.push(right);
-        } else if (c.type === "augmented_assignment_expression" && c.childForFieldName("left")?.text === name) {
-          augmented = true;
+          looped = true;
+          init = null;
+          for (const x of arrays) assigned.push(...x!.namedChildren);
         }
-        walk(c);
+      } else if (c.type === "assignment_expression" && c.childForFieldName("left")?.text === name) {
+        const right = c.childForFieldName("right");
+        if (right) assigned.push(right);
+      } else if (c.type === "augmented_assignment_expression" && c.childForFieldName("left")?.text === name) {
+        augmented = true;
       }
-    };
-    walk(fn);
+    });
     if (!declared) return fn.parent ? typedParam(fn.parent) : null;
     if (augmented) return null;
     let value: Node | null = init;
@@ -1632,6 +1645,8 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
 
   /** Names this file binds to an HTTP client instance: `const clubAPI = axios.create({ baseURL })`, `ky.extend(…)`. */
   private instances: Set<string> | null = null;
+  /** What `isClientInstance` answered for each name of the file. */
+  private readonly clientInstances = new Map<string, boolean>();
   /** Per file: the names bound to a fetch root through `??` / `||` (see `injectedFetch`). */
   private fetchHeld: Set<string> | null = null;
 
@@ -1656,8 +1671,13 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
    * the calls made through it; `import http from 'http'` stays the library.
    */
   private isClientInstance(name: string): boolean {
-    if ((this.imports ??= importEvidence(this.sourceText)).projectNames.has(name)) return true;
-    return new RegExp(String.raw`\b(?:const|let|var)\s+${name}\s*(?::[^=;\n]*)?=\s*(?!require\s*\()[\w$]`).test(this.sourceText);
+    let is = this.clientInstances.get(name);
+    if (is === undefined) {
+      is = (this.imports ??= importEvidence(this.sourceText)).projectNames.has(name)
+        || new RegExp(String.raw`\b(?:const|let|var)\s+${name}\s*(?::[^=;\n]*)?=\s*(?!require\s*\()[\w$]`).test(this.sourceText);
+      this.clientInstances.set(name, is);
+    }
+    return is;
   }
 
   /** The file binds `name` itself somewhere (`const clubAPI = …`, a parameter aside): an import of that name may be shadowed. */
@@ -3093,14 +3113,13 @@ function literalUnionParam(fnNode: Node, name: string): string[] | null {
     const type = p.childForFieldName("type")?.namedChild(0);
     if (type?.type !== "union_type") return null;
     const out: string[] = [];
-    const walk = (t: Node): boolean => {
-      if (t.type === "union_type") return t.namedChildren.every(walk);
+    const isString = (t: Node): boolean => {
       const lit = t.type === "literal_type" ? t.namedChild(0) : null;
       if (lit?.type !== "string") return false;
       out.push(stripQuotes(lit.text));
       return true;
     };
-    return walk(type) ? out : null;
+    return unionMembers(type).every(isString) ? out : null;
   }
   return null;
 }

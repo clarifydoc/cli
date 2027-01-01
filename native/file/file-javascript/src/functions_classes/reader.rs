@@ -106,7 +106,7 @@ struct Reader<'i, 'f, 't> {
 /// The functions below a node, in the order of the text: those that a name holds, wherever they stand. One without a name is
 /// part of the function around it.
 ///
-// port: src/extractors/plugins/javascript/functions-classes.ts#JavaScriptExtractor.extractJsFunctions@581e7bb4c892
+// port: src/extractors/plugins/javascript/functions-classes.ts#JavaScriptExtractor.extractJsFunctions@7b35bfd4ddce
 fn extract_js_functions<'t>(index: &Index<'t>, node: Node<'t>, functions: &mut Vec<Function<'t>>) {
     let mut reader =
         Reader { index, functions, left: Vec::new(), has_stores: index.text.contains("defineStore"), has_components: index.text.contains("Alpine.data(") };

@@ -135,7 +135,7 @@ fn attributes_after(text: &str, from: usize) -> Vec<Attribute<'_>> {
 
 /// The values that components are given, where it is known what each comes from.
 ///
-// port: src/extractors/plugins/javascript/prop-bindings.ts#propBindings@d47981b593b9
+// port: src/extractors/plugins/javascript/prop-bindings.ts#propBindings@01d062dba108
 pub fn prop_bindings<'t>(index: &Index<'t>) -> Vec<PropBinding<'t>> {
     index.given_to_components().bindings.clone()
 }

@@ -381,3 +381,37 @@ fn a_returned_object_says_what_its_members_are() {
     assert_eq!(of("return { a: 1 }; return b"), (None, None));
     assert_eq!(of("run()"), (None, None));
 }
+
+/// What the sets say of a name is what a pattern for that name alone finds.
+#[test]
+fn the_names_of_a_text_are_those_that_a_pattern_finds() {
+    use super::elements::{names_handed_on, names_read, reads_member_of};
+    for (text, handed) in [
+        ("park(car, { d }); wash({ kit, b }); wash({ a, club: cup, 'fan': coach }); x ? y : z", "a b car coach cup kit"),
+        ("if (a) { car } const b = { c: d }, e = [f, g]", "a d"),
+        ("", ""),
+    ] {
+        let found = names_handed_on(text);
+        let names = ["a", "b", "c", "car", "club", "coach", "cup", "d", "e", "f", "fan", "g", "kit", "x", "y", "z"];
+        assert_eq!(names.into_iter().filter(|name| found.contains(name)).collect::<Vec<_>>().join(" "), handed, "{text}");
+    }
+
+    let text = "car.park(); club ?. name; match\n.kick(); a.cup.win(); {coach}; $kit.of; é.x; éz.y; fané.w";
+    let read = names_read(text);
+    for (name, is_read) in [
+        ("car", true),
+        ("club", true),
+        ("match", true),
+        ("a", true),
+        ("$kit", true),
+        ("cup", false),
+        ("coach", false),
+        ("kit", false),
+        ("é", true),
+        ("fané", true),
+        ("ané", false),
+        ("x", false),
+    ] {
+        assert_eq!(reads_member_of(text, name, &read), is_read, "{name}");
+    }
+}

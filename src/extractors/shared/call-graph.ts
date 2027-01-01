@@ -4,6 +4,7 @@ import { type NameBinding, nameBindingFields } from "./name-binding-fields.js";
 import type { CallExtractionHooks, NearerReceiver } from "../../types/language-plugin.js";
 import { codeText } from "./node-helpers.js";
 import { dbRootRefused, isApiCall, isDatabaseCall, isDatabaseHandleOrigin } from "./call-patterns.js";
+import { SKIP, walkNodesWith } from "./tree-walk.js";
 
 /**
  * Generic call extraction & classification. Everything language-specific —
@@ -421,21 +422,23 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     if (extra?.libraryOption) candidates[candidates.length - 1]!.libraryOption = extra.libraryOption;
   };
 
-  function walk(node: Node, isRoot: boolean) {
+  const open: Node[] = [bodyNode];
+  const read = (node: Node): typeof SKIP | void => {
+    const isRoot = node === bodyNode;
     const type = node.type;
     // A subtree the caller reads as a function of its own (a test runner's nested `it`).
-    if (!isRoot && skip?.(node)) return;
+    if (!isRoot && skip?.(node)) return SKIP;
 
     // Don't descend into nested function/class definitions (except the root
     // body itself) — those are symbols of their own. Anonymous function
     // expressions are the exception: `onClick={() => addToCart(id)}` has no
     // symbol, so its calls attribute here.
-    if (!isRoot && nested.has(type) && !isAnonymousFnExpression(node, anonymous, named, locals)) return;
+    if (!isRoot && nested.has(type) && !isAnonymousFnExpression(node, anonymous, named, locals)) return SKIP;
     // A callback the plugin extracts as a function of its own: handed on from here, its calls its own.
     const held = !isRoot && nested.has(type) ? hooks?.heldFunction?.(node) : null;
     if (held) {
       push(held, node, true, null, null, null, null, null, null, "argument");
-      return;
+      return SKIP;
     }
 
     // Parameters, declarators, assignment targets, loop variables — every
@@ -491,18 +494,7 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     hooks?.collectExtraCalls?.(node, addResult, resolve);
     const destructured = hooks?.destructuredFromCall?.(node);
     if (destructured) for (const name of destructured) fromFactory.add(name);
-
-    if (inertLeaves) {
-      for (const child of node.children) {
-        if (child.childCount === 0 && !readTypes.has(child.type)) continue;
-        walk(child, false);
-      }
-    } else {
-      for (const child of node.children) {
-        walk(child, false);
-      }
-    }
-  }
+  };
 
   // A body's parameters live on its function node, outside the walk.
   if (!bindings.sites.has(bodyNode.type) && bodyNode.parent) collectBoundNames(bodyNode.parent, boundHere, nested, bindings);
@@ -518,7 +510,14 @@ export function extractCalls(bodyNode: Node | null, language: Language, skip?: (
     ancestors.push(enclosingNames(p, language, nested, anonymous, bindings, hooks));
   }
   for (const name of hooks.bodyBoundNames?.(bodyNode) ?? []) localHere.add(name);
-  walk(bodyNode, true);
+  for (let node = open.pop(); node; node = open.pop()) {
+    if (read(node) === SKIP) continue;
+    const children = node.children;
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i]!;
+      if (!inertLeaves || child.childCount > 0 || readTypes.has(child.type)) open.push(child);
+    }
+  }
 
   const results: CallInfo[] = [];
   const seen = new Set<string>();
@@ -841,11 +840,12 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
   /** The plugin's per-site answer: the name is a parameter of a callback written in place around the site. */
   const callbackBound = (node: Node, name: string): boolean => hooks.callbackBoundAt?.(node, name) === true;
 
-  function walk(node: Node, inCallback = false) {
+  walkNodesWith(tree.rootNode, false, (node, given) => {
+    let inCallback = given;
     // Stop at function/class boundaries — those are handled by extractCalls —
     // unless the function is a callback the module runs (`onMounted(() => …)`);
     // inside one, an inline callback runs on its behalf, as in a function body.
-    if (hooks!.isFunctionDefinition?.(node)) return;
+    if (hooks!.isFunctionDefinition?.(node)) return SKIP;
     const held = nested.has(node.type) ? hooks!.heldFunction?.(node) : null;
     if (held) {
       // Handed on from module code, as `extractCalls` hands it on from a function: whatever reaches the
@@ -854,7 +854,7 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
         seen.add(`${held}\0passed`);
         results.push({ name: held, kind: "internal", target: null, line: node.startPosition.row + 1, column: node.startPosition.column, passed: "argument" });
       }
-      return;
+      return SKIP;
     }
     if (nested.has(node.type)) {
       if (inCallback && isAnonymousFnExpression(node, anonymous, named, locals)) { /* read on */ }
@@ -865,7 +865,7 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
           const n = node.childForFieldName("name")?.text;
           if (n) callables.add(n);
         }
-        return;
+        return SKIP;
       }
     }
     if (node.type === "variable_declarator") {
@@ -886,7 +886,7 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
         const n = node.childForFieldName("name")?.text;
         if (n) callables.add(n);
       }
-      return;
+      return SKIP;
     }
 
     if (callTypes.has(node.type)) {
@@ -961,12 +961,8 @@ export function extractTopLevelCalls(tree: { rootNode: Node }, language: Languag
       results.push({ name, kind: "internal", target: null, line: at.startPosition.row + 1, column: at.startPosition.column, passed, ...(returnedAs ? { returnedAs } : {}), ...(extra?.libraryOption ? { libraryOption: extra.libraryOption } : {}) });
     }, (n) => resolveCallName(n, language));
 
-    for (const child of node.children) {
-      walk(child, inCallback);
-    }
-  }
-
-  walk(tree.rootNode);
+    return inCallback;
+  });
   for (const p of pendingPassed) {
     const head = p.name.split(".")[0]!;
     if (!p.ownMember && !callables.has(head)) continue;

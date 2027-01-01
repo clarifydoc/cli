@@ -67,6 +67,25 @@ import { aliasTypeNames, functionTypeNames } from "./type-binders.js";
 import { declaredField } from "./name-binding.js";
 import { anonymousHolder } from "./anonymous-scopes.js";
 import { iifeLocal } from "./iife-locals.js";
+import { SKIP, walkNodesWith } from "../../shared/tree-walk.js";
+
+/** A node whose functions are still to be read. */
+interface FunctionPlace {
+  node: Node;
+  isExported: boolean;
+  /** It stands in the module itself, or in an `export` there: the only place where an object of functions is a namespace rather than a value that some function builds and passes around. */
+  moduleLevel: boolean;
+}
+
+/** Puts nodes on the list of those still to be read, the first one in front. */
+type PutPlaces = (nodes: readonly Node[], isExported: boolean, moduleLevel: boolean) => void;
+
+const VARIABLE_DECLARATIONS: ReadonlySet<string> = new Set(["lexical_declaration", "variable_declaration"]);
+
+/** Whether what stands directly in `node` stands in the module itself. */
+function isModuleLevel(node: Node): boolean {
+  return node.type === "program" || (node.type === "export_statement" && node.parent?.type === "program");
+}
 
 /** A local variable whose type the body states (see `FunctionInfo.localTypes`). */
 type LocalType = NonNullable<FunctionInfo["localTypes"]>[number];
@@ -458,6 +477,38 @@ function spreadLocals(value: Node | null | undefined, into: string[]): void {
   }
 }
 
+/**
+ * The names `text` passes on: as an argument (`use(name)`), first in an options object written in the call's parentheses
+ * (`use({ name })`), later in one (`use({ a, name })`), or under a key (`use({ key: name })`). A bare `{name}` (a JSX child, a
+ * block) is no hand-on.
+ */
+export function namesHandedOn(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/([(,{:])\s*([^\s(),{}:]+)\s*(?=[,)}])/g)) {
+    if (m[1] === "{" && lastCharBefore(text, m.index) !== "(") continue;
+    if (m[1] === ":" && !/[\w$'"\]]/.test(lastCharBefore(text, m.index))) continue;
+    out.add(m[2]!);
+  }
+  return out;
+}
+
+/** The names of `[\w$]` alone that `text` reads a member of (`name.save()`, `name?.id`), each not a member itself. */
+export function namesRead(text: string): Set<string> {
+  return new Set(Array.from(text.matchAll(/(?<![\w$.])([\w$]+)\s*\??\./g), (m) => m[1]!));
+}
+
+/** Whether `text` reads a member of `name`. `names` are its `namesRead`; a name with a letter that is no ASCII is none of them. */
+function readsMemberOf(text: string, name: string, names: ReadonlySet<string>): boolean {
+  return /^[\w$]+$/.test(name) ? names.has(name) : new RegExp(`(?<![\\w$.])${escapeRegex(name)}\\s*\\??\\.`).test(text);
+}
+
+/** The last character before `at` that is no white space, or nothing. */
+function lastCharBefore(text: string, at: number): string {
+  let i = at - 1;
+  while (i >= 0 && /\s/.test(text[i]!)) i--;
+  return text[i] ?? "";
+}
+
 /** Nested declarations a body walk never enters: they are symbols of their own. */
 const SEPARATE_SCOPES: ReadonlySet<string> = new Set([
   "function_declaration", "generator_function_declaration", "class_declaration", "class",
@@ -555,10 +606,9 @@ function scanBody(
    * parentheses (`use({ name })`), later in one (`use({ a, name })`), or under a key (`use({ key: name })`). A bare
    * `{name}` (a JSX child, a block) is no hand-on.
    */
-  const handedOn = (local: string): boolean => {
-    const name = escapeRegex(local);
-    return new RegExp(`(?:[(,]|\\(\\s*\\{|[\\w$'"\\]]\\s*:)\\s*${name}\\s*[,)}]`).test(body.text);
-  };
+  let handedOnNames: ReadonlySet<string> | undefined;
+  const handedOn = (local: string): boolean => (handedOnNames ??= namesHandedOn(body.text)).has(local);
+  let receiverNames: ReadonlySet<string> | undefined;
   const bindDestructured = (pattern: Node | null, declarator: readonly Node[]): Set<string> => {
     const bound = new Set<string>();
     if (pattern?.type !== "object_pattern") return bound;
@@ -609,7 +659,7 @@ function scanBody(
       const local = p.type === "shorthand_property_identifier_pattern" ? p.text : p.type === "pair_pattern" && p.childForFieldName("value")?.type === "identifier" ? p.childForFieldName("value")!.text : null;
       const member = p.type === "shorthand_property_identifier_pattern" ? p.text : p.childForFieldName("key")?.text;
       // Kept only where the body calls on the name: a type is of use to a receiver.
-      if (!local || !member || !/^[A-Za-z_$][\w$]*$/.test(member) || !new RegExp(`(?<![\\w$.])${escapeRegex(local)}\\s*\\??\\.`).test(body.text)) continue;
+      if (!local || !member || !/^[A-Za-z_$][\w$]*$/.test(member) || !readsMemberOf(body.text, local, (receiverNames ??= namesRead(body.text)))) continue;
       const entry = { local: { name: local, type: "", from: `${source}.${member}`, member: true as const, ...(awaited ? { awaited: true as const } : {}) }, annotated: false };
       const list = bindings.get(local);
       if (list) list.push(entry);
@@ -779,19 +829,21 @@ function scanBody(
     else bindings.set(name, [entry]);
   };
 
-  // Children are read once per node (each read crosses into WASM) and the
-  // parent's type is passed down rather than asked for.
+  // The parent's type is passed down rather than asked for.
   // `ownBody`: outside every function expression, where a `return` is the function's own.
-  const walk = (node: Node, isRoot: boolean, inScope: boolean, parentType: string, ownBody: boolean): void => {
+  walkNodesWith<{ inScope: boolean; parentType: string; ownBody: boolean }>(body, { inScope: true, parentType: "", ownBody: true }, (node, { inScope, parentType, ownBody }) => {
+    const isRoot = node === body;
+    // A childless node (a token, an identifier, a literal) is none of the types read here.
+    if (!isRoot && node.childCount === 0) return SKIP;
     const type = node.type;
-    if (!isRoot && skip?.(node)) return;
+    if (!isRoot && skip?.(node)) return SKIP;
     if (!isRoot && SEPARATE_SCOPES.has(type)) {
       // A class this body declares is its own: an instance's type is that class, never a namesake elsewhere.
       if (type === "class_declaration" && inScope) {
         const declared = node.childForFieldName("name")?.text;
         if (declared && ctx.localClasses.get(declared) === false) hiddenTypes.add(declared);
       }
-      return;
+      return SKIP;
     }
     const children = node.children;
     if (ownBody && type === "return_statement") {
@@ -957,11 +1009,8 @@ function scanBody(
       }
     }
 
-    const childOwn = ownBody && (isRoot || !FUNCTION_EXPRESSIONS.has(type));
-    // A childless child (a token, an identifier, a literal) is none of the types read above.
-    for (const child of children) if (child.childCount > 0) walk(child, false, childScope, type, childOwn);
-  };
-  walk(body, true, true, "", true);
+    return { inScope: childScope, parentType: type, ownBody: ownBody && (isRoot || !FUNCTION_EXPRESSIONS.has(type)) };
+  });
 
   const localTypes: LocalType[] = [];
   for (const [name, list] of bindings) {
@@ -2044,6 +2093,12 @@ function hasOptionalMarker(node: Node): boolean {
   return node.children.some((c) => c.type === "?");
 }
 
+/** The functions and classes that may declare type parameters. */
+const TAKES_TYPE_PARAMETERS: ReadonlySet<string> = new Set([
+  "function_declaration", "method_definition", "arrow_function", "function_expression", "generator_function_declaration", "generator_function",
+  "class_declaration", "abstract_class_declaration", "class", "method_signature", "abstract_method_signature",
+]);
+
 /**
  * A written type that is a type parameter in scope with a bound (`function f<T extends Club>(x: T)`, a
  * class's `<T extends Club>`) is the bound: that is what a member read on the value can name. The
@@ -2053,11 +2108,9 @@ function hasOptionalMarker(node: Node): boolean {
 function typeParameterBound(from: Node, written: string | null): string | null {
   if (!written || !/^[A-Za-z_$][\w$]*$/.test(written)) return written;
   for (let n: Node | null = from; n; n = n.parent) {
-    const list = n.childForFieldName("type_parameters") ?? n.namedChildren.find((c) => c.type === "type_parameters") ?? null;
-    if (!list || (n.type !== "function_declaration" && n.type !== "method_definition" && n.type !== "arrow_function"
-      && n.type !== "function_expression" && n.type !== "generator_function_declaration" && n.type !== "generator_function"
-      && n.type !== "class_declaration" && n.type !== "abstract_class_declaration" && n.type !== "class"
-      && n.type !== "method_signature" && n.type !== "abstract_method_signature")) continue;
+    if (!TAKES_TYPE_PARAMETERS.has(n.type)) continue;
+    const list = n.childForFieldName("type_parameters") ?? n.namedChildren.find((c) => c.type === "type_parameters");
+    if (!list) continue;
     for (const tp of list.namedChildren) {
       if (tp.type !== "type_parameter" || tp.childForFieldName("name")?.text !== written) continue;
       const bound = tp.namedChildren.find((c) => c.type === "constraint")?.namedChild(0)?.text;
@@ -2238,9 +2291,52 @@ function withoutPrototypeMembers(functions: FunctionInfo[], classes: readonly Pr
   });
 }
 
-interface EnclosingTypes { params: readonly ParamInfo[]; locals: readonly LocalType[]; injected: ReturnType<typeof injectedTypes> }
+/** What a function binds: each name with its type, or with null where nothing says it, and how many with one a function written in it sees. */
+interface EnclosingTypes { types: ReadonlyMap<string, LocalType | null>; seen?: number }
 /** Per file (its scan context), by function node: dropped with the context. */
 const ENCLOSING_TYPES = new WeakMap<ScanContext, Map<number, EnclosingTypes>>();
+
+/**
+ * More names than these around a function written in place are not all its own to carry: the answer for a component that
+ * opens some thousand dialogs would hold each name once per dialog.
+ */
+const MANY_AROUND = 1_000;
+/** How many initializers in a row are followed from a name (`const a = b.kit(); const b = useClub();`). */
+const AROUND_STEPS = 4;
+
+const wordsOf = (text: string): string[] => text.split(/[^\w$\u0080-\uffff]+/);
+
+/** How many names the functions `around`, innermost first, bind with a type, each by its nearest binding. */
+function typedNames(around: readonly EnclosingTypes[]): number {
+  const names = new Set<string>();
+  let typed = 0;
+  for (const { types } of around) {
+    for (const [name, local] of types) {
+      if (local && !names.has(name)) typed++;
+      names.add(name);
+    }
+  }
+  return typed;
+}
+
+/** The typed bindings of `around`, innermost first, that `text` names, and those that say what these are. `own` are bound nearer. */
+function namedAround(text: string, own: Set<string>, around: readonly EnclosingTypes[]): LocalType[] {
+  const out: LocalType[] = [];
+  let names = wordsOf(text);
+  for (let step = 0; step <= AROUND_STEPS; step++) {
+    const further: string[] = [];
+    for (const name of names) {
+      if (own.has(name)) continue;
+      own.add(name);
+      const local = around.find(({ types }) => types.has(name))?.types.get(name);
+      if (!local) continue;
+      out.push({ ...local });
+      for (const said of [local.from, local.aliasOf, local.qualifier, local.key]) if (said) further.push(...wordsOf(said));
+    }
+    names = further;
+  }
+  return out;
+}
 
 /** The function type a property signature is typed by (`kick: (p: string) => void`, parentheses allowed). */
 function functionTypeOf(member: Node): Node | null {
@@ -2360,22 +2456,20 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
    * The typed bindings a function written in place sees from the functions around it, innermost first:
    * each enclosing function's typed parameters and the locals its body types (`warn(club: Club) { …
    * subscribe(() => club.save()) }`). A name the function binds itself, or a nearer scope binds, is left out.
+   * Where very many names are bound around it, it has only those it names.
    */
   private capturedTypes(node: Node, own: Set<string>): LocalType[] {
-    const out: LocalType[] = [];
+    const around: EnclosingTypes[] = [];
     for (let p = node.parent; p && p.type !== "class_body" && p.type !== "program"; p = p.parent) {
-      if (!/^(?:method_definition|function_declaration|generator_function_declaration|arrow_function|function_expression|generator_function)$/.test(p.type)) continue;
-      const { params, locals, injected } = this.enclosingTypes(p);
-      for (const param of params) {
-        if (own.has(param.name)) continue;
-        own.add(param.name);
-        const type = param.type ?? injected?.get(param.name) ?? null;
-        if (type && /^[A-Za-z_$]/.test(param.name)) out.push({ name: param.name, type });
-      }
-      for (const local of locals) {
-        if (own.has(local.name)) continue;
-        own.add(local.name);
-        out.push({ ...local });
+      if (/^(?:method_definition|function_declaration|generator_function_declaration|arrow_function|function_expression|generator_function)$/.test(p.type)) around.push(this.enclosingTypes(p));
+    }
+    if (around[0] && (around[0].seen ??= typedNames(around)) > MANY_AROUND) return namedAround(node.text, own, around);
+    const out: LocalType[] = [];
+    for (const { types } of around) {
+      for (const [name, local] of types) {
+        if (own.has(name)) continue;
+        own.add(name);
+        if (local) out.push({ ...local });
       }
     }
     return out;
@@ -2391,9 +2485,16 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     const body = fn.childForFieldName("body");
     const locals = body?.type === "statement_block" ? scanBody(body, paramNameSet(params), this.ctx, params).localTypes : [];
     // An AngularJS function the injector calls: its parameters are typed by the names they are injected by.
-    const types = { params, locals, injected: injectedTypes(fn, params.map((x) => x.name)) };
-    read.set(fn.id, types);
-    return types;
+    const injected = injectedTypes(fn, params.map((x) => x.name));
+    const types = new Map<string, LocalType | null>();
+    for (const { name, type: written } of params) {
+      const type = written ?? injected?.get(name);
+      if (!types.has(name)) types.set(name, type && /^[A-Za-z_$]/.test(name) ? { name, type } : null);
+    }
+    for (const local of locals) if (!types.has(local.name)) types.set(local.name, local);
+    const bound: EnclosingTypes = { types };
+    read.set(fn.id, bound);
+    return bound;
   }
 
   /**
@@ -2779,267 +2880,275 @@ export class JavaScriptExtractor extends FunctionClassExtractor {
     functions: FunctionInfo[],
     isExported: boolean,
   ): void {
-    // Declarations directly in the module (or in a top-level `export`) — the
-    // only place an object literal of functions is a namespace rather than a
-    // value some function builds and passes around.
-    const moduleLevel =
-      node.type === "program" || (node.type === "export_statement" && node.parent?.type === "program");
+    const open: FunctionPlace[] = [];
+    // A childless node (a token, an identifier, a literal) declares nothing.
+    const put: PutPlaces = (nodes, isExported, moduleLevel) => {
+      for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i]!.childCount > 0) open.push({ node: nodes[i]!, isExported, moduleLevel });
+    };
+    put(node.children, isExported, isModuleLevel(node));
+    for (let place = open.pop(); place; place = open.pop()) this.readJsFunctions(place, functions, put);
+  }
 
-    for (const child of node.children) {
+  /** The functions one node declares. What stands below it goes to `put`, to be read before the nodes behind this one. */
+  private readJsFunctions({ node: child, isExported, moduleLevel }: FunctionPlace, functions: FunctionInfo[], put: PutPlaces): void {
+    if (child.type === "variable_declarator" && VARIABLE_DECLARATIONS.has(child.parent?.type ?? "")) {
+      this.readDeclaredFunctions({ node: child, isExported, moduleLevel }, functions, put);
+      return;
+    }
 
-      if (child.type === "export_statement") {
-        // `export default { Articles, setToken: (t) => … }`: the importer calls
-        // `agent.setToken(…)`, so each inline member is named by its key alone.
-        const value = child.childForFieldName("value");
-        const options = moduleLevel && value ? vueComponentOptions(value) : null;
-        if (options) this.extractVueOptionsMembers(options, functions);
-        else if (moduleLevel && value?.type === "object") this.extractObjectMembers(null, value, functions, true, 0);
-        // An Alpine-style component: `export default (id) => ({ open() {…}, close() {…} })` — the
-        // template calls each member by its key.
-        else if (moduleLevel && value) {
-          const built = returnedObject(value);
-          if (built) this.extractObjectMembers(null, built, functions, true, 0);
-          // `export default memo(function FancyBadge() {…})`, `export default observer(function Garage() {…})`:
-          // the module's default is the named function the wrapper is handed.
-          const wrapped = value.type === "call_expression" ? wrappedFunction(value) : null;
-          const name = wrapped?.type === "function_expression" ? wrapped.childForFieldName("name")?.text : undefined;
-          if (wrapped && name) functions.push(this.parseJsArrowOrExpr(name, wrapped, true));
-          // No name to give: `export default withAuth(async (req, res) => …)`, `export default async (req, res) => …` —
-          // the module's default function, as an importer (and a `pages/api` route) calls it.
-          else if (!wrapped) {
-            const anonymous = FUNCTION_EXPRESSIONS.has(value.type) && !value.childForFieldName("name") ? value
-              : value.type === "call_expression" ? handlerOf(value, true) : null;
-            if (anonymous && !functions.some((f) => f.name === "default")) functions.push(this.parseJsArrowOrExpr("default", anonymous, true));
-          }
-          if (value.type === "call_expression" || value.type === "new_expression") {
-            this.extractStoreCallActions(value, functions);
-            this.extractCallArgumentMembers(value, "default", functions);
-          }
+    if (child.type === "export_statement") {
+      // `export default { Articles, setToken: (t) => … }`: the importer calls
+      // `agent.setToken(…)`, so each inline member is named by its key alone.
+      const value = child.childForFieldName("value");
+      const options = moduleLevel && value ? vueComponentOptions(value) : null;
+      if (options) this.extractVueOptionsMembers(options, functions);
+      else if (moduleLevel && value?.type === "object") this.extractObjectMembers(null, value, functions, true, 0);
+      // An Alpine-style component: `export default (id) => ({ open() {…}, close() {…} })` — the
+      // template calls each member by its key.
+      else if (moduleLevel && value) {
+        const built = returnedObject(value);
+        if (built) this.extractObjectMembers(null, built, functions, true, 0);
+        // `export default memo(function FancyBadge() {…})`, `export default observer(function Garage() {…})`:
+        // the module's default is the named function the wrapper is handed.
+        const wrapped = value.type === "call_expression" ? wrappedFunction(value) : null;
+        const name = wrapped?.type === "function_expression" ? wrapped.childForFieldName("name")?.text : undefined;
+        if (wrapped && name) functions.push(this.parseJsArrowOrExpr(name, wrapped, true));
+        // No name to give: `export default withAuth(async (req, res) => …)`, `export default async (req, res) => …` —
+        // the module's default function, as an importer (and a `pages/api` route) calls it.
+        else if (!wrapped) {
+          const anonymous = FUNCTION_EXPRESSIONS.has(value.type) && !value.childForFieldName("name") ? value
+            : value.type === "call_expression" ? handlerOf(value, true) : null;
+          if (anonymous && !functions.some((f) => f.name === "default")) functions.push(this.parseJsArrowOrExpr("default", anonymous, true));
         }
-        // `export default function clubForm() { return { save() {…} } }` — a default export, as a module hands its component to the page script —: a component factory (Alpine's `Alpine.data("clubForm", clubForm)`
-        // is written in another module) — its methods are the template's handlers, named `clubForm.save`.
-        const decl = moduleLevel && child.children.some((c) => c.type === "default") ? child.childForFieldName("declaration") : null;
-        const factoryName = decl?.type === "function_declaration" ? decl.childForFieldName("name")?.text : undefined;
-        const factory = factoryName && !/^use[A-Z]/.test(factoryName) ? componentFactoryObject(decl!) : null;
-        if (factory) this.extractObjectMembers(factoryName!, factory, functions, true, 0);
-        this.extractJsFunctions(child, functions, true);
-        continue;
-      }
-
-      // `namespace Pitch { export function mow() {…} }`: its members are `Pitch.mow`, as a caller writes them.
-      const namespace = child.type === "expression_statement" && child.namedChild(0)?.type === "internal_module" ? child.namedChild(0)! : child.type === "internal_module" ? child : null;
-      if (namespace) {
-        this.extractNamespaceFunctions(namespace, "", functions);
-        continue;
-      }
-
-      // `Alpine.data("comboBox", (id) => ({ open() {…} }))`: the same component, registered by name.
-      if (moduleLevel && child.type === "expression_statement") {
-        const call = child.namedChild(0);
-        const fn = call?.type === "call_expression" ? call.childForFieldName("function") : null;
-        if (fn?.type === "member_expression" && fn.text === "Alpine.data") {
-          const factory = call!.childForFieldName("arguments")?.namedChildren[1];
-          const built = factory ? returnedObject(factory) : null;
-          if (built) this.extractObjectMembers(null, built, functions, false, 0);
+        if (value.type === "call_expression" || value.type === "new_expression") {
+          this.extractStoreCallActions(value, functions);
+          this.extractCallArgumentMembers(value, "default", functions);
         }
       }
+      // `export default function clubForm() { return { save() {…} } }` — a default export, as a module hands its component to the page script —: a component factory (Alpine's `Alpine.data("clubForm", clubForm)`
+      // is written in another module) — its methods are the template's handlers, named `clubForm.save`.
+      const decl = moduleLevel && child.children.some((c) => c.type === "default") ? child.childForFieldName("declaration") : null;
+      const factoryName = decl?.type === "function_declaration" ? decl.childForFieldName("name")?.text : undefined;
+      const factory = factoryName && !/^use[A-Z]/.test(factoryName) ? componentFactoryObject(decl!) : null;
+      if (factory) this.extractObjectMembers(factoryName!, factory, functions, true, 0);
+      put(child.children, true, isModuleLevel(child));
+      return;
+    }
 
-      // CommonJS `module.exports = { … }` — the same namespace object.
-      const cjs = moduleLevel && child.type === "expression_statement" ? commonJsExport(child.namedChild(0)) : null;
-      if (cjs && cjs.name === null) {
-        const options = vueComponentOptions(cjs.value);
-        if (options) this.extractVueOptionsMembers(options, functions);
-        else if (cjs.value.type === "object") this.extractObjectMembers(null, cjs.value, functions, true, 0);
-      }
+    // `namespace Pitch { export function mow() {…} }`: its members are `Pitch.mow`, as a caller writes them.
+    const namespace = child.type === "expression_statement" && child.namedChild(0)?.type === "internal_module" ? child.namedChild(0)! : child.type === "internal_module" ? child : null;
+    if (namespace) {
+      this.extractNamespaceFunctions(namespace, "", functions);
+      return;
+    }
 
-      // A script that wraps itself in an IIFE (`(function () { … })();`) declares at the top of that body;
-      // a function assigned to a namespace or a prototype there (`YAHOO.app.DatePicker = function (…)`,
-      // `DatePicker.prototype._onShow = function (…)`) is a function of its own.
-      const scriptLevel = moduleLevel || IIFE_BODIES.has(node.id);
-      if (scriptLevel && child.type === "expression_statement") {
-        const expr = child.namedChild(0);
-        const iife = expr?.type === "call_expression" ? expr.childForFieldName("function") : null;
-        const fn = iife?.type === "parenthesized_expression" ? iife.namedChild(0) : iife;
-        if (moduleLevel && (fn?.type === "function_expression" || fn?.type === "arrow_function")) {
-          const body = fn.childForFieldName("body");
-          if (body?.type === "statement_block") {
-            IIFE_BODIES.add(body.id);
-            this.extractJsFunctions(body, functions, false);
-            IIFE_BODIES.delete(body.id);
-            // The body is read; only the call's arguments and the parameters' defaults are left to the descent.
-            const args = expr!.childForFieldName("arguments");
-            const params = fn.childForFieldName("parameters");
-            if (args) this.extractJsFunctions(args, functions, false);
-            if (params) this.extractJsFunctions(params, functions, false);
-            continue;
-          }
-        }
-        if (expr?.type === "assignment_expression") {
-          const left = expr.childForFieldName("left");
-          const right = expr.childForFieldName("right");
-          const path = left?.type === "member_expression" ? left.text.replace(/\s+/g, "") : "";
-          const isFunction = !!right && (right.type === "function_expression" || right.type === "arrow_function");
-          // CommonJS exports: `exports.listClubs = async (req, res) => {…}` and
-          // `module.exports.createClub = function () {…}` are the module's `listClubs` /
-          // `createClub`, which a requirer calls as `ctl.listClubs(…)`; `module.exports =
-          // function kickoff() {…}` is the module itself, named by its own name, and
-          // `module.exports = async (req, res) => {…}`, without one, its `default`.
-          const exported = cjs ? exportedFunction(cjs.value) : null;
-          const member = exported && (cjs!.name ?? (exported.id === cjs!.value.id ? exported.childForFieldName("name")?.text : undefined) ?? "default");
-          if (exported && member && !(member === "default" && functions.some((f) => f.name === "default"))) {
-            functions.push(this.parseJsArrowOrExpr(member, exported, true));
-            // Behind a wrapper the call's other arguments are left to the descent.
-            if (exported.id === cjs!.value.id && this.extractFunctionValueBody(exported, functions)) continue;
-          } else if (path && right && isFunction &&
-            !/^(?:module\.)?exports\b|^this\./.test(path) && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(path)) {
-            const parts = path.split(".");
-            const proto = parts.lastIndexOf("prototype");
-            const name = proto > 0 ? `${parts[proto - 1]}.${parts.slice(proto + 1).join(".")}` : parts[parts.length - 1]!;
-            if (name && !name.endsWith(".")) {
-              functions.push(this.parseJsArrowOrExpr(name, right, false));
-              if (this.extractFunctionValueBody(right, functions)) continue;
-            }
-          }
-        }
-      }
-
-      if (
-        child.type === "function_declaration" ||
-        child.type === "generator_function_declaration"
-      ) {
-        functions.push(this.parseJsFunction(child, isExported));
-        // `export function menuController(store) { return { subscribe: store.subscribe, toggle: (…) => … } }` with
-        // `export const menuLeft = menuController(leftStore)`: the module exports the factory's result, so each function
-        // member is a function of its own (`menuController.toggle`), as for an arrow factory (once: a default-exported
-        // component factory was split above).
-        const declared = moduleLevel ? child.childForFieldName("name")?.text : undefined;
-        const singleton = declared && exportedFactoryNames(child).has(declared) && !functions.some((f) => f.name.startsWith(`${declared}.`))
-          ? functionObjectReturned(child, 1, true) : null;
-        if (singleton) this.extractObjectMembers(declared!, singleton, functions, false, 0);
-        // Descend into the body: NAMED functions nested inside a function are
-        // real symbols — a React component's `const onSubmitHandler = async
-        // (e) => {…}` is where the click handling (and its api-calls) actually
-        // lives. Skipping them dropped the handler AND its body's calls from
-        // the graph, so every React click-trace dead-ended at the component.
-        const body = child.childForFieldName("body");
-        if (body) this.extractJsFunctions(body, functions, false);
-      } else if (
-        child.type === "lexical_declaration" ||
-        child.type === "variable_declaration"
-      ) {
-        for (const decl of child.children) {
-          if (decl.type === "variable_declarator") {
-            const name = decl.childForFieldName("name")?.text;
-            const value = decl.childForFieldName("value");
-            if (moduleLevel && (value?.type === "call_expression" || value?.type === "new_expression")) {
-              const before = functions.length;
-              this.extractStoreCallActions(value, functions);
-              // `export const useClubsStore = createStore({ actions: () => ({ get() {…} }) })`: the binding is what a
-              // screen calls for the store, whose members are those actions (`store.get()`).
-              const actions = functions.slice(before).map((f) => f.name);
-              if (actions.length > 0 && name && /^[A-Za-z_$][\w$]*$/.test(name) && decl.parent) {
-                functions.push({
-                  name,
-                  params: [],
-                  returnType: null,
-                  isAsync: false,
-                  isExported,
-                  decorators: [],
-                  calls: [],
-                  line: decl.startPosition.row + 1,
-                  endLine: decl.endPosition.row + 1,
-                  ...spanColumns(decl),
-                  returnedMembers: actions.map((a) => ({ key: a.slice("actions.".length), local: a, kind: "function" as const })),
-                });
-              }
-              this.extractCallArgumentMembers(value, name && /^[A-Za-z_$][\w$]*$/.test(name) ? name : null, functions);
-            }
-            // `const actions = { async refresh() {…}, rename: async () => {…} }` inside a factory: the object is
-            // what the factory hands back, its members functions of their own (`actions.refresh`).
-            if (!moduleLevel && name && /^[A-Za-z_$][\w$]*$/.test(name) && value?.type === "object" && handedBack(decl, name)) this.extractObjectMembers(name, value, functions, false, 1, true);
-            const wrapped = value ? wrappedFunction(value) ?? (moduleLevel ? handlerOf(value, isExported) : nestedHandlerOf(value, name)) : null;
-            const store = moduleLevel && this.pinia && name ? piniaStoreOf(decl) : null;
-            if (store) {
-              functions.push(this.piniaStoreFunction(store, decl, isExported));
-            } else if (
-              name &&
-              value &&
-              (value.type === "arrow_function" ||
-                value.type === "function_expression" ||
-                value.type === "generator_function")
-            ) {
-              const held = this.parseJsArrowOrExpr(name, value, isExported);
-              const scope = blockScopeOf(child);
-              if (scope) held.blockScope = scope;
-              functions.push(held);
-              // An Alpine component factory, `let show = function () { return { init() {…}, save() {…} } }`
-              // registered through `Alpine.data(name, …)`: the template's `@click="save"` calls its members.
-              const built = moduleLevel && this.alpine ? factoryObject(value) : null;
-              if (built) this.extractObjectMembers(name, built, functions, false, 0);
-              // An exported factory returning an object of functions — a generated API client's
-              // `XApiAxiosParamCreator = function (configuration) { return { createX: async (…) => {…} } }`:
-              // each member is a function of its own (`XApiAxiosParamCreator.createX`), so a request
-              // it builds belongs to that operation, not to the factory.
-              // A factory the file exports the RESULT of (`export default new Proxy(ClubApi(), …)`) is the same client: its
-              // function members too, even beside values (`{ base, listStands() {…} }`).
-              const members = !built && moduleLevel ? (exportedFactoryNames(value).has(name) ? functionObjectReturned(value, 1, true) : isExported ? functionObjectReturned(value) : null) : null;
-              if (members) this.extractObjectMembers(name, members, functions, false, 0);
-              // react-redux's function-form `mapDispatchToProps = dispatch => ({ onSave: … })`: each
-              // member is the prop a component calls (`this.props.onSave(club)`), a function of its own.
-              const mapped = !built && !members && moduleLevel && this.ctx.dispatchMappers.has(name) ? factoryObject(value) : null;
-              if (mapped) this.extractObjectMembers(name, mapped, functions, false, 0);
-            } else if (name && wrapped) {
-              // `const save = useCallback(async () => {…}, [deps])`,
-              // `const Row = memo((props) => …)` — the wrapper returns the
-              // function it is given, so the binding names that function.
-              functions.push(this.parseJsArrowOrExpr(name, wrapped, isExported));
-            } else if (name && value && /^[A-Za-z_$][\w$]*$/.test(name) && wrappedCalleeName(value)) {
-              // `const onSearch = useDebounceFn(applySearch, 300)`: the binding runs the function it names.
-              functions.push({
-                name,
-                params: [],
-                returnType: null,
-                isAsync: false,
-                isExported,
-                decorators: [],
-                calls: [{ name: wrappedCalleeName(value)!, kind: "internal", target: null, line: value.startPosition.row + 1, ...declaredField(value, wrappedCalleeName(value)!) }],
-                line: decl.startPosition.row + 1,
-                endLine: decl.endPosition.row + 1,
-                ...spanColumns(decl),
-              });
-            } else if (name && unwrapValue(value)?.type === "object" && moduleLevel && decl.childForFieldName("name")?.type === "identifier") {
-              // `const Profile = { get: (u) => requests.get(…) }` — an API client
-              // or service written as a namespace object. Its members are what
-              // callers invoke (`agent.Profile.get`), and the api-calls inside
-              // them need an enclosing symbol to belong to. `{ … } as const`
-              // (a typed path table) is the same object.
-              this.extractObjectMembers(name, unwrapValue(value)!, functions, isExported, 0);
-            } else if (name === "actions" && value?.type === "call_expression" && moduleLevel && decl.childForFieldName("name")?.type === "identifier") {
-              // `const actions = defineActions({ async load({ commit }) {…} })` — a module's `actions`
-              // object handed through a helper: the object passed to the call holds the actions,
-              // named as `const actions = {…}` names them.
-              for (const arg of value.childForFieldName("arguments")?.namedChildren ?? []) {
-                if (arg.type === "object") this.extractObjectMembers(name, arg, functions, isExported, 0);
-              }
-            }
-            // Named bindings can hide anywhere below (an arrow's body, a
-            // useEffect callback, a call argument) — keep walking the value.
-            if (value) this.extractJsFunctions(value, functions, false);
-          }
-        }
-      } else if (
-        child.type === "class_declaration" ||
-        child.type === "abstract_class_declaration" ||
-        child.type === "class_body"
-      ) {
-        // Class members are the class extractor's territory.
-        continue;
-      } else {
-        // Generic descent: statements, blocks, JSX, call arguments — anonymous
-        // functions are never extracted, but named bindings inside them are.
-        this.extractJsFunctions(child, functions, false);
+    // `Alpine.data("comboBox", (id) => ({ open() {…} }))`: the same component, registered by name.
+    if (moduleLevel && child.type === "expression_statement") {
+      const call = child.namedChild(0);
+      const fn = call?.type === "call_expression" ? call.childForFieldName("function") : null;
+      if (fn?.type === "member_expression" && fn.text === "Alpine.data") {
+        const factory = call!.childForFieldName("arguments")?.namedChildren[1];
+        const built = factory ? returnedObject(factory) : null;
+        if (built) this.extractObjectMembers(null, built, functions, false, 0);
       }
     }
+
+    // CommonJS `module.exports = { … }` — the same namespace object.
+    const cjs = moduleLevel && child.type === "expression_statement" ? commonJsExport(child.namedChild(0)) : null;
+    if (cjs && cjs.name === null) {
+      const options = vueComponentOptions(cjs.value);
+      if (options) this.extractVueOptionsMembers(options, functions);
+      else if (cjs.value.type === "object") this.extractObjectMembers(null, cjs.value, functions, true, 0);
+    }
+
+    // A script that wraps itself in an IIFE (`(function () { … })();`) declares at the top of that body;
+    // a function assigned to a namespace or a prototype there (`YAHOO.app.DatePicker = function (…)`,
+    // `DatePicker.prototype._onShow = function (…)`) is a function of its own.
+    const scriptLevel = moduleLevel || IIFE_BODIES.has(child.parent?.id ?? 0);
+    if (scriptLevel && child.type === "expression_statement") {
+      const expr = child.namedChild(0);
+      const iife = expr?.type === "call_expression" ? expr.childForFieldName("function") : null;
+      const fn = iife?.type === "parenthesized_expression" ? iife.namedChild(0) : iife;
+      if (moduleLevel && (fn?.type === "function_expression" || fn?.type === "arrow_function")) {
+        const body = fn.childForFieldName("body");
+        if (body?.type === "statement_block") {
+          IIFE_BODIES.add(body.id);
+          this.extractJsFunctions(body, functions, false);
+          IIFE_BODIES.delete(body.id);
+          // The body is read; only the call's arguments and the parameters' defaults are left to the descent.
+          const args = expr!.childForFieldName("arguments");
+          const params = fn.childForFieldName("parameters");
+          if (args) this.extractJsFunctions(args, functions, false);
+          if (params) this.extractJsFunctions(params, functions, false);
+          return;
+        }
+      }
+      if (expr?.type === "assignment_expression") {
+        const left = expr.childForFieldName("left");
+        const right = expr.childForFieldName("right");
+        const path = left?.type === "member_expression" ? left.text.replace(/\s+/g, "") : "";
+        const isFunction = !!right && (right.type === "function_expression" || right.type === "arrow_function");
+        // CommonJS exports: `exports.listClubs = async (req, res) => {…}` and
+        // `module.exports.createClub = function () {…}` are the module's `listClubs` /
+        // `createClub`, which a requirer calls as `ctl.listClubs(…)`; `module.exports =
+        // function kickoff() {…}` is the module itself, named by its own name, and
+        // `module.exports = async (req, res) => {…}`, without one, its `default`.
+        const exported = cjs ? exportedFunction(cjs.value) : null;
+        const member = exported && (cjs!.name ?? (exported.id === cjs!.value.id ? exported.childForFieldName("name")?.text : undefined) ?? "default");
+        if (exported && member && !(member === "default" && functions.some((f) => f.name === "default"))) {
+          functions.push(this.parseJsArrowOrExpr(member, exported, true));
+          // Behind a wrapper the call's other arguments are left to the descent.
+          if (exported.id === cjs!.value.id && this.extractFunctionValueBody(exported, functions)) return;
+        } else if (path && right && isFunction &&
+          !/^(?:module\.)?exports\b|^this\./.test(path) && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(path)) {
+          const parts = path.split(".");
+          const proto = parts.lastIndexOf("prototype");
+          const name = proto > 0 ? `${parts[proto - 1]}.${parts.slice(proto + 1).join(".")}` : parts[parts.length - 1]!;
+          if (name && !name.endsWith(".")) {
+            functions.push(this.parseJsArrowOrExpr(name, right, false));
+            if (this.extractFunctionValueBody(right, functions)) return;
+          }
+        }
+      }
+    }
+
+    if (
+      child.type === "function_declaration" ||
+      child.type === "generator_function_declaration"
+    ) {
+      functions.push(this.parseJsFunction(child, isExported));
+      // `export function menuController(store) { return { subscribe: store.subscribe, toggle: (…) => … } }` with
+      // `export const menuLeft = menuController(leftStore)`: the module exports the factory's result, so each function
+      // member is a function of its own (`menuController.toggle`), as for an arrow factory (once: a default-exported
+      // component factory was split above).
+      const declared = moduleLevel ? child.childForFieldName("name")?.text : undefined;
+      const singleton = declared && exportedFactoryNames(child).has(declared) && !functions.some((f) => f.name.startsWith(`${declared}.`))
+        ? functionObjectReturned(child, 1, true) : null;
+      if (singleton) this.extractObjectMembers(declared!, singleton, functions, false, 0);
+      // Descend into the body: NAMED functions nested inside a function are
+      // real symbols — a React component's `const onSubmitHandler = async
+      // (e) => {…}` is where the click handling (and its api-calls) actually
+      // lives. Skipping them dropped the handler AND its body's calls from
+      // the graph, so every React click-trace dead-ended at the component.
+      const body = child.childForFieldName("body");
+      if (body) put(body.children, false, false);
+    } else if (
+      child.type === "lexical_declaration" ||
+      child.type === "variable_declaration"
+    ) {
+      put(child.children.filter((c) => c.type === "variable_declarator"), isExported, moduleLevel);
+    } else if (
+      child.type === "class_declaration" ||
+      child.type === "abstract_class_declaration" ||
+      child.type === "class_body"
+    ) {
+      // Class members are the class extractor's territory.
+      return;
+    } else {
+      // Generic descent: statements, blocks, JSX, call arguments — anonymous
+      // functions are never extracted, but named bindings inside them are.
+      put(child.children, false, false);
+    }
+  }
+
+  /** The functions one declarator of a `const`, `let` or `var` declares, as `readJsFunctions`. */
+  private readDeclaredFunctions({ node: decl, isExported, moduleLevel }: FunctionPlace, functions: FunctionInfo[], put: PutPlaces): void {
+    const name = decl.childForFieldName("name")?.text;
+    const value = decl.childForFieldName("value");
+    if (moduleLevel && (value?.type === "call_expression" || value?.type === "new_expression")) {
+      const before = functions.length;
+      this.extractStoreCallActions(value, functions);
+      // `export const useClubsStore = createStore({ actions: () => ({ get() {…} }) })`: the binding is what a
+      // screen calls for the store, whose members are those actions (`store.get()`).
+      const actions = functions.slice(before).map((f) => f.name);
+      if (actions.length > 0 && name && /^[A-Za-z_$][\w$]*$/.test(name) && decl.parent) {
+        functions.push({
+          name,
+          params: [],
+          returnType: null,
+          isAsync: false,
+          isExported,
+          decorators: [],
+          calls: [],
+          line: decl.startPosition.row + 1,
+          endLine: decl.endPosition.row + 1,
+          ...spanColumns(decl),
+          returnedMembers: actions.map((a) => ({ key: a.slice("actions.".length), local: a, kind: "function" as const })),
+        });
+      }
+      this.extractCallArgumentMembers(value, name && /^[A-Za-z_$][\w$]*$/.test(name) ? name : null, functions);
+    }
+    // `const actions = { async refresh() {…}, rename: async () => {…} }` inside a factory: the object is
+    // what the factory hands back, its members functions of their own (`actions.refresh`).
+    if (!moduleLevel && name && /^[A-Za-z_$][\w$]*$/.test(name) && value?.type === "object" && handedBack(decl, name)) this.extractObjectMembers(name, value, functions, false, 1, true);
+    const wrapped = value ? wrappedFunction(value) ?? (moduleLevel ? handlerOf(value, isExported) : nestedHandlerOf(value, name)) : null;
+    const store = moduleLevel && this.pinia && name ? piniaStoreOf(decl) : null;
+    if (store) {
+      functions.push(this.piniaStoreFunction(store, decl, isExported));
+    } else if (
+      name &&
+      value &&
+      (value.type === "arrow_function" ||
+        value.type === "function_expression" ||
+        value.type === "generator_function")
+    ) {
+      const held = this.parseJsArrowOrExpr(name, value, isExported);
+      const scope = blockScopeOf(decl.parent!);
+      if (scope) held.blockScope = scope;
+      functions.push(held);
+      // An Alpine component factory, `let show = function () { return { init() {…}, save() {…} } }`
+      // registered through `Alpine.data(name, …)`: the template's `@click="save"` calls its members.
+      const built = moduleLevel && this.alpine ? factoryObject(value) : null;
+      if (built) this.extractObjectMembers(name, built, functions, false, 0);
+      // An exported factory returning an object of functions — a generated API client's
+      // `XApiAxiosParamCreator = function (configuration) { return { createX: async (…) => {…} } }`:
+      // each member is a function of its own (`XApiAxiosParamCreator.createX`), so a request
+      // it builds belongs to that operation, not to the factory.
+      // A factory the file exports the RESULT of (`export default new Proxy(ClubApi(), …)`) is the same client: its
+      // function members too, even beside values (`{ base, listStands() {…} }`).
+      const members = !built && moduleLevel ? (exportedFactoryNames(value).has(name) ? functionObjectReturned(value, 1, true) : isExported ? functionObjectReturned(value) : null) : null;
+      if (members) this.extractObjectMembers(name, members, functions, false, 0);
+      // react-redux's function-form `mapDispatchToProps = dispatch => ({ onSave: … })`: each
+      // member is the prop a component calls (`this.props.onSave(club)`), a function of its own.
+      const mapped = !built && !members && moduleLevel && this.ctx.dispatchMappers.has(name) ? factoryObject(value) : null;
+      if (mapped) this.extractObjectMembers(name, mapped, functions, false, 0);
+    } else if (name && wrapped) {
+      // `const save = useCallback(async () => {…}, [deps])`,
+      // `const Row = memo((props) => …)` — the wrapper returns the
+      // function it is given, so the binding names that function.
+      functions.push(this.parseJsArrowOrExpr(name, wrapped, isExported));
+    } else if (name && value && /^[A-Za-z_$][\w$]*$/.test(name) && wrappedCalleeName(value)) {
+      // `const onSearch = useDebounceFn(applySearch, 300)`: the binding runs the function it names.
+      functions.push({
+        name,
+        params: [],
+        returnType: null,
+        isAsync: false,
+        isExported,
+        decorators: [],
+        calls: [{ name: wrappedCalleeName(value)!, kind: "internal", target: null, line: value.startPosition.row + 1, ...declaredField(value, wrappedCalleeName(value)!) }],
+        line: decl.startPosition.row + 1,
+        endLine: decl.endPosition.row + 1,
+        ...spanColumns(decl),
+      });
+    } else if (name && unwrapValue(value)?.type === "object" && moduleLevel && decl.childForFieldName("name")?.type === "identifier") {
+      // `const Profile = { get: (u) => requests.get(…) }` — an API client
+      // or service written as a namespace object. Its members are what
+      // callers invoke (`agent.Profile.get`), and the api-calls inside
+      // them need an enclosing symbol to belong to. `{ … } as const`
+      // (a typed path table) is the same object.
+      this.extractObjectMembers(name, unwrapValue(value)!, functions, isExported, 0);
+    } else if (name === "actions" && value?.type === "call_expression" && moduleLevel && decl.childForFieldName("name")?.type === "identifier") {
+      // `const actions = defineActions({ async load({ commit }) {…} })` — a module's `actions`
+      // object handed through a helper: the object passed to the call holds the actions,
+      // named as `const actions = {…}` names them.
+      for (const arg of value.childForFieldName("arguments")?.namedChildren ?? []) {
+        if (arg.type === "object") this.extractObjectMembers(name, arg, functions, isExported, 0);
+      }
+    }
+    // Named bindings can hide anywhere below (an arrow's body, a
+    // useEffect callback, a call argument) — keep walking the value.
+    if (value) put(value.children, false, false);
   }
 
   /**

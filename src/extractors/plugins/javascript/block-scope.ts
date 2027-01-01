@@ -3,6 +3,7 @@ import { localRequireBinding } from "./imports-exports.js";
 import { enclosingFunctionNode } from "../../shared/node-helpers.js";
 import type { Node } from "web-tree-sitter";
 import type { DeclarationSpan } from "../../../types/analysis.js";
+import { SKIP, walkNamedNodes } from "../../shared/tree-walk.js";
 
 /**
  * Block scope for a call site (`CallExtractionHooks.boundAt`): which declarations of the function body hide a name
@@ -26,12 +27,12 @@ export const BLOCK_OWNERS: ReadonlySet<string> = new Set(["function_declaration"
 /** Values that are a function (or class) written in place. */
 export const FUNCTION_VALUES: ReadonlySet<string> = new Set(["arrow_function", "function_expression", "generator_function", "class"]);
 
-interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; loadedVars: Map<number, Set<string>>; loadedAnywhere: Map<number, Set<string>>; stated?: Map<string, string | null>; wrapperExports: Map<number, Set<string>>; mayRequire?: boolean; classNames?: ReadonlySet<string>; published?: Set<string>; declared?: Set<string>; declarations: Map<number, Map<string, Node | null>>; blockFunctions?: Map<number, Set<string>> }
+interface ScopeMemo { blocks: Map<number, Set<string>>; fnBlocks: Map<number, Set<string>>; vars: Map<number, Set<string>>; allVars: Map<number, Set<string>>; allBlocks: Map<number, Set<string>>; tops: Map<number, Set<string>>; params: Map<number, Set<string>>; declaredFns: Map<number, Set<string>>; everyName: Map<number, Set<string>>; loaded: Map<number, Set<string>>; loadedVars: Map<number, Set<string>>; loadedAnywhere: Map<number, Set<string>>; stated?: Map<string, string | null>; wrapperExports: Map<number, Set<string>>; mayRequire?: boolean; classNames?: ReadonlySet<string>; published?: Set<string>; declared?: Set<string>; declarations: Map<number, Map<string, Node | null>>; declarators: Map<number, Map<string, Node>>; blockFunctions?: Map<number, Set<string>> }
 /** One memo per tree, dropped with it: a tree object never reads another file's facts. */
 const memos = new WeakMap<object, ScopeMemo>();
 const memo = (node: Node): ScopeMemo => {
   let m = memos.get(node.tree);
-  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map(), everyName: new Map(), loaded: new Map(), loadedVars: new Map(), loadedAnywhere: new Map(), wrapperExports: new Map(), declarations: new Map() });
+  if (!m) memos.set(node.tree, m = { blocks: new Map(), fnBlocks: new Map(), vars: new Map(), allVars: new Map(), allBlocks: new Map(), tops: new Map(), params: new Map(), declaredFns: new Map(), everyName: new Map(), loaded: new Map(), loadedVars: new Map(), loadedAnywhere: new Map(), wrapperExports: new Map(), declarations: new Map(), declarators: new Map() });
   return m;
 };
 
@@ -156,14 +157,11 @@ export function varsOf(fn: Node, functionValues = false): Set<string> {
   const hit = store.get(fn.id);
   if (hit) return hit;
   const out = new Set<string>();
-  const walk = (n: Node): void => {
-    for (const c of n.namedChildren) {
-      if (FUNCTION_BOUNDARIES.has(c.type)) continue;
-      if (c.type === "variable_declaration") declaratorNames(c, out, functionValues);
-      walk(c);
-    }
-  };
-  walk(fn);
+  walkNamedNodes(fn, (n) => {
+    if (n === fn) return;
+    if (FUNCTION_BOUNDARIES.has(n.type)) return SKIP;
+    if (n.type === "variable_declaration") declaratorNames(n, out, functionValues);
+  });
   store.set(fn.id, out);
   return out;
 }
@@ -210,14 +208,11 @@ function loadedBy(decls: readonly Node[]): Set<string> {
 /** The declarators of `fn`'s body and the blocks of it, not of a nested function; `varsOnly`: the hoisted ones. */
 export function declaratorsOf(fn: Node, varsOnly: boolean): Node[] {
   const out: Node[] = [];
-  const walk = (n: Node): void => {
-    for (const c of n.namedChildren) {
-      if (FUNCTION_BOUNDARIES.has(c.type)) continue;
-      if (c.type === "variable_declarator" && (!varsOnly || n.type === "variable_declaration")) out.push(c);
-      walk(c);
-    }
-  };
-  walk(fn);
+  walkNamedNodes(fn, (n) => {
+    if (n === fn) return;
+    if (FUNCTION_BOUNDARIES.has(n.type)) return SKIP;
+    if (n.type === "variable_declarator" && (!varsOnly || n.parent?.type === "variable_declaration")) out.push(n);
+  });
   return out;
 }
 
@@ -320,7 +315,7 @@ export function parameterShadowedAt(site: Node, name: string): boolean {
     } else if (p.type === "for_statement" || p.type === "for_in_statement" || p.type === "catch_clause") {
       if (headBinds(p, name)) shadowed = true;
     } else if (FUNCTION_BOUNDARIES.has(p.type)) {
-      if (parameterNames(p).has(name)) return shadowed;
+      if (parametersOnce(p).has(name)) return shadowed;
       if (SYMBOL_BOUNDARIES.has(p.type) || p.parent?.type === "variable_declarator") return false;
     }
   }
@@ -478,7 +473,7 @@ export function bindingScopeAt(site: Node, name: string, stop?: Node): "inner" |
     } else if (p.type === "for_statement" || p.type === "for_in_statement" || p.type === "catch_clause") {
       if (headBinds(p, name)) return "inner";
     } else if (FUNCTION_BOUNDARIES.has(p.type)) {
-      if (varsOf(p).has(name) || parameterNames(p).has(name)) return "inner";
+      if (varsOf(p).has(name) || parametersOnce(p).has(name)) return "inner";
     }
   }
   return "none";
@@ -737,6 +732,23 @@ function objectHasKey(value: Node | null, key: string): boolean {
   });
 }
 
+/** The first declarator of each name among the statements directly in `block`. */
+function firstDeclaratorsIn(block: Node): ReadonlyMap<string, Node> {
+  const m = memo(block);
+  const hit = m.declarators.get(block.id);
+  if (hit) return hit;
+  const out = new Map<string, Node>();
+  for (const stmt of block.namedChildren) {
+    if (stmt.type !== "lexical_declaration" && stmt.type !== "variable_declaration") continue;
+    for (const d of stmt.namedChildren) {
+      const name = d.type === "variable_declarator" ? d.childForFieldName("name")?.text : undefined;
+      if (name !== undefined && !out.has(name)) out.set(name, d);
+    }
+  }
+  m.declarators.set(block.id, out);
+  return out;
+}
+
 /**
  * True where the nearest binding of `head` below the module is a `const`/`let`/`var` whose initializer is an object
  * literal holding `key`: a call `head.key(…)` there is that object's own member, not a rebound value.
@@ -746,17 +758,12 @@ export function ownMemberObjectAt(site: Node, head: string, key: string): boolea
     if (p.type === "program") return false;
     if (p.type === "statement_block" || p.type === "switch_body") {
       if (!declaredIn(p).has(head)) continue;
-      for (const stmt of p.namedChildren) {
-        if (stmt.type !== "lexical_declaration" && stmt.type !== "variable_declaration") continue;
-        for (const d of stmt.namedChildren) {
-          if (d.type === "variable_declarator" && d.childForFieldName("name")?.text === head) return objectHasKey(d.childForFieldName("value"), key);
-        }
-      }
-      return false;
+      const declarator = firstDeclaratorsIn(p).get(head);
+      return !!declarator && objectHasKey(declarator.childForFieldName("value"), key);
     } else if (p.type === "for_statement" || p.type === "for_in_statement" || p.type === "catch_clause") {
       if (headBinds(p, head)) return false;
     } else if (FUNCTION_BOUNDARIES.has(p.type)) {
-      if (varsOf(p).has(head) || parameterNames(p).has(head)) return false;
+      if (varsOf(p).has(head) || parametersOnce(p).has(head)) return false;
     }
   }
   return false;
@@ -783,7 +790,7 @@ function topLevelNames(program: Node): Set<string> {
 
 /** True where a parameter of a function enclosing `site` binds `name`: a value handed in. */
 export function boundByParameterAt(site: Node, name: string): boolean {
-  for (let p = site.parent; p && p.type !== "program"; p = p.parent) if (FUNCTION_BOUNDARIES.has(p.type) && parameterNames(p).has(name)) return true;
+  for (let p = site.parent; p && p.type !== "program"; p = p.parent) if (FUNCTION_BOUNDARIES.has(p.type) && parametersOnce(p).has(name)) return true;
   return false;
 }
 

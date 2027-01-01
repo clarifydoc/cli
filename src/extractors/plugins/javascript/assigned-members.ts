@@ -45,14 +45,20 @@ export function stateAssignedMembers(tree: Tree, classes: readonly ClassInfo[]):
     if (at?.type === "member_expression" && at.childForFieldName("property")?.text === "prototype") return classOf(at.childForFieldName("object"), self);
     return undefined;
   };
-  const visit = (node: Node, self?: string): void => {
+  /** The nodes still to be read, the next last, each with the class whose own code it stands in. */
+  const open: Array<[Node, string?]> = [];
+  const openAll = (nodes: readonly Node[], self?: string): void => {
+    for (let i = nodes.length - 1; i >= 0; i--) open.push([nodes[i]!, self]);
+  };
+  const read = (node: Node, self?: string): void => {
     if (OWN_BODIES.has(node.type)) return;
     if (CLASS_NODES.has(node.type)) {
       const name = node.childForFieldName("name")?.text;
-      for (const member of node.childForFieldName("body")?.namedChildren ?? []) {
+      const own = (node.childForFieldName("body")?.namedChildren ?? []).flatMap((member) => {
         const body = member.type === "class_static_block" ? member : member.type === "method_definition" && member.childForFieldName("name")?.text === "constructor" ? member.childForFieldName("body") : null;
-        for (const c of body?.namedChildren ?? []) visit(c, name);
-      }
+        return body?.namedChildren ?? [];
+      });
+      openAll(own, name);
       return;
     }
     if (node.type === "assignment_expression") {
@@ -73,7 +79,7 @@ export function stateAssignedMembers(tree: Tree, classes: readonly ClassInfo[]):
         }
       }
     }
-    for (const c of node.namedChildren) visit(c, self);
+    openAll(node.namedChildren, self);
   };
   const handOn = (call: Node, self?: string): void => {
     const args = call.childForFieldName("arguments")?.namedChildren ?? [];
@@ -100,7 +106,8 @@ export function stateAssignedMembers(tree: Tree, classes: readonly ClassInfo[]):
       for (const d of declared.namedChildren) if (/function/.test(d.childForFieldName("value")?.type ?? "")) functions.add(d.childForFieldName("name")?.text ?? "");
     }
   }
-  for (const top of tree.rootNode.namedChildren) visit(top);
+  openAll(tree.rootNode.namedChildren);
+  for (let next = open.pop(); next; next = open.pop()) read(...next);
   // `@decorated class Decor {}`, `@decorated(Kit)`: by the function the decorator runs, not by what it is handed.
   for (const c of classes) if (c.decorators.some((d) => functions.has(/[\w$]+/.exec(d)?.[0] ?? ""))) given.add(c.name, ANY_MEMBER);
   given.state(classes);

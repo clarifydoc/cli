@@ -2,6 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { Language, TypeReference } from "../../../types/analysis.js";
 import { typeBinderNames } from "./type-binders.js";
 import { dropShadowed, emitParsed, findChildByType, lineOf, stripLeadingColon, withNames, withTypeParameters } from "../../shared/type-ref-helpers.js";
+import { walkNodesWith } from "../../shared/tree-walk.js";
 
 /**
  * AST-level type-reference walker for TypeScript / JavaScript. Finds
@@ -16,20 +17,22 @@ export function extractTsTypeReferences(
 ): TypeReference[] {
   const refs: TypeReference[] = [];
   if (!tree || !tree.rootNode) return refs;
-  walkTsLike(tree.rootNode, language, filePath, "(top-level)", undefined, refs, undefined);
+  walkNodesWith<TypeScope>(tree.rootNode, { enclosing: "(top-level)", enclosingClass: undefined, shadowed: undefined }, (node, scope) => readTsLike(node, language, filePath, scope, refs));
   return refs;
 }
 
-function walkTsLike(
-  node: Node,
-  language: Language,
-  filePath: string,
-  enclosing: string,
-  enclosingClass: string | undefined,
-  out: TypeReference[],
+/** Where a node stands. */
+interface TypeScope {
+  enclosing: string;
+  enclosingClass: string | undefined;
   /** Type parameters the enclosing declarations bind: their names are placeholders, not project classes. */
-  shadowed: ReadonlySet<string> | undefined,
-): void {
+  shadowed: ReadonlySet<string> | undefined;
+}
+
+/** The type references of one node; answers the scope of its children. */
+function readTsLike(node: Node, language: Language, filePath: string, scope: TypeScope, out: TypeReference[]): TypeScope {
+  const { enclosing, enclosingClass } = scope;
+  let { shadowed } = scope;
   const t = node.type;
   if (GENERIC_SCOPES.has(t)) shadowed = withTypeParameters(shadowed, node);
   // `infer X` and a mapped type's key bind inside the annotation that writes them.
@@ -86,10 +89,7 @@ function walkTsLike(
 
   // This node's own emissions only: the children below are checked under the scope they open.
   dropShadowed(out, mark, shadowed);
-
-  for (const child of node.children) {
-    if (child) walkTsLike(child, language, filePath, here, hereClass, out, shadowed);
-  }
+  return here === enclosing && hereClass === enclosingClass && shadowed === scope.shadowed ? scope : { enclosing: here, enclosingClass: hereClass, shadowed };
 }
 
 const GENERIC_SCOPES: ReadonlySet<string> = new Set([

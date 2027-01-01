@@ -433,7 +433,7 @@ pub fn has_optional_marker<'t>(node: Node<'t>) -> bool {
 /// The bound of a written type that is a type parameter around `from`: `Club` for `T` of `<T extends Club>`. The innermost list
 /// that has the name counts. Any other type stays as it is written.
 ///
-// port: src/extractors/plugins/javascript/functions-classes.ts#typeParameterBound@3521f6c97988
+// port: src/extractors/plugins/javascript/functions-classes.ts#typeParameterBound@b349e753839e
 pub fn type_parameter_bound<'t>(index: &Index<'t>, from: Node<'t>, written: Option<&str>) -> Option<Text<'t>> {
     let written = written?;
     let bound = if index.has(kinds().type_parameter) && is_name(written) { bound_around(from, written) } else { None };

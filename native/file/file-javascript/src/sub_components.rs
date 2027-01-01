@@ -15,8 +15,8 @@ use crate::syntax::{fields, kinds, Steps};
 const SPREAD: &str = "...spread";
 
 /// Each component once, by its first tag.
-// port: src/extractors/plugins/javascript/sub-components.ts#extractSubComponents@f60886bc7299
-// port: src/extractors/plugins/javascript/sub-components.ts#walkForJsx@3b4bb067e40e
+// port: src/extractors/plugins/javascript/sub-components.ts#extractSubComponents@2288b710bbcf
+// port: src/extractors/plugins/javascript/sub-components.ts#readJsxTag@cf1e7c727553
 pub fn extract_sub_components<'t>(index: &Index<'t>, imports: &[Import<'t>]) -> Vec<SubComponent<'t>> {
     let mut components: Vec<SubComponent> = Vec::new();
     let mut known: LookupMap<&str, usize> = LookupMap::default();

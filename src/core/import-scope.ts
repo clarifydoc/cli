@@ -65,10 +65,33 @@ export function importBinding(analysis: FileAnalysis, name: string, accepts: (im
   return found.find((i) => !i.scope) ?? (found.every((i) => i.source === found[0]!.source) ? found[0] : undefined);
 }
 
+/** The places of `scoped` by the line their scope starts at, and how far the scopes up to each one reach. */
+interface ByLine { order: number[]; reach: number[] }
+const byLine = new WeakMap<readonly ImportInfo[], ByLine>();
+
+function byLineOf(scoped: readonly ImportInfo[]): ByLine {
+  let found = byLine.get(scoped);
+  if (!found) {
+    const order = scoped.map((_, i) => i).sort((a, b) => scoped[a]!.scope!.line - scoped[b]!.scope!.line);
+    let furthest = 0;
+    byLine.set(scoped, (found = { order, reach: order.map((i) => (furthest = Math.max(furthest, scoped[i]!.scope!.endLine))) }));
+  }
+  return found;
+}
+
 /** The scoped imports whose lines hold `line`, widest scope first, with a key naming the set. */
 function holding(scoped: readonly ImportInfo[], line: number): { key: string; held: ImportInfo[] } {
+  const { order, reach } = byLineOf(scoped);
+  // The last scope that starts at `line` or above it.
+  let low = 0;
+  for (let high = order.length; low < high;) {
+    const middle = (low + high) >> 1;
+    if (scoped[order[middle]!]!.scope!.line <= line) low = middle + 1;
+    else high = middle;
+  }
   const at: number[] = [];
-  scoped.forEach((imp, i) => { if (imp.scope!.line <= line && line <= imp.scope!.endLine) at.push(i); });
+  for (let i = low - 1; i >= 0 && reach[i]! >= line; i--) if (scoped[order[i]!]!.scope!.endLine >= line) at.push(order[i]!);
+  at.sort((a, b) => a - b);
   const size = (i: number): number => scoped[i]!.scope!.endLine - scoped[i]!.scope!.line;
   return { key: at.join(), held: [...at].sort((a, b) => size(b) - size(a) || a - b).map((i) => scoped[i]!) };
 }

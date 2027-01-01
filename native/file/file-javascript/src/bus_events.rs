@@ -46,7 +46,7 @@ struct Module<'i, 't> {
 /// The bus is a name of the module that reads like one or is made as one. An event is a text, a constant of the module, or a
 /// parameter of the function around the call. A listener that is written in place has no name and is left out.
 ///
-// port: src/extractors/plugins/javascript/bus-events.ts#busEvents@e52a9d1ec7e0
+// port: src/extractors/plugins/javascript/bus-events.ts#busEvents@c74ce8bf2d0c
 pub fn bus_events<'t>(index: &Index<'t>) -> Vec<BusEvent<'t>> {
     let is_direct = || js_regex!(r"\.\$?(?:emit|on|once|addListener)\s*\(").test(index.text);
     if !is_direct() && !js_regex!(r#"\b[A-Za-z_$][\w$]*\s*\(\s*(?:['"]|[A-Z][\w$]*[.,\s])"#).test(index.text) {

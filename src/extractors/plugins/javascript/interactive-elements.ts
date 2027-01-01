@@ -5,6 +5,7 @@ import type { FunctionPropBinding, InteractiveElementInfo, Language, SlotFunctio
 import { splitTopLevel as splitTopLevelWith } from "../../shared/split-top-level.js";
 import { matchingBracket } from "../shared/text-scan.js";
 import { ownValue } from "../../shared/own-value.js";
+import { walkNodes } from "../../shared/tree-walk.js";
 
 /** HTML tags that map to interactive element types */
 export const INTERACTIVE_TAGS: Record<string, InteractiveElementInfo["element"]> = {
@@ -28,11 +29,12 @@ export function extractInteractiveElements(
   if (language !== "typescript" && language !== "javascript") return [];
 
   const elements: InteractiveElementInfo[] = [];
-  walkForInteractive(tree.rootNode, elements);
+  walkNodes(tree.rootNode, (node) => readInteractive(node, elements));
   return elements;
 }
 
-function walkForInteractive(node: Node, elements: InteractiveElementInfo[]) {
+/** The handlers of a tag, when `node` is one. */
+function readInteractive(node: Node, elements: InteractiveElementInfo[]): void {
   if (
     node.type === "jsx_opening_element" ||
     node.type === "jsx_self_closing_element"
@@ -54,10 +56,6 @@ function walkForInteractive(node: Node, elements: InteractiveElementInfo[]) {
         });
       }
     }
-  }
-
-  for (const child of node.children) {
-    walkForInteractive(child, elements);
   }
 }
 

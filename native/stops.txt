@@ -16,6 +16,6 @@ link/link-core/src/tail/overloads/picks/visit.rs symbol-linker 5028 pickOverload
 link/link-core/src/tail/parameters/dispatch.rs symbol-linker 1302 parameterDispatchLinks@0e272cd38941+716
 link/link-core/src/tail/solve/solver.rs value-flow 396 solveValueFlow@793073a3e106+21
 link/link-java-kotlin/src/dispatch/aop_advice/pointcut.rs extractors/plugins/java-kotlin/aop-advice 325 parsePointcut@fb287a084c06+281
-link/link-javascript/src/dispatch/flows/event_bus.rs extractors/plugins/javascript/bus-events 238 JsEventBusResolver.resolve@b90626c73111+501
+link/link-javascript/src/dispatch/flows/event_bus.rs extractors/plugins/javascript/bus-events 237 JsEventBusResolver.resolve@b90626c73111+501
 link/link-python/src/dispatch/classes.rs extractors/plugins/python/django/drf 219 PythonClassIndex.moduleFile@6c51ea03586d+21
 link/link-python/src/dispatch/drf/runs.rs extractors/plugins/python/django/drf 467 serializerRuns@2d25667d9f06+230

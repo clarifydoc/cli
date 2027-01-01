@@ -3,7 +3,7 @@
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupSet;
-use model::is_word;
+use model::{is_word, trim_end};
 
 use crate::node_utils::each_once;
 use crate::shared::node_helpers::{is_function_expression, parameter_list, parts_of, untyped};
@@ -18,6 +18,42 @@ const WRITES: &str = r"(?:\.\s*(?:push|unshift|splice|fill|copyWithin|sort|rever
 pub fn written_names(text: &str) -> LookupSet<&str> {
     let write = dynamic(&format!(r"(?<![\w$.])([\w$]+)(?=\s*{WRITES})"), "g").expect("the pattern is one");
     write.match_all(text).filter_map(|found| found.get(1)).collect()
+}
+
+/// The names that a text passes on: as an argument (`use(name)`), first in an object in the brackets of a call
+/// (`use({ name })`), later in one (`use({ a, name })`), or by a key (`use({ key: name })`). A bare `{name}` is none.
+///
+// port: src/extractors/plugins/javascript/functions-classes.ts#namesHandedOn@a006bb7cce90
+// port: src/extractors/plugins/javascript/functions-classes.ts#lastCharBefore@140dbbcae3a7
+pub fn names_handed_on(text: &str) -> LookupSet<&str> {
+    let handed = js_regex!(r"([(,{:])\s*([^\s(),{}:]+)\s*(?=[,)}])", "g");
+    let is_handed = |found: &js_regex::Match| {
+        let before = trim_end(&text[..found.start()]);
+        match found.get(1) {
+            Some("{") => before.ends_with('('),
+            Some(":") => before.ends_with(|c| is_word(c) || matches!(c, '$' | '\'' | '"' | ']')),
+            _ => true,
+        }
+    };
+    handed.match_all(text).filter(is_handed).filter_map(|found| found.get(2)).collect()
+}
+
+/// The names of `[\w$]` alone of which a text reads a member (`name.save()`, `name?.id`), each no member itself.
+///
+// port: src/extractors/plugins/javascript/functions-classes.ts#namesRead@37a0d02bc379
+pub fn names_read(text: &str) -> LookupSet<&str> {
+    js_regex!(r"(?<![\w$.])([\w$]+)\s*\??\.", "g").match_all(text).filter_map(|found| found.get(1)).collect()
+}
+
+/// Whether a text reads a member of a name. `names` are those of which it does; a name with a letter that is no ASCII is none
+/// of them.
+///
+// port: src/extractors/plugins/javascript/functions-classes.ts#readsMemberOf@1e07e6f5e4ef
+pub fn reads_member_of(text: &str, name: &str, names: &LookupSet<&str>) -> bool {
+    if is_plain(name) {
+        return names.contains(name);
+    }
+    dynamic(&format!(r"(?<![\w$.]){}\s*\??\.", escape(name)), "").expect("a name is a pattern").test(text)
 }
 
 /// `/^[\w$]+$/`.

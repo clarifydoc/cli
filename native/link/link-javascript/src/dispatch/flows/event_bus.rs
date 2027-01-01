@@ -56,7 +56,7 @@ pub fn resolve(cx: &DispatchCx) -> Res<Vec<DispatchLink>> {
             let (Some(within), Some(event), Some(handler)) = (said(site.within), parameter(site.event), parameter(site.handler)) else { continue };
             let Some(bus) = named(cx, file, site.bus)? else { continue };
             let (event, handler) = (event.parse(), handler.parse());
-            never!(event.is_err() || handler.is_err(), "extractors/plugins/javascript/bus-events", 238);
+            never!(event.is_err() || handler.is_err(), "extractors/plugins/javascript/bus-events", 237);
             if let (Ok(event), Ok(handler)) = (event, handler) {
                 wrappers.insert((file.file_path, within.into()), Wrapper { bus, event, handler });
             }

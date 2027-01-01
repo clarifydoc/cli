@@ -25,7 +25,7 @@ use walk::{Facts, File, Way, Ways};
 
 /// Follows the values of requests through the functions of a tree.
 ///
-// port: src/extractors/plugins/shared/handler-taint.ts#handlerTaint@3efae7b94837
+// port: src/extractors/plugins/shared/handler-taint.ts#handlerTaint@be6b2f3d6d9d
 pub fn followed(root: Part, spec: &dyn TaintSpec) -> Taint<'static> {
     let mut functions = Vec::new();
     let mut by_name: LookupMap<&str, Vec<Part>> = LookupMap::new();

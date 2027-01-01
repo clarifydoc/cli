@@ -1,6 +1,7 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { SecurityCategory, SecurityIssue, TaintFacts } from "../../../types/analysis.js";
 import { cutText } from "../../../core/cut-text.js";
+import { SKIP, pushReversed, walkNamedNodes } from "../../shared/tree-walk.js";
 
 /**
  * Request input followed through ONE request handler to a dangerous call —
@@ -469,15 +470,13 @@ export function handlerTaint(tree: Tree, spec: TaintSpec, filePath: string, fact
   const byName = new Map<string, Node[]>();
   // Every function node in source order, collected by the one walk of the tree the handler pass and the summary pass share.
   const functions: Node[] = [];
-  const index = (node: Node): void => {
+  walkNamedNodes(tree.rootNode, (node) => {
     if (spec.functionTypes.has(node.type)) {
       functions.push(node);
       const name = functionNameOf(node, spec);
       if (name) (byName.get(name) ?? byName.set(name, []).get(name)!).push(node);
     }
-    for (const c of node.namedChildren) index(c);
-  };
-  index(tree.rootNode);
+  });
   const ctx: FileContext = { spec, filePath, byName, summaries: new Map(), ...(facts ? { facts } : {}) };
   for (const node of functions) {
     const handler = spec.handler(node);
@@ -674,11 +673,11 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     let safe = partialOf(n);
     if (!safe) {
       let inner = false;
-      const collect = (c: Node): void => {
-        if (spec.call(c) && partialOf(c)) inner = true;
-        else for (const k of c.namedChildren) collect(k);
-      };
-      collect(n);
+      walkNamedNodes(n, (c) => {
+        if (!spec.call(c) || !partialOf(c)) return;
+        inner = true;
+        return SKIP;
+      });
       safe = inner && isTainted(codeText(n, true)) === null;
     }
     return safe ? { ...from, pathSafe: true } : from;
@@ -711,7 +710,8 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     // Tokens joined as written, with a space only where two words would fuse
     // (`not name`), so `request.args` stays one expression.
     let out = "";
-    for (const part of n.children.map((c) => codeText(c, stripPartial))) {
+    for (const c of n.children) {
+      const part = codeText(c, stripPartial);
       // PHP's `$name` is two tokens, `$` and `name`: no space after a bare sigil.
       if (out && part && /[\w$]$/.test(out) && !/(?:^|[^\w$])\$$/.test(out) && /^[\w$]/.test(part)) out += " ";
       out += part;
@@ -798,11 +798,18 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     }
     return false;
   };
+  /** What is still to be read, the next last: a node, or what is done between two nodes. */
+  const open: Array<Node | (() => void)> = [];
   /** Walk a nested function: a name that is its own parameter is not the outer one in it, and is again behind it. */
   const walkInner = (inner: Node): void => {
     const isOf = (name: string, param: string): boolean => name === param || name.startsWith(`${param}.`);
+    const params = ownParams(inner);
+    if (!params.length) {
+      pushReversed(open, inner.namedChildren);
+      return;
+    }
     const known = [...tainted.keys(), ...clearedByGuard];
-    const own = ownParams(inner).filter((param) => !known.some((name) => isOf(name, param)) || !isHandedIn(inner, param));
+    const own = params.filter((param) => !known.some((name) => isOf(name, param)) || !isHandedIn(inner, param));
     const isOwn = (name: string): boolean => own.some((param) => isOf(name, param));
     const outer = [...tainted].filter(([name]) => isOwn(name));
     const cleared = [...clearedByGuard].filter(isOwn);
@@ -811,13 +818,32 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
       for (const name of [...clearedByGuard].filter(isOwn)) clearedByGuard.delete(name);
     };
     drop();
-    for (const child of inner.namedChildren) walk(child);
-    drop();
-    for (const [name, from] of outer) tainted.set(name, from);
-    for (const name of cleared) clearedByGuard.add(name);
+    open.push(() => {
+      drop();
+      for (const [name, from] of outer) tainted.set(name, from);
+      for (const name of cleared) clearedByGuard.add(name);
+    });
+    pushReversed(open, inner.namedChildren);
   };
 
-  const walk = (node: Node): void => {
+  /** Binds the names of an assignment to what its value carries. */
+  const bind = (node: Node, a: NonNullable<ReturnType<TaintSpec["assignment"]>>): void => {
+    sourceLine = node.startPosition.row + 1;
+    const raw = spec.sanitizer.test(a.value.text) ? null : through(isTainted(codeText(a.value), a.value.text), a.value);
+    const from = raw && fixesHost(a.value) ? { ...raw, hostFixed: true as const } : raw;
+    for (const n of a.names) {
+      if (from === null) {
+        // `q += clean` keeps what `q` carried.
+        if (!a.keep) tainted.delete(n);
+        continue;
+      }
+      const last = from.path[from.path.length - 1];
+      const step = { line: sourceLine, note: `${n} carries it` };
+      tainted.set(n, { ...from, path: last?.line === sourceLine ? [...from.path.slice(0, -1), { line: sourceLine, note: `${last.note}; ${n} carries it` }] : [...from.path, step] });
+    }
+  };
+
+  const read = (node: Node): void => {
     if (returns && returnTypes.has(node.type)) {
       const value = node.namedChildren[0];
       const from = value ? isTainted(codeText(value)) : null;
@@ -869,20 +895,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
     const a = spec.assignment(node);
     if (a) {
       // The value is evaluated before the names are bound: calls inside it first.
-      walk(a.value);
-      sourceLine = node.startPosition.row + 1;
-      const raw = spec.sanitizer.test(a.value.text) ? null : through(isTainted(codeText(a.value), a.value.text), a.value);
-      const from = raw && fixesHost(a.value) ? { ...raw, hostFixed: true as const } : raw;
-      for (const n of a.names) {
-        if (from === null) {
-          // `q += clean` keeps what `q` carried.
-          if (!a.keep) tainted.delete(n);
-          continue;
-        }
-        const last = from.path[from.path.length - 1];
-        const step = { line: sourceLine, note: `${n} carries it` };
-        tainted.set(n, { ...from, path: last?.line === sourceLine ? [...from.path.slice(0, -1), { line: sourceLine, note: `${last.note}; ${n} carries it` }] : [...from.path, step] });
-      }
+      open.push(() => bind(node, a), a.value);
       return;
     }
     const c = spec.call(node);
@@ -933,32 +946,44 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
         }
       }
     }
-    for (const child of node.namedChildren) {
-      const own = scoped.length ? scoped.filter((sc) => sc.node.id === child.id) : scoped;
+    if (!scoped.length) {
+      pushReversed(open, node.namedChildren);
+      return;
+    }
+    for (const child of [...node.namedChildren].reverse()) {
+      const own = scoped.filter((sc) => sc.node.id === child.id);
       if (!own.length) {
-        walk(child);
+        open.push(child);
         continue;
       }
       // The check holds inside this branch only: cleared just around its walk, tainted again after unless the branch rebound the name.
       const saved = new Map<string, Taint>();
-      for (const sc of own) {
-        for (const name of sc.names) {
-          const t = tainted.get(name);
-          if (!t) continue;
-          saved.set(name, t);
-          clear(name);
+      const leave = (): void => {
+        for (const [name, t] of saved) {
+          clearedByGuard.delete(name);
+          if (!tainted.has(name)) tainted.set(name, t);
         }
-        for (const k of sc.reads) guardedReads.add(k);
-      }
-      walk(child);
-      for (const [name, t] of saved) {
-        clearedByGuard.delete(name);
-        if (!tainted.has(name)) tainted.set(name, t);
-      }
-      for (const sc of own) for (const k of sc.reads) guardedReads.delete(k);
+        for (const sc of own) for (const k of sc.reads) guardedReads.delete(k);
+      };
+      const enter = (): void => {
+        for (const sc of own) {
+          for (const name of sc.names) {
+            const t = tainted.get(name);
+            if (!t) continue;
+            saved.set(name, t);
+            clear(name);
+          }
+          for (const k of sc.reads) guardedReads.add(k);
+        }
+      };
+      open.push(leave, child, enter);
     }
   };
-  walk(body);
+  open.push(body);
+  for (let next = open.pop(); next; next = open.pop()) {
+    if (typeof next === "function") next();
+    else read(next);
+  }
   return issues;
 }
 

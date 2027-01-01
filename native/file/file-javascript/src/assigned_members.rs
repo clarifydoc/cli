@@ -122,7 +122,7 @@ struct Reading<'t> {
 /// static blocks and the constructor of the class, and by a namespace of its name. It is any member where the class gets another
 /// prototype, or is handed to a function of the file, or that function decorates it.
 ///
-// port: src/extractors/plugins/javascript/assigned-members.ts#stateAssignedMembers@74d3c9a24871
+// port: src/extractors/plugins/javascript/assigned-members.ts#stateAssignedMembers@f30f216b644b
 pub fn state_assigned_members<'t>(index: &Index<'t>, classes: &mut [Class<'t>]) {
     if classes.len() < 2 {
         return;

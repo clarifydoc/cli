@@ -54,6 +54,7 @@ import { boundAtSite, boundBelowModuleAt, boundInFunctionAt, callbackParameterAt
 import { heldFunction, mayBeAssigned } from "./held-functions.js";
 import { assignedRequireNames } from "./imports-exports.js";
 import { destructuredProps } from "../../shared/destructuring.js";
+import { SKIP, walkNodesWith } from "../../shared/tree-walk.js";
 
 /**
  * Callable value flow facts (`FunctionInfo.valueFlow`, `FileAnalysis.moduleValueFlow`): where a function value
@@ -282,7 +283,7 @@ export function moduleFlowOf(tree: Tree): ModuleFlow {
   flow.root = tree.rootNode;
   const written = new Set<string>();
   flow.declare(tree.rootNode);
-  flow.visit(tree.rootNode, true);
+  flow.visit(tree.rootNode);
   for (const f of flow.facts) if ((f.kind === "seed" || f.kind === "copy" || f.kind === "result") && f.to.member === undefined) written.add(f.to.name);
   // A function that assigns a module-level name it does not declare (stated in that function, as a module cell).
   if (names.size > 0) {
@@ -399,12 +400,19 @@ class Flow {
     return !this.skip?.(n);
   }
 
-  visit(node: Node, root = false): void {
-    if (!this.descends(node, root)) return;
+  visit(root: Node): void {
+    walkNodesWith(root, { plain: 0, fn: 0 }, (node, depths) => this.read(node, depths, node === root), true);
+    this.plainDepth = this.fnDepth = 0;
+  }
+
+  /** Reads one node, which stands in `depths` functions; answers how many its children stand in. */
+  private read(node: Node, depths: { plain: number; fn: number }, root: boolean): { plain: number; fn: number } | typeof SKIP {
+    if (!this.descends(node, root)) return SKIP;
     const plain = node.type === "function_expression" || node.type === "generator_function";
     const fn = FUNCTION_VALUES.has(node.type) && !root;
-    if (plain) this.plainDepth++;
-    if (fn) this.fnDepth++;
+    const below = plain || fn ? { plain: depths.plain + (plain ? 1 : 0), fn: depths.fn + (fn ? 1 : 0) } : depths;
+    this.plainDepth = below.plain;
+    this.fnDepth = below.fn;
     switch (node.type) {
       case "variable_declarator": {
         const name = node.childForFieldName("name");
@@ -431,9 +439,7 @@ class Flow {
       case "jsx_opening_element":
       case "jsx_self_closing_element": this.jsxElement(node); break;
     }
-    for (const c of node.namedChildren) this.visit(c);
-    if (fn) this.fnDepth--;
-    if (plain) this.plainDepth--;
+    return below;
   }
 
   // ── Cells and values ──────────────────────────────────────────────────────
@@ -1087,7 +1093,7 @@ export function valueFlowOf(
   flow.root = body;
   flow.declare(body);
   if (body.type !== "statement_block") flow.conciseReturn(body);
-  flow.visit(body, true);
+  flow.visit(body);
   flow.finish();
   if (flow.facts.length === 0 && flow.extraCalls.length === 0) return null;
   return { facts: dedupe(flow.facts), extraCalls: flow.extraCalls, typedTemps: flow.typedTemps };

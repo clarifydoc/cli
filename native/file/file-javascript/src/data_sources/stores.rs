@@ -828,7 +828,7 @@ pub fn refetch_binding<'t>(pattern: Node<'t>) -> Option<Node<'t>> {
 
 /// What a function returns, without what the functions in it do.
 ///
-// port: src/extractors/plugins/javascript/data-sources.ts#returnedValues@349f802fabd4
+// port: src/extractors/plugins/javascript/data-sources.ts#returnedValues@535eb4ec7d7c
 pub fn returned_values<'t>(index: &Index<'t>, function: Node<'t>) -> Vec<Node<'t>> {
     let k = kinds();
     let Some(body) = function.child(fields().body) else { return Vec::new() };

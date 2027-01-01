@@ -91,7 +91,7 @@ pub fn classify<'t>(calls: &mut [Call<'t>], imports: &[Import<'t>], scope: &Call
 
 /// The imports of functions whose lines hold one, those of the widest first.
 ///
-// port: src/core/import-scope.ts#holding@f1c7fd18977a
+// port: src/core/import-scope.ts#holding@a2308c04feb5
 fn holding(scoped: &[Row], line: u32) -> Vec<usize> {
     let lines = |at: &usize| scoped[*at].import.scope.as_ref().map_or((0, 0), |lines| (lines.line, lines.end_line));
     let holds = |at: &usize| (lines(at).0..=lines(at).1).contains(&line);
@@ -108,6 +108,8 @@ struct Modules<'i, 't> {
     wholes: LookupMap<&'i str, &'i Text<'t>>,
     /// The names that an import in a function binds.
     scoped: LookupSet<&'i str>,
+    /// The names with a dot in them.
+    dotted: Vec<&'i Text<'t>>,
 }
 
 /// What a name is to the body that calls it.
@@ -120,11 +122,14 @@ struct Name<'n> {
 impl<'i, 't> Modules<'i, 't> {
     // port: src/extractors/shared/call-graph.ts#buildImportMaps@60db6bbed7a5
     fn of(rows: Vec<Row<'i, 't>>) -> Self {
-        let mut modules = Modules { rows: Vec::new(), sources: LookupMap::new(), wholes: LookupMap::new(), scoped: LookupSet::new() };
+        let mut modules = Modules { rows: Vec::new(), sources: LookupMap::new(), wholes: LookupMap::new(), scoped: LookupSet::new(), dotted: Vec::new() };
         for row in rows.iter().filter(|row| !row.import.is_type) {
             let source = &row.import.source;
             for name in row.names() {
                 modules.sources.insert(name, source);
+                if name.contains('.') {
+                    modules.dotted.push(name);
+                }
                 if row.import.scope.is_some() {
                     modules.scoped.insert(name);
                 }
@@ -147,9 +152,8 @@ impl<'i, 't> Modules<'i, 't> {
 
     /// The module by whose name with dots a call begins: the longest of them.
     fn by_dotted_name(&self, name: &str) -> Option<&'i Text<'t>> {
-        let names = self.rows.iter().filter(|row| !row.import.is_type).flat_map(Row::names);
-        let begins = |dotted: &&Text| dotted.contains('.') && name.strip_prefix(&***dotted).is_some_and(|rest| rest.starts_with('.'));
-        names.filter(begins).max_by_key(|dotted| dotted.len()).and_then(|dotted| self.sources.get(&**dotted).copied())
+        let begins = |dotted: &&&Text| name.strip_prefix(&****dotted).is_some_and(|rest| rest.starts_with('.'));
+        self.dotted.iter().filter(begins).max_by_key(|dotted| dotted.len()).and_then(|dotted| self.sources.get(&***dotted).copied())
     }
 
     // port: src/extractors/shared/call-graph.ts#classifyCalls@0c64589596d3
@@ -179,7 +183,7 @@ impl<'i, 't> Modules<'i, 't> {
         if scope.of_file.is_some_and(|file| through_alias(call, &name, file, &scope.params)) {
             return;
         }
-        if let Some(source) = self.by_last_segment(root).filter(|_| has_dot) {
+        if let Some(source) = has_dot.then(|| self.by_last_segment(root)).flatten() {
             reach(call, source.clone(), "AMBIGUOUS");
             return;
         }

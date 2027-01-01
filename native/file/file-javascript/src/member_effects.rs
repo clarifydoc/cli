@@ -60,7 +60,7 @@ struct Reading<'i, 't> {
 ///
 // port: src/extractors/plugins/javascript/member-effects.ts#memberEffectsOf@66282ca0c30b
 // port: src/extractors/plugins/javascript/member-effects.ts#OWN_SCOPE_BREAKS@ef03f246ff5b
-// port: src/extractors/plugins/shared/member-effects-kit.ts#visitOwnScope@fd245cef1543
+// port: src/extractors/plugins/shared/member-effects-kit.ts#visitOwnScope@55ec7a787e77
 // port: src/extractors/plugins/shared/member-effects-kit.ts#typedNames@91f7ff5166ef
 pub fn member_effects_of<'t>(
     index: &Index<'t>,

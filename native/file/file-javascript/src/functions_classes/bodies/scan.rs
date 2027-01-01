@@ -6,10 +6,12 @@
 use std::cell::OnceCell;
 
 use file_tree::Node;
-use js_regex::{dynamic, escape, js_regex};
+use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
-use super::elements::{is_function_option, is_plain, is_written_to, literal_element_type, own_bindings, written_names};
+use super::elements::{
+    is_function_option, is_plain, is_written_to, literal_element_type, names_handed_on, names_read, own_bindings, reads_member_of, written_names,
+};
 use super::{annotated_type, declared_local, member_chain_text, result_chains, Scanned, TypedLocal};
 use crate::di::{initializer_type, names_receiver_type};
 use crate::dispatch_maps::{record_entries, record_index_origin, record_member_chain, switch_record_entries};
@@ -95,6 +97,8 @@ pub struct Scan<'s, 't> {
     rebound: Vec<&'t str>,
     loaded: LookupSet<String>,
     written: OnceCell<LookupSet<&'t str>>,
+    handed_on: OnceCell<LookupSet<&'t str>>,
+    read: OnceCell<LookupSet<&'t str>>,
 }
 
 impl<'s, 't> Scan<'s, 't> {
@@ -117,6 +121,8 @@ impl<'s, 't> Scan<'s, 't> {
             rebound: Vec::new(),
             loaded: LookupSet::default(),
             written: OnceCell::new(),
+            handed_on: OnceCell::new(),
+            read: OnceCell::new(),
         };
         if !scan.is_module() {
             scan.hide_rebound();
@@ -599,9 +605,7 @@ impl<'s, 't> Scan<'s, 't> {
         let call = awaited_value(children).0.filter(|value| value.is(k.call_expression) && value.child_of(fields().function, k.identifier).is_some());
         let Some(chain) = call_chain_text(self.index, call).filter(|chain| call.is_some() && !chain.is_empty()) else { return };
         for (local, member) in members.iter().filter(|(_, member)| is_plain(member)) {
-            // As an argument, or as a value of an object: `use(name)`, `use({ name })`, `use({ key: name })`. A bare `{name}` is none.
-            let handed_on = dynamic(&format!(r#"(?:[(,]|\(\s*\{{|[\w$'"\]]\s*:)\s*{}\s*[,)}}]"#, escape(local)), "").expect("a name is a pattern");
-            if handed_on.test(self.body.text()) {
+            if self.handed_on.get_or_init(|| names_handed_on(self.body.text())).contains(local) {
                 let from = Some(format!("{chain}.{member}").into());
                 self.add_local(Local { name: (*local).into(), from, destructured: true, ..Local::default() });
                 bound.push(local);
@@ -623,8 +627,7 @@ impl<'s, 't> Scan<'s, 't> {
         };
         let Some(source) = source.filter(|source| !source.is_empty()) else { return };
         for (local, member) in members.iter().filter(|(_, member)| model::destructuring::is_identifier(member)) {
-            let called_on = dynamic(&format!(r"(?<![\w$.]){}\s*\??\.", escape(local)), "").expect("a name is a pattern");
-            if called_on.test(self.body.text()) {
+            if reads_member_of(self.body.text(), local, self.read.get_or_init(|| names_read(self.body.text()))) {
                 let from = Some(format!("{source}.{member}").into());
                 self.add_local(Local { name: (*local).into(), from, member: true, awaited, ..Local::default() });
                 bound.push(local);

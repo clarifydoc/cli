@@ -9,6 +9,7 @@ import { HTTP_METHODS, collectCallNames } from "../../../routes/base.js";
 import { scanRequestAccess } from "../request-access.js";
 import { requiredSource } from "../imports-exports.js";
 import { FUNCTION_NODE_TYPES, NON_ROUTER_RECEIVERS, SERVER_ROUTER_OBJECTS, clientShapedReceiver, isNonRouterReceiver, registrationsOf } from "./verb-shapes.js";
+import { walkNamedNodes } from "../../../shared/tree-walk.js";
 
 /**
  * A real Express/router path starts with "/" (`/users/:id`) or is the "*"
@@ -638,15 +639,13 @@ export function applyRouterLevelGuards(root: Node, routes: RouteInfo[], sourceTe
       else if (filterKind(collapse(arg.text))) routerFilters.push({ receiver, line, text: collapse(arg.text), ...(use ? { use } : {}) });
     }
   };
-  const walkRouterUses = (node: Node): void => {
+  walkNamedNodes(root, (node) => {
     if (node.type === "call_expression") visitRouterUse(node);
     if (node.type === "binary_expression" && node.childForFieldName("operator")?.text === "&&") {
       const right = node.childForFieldName("right");
       if (right?.type === "call_expression") visitRouterUse(right);
     }
-    for (const child of node.namedChildren) walkRouterUses(child);
-  };
-  walkRouterUses(root);
+  });
   if (sourceText === undefined || sourceText.includes("addHook")) collectFastifyHooks(root, routerGuards, routerCalls);
 
   for (const route of routes) {

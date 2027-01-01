@@ -5,6 +5,7 @@ import type {
   Language,
 } from "../../../types/analysis.js";
 import { ownValue } from "../../shared/own-value.js";
+import { walkNodes } from "../../shared/tree-walk.js";
 
 /**
  * Extract sub-component usage from JSX/TSX files.
@@ -22,7 +23,8 @@ export function extractSubComponents(
   const seen = new Set<string>();
   const importMap = buildImportMap(imports);
 
-  walkForJsx(tree.rootNode, components, seen, importMap, namespaceMap(imports));
+  const namespaces = namespaceMap(imports);
+  walkNodes(tree.rootNode, (node) => readJsxTag(node, components, seen, importMap, namespaces));
   if (/\.component\s*\(/.test(sourceText)) components.push(...globalRegistrations(tree, importMap));
   return components;
 }
@@ -180,13 +182,14 @@ function componentEntries(object: Node): Array<[string, string]> {
   return out;
 }
 
-function walkForJsx(
+/** The component a tag names, when `node` is one. */
+function readJsxTag(
   node: Node,
   components: SubComponentInfo[],
   seen: Set<string>,
   importMap: Map<string, string>,
   namespaces: Map<string, NamespaceHead>,
-) {
+): void {
   if (
     node.type === "jsx_opening_element" ||
     node.type === "jsx_self_closing_element"
@@ -218,10 +221,6 @@ function walkForJsx(
       const sub = ref ? components.find((c) => c.name === name && !c.global) : undefined;
       if (sub && ref) sub.refs = [...new Set([...(sub.refs ?? []), ref])];
     }
-  }
-
-  for (const child of node.children) {
-    walkForJsx(child, components, seen, importMap, namespaces);
   }
 }
 

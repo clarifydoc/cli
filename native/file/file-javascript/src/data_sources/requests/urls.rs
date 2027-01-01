@@ -388,7 +388,7 @@ impl<'a, 't> Urls<'a, 't> {
     /// The addresses that a name of a function can have where it is used: the arms of its choice, what it is given on the way
     /// there, the elements of the list that a loop goes through, the texts that its type names. Nothing for only one.
     ///
-    // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.localUrls@018160433323
+    // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.localUrls@746cd0dc6d6f
     // port: src/extractors/plugins/javascript/data-sources.ts#MEMBER_HOLE@a7ad9bdf3668
     fn local_urls(self, name: &str, at: Node<'t>) -> Option<Vec<Text<'t>>> {
         let (k, f, index) = (kinds(), fields(), self.index);
@@ -546,7 +546,7 @@ fn query_or_nothing<'t>(value: Node<'t>) -> Option<Node<'t>> {
 
 /// The texts that the type of a parameter names: `kind: "club" | "league"`.
 ///
-// port: src/extractors/plugins/javascript/data-sources.ts#literalUnionParam@e04fe37db7a4
+// port: src/extractors/plugins/javascript/data-sources.ts#literalUnionParam@7df7a957f017
 fn literal_union_param<'t>(function: Node<'t>, name: &str) -> Option<Vec<Text<'t>>> {
     let (k, f, t) = (kinds(), fields(), types::kinds());
     let mut parameters = function.child(f.parameters)?.named_children().filter(|parameter| parameter.is_one_of(&[k.required_parameter, k.optional_parameter]));

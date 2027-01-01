@@ -26,18 +26,26 @@ export function extractJsxComponentTree(
 ): TemplateComponentNode[] {
   if (language !== "typescript" && language !== "javascript") return [];
   const roots: TemplateComponentNode[] = [];
-  walk(tree.rootNode, roots, false);
+  const open: Place[] = [{ node: tree.rootNode, siblings: roots, repeated: false }];
+  for (let place = open.pop(); place; place = open.pop()) {
+    const { nodes, ...below } = read(place);
+    for (let i = nodes.length - 1; i >= 0; i--) open.push({ node: nodes[i]!, ...below });
+  }
   return roots;
 }
 
 /** Iteration methods whose callback renders a list — JSX inside is `repeated`. */
 const LOOP_METHODS = new Set(["map", "flatMap"]);
 
-function walk(
-  node: Node,
-  siblings: TemplateComponentNode[],
-  repeated: boolean,
-): void {
+/** A node still to be read, and the list its components go to. */
+interface Place {
+  node: Node;
+  siblings: TemplateComponentNode[];
+  repeated: boolean;
+}
+
+/** Reads one node; answers the nodes below it that are to be read, and where their components go. */
+function read({ node, siblings, repeated }: Place): { nodes: readonly Node[]; siblings: TemplateComponentNode[]; repeated: boolean } {
   if (node.type === "jsx_element" || node.type === "jsx_self_closing_element") {
     const el = elementInfo(node);
     if (el) {
@@ -45,24 +53,15 @@ function walk(
       if (treeNode) {
         siblings.push(treeNode);
         // Nest content under this node.
-        for (const child of contentChildren(node)) {
-          walk(child, treeNode.children, repeated);
-        }
-        return;
+        return { nodes: contentChildren(node), siblings: treeNode.children, repeated };
       }
     }
     // Structural HTML (div/span/…): not a node — recurse keeping the same parent.
-    for (const child of contentChildren(node)) {
-      walk(child, siblings, repeated);
-    }
-    return;
+    return { nodes: contentChildren(node), siblings, repeated };
   }
 
   // A `.map(...)` call marks every JSX element in its callback as looped.
-  const childRepeated = repeated || isLoopCall(node);
-  for (const child of node.children) {
-    walk(child, siblings, childRepeated);
-  }
+  return { nodes: node.children, siblings, repeated: repeated || isLoopCall(node) };
 }
 
 interface ElInfo {

@@ -4,6 +4,7 @@ import type { LanguageComplexitySpec } from "../types/language-plugin.js";
 import { complexityFor, pluginFor } from "../extractors/registry.js";
 import { DEFAULT_COMPLEXITY } from "../extractors/shared/complexity-defaults.js";
 import { isHandedOnName } from "../extractors/shared/call-graph.js";
+import { SKIP, walkNodesWith } from "../extractors/shared/tree-walk.js";
 
 /** Branch-structure metrics for one function body. */
 interface BodyMetrics {
@@ -92,11 +93,11 @@ function measureBody(root: TSNode, declRow: number, spec: LanguageComplexitySpec
   const m: BodyMetrics = { branches: 0, cognitive: 0, nestingDepth: 0 };
   let selfSeen = false;
 
-  function walk(n: TSNode, depth: number, parentType: string | null, inParameters: boolean) {
+  walkNodesWith<{ depth: number; parentType: string | null; inParameters: boolean }>(root, { depth: 0, parentType: null, inParameters: false }, (n, { depth, parentType, inParameters }) => {
     let childDepth = depth;
     const type = n.type;
     // A function written as a parameter's default is not this function's.
-    if (inParameters && nestingSet !== undefined && nestingSet.has(type)) return;
+    if (inParameters && nestingSet !== undefined && nestingSet.has(type)) return SKIP;
     const parametersBelow = inParameters || (parameterLists !== undefined && parameterLists.has(type));
 
     if (branchSet.has(type)) {
@@ -122,13 +123,8 @@ function measureBody(root: TSNode, declRow: number, spec: LanguageComplexitySpec
     const operators = logicalOperatorsAt(n, spec);
     m.branches += operators;
     m.cognitive += operators;
-
-    for (const child of n.children) {
-      walk(child, childDepth, type, parametersBelow);
-    }
-  }
-
-  walk(root, 0, null, false);
+    return { depth: childDepth, parentType: type, inParameters: parametersBelow };
+  });
   return m;
 }
 

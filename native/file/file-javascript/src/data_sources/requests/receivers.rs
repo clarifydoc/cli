@@ -80,7 +80,7 @@ fn is_dynamo_client(index: &Index, name: &str) -> bool {
 
 /// Whether the name of a library is that of a client with an address of its own, made here or loaded from the project.
 ///
-// port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.isClientInstance@e0972b0d87f3
+// port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.isClientInstance@56852385a795
 pub fn is_client_instance(index: &Index, name: &str) -> bool {
     index.imported_databases().project_names.contains(name)
         || index.request_facts().of_name("instance", name, || {

@@ -2,6 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import type { DataMutationInfo, DataSourceInfo, Language } from "../types/analysis.js";
 import { dataSourceExtractorFor } from "./data-sources/index.js";
 import { dataMutationExtractorFor } from "./data-mutations/index.js";
+import { walkNodes } from "./shared/tree-walk.js";
 
 /**
  * Extract data sources and data mutations in ONE shared tree walk.
@@ -27,12 +28,10 @@ export function extractDataAccess(
     sourceExt.beginFile(tree, sourceText);
     mutationExt.beginFile(tree, sourceText);
     try {
-      const walk = (node: Node): void => {
+      walkNodes(tree.rootNode, (node) => {
         sourceExt.visitOne(node, dataSources);
         mutationExt.visitOne(node, dataMutations);
-        for (const child of node.children) walk(child);
-      };
-      walk(tree.rootNode);
+      });
     } finally {
       sourceExt.endFile();
       mutationExt.endFile();

@@ -102,7 +102,7 @@ fn is_text(node: &Node) -> bool {
 
 /// The one named type that a type is, `null` and `undefined` beside it left out.
 ///
-// port: src/extractors/plugins/javascript/type-aliases.ts#namedType@678462352b8a
+// port: src/extractors/plugins/javascript/type-aliases.ts#namedType@5710ceae9c0f
 fn named_type(node: Node<'_>) -> Option<Node<'_>> {
     let mut arms = arms_of(node).into_iter().filter(|arm| !is_empty(arm));
     arms.next().filter(|arm| arms.next().is_none() && is_named(arm))
@@ -110,8 +110,8 @@ fn named_type(node: Node<'_>) -> Option<Node<'_>> {
 
 /// Whether a type is a union of two or more such arms and nothing else but `null` and `undefined`.
 ///
-// port: src/extractors/plugins/javascript/type-aliases.ts#isNamedUnion@62adf9bb46e6
-// port: src/extractors/plugins/javascript/type-aliases.ts#isStringLiteralUnion@f2121668cded
+// port: src/extractors/plugins/javascript/type-aliases.ts#isNamedUnion@0de874aadcdd
+// port: src/extractors/plugins/javascript/type-aliases.ts#isStringLiteralUnion@1df32af8922e
 fn is_union_of(node: Node, holds: fn(&Node) -> bool) -> bool {
     let arms: Vec<Node> = arms_of(node).into_iter().filter(|arm| !is_empty(arm)).collect();
     node.is(kinds().union_type) && arms.len() >= 2 && arms.iter().all(holds)

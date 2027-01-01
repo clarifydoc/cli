@@ -26,8 +26,8 @@ pub fn is_noise(name: &str) -> bool {
 }
 
 /// Takes a call of the body, if its name is a new one there.
-// port: src/extractors/shared/call-graph.ts#extractCalls@228fc188e850
-// port: src/extractors/shared/call-graph.ts#extractTopLevelCalls@1accba4dc435
+// port: src/extractors/shared/call-graph.ts#extractCalls@e1bf8e221d59
+// port: src/extractors/shared/call-graph.ts#extractTopLevelCalls@bc575698e980
 pub fn take_call<'t>(calls: &mut Calls<'t>, name: &'t str, place: (u32, u32)) {
     calls.take(name, place, is_noise(name));
 }

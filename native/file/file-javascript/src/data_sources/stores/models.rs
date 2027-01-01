@@ -101,7 +101,7 @@ pub fn writes_document(method: &str) -> bool {
 
 /// The model of the document that a variable holds: `new Club({…})`, `await Club.findById(id)`.
 ///
-// port: src/extractors/plugins/javascript/data-sources.ts#localDocumentModel@c564b18b4767
+// port: src/extractors/plugins/javascript/data-sources.ts#localDocumentModel@04e2475263a6
 // port: src/extractors/plugins/javascript/data-sources.ts#DOCUMENT_LOADS@11b8bc19de6e
 pub fn model_of_document<'t>(index: &Index<'t>, node: Node<'t>, name: &str) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());

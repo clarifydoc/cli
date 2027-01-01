@@ -1,6 +1,7 @@
 import type { Node } from "web-tree-sitter";
 import type { ClassInfo, FunctionInfo, ParamInfo } from "../../../types/analysis.js";
 import { blankStringLiterals } from "./regex-base.js";
+import { SKIP, walkNamedNodes } from "../../shared/tree-walk.js";
 
 /** Most facts one function states: a generated initializer would otherwise swell the file for no reader. */
 export const MAX_FACTS = 40;
@@ -188,12 +189,10 @@ export function addRegexReads(
 
 /** Visits `root` and its named descendants in document order; a node `stop` accepts (other than the root) is neither visited nor entered. */
 export function visitOwnScope(root: Node, stop: (n: Node) => boolean, visit: (n: Node) => void): void {
-  const walk = (n: Node, isRoot: boolean): void => {
-    if (!isRoot && stop(n)) return;
+  walkNamedNodes(root, (n) => {
+    if (n !== root && stop(n)) return SKIP;
     visit(n);
-    for (const c of n.namedChildren) walk(c, false);
-  };
-  walk(root, true);
+  });
 }
 
 /** The node and field names a grammar spells a member access with. */

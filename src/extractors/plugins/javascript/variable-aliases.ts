@@ -4,6 +4,7 @@ import type { VariableAliasBinding } from "../../../types/language-plugin.js";
 import { buildImportMaps } from "../../shared/call-graph.js";
 import { containerLookup } from "./di.js";
 import { localRequireBinding, requiredSource } from "./imports-exports.js";
+import { walkNamedNodes, walkNodes } from "../../shared/tree-walk.js";
 
 /**
  * Extract variable-to-call assignments, in any scope.
@@ -86,11 +87,10 @@ export function extractJsVariableAliases(
       const name = node.childForFieldName("name");
       if (name?.type === "identifier" && value && /^(?:withDefaults\s*\(\s*)?defineProps\s*[<(]/.test(value.text)) propsLocals.add(name.text);
     }
-    for (const child of node.namedChildren) if (child) findProps(child);
   };
-  if (/\bdefineProps\b/.test(tree.rootNode.text)) findProps(tree.rootNode);
+  if (/\bdefineProps\b/.test(tree.rootNode.text)) walkNamedNodes(tree.rootNode, findProps);
 
-  function walk(node: Node) {
+  function read(node: Node): void {
     // A member typed as what a factory returns — a component prop
     // `actions: ReturnType<typeof useMatches>["actions"]` — is that factory's
     // object as much as `const { actions } = useMatches()` would be: a template's
@@ -205,14 +205,10 @@ export function extractJsVariableAliases(
         }
       }
     }
-
-    for (const child of node.children) {
-      walk(child);
-    }
   }
 
   const fromHolders: Array<{ pattern: Node; holder: string }> = [];
-  walk(tree.rootNode);
+  walkNodes(tree.rootNode, read);
   // Each member destructured from a holder of a factory's whole result is that factory's member, as
   // if destructured from its call; a holder that is itself one member of a result is left alone.
   for (const { pattern, holder } of fromHolders) {

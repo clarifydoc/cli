@@ -1,5 +1,6 @@
 import type { Node, Tree } from "web-tree-sitter";
 import type { NameAliasInfo, TypeAliasInfo } from "../../../types/analysis.js";
+import { SKIP, walkNamedNodes } from "../../shared/tree-walk.js";
 
 const NAMED_TYPES = new Set(["type_identifier", "nested_type_identifier", "generic_type"]);
 /** Generic wrappers that keep the members of their first argument (`Readonly<{ read(): number }>`). */
@@ -50,15 +51,21 @@ export function extractJsNameAliases(tree: Tree): NameAliasInfo[] {
   return out;
 }
 
+/** What a union joins, the members of a union in it among them: `A | B | C` is a union of `A | B` and `C`. */
+export function unionMembers(union: Node): Node[] {
+  const members: Node[] = [];
+  walkNamedNodes(union, (n) => {
+    if (n.type === "union_type") return;
+    members.push(n);
+    return SKIP;
+  });
+  return members;
+}
+
 function namedType(node: Node): Node | null {
   if (NAMED_TYPES.has(node.type)) return node;
   if (node.type !== "union_type") return null;
-  const parts: Node[] = [];
-  const collect = (n: Node): void => {
-    if (n.type === "union_type") for (const c of n.namedChildren) collect(c);
-    else if (!(n.type === "literal_type" && EMPTY_TYPES.has(n.namedChild(0)?.type ?? "")) && !(n.type === "predefined_type" && EMPTY_TYPES.has(n.text))) parts.push(n);
-  };
-  collect(node);
+  const parts = unionMembers(node).filter((n) => !(n.type === "literal_type" && EMPTY_TYPES.has(n.namedChild(0)?.type ?? "")) && !(n.type === "predefined_type" && EMPTY_TYPES.has(n.text)));
   return parts.length === 1 && NAMED_TYPES.has(parts[0]!.type) ? parts[0]! : null;
 }
 
@@ -66,23 +73,21 @@ function namedType(node: Node): Node | null {
 function isNamedUnion(node: Node): boolean {
   if (node.type !== "union_type") return false;
   let named = 0;
-  const walk = (n: Node): boolean => {
-    if (n.type === "union_type") return n.namedChildren.every(walk);
+  const isOne = (n: Node): boolean => {
     if (n.type === "predefined_type" && EMPTY_TYPES.has(n.text)) return true;
     if (n.type === "literal_type" && EMPTY_TYPES.has(n.namedChild(0)?.type ?? "")) return true;
     if (!NAMED_TYPES.has(n.type)) return false;
     named++;
     return true;
   };
-  return walk(node) && named >= 2;
+  return unionMembers(node).every(isOne) && named >= 2;
 }
 
 /** `'clubs' | 'players'` (null and undefined allowed beside them): at least two string literals and nothing else. */
 function isStringLiteralUnion(node: Node): boolean {
   if (node.type !== "union_type") return false;
   let strings = 0;
-  const walk = (n: Node): boolean => {
-    if (n.type === "union_type") return n.namedChildren.every(walk);
+  const isOne = (n: Node): boolean => {
     if (n.type === "predefined_type" && EMPTY_TYPES.has(n.text)) return true;
     const lit = n.type === "literal_type" ? n.namedChild(0) : null;
     if (lit && EMPTY_TYPES.has(lit.type)) return true;
@@ -90,5 +95,5 @@ function isStringLiteralUnion(node: Node): boolean {
     strings++;
     return true;
   };
-  return walk(node) && strings >= 2;
+  return unionMembers(node).every(isOne) && strings >= 2;
 }

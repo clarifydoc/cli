@@ -6,6 +6,7 @@ import { dispatchMapAt, PROJECT_SOURCE, projectImportOf } from "./dispatch-map-p
 import { heldFunction } from "./held-functions.js";
 import { namesFunction } from "./member-values.js";
 import { inlineCallbacksOf, literalCallbacksOf } from "./interactive-elements.js";
+import { walkNamedNodes } from "../../shared/tree-walk.js";
 
 /**
  * Values a component's markup binds to its children's props, where the value's
@@ -19,7 +20,7 @@ export function propBindings(tree: Tree, sourceText: string, rawSource: string, 
   if (filePath.endsWith(".vue")) return vueBindings(tree, rawSource, unread);
   if (!/<[A-Z][\w.]*[\s/>]/.test(sourceText)) return [];
   const out: PropBinding[] = [];
-  const visit = (n: Node): void => {
+  walkNamedNodes(tree.rootNode, (n) => {
     if (n.type === "jsx_opening_element" || n.type === "jsx_self_closing_element") {
       const tag = n.childForFieldName("name")?.text ?? "";
       if (/^[A-Z]/.test(tag)) {
@@ -59,9 +60,7 @@ export function propBindings(tree: Tree, sourceText: string, rawSource: string, 
         }
       }
     }
-    for (const c of n.namedChildren) if (c) visit(c);
-  };
-  visit(tree.rootNode);
+  });
   return out;
 }
 

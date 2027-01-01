@@ -23,8 +23,8 @@ struct Around {
 
 /// Components, and the controls of HTML that take an event. What only wraps them is not told, and what stands in an attribute
 /// is not shown.
-// port: src/extractors/plugins/javascript/component-tree.ts#extractJsxComponentTree@7d1e8341e825
-// port: src/extractors/plugins/javascript/component-tree.ts#walk@2c658a871049
+// port: src/extractors/plugins/javascript/component-tree.ts#extractJsxComponentTree@f397b2c2958b
+// port: src/extractors/plugins/javascript/component-tree.ts#read@6731b598cbba
 // port: src/extractors/plugins/javascript/component-tree.ts#contentChildren@f64df740fff9
 pub fn extract_jsx_component_tree<'t>(index: &Index<'t>) -> Vec<TemplateNode<'t>> {
     let (k, jsx) = (kinds(), jsx_kinds());

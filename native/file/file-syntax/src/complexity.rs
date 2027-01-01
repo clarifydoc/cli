@@ -66,7 +66,7 @@ impl Complexity {
     }
 
     /// The measures of what stands in these lines, from 1.
-    // port: src/core/complexity-analyzer.ts#measureBody@1be4b1ee959c
+    // port: src/core/complexity-analyzer.ts#measureBody@dd155a6fc325
     // port: src/core/complexity-analyzer.ts#rowFor@e7c0da727c15
     pub fn of(&self, tree: &Tree, line: u32, end_line: u32) -> Measured {
         let mut measured = Measured::default();

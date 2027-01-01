@@ -16,6 +16,7 @@ import { isTestOrStory } from "../../../core/test-file-detector.js";
 import { EMITTER_NAME_RE } from "./data-sources.js";
 import { innermostAt, spansOf, type SymbolSpan } from "./dispatch.js";
 import { ownValue } from "../../shared/own-value.js";
+import { walkNamedNodes } from "../../shared/tree-walk.js";
 
 /** A bus call: `emitter.emit(…)`, `bus.$on(…)`, `events.once(…)`. */
 const BUS_METHODS = new Map([["emit", "emit"], ["$emit", "emit"], ["on", "listen"], ["$on", "listen"], ["once", "listen"], ["$once", "listen"], ["addListener", "listen"]] as const);
@@ -109,7 +110,7 @@ export function busEvents(tree: Tree, sourceText: string): BusEventSite[] {
   };
 
   const out: BusEventSite[] = [];
-  const visit = (n: Node): void => {
+  walkNamedNodes(root, (n) => {
     if (n.type === "call_expression") {
       const fn = n.childForFieldName("function");
       const args = (n.childForFieldName("arguments")?.namedChildren ?? []).filter((a): a is Node => !!a && a.type !== "comment");
@@ -133,9 +134,7 @@ export function busEvents(tree: Tree, sourceText: string): BusEventSite[] {
         }
       }
     }
-    for (const c of n.namedChildren) if (c) visit(c);
-  };
-  visit(root);
+  });
   return out;
 }
 

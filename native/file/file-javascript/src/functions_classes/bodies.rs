@@ -494,7 +494,7 @@ fn returned_member<'t>(index: &Index<'t>, member: Node<'t>, held: &LookupMap<&st
 /// Reads a body once more for what its calls do not say: what it loads, the functions that it hands to a library, what it
 /// returns, and the types of its names.
 ///
-// port: src/extractors/plugins/javascript/functions-classes.ts#scanBody@93148e967d83
+// port: src/extractors/plugins/javascript/functions-classes.ts#scanBody@1a2e6ab862c0
 pub fn scan_body<'t>(index: &Index<'t>, body: Option<Node<'t>>, param_names: &Names<'t>, params: &[Param<'t>], skip: Skip<'_, 't>) -> Scanned<'t> {
     body.map(|body| scan::Scan::new(index, body, param_names, params, skip).read()).unwrap_or_default()
 }

@@ -41,7 +41,7 @@ use crate::shared::static_mounts::static_mount_facts;
 use crate::shared::thrift_handlers::thrift_handler_facts;
 
 /// The routes of a file, and what it says of those of others.
-// port: src/extractors/plugins/javascript/routes/index.ts#javascriptRouteExtractor.extractRoutes@574a0375b25f
+// port: src/extractors/plugins/javascript/routes/index.ts#javascriptRouteExtractor.extractRoutes@f5976b4ab5f3
 pub fn extract_routes<'t>(index: &Index<'t>) -> (Vec<Route<'t>>, Vec<RouteFact<'t>>) {
     let text = index.text;
     let mut facts = Vec::new();

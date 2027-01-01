@@ -44,6 +44,7 @@ pub struct Scopes<'t> {
     loaded_vars: PerNode<Vec<Text<'t>>>,
     loaded_anywhere: PerNode<Vec<Text<'t>>>,
     declarations: PerNode<LookupMap<&'t str, Option<Node<'t>>>>,
+    first_declarators: PerNode<LookupMap<&'t str, Node<'t>>>,
     wrapper_exports: PerNode<Vec<&'t str>>,
 }
 
@@ -260,7 +261,7 @@ pub fn block_function_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> O
 
 /// The names that a function declares with `var` anywhere in its body, those that hold a function only on demand.
 ///
-// port: src/extractors/plugins/javascript/block-scope.ts#varsOf@e873f01f9e28
+// port: src/extractors/plugins/javascript/block-scope.ts#varsOf@5a93c2aa5563
 pub fn vars_of<'t>(index: &Index<'t>, function: Node<'t>, with_functions: bool) -> Rc<NameSet<'t>> {
     let table = if with_functions { &index.scopes().all_vars } else { &index.scopes().vars };
     table.of(function, || {
@@ -308,7 +309,7 @@ fn loaded_by<'t>(declarators: impl Iterator<Item = Node<'t>>) -> Vec<Text<'t>> {
 
 /// The declarators of a function's body and of the blocks in it, all or only those of a `var`.
 ///
-// port: src/extractors/plugins/javascript/block-scope.ts#declaratorsOf@38525ae14395
+// port: src/extractors/plugins/javascript/block-scope.ts#declaratorsOf@e76d20832915
 pub fn declarators_of<'t>(function: Node<'t>, only_vars: bool) -> impl Iterator<Item = Node<'t>> {
     let is_var = |declarator: Node| declarator.parent().is_some_and(|parent| parent.is(kinds().variable_declaration));
     own_nodes(function).filter(move |node| node.is(kinds().variable_declarator) && (!only_vars || is_var(*node)))
@@ -451,7 +452,7 @@ pub fn bound_in_function_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -
 
 /// Whether a place would read a parameter of its function, and a declaration of a block in it hides that.
 ///
-// port: src/extractors/plugins/javascript/block-scope.ts#parameterShadowedAt@9a1f57683c94
+// port: src/extractors/plugins/javascript/block-scope.ts#parameterShadowedAt@8f6d91ccf0c9
 fn is_parameter_shadowed<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> bool {
     let mut is_shadowed = false;
     for scope in site.around().take_while(|scope| !scope.is(kinds().program)) {
@@ -620,7 +621,7 @@ pub enum BindingScope {
 
 /// Where the nearest binding of a name is at a place. With `stop` the search ends before that node, and the module is not asked.
 ///
-// port: src/extractors/plugins/javascript/block-scope.ts#bindingScopeAt@1e3453a6e127
+// port: src/extractors/plugins/javascript/block-scope.ts#bindingScopeAt@263557025c5f
 pub fn binding_scope_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str, stop: Option<Node<'t>>) -> BindingScope {
     for scope in site.around().take_while(|scope| Some(*scope) != stop) {
         if scope.is(kinds().program) {
@@ -944,17 +945,31 @@ fn has_key(value: Option<Node>, key: &str) -> bool {
     })
 }
 
+/// The first declarator of each name among the statements right in a block.
+///
+// port: src/extractors/plugins/javascript/block-scope.ts#firstDeclaratorsIn@74db6988f3ea
+fn first_declarators_in<'t>(index: &Index<'t>, block: Node<'t>) -> Rc<LookupMap<&'t str, Node<'t>>> {
+    index.scopes().first_declarators.of(block, || {
+        let mut first = LookupMap::new();
+        for declarator in block.named_children().filter(|statement| declares_variables(*statement)).flat_map(declarators) {
+            if let Some(name) = declarator.text_of(fields().name) {
+                first.entry(name).or_insert(declarator);
+            }
+        }
+        first
+    })
+}
+
 /// Whether the nearest binding of `head` below the module is a variable with an object literal that has this key: the call of it
 /// is one on that object's own member.
 ///
-// port: src/extractors/plugins/javascript/block-scope.ts#ownMemberObjectAt@44e988536157
+// port: src/extractors/plugins/javascript/block-scope.ts#ownMemberObjectAt@d6c255a74d6f
 pub fn own_member_object_at<'t>(index: &Index<'t>, site: Node<'t>, head: &str, key: &str) -> bool {
     let f = fields();
     for scope in site.around().take_while(|scope| !scope.is(kinds().program)) {
         if is_block(scope) {
             if declared_in(index, scope).contains(head) {
-                let mut declared = scope.named_children().flat_map(declared_variables);
-                return declared.find(|declarator| declarator.text_of(f.name) == Some(head)).is_some_and(|declarator| has_key(declarator.child(f.value), key));
+                return first_declarators_in(index, scope).get(head).is_some_and(|declarator| has_key(declarator.child(f.value), key));
             }
         } else if is_head(scope) {
             if head_binds(index, scope, head) {
@@ -990,7 +1005,7 @@ fn top_level_names<'t>(index: &Index<'t>, program: Node<'t>) -> Rc<NameSet<'t>> 
 
 /// Whether a parameter of a function around the place binds a name.
 ///
-// port: src/extractors/plugins/javascript/block-scope.ts#boundByParameterAt@117e8b2408e7
+// port: src/extractors/plugins/javascript/block-scope.ts#boundByParameterAt@d91846e1fec2
 pub fn bound_by_parameter_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> bool {
     let scopes = site.around().take_while(|scope| !scope.is(kinds().program));
     scopes.filter(|scope| is_boundary(*scope)).any(|function| parameters_of(index, function).contains(name))
@@ -1023,6 +1038,24 @@ mod tests {
             };
             sites(index, name).into_iter().map(sign).collect()
         })
+    }
+
+    #[test]
+    fn the_first_declarator_of_a_name_says_what_its_object_has() {
+        for (text, expected) in [
+            ("function play() { const club = { win() {} }; club.win(); }", true),
+            ("function play() { const club = { win() {} }; { const club = {}; club.win(); } }", false),
+            ("function play() { const cup = {}, club = { win() {} }; if (cup) { club.win(); } }", true),
+            ("function play() { var club = {}; var club = { win() {} }; club.win(); }", false),
+            ("function play(club) { club.win(); }", false),
+            ("const club = { win() {} }; club.win();", false),
+        ] {
+            let is_own = with_tree(text, |index| {
+                let call = index.of(kinds().call_expression).next().expect("there is one");
+                own_member_object_at(index, call, "club", "win")
+            });
+            assert_eq!(is_own, expected, "{text}");
+        }
     }
 
     #[test]

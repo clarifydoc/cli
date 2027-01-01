@@ -15,7 +15,7 @@ use crate::template_tree::interactive_html;
 use crate::vue_elements::{split_literal_items, STRINGS};
 
 /// One for each event that a tag takes: `<Button onClick={save}>`.
-// port: src/extractors/plugins/javascript/interactive-elements.ts#extractInteractiveElements@bc140be876c9
+// port: src/extractors/plugins/javascript/interactive-elements.ts#extractInteractiveElements@eaa01f726ff5
 // port: src/extractors/plugins/javascript/interactive-elements.ts#extractEventProps@456c6557e26e
 pub fn extract_interactive_elements<'t>(index: &Index<'t>) -> Vec<InteractiveElement<'t>> {
     let mut elements = Vec::new();

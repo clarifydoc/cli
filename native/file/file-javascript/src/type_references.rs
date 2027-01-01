@@ -178,8 +178,8 @@ struct Scope<'t> {
 
 /// What only the tree shows: the types of the arrows, of the variables and of the casts, and what is made with `new`.
 ///
-// port: src/extractors/plugins/javascript/type-references.ts#extractTsTypeReferences@0fa73e3a5b0e
-// port: src/extractors/plugins/javascript/type-references.ts#walkTsLike@bed9c95287f2
+// port: src/extractors/plugins/javascript/type-references.ts#extractTsTypeReferences@59de72f23fb9
+// port: src/extractors/plugins/javascript/type-references.ts#readTsLike@d822048ac92e
 fn extract_ts_type_references<'t>(index: &Index<'t>) -> Vec<NamedType<'t>> {
     let (k, f, o) = (kinds(), fields(), own::kinds());
     // port: src/extractors/plugins/javascript/type-references.ts#GENERIC_SCOPES@0cbb0f6caa9d

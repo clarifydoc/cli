@@ -34,6 +34,7 @@ import { contractMembersAt } from "../contract-handlers.js";
 import { mayDeclareAzureFunctions, visitAzureFunction } from "./azure-functions.js";
 import { extractNodeHttpRoutes, mayDispatchByHand } from "./node-http.js";
 import { applyPrefixScopes, collectPluginPrefixes, mayDeclareRouteObjects, mayRegisterPlugins, visitRouteObjects } from "./fastify-hapi.js";
+import { walkNodes } from "../../../shared/tree-walk.js";
 
 /**
  * JS/TS route extraction: one shared tree walk feeding every supported
@@ -74,7 +75,7 @@ export const javascriptRouteExtractor: RouteExtractor = {
     const maybeTanstack = sourceText.includes("FileRoute(") || sourceText.includes("createRoute(");
     const maybeAngularJs = mayDeclareAngularJsRoutes(sourceText);
 
-    const walk = (node: Node): void => {
+    walkNodes(tree.rootNode, (node) => {
       visitExpressRoute(node, express);
       if (maybeRouteObjects) visitRouteObjects(node, routeObjects);
       if (maybeAzure) visitAzureFunction(node, routeObjects);
@@ -90,9 +91,7 @@ export const javascriptRouteExtractor: RouteExtractor = {
         visitReactNavigationScreen(node, navigation);
         visitStaticNavigator(node, navigation);
       }
-      for (const child of node.children) walk(child);
-    };
-    walk(tree.rootNode);
+    });
     // `element={<PlanRoute />}` where PlanRoute is a small component of this file: what it renders.
     if (reactRouter.length > 0) resolveRouteWrappers(tree.rootNode, reactRouter);
     // Express guards declared once on the router (`router.use(requireAuth)`)

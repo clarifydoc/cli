@@ -61,7 +61,7 @@ impl<'m> Cx<'_, 'm> {
     }
 
     /// The numbers of those imports.
-    // port: src/core/import-scope.ts#holding@f1c7fd18977a
+    // port: src/core/import-scope.ts#holding@a2308c04feb5
     fn holding(self, of_file: &[ImportInfo], line: u32) -> Rc<[u32]> {
         let model = self.run.model();
         let (mut held, mut whole) = (Vec::new(), Vec::new());

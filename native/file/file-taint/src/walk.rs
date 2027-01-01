@@ -123,7 +123,7 @@ impl<'a> File<'a> {
         self.follow(function, ways, depth, false).reached
     }
 
-    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@ab962c15142b
+    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@702c703d93ba
     fn follow(&mut self, function: Part<'a>, ways: Ways, depth: u32, is_result_asked: bool) -> Summary {
         let (spec, summary) = (self.spec, Summary::default());
         let mut follower = Follower { file: self, spec, function, depth, is_result_asked, summary, ways, row: 0, checked: Vec::new(), cleared: Vec::new() };
@@ -554,6 +554,9 @@ impl<'a> Follower<'_, 'a> {
             let is_known = self.ways.0.iter().map(|(name, _)| name).chain(&self.cleared).any(|name| is_of(name, parameter));
             !(is_known && self.is_handed_in(inner, parameter))
         });
+        if own.is_empty() {
+            return Some(Level { left: inner.named().into_iter(), scoped: Vec::new(), then: Then::Nothing });
+        }
         let is_own = |name: &str| own.iter().any(|parameter| is_of(name, parameter));
         let ways = self.ways.0.extract_if(.., |(name, _)| is_own(name)).collect();
         let cleared = self.cleared.extract_if(.., |name| is_own(name)).collect();

@@ -1799,3 +1799,26 @@ describe("what a script serves, creates and sends", () => {
     expect((await calls("aura/club/clubController.js")).map(({ target }) => target).filter(Boolean)).toEqual(["aura-helper:load", "aura-action:saveClub"]);
   });
 });
+
+/** Files that are almost as deep as the Rust reads them, and one where very many names stand around each callback. */
+const DEEP: Record<string, string> = {
+  "chain.ts": `export function play(cars) {\n  return cars${".where((car) => car.isNew())".repeat(900)};\n}\n`,
+  "callbacks.ts": `export function play(club) {\n${"run((club) => {\n".repeat(380)}kick(club);${"});\n".repeat(380)}}\n`,
+  "blocks.js": `function play() {${"{ ".repeat(1_800)}const kit = new Kit(); kit.wash();${" }".repeat(1_800)}}\n`,
+  "elements.tsx": `export const Club = () => ${"<div>".repeat(1_900)}<Kit onClick={kick} />${"</div>".repeat(1_900)};\n`,
+  "dialogs.tsx": `import { Dialog } from "./é";\nexport function play(club: Club, { kit }: Kits) {\n  const ü = new Car(), garage = ü;\n${Array.from({ length: 1_001 }, (_, i) => `  const car${i} = garage.find(club);\n  modal.open(Dialog, { onSave: (kit) => car${i}.wash(ü, kit) });\n`).join("")}}\n`,
+  "schemas.ts": `import { z } from "zod";\nexport const club = ${"z.object({ kit: ".repeat(400)}z.string()${" })".repeat(400)};\n`,
+};
+
+describe("a deep or long script", () => {
+  const inRust = !!manifestFor("typescript")?.readInRust && !!manifestFor("javascript")?.readInRust;
+  const deep = (engine: string, path: string): Promise<string> => json(engine, `league/deep/${path}`, { sourceText: DEEP[path]! });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    takeEngineDifferences();
+  });
+
+  it.skipIf(!inRust).each(Object.keys(DEEP))("is read by both engines, and alike: %s", async (path) => {
+    expect(await deep("rust", path)).toBe(await deep("ts", path));
+  });
+});
