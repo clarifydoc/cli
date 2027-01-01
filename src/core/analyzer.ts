@@ -161,6 +161,7 @@ import {
   attributeGenericDataAccess,
 } from "./data-flow-reach.js";
 import { buildSymbolSignatures } from "./symbol-signatures.js";
+import { collectSystemCalls } from "./system-calls.js";
 import { vendoredMinoritySet } from "./security-scanner.js";
 import { buildEntityGraph, reconcileEntityInheritance, propagateStiRelations, linkEntityModels, synthesizeReferencedTableEntities, synthesizeDeployedTableEntities } from "./entity-graph.js";
 import { reconcileProjectEntities } from "../extractors/entities/index.js";
@@ -2395,6 +2396,8 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
   }
   // What goes into and comes out of each traced function, for the trace diagram.
   const symbolSignatures = buildSymbolSignatures(allAnalyses, symbolLinks, symbolDataAccess, classGraph, importIndex, rowLines);
+  // The calls that leave the project for the operating system.
+  const systemCalls = collectSystemCalls(allAnalyses, vendoredPaths);
 
   // Project level: which sub-project calls or messages which, made of the
   // HTTP and broker links above, with the deployment edge that agrees.
@@ -2891,6 +2894,7 @@ async function runPipeline(options: AnalyzeOptions, enginesAgree: () => void): P
     symbolDataAccess: symbolDataAccess.length > 0 ? symbolDataAccess : undefined,
     symbolReach: symbolReach.length > 0 ? symbolReach : undefined,
     symbolSignatures: symbolSignatures.length > 0 ? symbolSignatures : undefined,
+    systemCalls: systemCalls.length > 0 ? systemCalls : undefined,
     dataFlows: dataFlows.length > 0 ? dataFlows : undefined,
     migrations: migrations.length > 0 ? migrations : undefined,
     apiRouteLinks: apiRouteLinks.length > 0 ? apiRouteLinks : undefined,

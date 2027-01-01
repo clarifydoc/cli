@@ -222,6 +222,8 @@ export interface ReportPayload {
   symbolReach: NonNullable<ProjectAnalysis["symbolReach"]>;
   /** Parameter and return types of traced functions (`SymbolSignature[]`), plain paths. Absent when none / on old artifacts. */
   symbolSignatures?: ProjectAnalysis["symbolSignatures"];
+  /** The services of the operating system each function asks for, plain paths. Absent when none. */
+  systemCalls?: ProjectAnalysis["systemCalls"];
   dataFlows: NonNullable<ProjectAnalysis["dataFlows"]>;
   migrations: NonNullable<ProjectAnalysis["migrations"]>;
   externalPackages: NonNullable<ProjectAnalysis["externalPackages"]>;
@@ -571,6 +573,7 @@ export function buildReportPayload(summary: ProjectAnalysis): ReportPayload {
     symbolReach: s.symbolReach ?? [],
     // Parameter and return types of traced functions (the Traces diagram's in/out boxes); plain paths.
     ...(s.symbolSignatures?.length ? { symbolSignatures: s.symbolSignatures } : {}),
+    ...(s.systemCalls?.length ? { systemCalls: s.systemCalls } : {}),
     dataFlows: s.dataFlows ?? [],
     migrations: s.migrations ?? [],
     externalPackages: s.externalPackages ?? [],

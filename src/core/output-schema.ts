@@ -230,6 +230,7 @@ export const PROJECT_ANALYSIS_FIELDS: Presence<ProjectAnalysis> = {
   symbolDataAccess: "optional",
   symbolReach: "optional",
   symbolSignatures: "optional",
+  systemCalls: "optional",
   dataFlows: "optional",
   migrations: "optional",
   externalPackages: "optional",

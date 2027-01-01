@@ -175,6 +175,11 @@ describe("interrupts", () => {
     expect(services("mov ah,9", "mov al,1", "int 21h")).toEqual(["int 21h/09h write string"]);
   });
 
+  it("are marked as calls of the system, which a call of a procedure is not", () => {
+    const [kickOff] = analyze("kickOff proc near", "mov ah,3Dh", "int 21h", "call passBall", "kickOff endp", "passBall proc near", "ret", "passBall endp").functions;
+    expect(kickOff!.calls.map((c) => [c.name, c.systemCall])).toEqual([["int 21h/3Dh open file", true], ["passBall", undefined]]);
+  });
+
   it("are none where the number is not known", () => {
     expect(services("int 21h")).toEqual([]);
     expect(services("mov ah,bl", "int 21h")).toEqual([]);

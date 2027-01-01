@@ -603,7 +603,7 @@ export interface QualifyCounts {
  * section states. A `symbolReach` row states no line, so a name that stands for two declarations stays as written.
  *
  * Sections rewritten here (the registry): `symbolLinks`, `complexity`, `symbolDataAccess`, `symbolReach` (+ effects),
- * `dataFlows` hops, member effects, `symbolSignatures`, `testFunctions` rows, profile `topSymbols`, `blastRadius` exported symbols /
+ * `dataFlows` hops, member effects, `symbolSignatures`, `systemCalls`, `testFunctions` rows, profile `topSymbols`, `blastRadius` exported symbols /
  * type-usage sites, `entryPoints[].handler`, same-file `routeMap[].handler`, `deadCode.exports`.
  */
 export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonly FileAnalysis[], rowLines?: RowLines): QualifyCounts {
@@ -663,6 +663,7 @@ export function qualifyNestedSymbols(project: ProjectAnalysis, analyses: readonl
     const q = ix.functionSymbol(d.symbol, d.symbolLine);
     if (q !== d.symbol) { d.symbol = q; counts.symbolDataAccess++; }
   }
+  for (const c of project.systemCalls ?? []) c.symbol = indexes.get(c.file)?.functionSymbol(c.symbol, c.symbolLine) ?? c.symbol;
   for (const r of project.symbolReach ?? []) {
     const q = indexes.get(r.file)?.symbolNamed(r.symbol);
     if (q !== undefined && q !== r.symbol) { r.symbol = q; counts.symbolReach++; }

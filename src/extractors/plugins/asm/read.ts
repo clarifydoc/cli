@@ -600,7 +600,7 @@ class Reader {
       const add = (call: CallInfo): void => holders.forEach((fn, i) => fn.calls.push(i === 0 ? call : { ...call }));
       const callOf = (name: string): CallInfo => ({ name, kind: "internal", target: null, line: r.line, column: r.column });
       if (r.how === "service") {
-        add(callOf(r.name));
+        add({ ...callOf(r.name), systemCall: true });
         continue;
       }
       const held = declared.has(r.key) && !throughOnly(r) ? [] : this.tableEntries(r);

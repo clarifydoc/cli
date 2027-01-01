@@ -67,6 +67,13 @@ describe("test-fixtures/sample-asm-league", () => {
     expect(functions.find((f: { name: string }) => f.name === "readLineUp").calls.map((c: { name: string; line: number }) => [c.name, c.line])).toEqual([["int 21h/3Dh open file", 56]]);
   });
 
+  it("lists the services in the summary, by the procedure that asks for them", async () => {
+    const { systemCalls, files: paths } = JSON.parse(await readFile(join(dir, "out", "project-summary.json"), "utf8"));
+    expect(systemCalls.map((s: { file: string; symbol: string; symbolLine: number; name: string; lines: number[] }) => ({ ...s, file: paths?.[s.file] ?? s.file }))).toEqual([
+      { file: "match/tactics.asm", symbol: "readLineUp", symbolLine: 53, name: "int 21h/3Dh open file", lines: [56] },
+    ]);
+  });
+
   it("leaves a name two equally near folders define unlinked", () => {
     expect(from("training/drill.asm")).toEqual(["training/drill.asm#drillTeam -stretch-> training/drill.asm#stretch EXTRACTED"]);
   });

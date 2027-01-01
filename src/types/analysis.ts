@@ -1856,6 +1856,11 @@ export interface CallInfo {
    */
   jump?: true;
   /**
+   * The call asks the operating system for a service (an assembler software interrupt): `name` is what the front end calls
+   * the service, and no declaration of the project answers it. Core lists these in `ProjectAnalysis.systemCalls`.
+   */
+  systemCall?: true;
+  /**
    * The lines of the later sites of the same attribute assignment in the function (`club.status = 1 … club.status = 2`):
    * a syntax call is one row per name, so each further site is kept as a line, read only where the assignment turns out
    * to write a field (`joinAttributeWrites`); a setter method the receiver declares is one call whatever the sites.
@@ -5976,6 +5981,23 @@ export interface SymbolDataAccess {
 }
 
 /**
+ * A service of the operating system a function asks for (`CallInfo.systemCall`), which no symbol link can show. One entry
+ * per (file, symbol, service); `lines` lists the calls. Built by `collectSystemCalls` in system-calls.ts.
+ */
+export interface SystemCallUse {
+  /** Defining file of the containing function. */
+  file: string;
+  /** Containing symbol: "Class.method" | "functionName" (matches SymbolLink.sourceSymbol). */
+  symbol: string;
+  /** Containing function's start line. */
+  symbolLine: number;
+  /** The service as its front end names it. */
+  name: string;
+  /** The lines that ask for it, in order. */
+  lines: number[];
+}
+
+/**
  * A data-access effect kind for the transitive propagation pass. `db` is the
  * coarse historical bucket (the engine records `DataSourceInfo.kind === "database"`
  * without a read/write flag); `db-read`/`db-write` are reserved for a later
@@ -7247,6 +7269,8 @@ export interface ProjectAnalysis {
   /** Parameter and return types of the functions symbol links join, with the
    *  project types they name (symbol-signatures.ts). Omitted when empty. */
   symbolSignatures?: SymbolSignature[];
+  /** The services of the operating system each function asks for (system-calls.ts). Omitted when empty. */
+  systemCalls?: SystemCallUse[];
   /** Source→sink rows: UI/route entry points that transitively reach a data
    *  effect (e.g. handlers that reach a DB write). Omitted when empty. */
   dataFlows?: DataFlowPath[];

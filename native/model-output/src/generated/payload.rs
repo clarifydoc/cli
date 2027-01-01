@@ -69,6 +69,7 @@ model::records! { [] Output;
             contract_findings: List<ContractFinding> = "contractFindings",
             git_history_skipped: Str = "gitHistorySkipped",
             symbol_signatures: List<SymbolSignature> = "symbolSignatures",
+            system_calls: List<SystemCallUse> = "systemCalls",
             wire_strings: List<Str> = "wireStrings",
         }
     }
@@ -644,6 +645,15 @@ model::records! { [] Output;
         }
         optional {
             entity: bool = "entity",
+        }
+    }
+    SystemCallUse {
+        required {
+            file: Str = "file",
+            symbol: Str = "symbol",
+            symbol_line: u32 = "symbolLine",
+            name: Str = "name",
+            lines: List<u32> = "lines",
         }
     }
     DataFlowPath {

@@ -80,6 +80,7 @@ import type {
   SignatureType,
   SymbolReachSummary,
   SymbolSignature,
+  SystemCallUse,
   TypeReference,
   TypeUsageByFile,
   TypeUsageKind,
@@ -396,6 +397,7 @@ type NormReachedEffect = Omit<ReachedEffect, "originFile"> & { originFile: PageR
 type NormSymbolReachSummary = Omit<SymbolReachSummary, "file" | "effects"> & { file: PageRef; effects: NormReachedEffect[] };
 type NormSignatureModel = Omit<SignatureModel, "file"> & { file: PageRef };
 type NormSignatureType = Omit<SignatureType, "models"> & { models?: NormSignatureModel[] };
+type NormSystemCallUse = Omit<SystemCallUse, "file"> & { file: PageRef };
 type NormSymbolSignature = Omit<SymbolSignature, "file" | "params" | "returns"> & {
   file: PageRef;
   params: NormSignatureType[];
@@ -440,7 +442,7 @@ export type NormalizedProjectAnalysis = Omit<
   | "routeMap" | "apiCalls" | "apiRouteLinks" | "interactiveElements" | "events" | "componentUsage" | "screens"
   | "componentLaunches" | "patterns" | "securityIssues" | "suggestions" | "duplicates"
   | "layerViolations" | "migrations" | "symbolDataAccess" | "unusedFiles" | "deadCode"
-  | "fileChurn" | "hotspots" | "responsibilityProfiles" | "refactorPressure" | "symbolReach" | "symbolSignatures" | "dataFlows"
+  | "fileChurn" | "hotspots" | "responsibilityProfiles" | "refactorPressure" | "symbolReach" | "symbolSignatures" | "systemCalls" | "dataFlows"
 > & {
   componentGraph: Record<string, PageRef[]>;
   linkGraph: NormLinkInfo[];
@@ -468,6 +470,7 @@ export type NormalizedProjectAnalysis = Omit<
   refactorPressure?: NormRefactorPressureInfo[];
   symbolReach?: NormSymbolReachSummary[];
   symbolSignatures?: NormSymbolSignature[];
+  systemCalls?: NormSystemCallUse[];
   dataFlows?: NormDataFlowPath[];
   unusedFiles?: PageRef[];
   deadCode?: NormDeadCodeReport;
@@ -704,6 +707,7 @@ function rewritePageRefs<T extends object>(
   arr("surprisingConnections", (s) => ({ ...s, source: ref(s.source), target: ref(s.target) }));
   arr("godNodes", (n) => ({ ...n, file: ref(n.file) }));
   arr("symbolDataAccess", (s) => ({ ...s, file: ref(s.file) }));
+  arr("systemCalls", (s) => ({ ...s, file: ref(s.file) }));
   arr("symbolSignatures", (s) => ({
     ...s,
     params: Array.isArray(s.params) ? (s.params as Record<string, unknown>[]).map((t) => modelRefs(t, ref)) : s.params,

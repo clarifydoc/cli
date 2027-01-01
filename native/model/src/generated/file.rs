@@ -559,6 +559,7 @@ crate::records! { [S: HasModel] S;
             entry: CallInfoEntry = "entry",
             entry_qualifiers: List<EntryPart> = "entryQualifiers",
             jump: True = "jump",
+            system_call: True = "systemCall",
             site_lines: List<u32> = "siteLines",
             returned_as: Str = "returnedAs",
             library_option: Str = "libraryOption",

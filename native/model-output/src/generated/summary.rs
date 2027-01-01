@@ -107,6 +107,7 @@ model::records! { [] Output;
             refactor_pressure: List<NormRefactorPressureInfo> = "refactorPressure",
             symbol_reach: List<NormSymbolReachSummary> = "symbolReach",
             symbol_signatures: List<NormSymbolSignature> = "symbolSignatures",
+            system_calls: List<NormSystemCallUse> = "systemCalls",
             data_flows: List<NormDataFlowPath> = "dataFlows",
             unused_files: List<PageRef> = "unusedFiles",
             dead_code: Id<NormDeadCodeReport> = "deadCode",
@@ -2060,6 +2061,15 @@ model::records! { [] Output;
         }
         optional {
             entity: bool = "entity",
+        }
+    }
+    NormSystemCallUse {
+        required {
+            symbol: Str = "symbol",
+            symbol_line: u32 = "symbolLine",
+            name: Str = "name",
+            lines: List<u32> = "lines",
+            file: PageRef = "file",
         }
     }
     NormDataFlowPath {
