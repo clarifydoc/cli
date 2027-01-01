@@ -1,18 +1,14 @@
 //! GraphQL files (`src/extractors/plugins/graphql/`). A schema declares the entities of an API and, as the fields of its
-//! root types, its routes. A document of a client names the fields that its operations ask for.
+//! root types, its routes. A document of a client names the fields that its operations ask for. How both are read is in
+//! `file-schema`.
 
-mod directives;
-mod document;
 mod records;
-mod schema;
-mod text;
-mod tokens;
 
 use file_core::{Facts, Reading, Relation, Spec};
+use file_schema::{requests, types, without_descriptions, SchemaType, BUILTIN};
 use lookup::LookupSet;
 
-use records::{entity, Route};
-use schema::{SchemaType, BUILTIN};
+use records::{entity, Asked, Route};
 
 /// The language of this crate by its name in an analysis.
 pub const LANGUAGES: [(&str, &Spec); 1] = [("graphql", &GRAPHQL)];
@@ -21,11 +17,12 @@ const GRAPHQL: Spec = Spec { facts: Some(read), ..Spec::NONE };
 
 // port: src/extractors/plugins/graphql/index.ts#graphqlSpec@998438932987
 fn read(reading: &Reading, facts: &mut Facts) {
-    let types = schema::types(reading.whole());
+    let types = types(reading.whole());
     facts.list("routes", &routes(&types));
     let entities: Vec<&SchemaType> = types.iter().filter(|of| of.is_entity()).collect();
     facts.classes(&entities.iter().copied().map(entity).collect::<Vec<_>>(), &relations(&entities));
-    facts.list("dataSources", &document::requests(&text::without_descriptions(reading.whole())));
+    let asked: Vec<Asked> = requests(&without_descriptions(reading.whole())).into_iter().map(Asked).collect();
+    facts.list("dataSources", &asked);
 }
 
 /// Each field of a root type is a route.

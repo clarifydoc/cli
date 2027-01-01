@@ -50,7 +50,7 @@ impl Access {
 
 /// Whether a statement that begins with these words reads or writes. One that changes the tables themselves does neither.
 // port: src/extractors/plugins/shared/db-access.ts#sqlVerbAccess@fcc0ac6473ed
-fn verb_access(verb: &str) -> Option<&'static str> {
+pub fn verb_access(verb: &str) -> Option<&'static str> {
     match verb.split(' ').next() {
         Some("SELECT") => Some("read"),
         Some("INSERT" | "UPDATE" | "DELETE" | "REPLACE" | "MERGE" | "UPSERT" | "TRUNCATE") => Some("write"),
@@ -89,6 +89,36 @@ pub fn accesses(text: &str) -> Vec<Access> {
         }
     }
     found
+}
+
+/// What the text is about: the words that say what is done, and the table. A routine that is read from gives way to the first
+/// table beside it, one that is only run has none.
+// port: src/extractors/plugins/shared/sql-string-sources.ts#tableFrom@f31cb39e1132
+pub fn table_from(text: &str) -> Option<(Cow<'static, str>, String)> {
+    let mut all = accesses(text).into_iter();
+    let first = all.next()?;
+    if !first.routine {
+        return Some((first.verb, first.name));
+    }
+    if procedure_call(text).is_some() {
+        return None;
+    }
+    all.find(|access| !access.routine).map(|access| (SELECT, access.name))
+}
+
+/// The tables of a text beside its own, by the last part of their names, each once and with what is done to it.
+// port: src/extractors/plugins/shared/sql-string-sources.ts#joinedTableRows@1720bc3d18f5
+pub fn joined_tables(text: &str, own: &str) -> Vec<(Option<&'static str>, String)> {
+    let last = |name: &str| name.rsplit('.').next().unwrap_or_default().to_owned();
+    let mut seen = LookupSet::from_iter([last(own).to_lowercase()]);
+    let mut tables = Vec::new();
+    for access in accesses(text).into_iter().filter(|access| !access.routine) {
+        let table = last(&access.name);
+        if seen.insert(table.to_lowercase()) {
+            tables.push((verb_access(&access.verb), table));
+        }
+    }
+    tables
 }
 
 /// The statements of a text without its comments, each of which leaves a space. A `;` in a literal ends none, and a sign

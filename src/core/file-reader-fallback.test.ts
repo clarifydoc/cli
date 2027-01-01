@@ -10,7 +10,7 @@ import type { PreprocessOutcome } from "../types/language-plugin.js";
 import { readByPatterns, readerFile } from "./file-reader-testkit.js";
 
 /** A module that finds nothing in any file. `read` says its error, or its answer with a status of its own. */
-const pit = vi.hoisted(() => ({ there: true, version: 9, pages: 2, said: "", opened: 0, read: (_text: string, _language: number): string | [number, string] => "" }));
+const pit = vi.hoisted(() => ({ there: true, version: 10, pages: 2, said: "", opened: 0, read: (_text: string, _language: number): string | [number, string] => "" }));
 vi.mock("./native-module.js", async (original) => {
   const real = await original<typeof import("./native-module.js")>();
   const nativeInstance = (name: string) => {
@@ -19,14 +19,14 @@ vi.mock("./native-module.js", async (original) => {
     let length = 0;
     const answer = (text: string): number => ((length = new TextEncoder().encodeInto(text, new Uint8Array(memory.buffer, 65536)).written), 0);
     const exports = {
-      memory, alloc: () => 1024, dealloc: () => {}, reader_version: () => (name === "file-reader" ? pit.version : 9), reader_open: () => 1, result_ptr: () => 65536, result_len: () => length,
+      memory, alloc: () => 1024, dealloc: () => {}, reader_version: () => (name === "file-reader" ? pit.version : 10), reader_open: () => 1, result_ptr: () => 65536, result_len: () => length,
       tell: () => 0,
       begin: () => answer(name === "file-reader" ? "less\nscss" : "bash"),
       read_file: (_open: number, language: number, ptr: number, size: number) => {
         const said = pit.read(new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, size)), language);
         if (typeof said !== "string") return answer(said[1]) + said[0];
         if (said) return answer(said) - 1;
-        return answer(JSON.stringify({ filePath: `read ${language}`, language: "scss", imports: [] }));
+        return answer(JSON.stringify({ filePath: `read ${language}`, language: "scss", imports: [], routes: [] }));
       },
     };
     return { exports, said: () => pit.said };
@@ -34,7 +34,7 @@ vi.mock("./native-module.js", async (original) => {
   return { ...real, hasNativeModule: () => pit.there, nativeModule: () => null, nativeInstance };
 });
 
-beforeEach(() => Object.assign(pit, { there: true, version: 9, pages: 2, said: "", read: () => "" }));
+beforeEach(() => Object.assign(pit, { there: true, version: 10, pages: 2, said: "", read: () => "" }));
 afterEach(() => {
   vi.unstubAllEnvs();
   takeEngineDifferences();
@@ -255,9 +255,9 @@ it("a module that cannot be opened is tried once and said once, and TypeScript r
   vi.resetModules();
   await (await import("../extractors/registry.js")).ensureLanguagesLoaded(["scss", "bash"]);
   const thread = await import("./regex-file.js");
-  pit.version = 10;
+  pit.version = 11;
   const opened = pit.opened;
-  const why = "file-reader module is version 10, expected 9";
+  const why = "file-reader module is version 11, expected 10";
   const all = [await read("bay.scss", "rust", thread), await read("lane.scss", "rust", thread), await read("flat.scss", "rust", thread)];
   expect(all.map(({ from, functions }) => [from, functions])).toEqual([["bay.scss", ["park"]], ["lane.scss", ["park"]], ["flat.scss", ["park"]]]);
   expect(all.flatMap(({ warnings }) => warnings)).toEqual([`  native/file-reader.wasm cannot be opened, so TypeScript reads its files: ${why}`]);

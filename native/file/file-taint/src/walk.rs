@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::rc::Rc;
+use std::vec::IntoIter;
 
 use file_core::Finding;
 use file_program::{Steps, TaintedArgument, TaintedCall};
@@ -13,7 +14,7 @@ use model::{cut_text, is_space, is_word_byte, trim, trim_start, SecurityCategory
 use crate::guards::{is_negated, Condition};
 use crate::names::{mentions, own_parameters};
 use crate::part::Part;
-use crate::spec::{Call, TaintSpec, Worth};
+use crate::spec::{Assignment, Call, TaintSpec, Worth};
 
 /// So many calls into functions of the file are followed one after the other.
 // port: src/extractors/plugins/shared/handler-taint.ts#MAX_DEPTH@7b0804791cbc
@@ -132,14 +133,18 @@ impl<'a> File<'a> {
 }
 
 /// The name of a parameter in the head of a function.
-fn parameter<'a>(part: Part<'a>, body: Part, name: &str) -> Option<Part<'a>> {
-    if part == body {
-        return None;
+fn parameter<'a>(function: Part<'a>, body: Part, name: &str) -> Option<Part<'a>> {
+    let mut left = vec![function];
+    while let Some(part) = left.pop() {
+        if part == body {
+            continue;
+        }
+        if (part.is_leaf() || part.is("variable_name")) && part.text() == name {
+            return Some(part);
+        }
+        left.extend(part.children().into_iter().rev());
     }
-    if (part.is_leaf() || part.is("variable_name")) && part.text() == name {
-        return Some(part);
-    }
-    part.children().into_iter().find_map(|child| parameter(child, body, name))
+    None
 }
 
 /// The names that have a value of a request, in the order they got one.
@@ -186,6 +191,74 @@ struct Scoped<'a> {
     branch: Part<'a>,
     names: Vec<String>,
     reads: Vec<String>,
+}
+
+/// A part whose text is read piece after piece. As the levels of the walk, those that are open are kept in a list and not on the
+/// stack: a chain of calls nests as deep as it is long.
+struct Pieces<'a> {
+    left: IntoIter<Part<'a>>,
+    code: String,
+    /// A space stands between any two, and not only between two that would be one word.
+    is_apart: bool,
+    is_begun: bool,
+    /// What is read by the name of a string. None: the text is not trimmed.
+    end: Option<String>,
+}
+
+impl<'a> Pieces<'a> {
+    fn of(parts: Vec<Part<'a>>, is_apart: bool, end: Option<String>) -> Self {
+        Pieces { left: parts.into_iter(), code: String::new(), is_apart, is_begun: false, end }
+    }
+
+    fn take(&mut self, next: &str) {
+        if (self.is_apart && self.is_begun) || (!self.is_apart && would_join(&self.code, next)) {
+            self.code.push(' ');
+        }
+        self.is_begun = true;
+        self.code.push_str(next);
+    }
+
+    fn text(self) -> String {
+        match self.end {
+            Some(end) => trim(&format!("{} {end}", self.code)).to_string(),
+            None => self.code,
+        }
+    }
+}
+
+enum Code<'a> {
+    Is(String),
+    Of(Pieces<'a>),
+}
+
+/// A part whose children are walked, and what follows behind the last one.
+struct Level<'a> {
+    left: IntoIter<Part<'a>>,
+    /// What a condition clears in one of the children only.
+    scoped: Vec<Scoped<'a>>,
+    then: Then<'a>,
+}
+
+enum Then<'a> {
+    Nothing,
+    /// The names that the parameters of a function hid in it are what they were.
+    Shown(Hidden<'a>),
+    /// The names that a check cleared in this branch are what they were.
+    Uncleared(Part<'a>, Vec<(String, Way)>),
+    /// The value of an assignment was walked: its names get it, on this line.
+    Assigned(Assignment<'a>, u32),
+}
+
+/// The names that the parameters of a function hide in it.
+struct Hidden<'a> {
+    own: Vec<&'a str>,
+    ways: Vec<(String, Way)>,
+    cleared: Vec<String>,
+}
+
+/// Whether a name is one of a parameter or of a member of it.
+fn is_of(name: &str, parameter: &str) -> bool {
+    name.strip_prefix(parameter).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
 /// A function of the file that a call names.
@@ -265,8 +338,15 @@ impl<'a> Follower<'_, 'a> {
             }
     }
 
-    fn holds_file_name(&self, part: Part<'a>) -> bool {
-        self.spec.call(part).is_some() && self.leaves_file_name(part.text()) || part.named().into_iter().any(|child| self.holds_file_name(child))
+    fn holds_file_name(&self, value: Part<'a>) -> bool {
+        let mut left = vec![value];
+        while let Some(part) = left.pop() {
+            if self.spec.call(part).is_some() && self.leaves_file_name(part.text()) {
+                return true;
+            }
+            left.extend(part.named().into_iter().rev());
+        }
+        false
     }
 
     /// Whether the text that an expression puts together begins with something that is not of the request, and that says the
@@ -299,51 +379,55 @@ impl<'a> Follower<'_, 'a> {
     // port: src/extractors/plugins/shared/handler-taint.ts#STRING_CONTAINERS@a72b631fef30
     // port: src/extractors/plugins/shared/handler-taint.ts#INTERPOLATIONS@104179cc9fd9
     fn code(&mut self, part: Part<'a>, strips_file_names: bool) -> String {
+        let mut open: Vec<Pieces> = Vec::new();
+        let mut code = self.piece(part, strips_file_names);
+        loop {
+            match code {
+                Code::Of(pieces) => open.push(pieces),
+                Code::Is(text) => match open.last_mut() {
+                    Some(around) => around.take(&text),
+                    None => return text,
+                },
+            }
+            code = match open.last_mut().and_then(|around| around.left.next()) {
+                Some(child) => self.piece(child, strips_file_names),
+                None => Code::Is(open.pop().map(Pieces::text).unwrap_or_default()),
+            };
+        }
+    }
+
+    /// The text of a part, or the parts that it is put together of.
+    fn piece(&mut self, part: Part<'a>, strips_file_names: bool) -> Code<'a> {
         let (spec, kind) = (self.spec, part.kind());
         if spec.is_bound(part) {
-            return String::new();
+            return Code::Is(String::new());
         }
         if let Some(parts) = worth(spec, part) {
-            return trim(&self.codes(parts, strips_file_names)).to_string();
+            return Code::Of(Pieces::of(parts, true, Some(String::new())));
         }
         if matches!(kind, "string" | "template_string" | "concatenated_string") || spec.strings().contains(&kind) {
             let is_code =
                 |child: &Part| matches!(child.kind(), "interpolation" | "template_substitution" | "string") || spec.interpolations().contains(&child.kind());
-            let inside = self.codes(part.named().into_iter().filter(is_code).collect(), strips_file_names);
-            return match spec.string_reads(part).filter(|names| !names.is_empty()) {
-                Some(names) => trim(&format!("{inside} {names}")).to_string(),
-                None => inside,
-            };
+            let inside = part.named().into_iter().filter(is_code).collect();
+            return Code::Of(Pieces::of(inside, true, spec.string_reads(part).filter(|names| !names.is_empty())));
         }
         let text = part.text();
         if part.is_leaf() {
-            return text.to_string();
+            return Code::Is(text.to_string());
         }
         if let Some(call) = spec.call(part) {
             // What cleans a value does so in the middle of an expression too.
             if spec.sanitizer().test(text) || (strips_file_names && self.leaves_file_name(text)) {
-                return String::new();
+                return Code::Is(String::new());
             }
             if !spec.propagator().test(&*call.callee) && !self.leaves_file_name(&format!("{}(", call.callee)) && !spec.source().test(text) {
-                return match self.result(&call) {
+                return Code::Is(match self.result(&call) {
                     Some(name) => format!("{} {name}", call.callee),
                     None => call.callee,
-                };
+                });
             }
         }
-        let mut code = String::new();
-        for child in part.children() {
-            let next = self.code(child, strips_file_names);
-            if would_join(&code, &next) {
-                code.push(' ');
-            }
-            code.push_str(&next);
-        }
-        code
-    }
-
-    fn codes(&mut self, parts: Vec<Part<'a>>, strips_file_names: bool) -> String {
-        parts.into_iter().map(|part| self.code(part, strips_file_names)).collect::<Vec<_>>().join(" ")
+        Code::Of(Pieces::of(part.children(), false, None))
     }
 
     /// The one function of the file that a call names.
@@ -353,8 +437,15 @@ impl<'a> Follower<'_, 'a> {
         }
         let leaf = call.callee.rsplit(['.', ':', '>', '\\']).next().unwrap_or_default();
         let named = self.file.by_name.get(leaf)?;
-        let mut others = named.iter().copied().filter(|function| *function != self.function && self.spec.handler(*function).is_none());
-        let function = others.next().filter(|_| others.next().is_none())?;
+        let others = named.iter().copied().filter(|function| *function != self.function && self.spec.handler(*function).is_none());
+        let others: Vec<_> = others.map(|function| (function, self.spec.holder(function))).collect();
+        // What this very name holds is that function, whatever other one has the name too.
+        let is_called = |holder: &Option<Part>| holder.is_some_and(|holder| self.spec.is_called(self.function, &call.callee, holder));
+        let mut called: Vec<_> = others.iter().filter(|(_, holder)| is_called(holder)).collect();
+        if called.is_empty() {
+            called = others.iter().filter(|(_, holder)| holder.is_none()).collect();
+        }
+        let [&(function, _)] = called[..] else { return None };
         let parameters = self.spec.parameters(function);
         let is_method = parameters.first().is_some_and(|first| js_regex!(r"^(?:self|cls)$").test(*first)) && js_regex!(r"^(?:self|cls)\.").test(&*call.callee);
         Some(Target { function, parameters, first: usize::from(is_method) })
@@ -400,9 +491,26 @@ impl<'a> Follower<'_, 'a> {
         Some(name)
     }
 
-    /// Reads a statement or an expression and all that is in it. It calls itself as deep as a text nests: what needs more than
-    /// a few values is a function of its own, so that the stack holds little for each level.
+    /// Reads a statement or an expression and all that is in it.
     fn walk(&mut self, node: Part<'a>) {
+        let mut open: Vec<Level> = Vec::new();
+        open.extend(self.enter(node));
+        while let Some(level) = open.last_mut() {
+            let next = match level.left.next() {
+                Some(child) if level.scoped.iter().any(|scoped| scoped.branch == child) => Some(self.branch(child, &level.scoped)),
+                Some(child) => self.enter(child),
+                None => {
+                    let then = open.pop().map_or(Then::Nothing, |level| level.then);
+                    self.finish(then, open.last().map_or(&[], |around| &around.scoped));
+                    None
+                }
+            };
+            open.extend(next);
+        }
+    }
+
+    /// Reads a node itself. What it has in it is walked next, None: nothing.
+    fn enter(&mut self, node: Part<'a>) -> Option<Level<'a>> {
         let kind = node.kind();
         if self.is_result_asked && self.spec.returns().contains(&kind) {
             self.give_back(node);
@@ -412,16 +520,21 @@ impl<'a> Follower<'_, 'a> {
         }
         self.bind(node);
         let scoped = if self.spec.conditionals().contains(&kind) { self.check(node) } else { Vec::new() };
-        if self.assign(node) {
-            return;
+        if let Some(assignment) = self.spec.assignment(node) {
+            // The calls in the value come before the names have it.
+            return Some(Level { left: vec![assignment.value].into_iter(), scoped: Vec::new(), then: Then::Assigned(assignment, node.line()) });
         }
         self.call(node);
-        for child in node.named() {
-            if scoped.iter().any(|scoped| scoped.branch == child) {
-                self.branch(child, &scoped);
-            } else {
-                self.walk(child);
-            }
+        Some(Level { left: node.named().into_iter(), scoped, then: Then::Nothing })
+    }
+
+    /// What follows behind a part. `around` is what is cleared in single children of the part that has it.
+    fn finish(&mut self, then: Then<'a>, around: &[Scoped<'a>]) {
+        match then {
+            Then::Nothing => {}
+            Then::Shown(hidden) => self.show(hidden),
+            Then::Uncleared(branch, before) => self.leave_branch(branch, before, around),
+            Then::Assigned(assignment, line) => self.assign(assignment, line),
         }
     }
 
@@ -429,30 +542,30 @@ impl<'a> Follower<'_, 'a> {
         self.spec.functions().contains(&node.kind()) || self.spec.lambdas().contains(&node.kind())
     }
 
-    /// Reads a function that stands in this one. A name that is its own parameter is not the outer one in it, and is that
+    /// Goes into a function that stands in this one. A name that is its own parameter is not the outer one in it, and is that
     /// again behind it.
-    #[inline(never)]
-    fn inner(&mut self, inner: Part<'a>) {
+    fn inner(&mut self, inner: Part<'a>) -> Option<Level<'a>> {
         // A handler in a function is read by itself.
         if self.spec.functions().contains(&inner.kind()) && self.spec.handler(inner).is_some() {
-            return;
+            return None;
         }
-        let is_of = |name: &str, parameter: &str| name.strip_prefix(parameter).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
         let mut own = own_parameters(inner);
         own.retain(|parameter| {
             let is_known = self.ways.0.iter().map(|(name, _)| name).chain(&self.cleared).any(|name| is_of(name, parameter));
             !(is_known && self.is_handed_in(inner, parameter))
         });
         let is_own = |name: &str| own.iter().any(|parameter| is_of(name, parameter));
-        let ways: Vec<_> = self.ways.0.extract_if(.., |(name, _)| is_own(name)).collect();
-        let cleared: Vec<_> = self.cleared.extract_if(.., |name| is_own(name)).collect();
-        for child in inner.named() {
-            self.walk(child);
-        }
+        let ways = self.ways.0.extract_if(.., |(name, _)| is_own(name)).collect();
+        let cleared = self.cleared.extract_if(.., |name| is_own(name)).collect();
+        Some(Level { left: inner.named().into_iter(), scoped: Vec::new(), then: Then::Shown(Hidden { own, ways, cleared }) })
+    }
+
+    fn show(&mut self, hidden: Hidden<'a>) {
+        let is_own = |name: &str| hidden.own.iter().any(|parameter| is_of(name, parameter));
         self.ways.0.retain(|(name, _)| !is_own(name));
         self.cleared.retain(|name| !is_own(name));
-        self.ways.0.extend(ways);
-        self.cleared.extend(cleared);
+        self.ways.0.extend(hidden.ways);
+        self.cleared.extend(hidden.cleared);
     }
 
     /// Whether a function in this one is given the outer value of a name as its parameter of that name: of what the call is
@@ -481,7 +594,6 @@ impl<'a> Follower<'_, 'a> {
     }
 
     /// Keeps the way of the value that a function gives back, the first one.
-    #[inline(never)]
     fn give_back(&mut self, node: Part<'a>) {
         if let Some(value) = node.first_named() {
             let text = self.code(value, false);
@@ -491,7 +603,6 @@ impl<'a> Follower<'_, 'a> {
     }
 
     /// The names that a call fills with the body of the request.
-    #[inline(never)]
     fn bind(&mut self, node: Part<'a>) {
         for name in self.spec.binds(node, self.function) {
             let way = Way::from(node.line(), format!("request body bound into {name}"));
@@ -499,13 +610,9 @@ impl<'a> Follower<'_, 'a> {
         }
     }
 
-    /// Gives the names of an assignment the way of its value. False: the node is none.
-    #[inline(never)]
-    fn assign(&mut self, node: Part<'a>) -> bool {
-        let Some(assignment) = self.spec.assignment(node) else { return false };
-        // The calls in the value come before the names have it.
-        self.walk(assignment.value);
-        self.row = node.line();
+    /// Gives the names of an assignment the way of its value.
+    fn assign(&mut self, assignment: Assignment<'a>, line: u32) {
+        self.row = line;
         let way = if self.spec.sanitizer().test(assignment.value.text()) { None } else { self.way_to(assignment.value) };
         let way = way.map(|way| Way { has_host: way.has_host || self.has_host(assignment.value), ..way });
         for name in assignment.names {
@@ -515,10 +622,8 @@ impl<'a> Follower<'_, 'a> {
                 None => drop(self.ways.take(name)),
             }
         }
-        true
     }
 
-    #[inline(never)]
     fn call(&mut self, node: Part<'a>) {
         let Some(call) = self.spec.call(node) else { return };
         self.row = node.line();
@@ -528,33 +633,33 @@ impl<'a> Follower<'_, 'a> {
         }
     }
 
-    /// Reads a child of a statement. What a check clears in this branch only is as it was behind it, unless the branch gave
-    /// a name another value.
-    #[inline(never)]
-    fn branch(&mut self, child: Part<'a>, scoped: &[Scoped<'a>]) {
-        let own = || scoped.iter().filter(|scoped| scoped.branch == child);
+    /// Goes into a branch of a statement, without what a check clears in it only.
+    fn branch(&mut self, child: Part<'a>, scoped: &[Scoped<'a>]) -> Level<'a> {
         let mut before = Vec::new();
-        for scoped in own() {
+        for scoped in scoped.iter().filter(|scoped| scoped.branch == child) {
             for name in scoped.names.iter().filter(|name| self.ways.has(name)).cloned().collect::<Vec<_>>() {
                 before.extend(self.clear(&name).map(|way| (name, way)));
             }
             scoped.reads.iter().for_each(|read| add(&mut self.checked, read));
         }
-        self.walk(child);
+        Level { left: vec![child].into_iter(), scoped: Vec::new(), then: Then::Uncleared(child, before) }
+    }
+
+    /// What was cleared in a branch only is as it was behind it, unless the branch gave a name another value.
+    fn leave_branch(&mut self, branch: Part<'a>, before: Vec<(String, Way)>, scoped: &[Scoped<'a>]) {
         for (name, way) in before {
             self.cleared.retain(|cleared| *cleared != name);
             if !self.ways.has(&name) {
                 self.ways.set(name, way);
             }
         }
-        for scoped in own() {
+        for scoped in scoped.iter().filter(|scoped| scoped.branch == branch) {
             self.checked.retain(|read| !scoped.reads.contains(read));
         }
     }
 
     /// What the condition of a statement checks. It is clean for the rest of the function where the branch of a check that
     /// fails leaves it, else in the branch where the check holds.
-    #[inline(never)]
     fn check(&mut self, statement: Part<'a>) -> Vec<Scoped<'a>> {
         let spec = self.spec;
         let condition = Condition::new(spec.condition(statement));
@@ -599,15 +704,21 @@ impl<'a> Follower<'_, 'a> {
     // port: src/extractors/plugins/shared/handler-taint.ts#BLOCK_RE@d88d2c21d8ee
     // port: src/extractors/plugins/shared/handler-taint.ts#IF_TYPE_RE@deed16105266
     fn leaves(&self, branch: Part) -> bool {
-        if !js_regex!(r"block|suite|body|then|compound|statements|statement_list|clause").test(branch.kind()) {
-            let text = trim_start(branch.text());
-            return js_regex!(
+        let mut left = vec![branch];
+        while let Some(part) = left.pop() {
+            if js_regex!(r"block|suite|body|then|compound|statements|statement_list|clause").test(part.kind()) {
+                left.extend(part.named().into_iter().filter(|child| !js_regex!(r"^(?:elif|else_if|if)(?:_|$)").test(child.kind())));
+                continue;
+            }
+            let text = trim_start(part.text());
+            let is_exit = js_regex!(
                 r"^(?:return|throw|raise|break|continue|abort|die|exit|panic|halt|next\s*\(|process\.exit|sys\.exit|os\.Exit|log\.Fatal)\b|\band\s+return\s*$"
-            )
-            .test(text)
-                || self.spec.exit().is_some_and(|exit| exit.test(text));
+            );
+            if is_exit.test(text) || self.spec.exit().is_some_and(|exit| exit.test(text)) {
+                return true;
+            }
         }
-        branch.named().into_iter().any(|child| !js_regex!(r"^(?:elif|else_if|if)(?:_|$)").test(child.kind()) && self.leaves(child))
+        false
     }
 
     /// Looks whether a call is one that must not have what it is given.

@@ -29,6 +29,8 @@
 
 mod arena;
 mod blank;
+pub mod collection_element;
+pub mod destructuring;
 mod files;
 mod js;
 mod keys;
@@ -37,6 +39,7 @@ mod ordered;
 mod outside;
 pub mod posix;
 mod rare;
+mod reactive;
 mod read;
 pub mod receiver_type;
 pub mod recording;
@@ -70,6 +73,7 @@ pub use ordered::Ordered;
 pub use outside::{closing, depth_of, outside, turn_of_angle, Hidden, BRACKETS};
 #[doc(hidden)]
 pub use rare::{widest, Rare, RareFields, RareRow, Slot};
+pub use reactive::same_cell;
 pub use read::{Kind, Problem, Read, Reader};
 pub use split_top_level::{split_clamped, split_top_level, Split, Tail};
 pub use strings::{said, says, Slots, Str, Strings};

@@ -77,6 +77,19 @@ impl Record for Import<'_> {
     }
 }
 
+/// What an analysis says that cannot be so. A damaged text can import nothing; all else is as it has to be.
+///
+// port: src/core/fileanalysis-validator.ts#validateFileAnalysis@16b1b45a4df8
+pub fn write_warnings<'s>(out: &mut Writer, sources: impl Iterator<Item = &'s str>) {
+    let nameless: Vec<_> = sources.enumerate().filter(|(_, source)| source.is_empty()).map(|(at, _)| at).collect();
+    out.some_list("extractorWarnings", &nameless, |out, at| {
+        out.object(|out| {
+            out.key("field").text(&format!("imports[{at}].source"));
+            out.key("message").text("empty import source");
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

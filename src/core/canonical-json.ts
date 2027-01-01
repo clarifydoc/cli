@@ -245,6 +245,17 @@ export function compareJson(a: unknown, b: unknown, options: CompareOptions = {}
 
   // `inside`: within an object already reported as described by no shape.
   const walk = (x: unknown, y: unknown, shape: Shape, field: string, inside: boolean): void => {
+    // Bytes are compared where they lie: the JSON of one file can have more of them than an array holds items.
+    if (x instanceof Uint8Array && y instanceof Uint8Array) {
+      for (let i = 0; i < x.length && i < y.length; i++) {
+        if (x[i] === y[i]) continue;
+        steps.push(i);
+        differ(`${field}[]`, "value", x[i], y[i]);
+        steps.pop();
+      }
+      if (x.length !== y.length) differ(field, "length", x.length, y.length);
+      return;
+    }
     const p = read(x);
     const q = read(y);
     if (p.is !== q.is) {

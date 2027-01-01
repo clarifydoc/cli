@@ -1,6 +1,7 @@
 import { dirname } from "node:path";
 import { extensionFamily } from "../extractors/plugins/shared/path-utils.js";
 import { applyAliases, applyPackageImports, applySourceRoot, loadTsconfigAliasesForDir, type AliasMap } from "../extractors/shared/tsconfig-aliases.js";
+import type { FileAnalysis, RouteInfo } from "../types/analysis.js";
 import { applyWorkspacePackages, loadWorkspacePackages } from "../extractors/shared/workspace-packages.js";
 
 /** The file whose module specifiers are rewritten, and what its project names modules by. */
@@ -46,4 +47,29 @@ export function rewriteModuleSources(items: Array<{ source: string; commonJs?: b
     // other files, so the readers that know the file set ask `isResolvedProjectImport`.
     if (imp.source !== written[i]) imp.rewritten = true;
   });
+}
+
+/** The components that routes load by the path of a module (`() => import("@/views/Home.vue")`), which the project may name by another one. */
+const lazyRoutes = (analysis: FileAnalysis): RouteInfo[] => analysis.routes.filter((r) => r.componentPath && r.componentPath.includes("/") && !/^[./]/.test(r.componentPath));
+
+/** What the project calls each path of a component that a route of the file loads. A path is rewritten like an import. */
+export function componentNames(analysis: FileAnalysis, file: ImportingFile): Map<string, string> {
+  const names = new Map<string, string>();
+  const lazy = lazyRoutes(analysis);
+  if (lazy.length === 0) return names;
+  const nearest = loadTsconfigAliasesForDir(dirname(file.absolutePath));
+  const aliases = nearest.size > 0 ? nearest : file.tsconfigAliases;
+  for (const { componentPath } of lazy) {
+    let spec = componentPath!;
+    if (aliases.size > 0) spec = applyAliases(spec, aliases, file.projectRoot);
+    if (extensionFamily(file.relativePath) === "script") spec = applySourceRoot(spec, file.absolutePath, file.projectRoot);
+    names.set(componentPath!, spec);
+  }
+  return names;
+}
+
+/** Writes the paths of the components that the routes load as the project names them. */
+export function applyAliasesToComponentPaths(analysis: FileAnalysis, file: ImportingFile): void {
+  const names = componentNames(analysis, file);
+  if (names.size > 0) for (const route of lazyRoutes(analysis)) route.componentPath = names.get(route.componentPath!)!;
 }

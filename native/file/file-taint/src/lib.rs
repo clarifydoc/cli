@@ -98,5 +98,9 @@ fn summary<'a>(file: &mut File<'a>, function: Part<'a>) -> Option<TaintedFunctio
             path: on_its_line.map(|note| (*line, note.to_string())).into_iter().chain(steps.iter().cloned()).collect(),
         });
     }
-    (!sinks.is_empty()).then(|| TaintedFunction { name: Cow::Owned(name.to_string()), line: function.line(), sinks })
+    (!sinks.is_empty()).then(|| {
+        let holder = file.spec.holder(function);
+        let line = holder.unwrap_or(function).line();
+        TaintedFunction { name: Cow::Owned(name.to_string()), line, is_held: holder.is_some(), sinks }
+    })
 }

@@ -105,7 +105,7 @@ pub fn spawned<'t>(text: &Text<'t>) -> Vec<Import<'t>> {
         return Vec::new();
     }
     let scripts = spawned_scripts(source, js_regex!(r"\bexec\.Command(?:Context)?\s*\(", "g")).into_iter();
-    scripts.map(|(path, at)| Import { source: path.into(), line: text.forms.row_of(at) as u32 + 1, runs: true, ..Import::default() }).collect()
+    scripts.map(|(path, at)| Import { source: path, line: text.forms.row_of(at) as u32 + 1, runs: true, ..Import::default() }).collect()
 }
 
 #[cfg(test)]

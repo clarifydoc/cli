@@ -23,6 +23,8 @@ pub type Steps = Vec<(u32, String)>;
 pub struct TaintedFunction<'t> {
     pub name: Cow<'t, str>,
     pub line: u32,
+    /// It is called through what holds it, and the line is that of this.
+    pub is_held: bool,
     pub sinks: Vec<Sink<'t>>,
 }
 
@@ -71,11 +73,19 @@ impl Taint<'_> {
         if self.functions.is_empty() && self.calls.is_empty() {
             return;
         }
-        out.key("taintFacts").object(|out| {
+        self.write_facts(out.key("taintFacts"));
+    }
+
+    /// Writes what stands under the key, there or not.
+    pub fn write_facts(&self, out: &mut Writer) {
+        out.object(|out| {
             out.key("summaries").list(&self.functions, |out, function| {
                 out.object(|out| {
                     out.key("name").text(&function.name);
                     out.key("line").whole(function.line.into());
+                    if function.is_held {
+                        out.key("exact").boolean(true);
+                    }
                     out.key("sinks").list(&function.sinks, |out, sink| out.object(|out| sink.write(out)));
                 });
             });
@@ -131,7 +141,11 @@ mod tests {
             path: path.clone(),
         };
         let call = TaintedCall { line: 7, column: None, callee: "league.Find".into(), arguments: vec![TaintedArgument { index: 0, from: 6, path }] };
-        let taint = Taint { functions: vec![TaintedFunction { name: "find".into(), line: 1, sinks: vec![sink] }], calls: vec![call], ..Taint::default() };
+        let taint = Taint {
+            functions: vec![TaintedFunction { name: "find".into(), line: 1, sinks: vec![sink], ..TaintedFunction::default() }],
+            calls: vec![call],
+            ..Taint::default()
+        };
         assert_eq!(
             json(&taint),
             r#"{"taintFacts":{"summaries":[{"name":"find","line":1,"sinks":[{"param":1,"line":3,"category":"sql-injection","cwe":"CWE-89","what":"the SQL text","callee":"db.Query","path":[{"line":2,"note":"club"}]}]}],"calls":[{"line":7,"callee":"league.Find","args":[{"index":0,"from":6,"path":[{"line":2,"note":"club"}]}]}]}}"#

@@ -20,13 +20,15 @@ pub struct Guard {
     pub policies: Vec<String>,
     pub roles: Vec<String>,
     pub schemes: Vec<String>,
+    /// The classes of which a method is asked before the route runs: those of `@UseGuards(…)`.
+    pub classes: Vec<String>,
 }
 
 impl Guard {
     /// A guard that says no more than its text.
     pub fn of(text: impl Into<String>) -> Self {
         let text = text.into();
-        Guard { kind: filter_kind(&text), text, anonymous: false, policies: Vec::new(), roles: Vec::new(), schemes: Vec::new() }
+        Guard { kind: filter_kind(&text), text, ..Guard::default() }
     }
 
     /// Whether it asks the caller for anything.
@@ -326,7 +328,7 @@ fn name_words(text: &str) -> Vec<String> {
 
 /// Whether a filter turns off what its name says: `SkipThrottle`.
 // port: src/extractors/shared/route-metadata.ts#disablesFilter@984e418aacd4
-fn disables_filter(text: &str) -> bool {
+pub fn disables_filter(text: &str) -> bool {
     js_regex!(r"^\s*(?:Disable|Ignore|Skip|Without)", "i").test(text)
 }
 

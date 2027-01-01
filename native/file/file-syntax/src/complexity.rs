@@ -1,8 +1,6 @@
 //! How many ways lead through a function, and how deep they lie in each other.
-//!
-//! A function that is written inside a list of parameters (`parameterListNodes` in TypeScript) is not known here yet.
 
-use file_tree::{LanguageFn, Names, Node, Tree};
+use file_tree::{Names, Node, Tree};
 use js_regex::js_regex;
 
 /// What a grammar calls the places where a way divides. The names are those of its kinds.
@@ -14,6 +12,8 @@ pub struct Decisions {
     pub chains: &'static [&'static str],
     /// A function in a function, and what else runs on its own.
     pub nested: &'static [&'static str],
+    /// The lists of parameters. A function that is written in one, as a default, is none of the function that it belongs to.
+    pub parameters: &'static [&'static str],
 }
 
 /// The same by the numbers of the kinds.
@@ -31,10 +31,11 @@ const CHAIN: u8 = 1 << 3;
 const BINARY: u8 = 1 << 4;
 /// A sign the grammar quotes, which is an operator.
 const OPERATOR: u8 = 1 << 5;
+const PARAMETERS: u8 = 1 << 6;
 
 /// What is measured of a function.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Measured {
+pub struct Measured {
     pub branches: i64,
     pub cognitive: i64,
     pub depth: i64,
@@ -42,8 +43,7 @@ pub(crate) struct Measured {
 
 impl Complexity {
     // port: src/core/complexity-analyzer.ts#ELSE_LIKE@b1020e120d09
-    pub fn new(grammar: LanguageFn, decisions: &Decisions) -> Self {
-        let names = Names::of(grammar);
+    pub fn new(names: &Names, decisions: &Decisions) -> Self {
         let mut kinds = Vec::new();
         for (kind, name, is_named) in names.kinds() {
             let flag = |is: bool, flag: u8| if is { flag } else { 0 };
@@ -52,7 +52,8 @@ impl Complexity {
                 | flag(decisions.nested.contains(&name), NESTED)
                 | flag(decisions.chains.contains(&name), CHAIN)
                 | flag(matches!(name, "binary_expression" | "boolean_operator"), BINARY)
-                | flag(!is_named && decisions.operators.contains(&name), OPERATOR);
+                | flag(!is_named && decisions.operators.contains(&name), OPERATOR)
+                | flag(decisions.parameters.contains(&name), PARAMETERS);
             kinds.resize(kinds.len().max(kind as usize + 1), 0);
             kinds[kind as usize] = flags;
         }
@@ -67,18 +68,28 @@ impl Complexity {
     /// The measures of what stands in these lines, from 1.
     // port: src/core/complexity-analyzer.ts#measureBody@1be4b1ee959c
     // port: src/core/complexity-analyzer.ts#rowFor@e7c0da727c15
-    pub(crate) fn of(&self, tree: &Tree, line: u32, end_line: u32) -> Measured {
+    pub fn of(&self, tree: &Tree, line: u32, end_line: u32) -> Measured {
         let mut measured = Measured::default();
         let Some(body) = body(tree, line, end_line) else { return measured };
         // The function has a node of its own among those that lie deeper, and that is not deeper than itself.
         let mut is_own_known = false;
         // The nodes below which it is deeper: where each ends, and the depth there.
         let mut deeper: Vec<(usize, i64)> = Vec::new();
-        for node in body.and_below() {
+        // Where the list of parameters ends that is looked at.
+        let mut parameters = 0;
+        let mut nodes = body.and_below();
+        while let Some(node) = nodes.next() {
             while deeper.pop_if(|(end, _)| *end <= node.index()).is_some() {}
             let flags = self.flags(node);
             if flags == 0 {
                 continue;
+            }
+            if flags & NESTED != 0 && node.index() < parameters {
+                nodes.pass(node);
+                continue;
+            }
+            if flags & PARAMETERS != 0 {
+                parameters = parameters.max(node.end_index());
             }
             let depth = deeper.last().map_or(0, |(_, depth)| *depth);
             let mut below = depth;

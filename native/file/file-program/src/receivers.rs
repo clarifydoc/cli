@@ -13,7 +13,7 @@ type Names<'t> = LookupSet<Cow<'t, str>>;
 
 /// The names that stand for the instance a method runs on.
 // port: src/core/typed-receivers.ts#SELF_HEADS@985fb477b5c2
-const SELF_HEADS: [&str; 7] = ["this", "self", "Self", "$this", "cls", "Me", "me"];
+pub const SELF_HEADS: [&str; 7] = ["this", "self", "Self", "$this", "cls", "Me", "me"];
 
 /// The names of methods that make an instance of their type.
 // port: src/core/typed-receivers.ts#CTOR_NAMES@d39e5ef62123
@@ -83,7 +83,7 @@ fn members_of<'t, L: Language>(class: &Class<'t>, by_name: &LookupMap<&str, &Cla
             fields.insert(field.name.clone());
         });
         for method in &class.methods {
-            if is_constructor(method, class) {
+            if names_constructor(&method.name, &class.name) {
                 method.params.iter().filter(|param| is_typed(&param.of)).for_each(|param| {
                     fields.insert(param.name.clone());
                 });
@@ -96,9 +96,14 @@ fn members_of<'t, L: Language>(class: &Class<'t>, by_name: &LookupMap<&str, &Cla
     (fields, methods)
 }
 
+/// Whether the method of a name makes an instance of the class of a name: by one of the shared names, or by that of the class. A
+/// nested class that bears its path (`Paddock::Iterator`) is made by its own name.
+///
 // port: src/core/typed-receivers.ts#isConstructor@7527513c5654
-fn is_constructor(method: &Function, class: &Class) -> bool {
-    CTOR_NAMES.contains(&&*method.name) || method.name == class.name || Some(&*method.name) == class.name.rsplit("::").next()
+pub fn names_constructor(method: &str, class: &str) -> bool {
+    // Where there is no `::`, the cut of the TypeScript begins at -1 + 2.
+    let own = class.rfind("::").map_or_else(|| class.char_indices().nth(1).map_or("", |(at, _)| &class[at..]), |at| &class[at + 2..]);
+    CTOR_NAMES.contains(&method) || method == class || method == own
 }
 
 impl<'t, L: Language> InFile<'t, '_, L> {
@@ -152,7 +157,7 @@ impl<'t, L: Language> InFile<'t, '_, L> {
 /// Whether the value that a member is called on has a type: it is in scope, or a chain begins with one that is.
 ///
 // port: src/core/typed-receivers.ts#receiverIn@a2f844a7e79e
-fn is_receiver_known(parts: &[&str], in_scope: impl Fn(&str) -> bool, value_paths: bool) -> bool {
+pub fn is_receiver_known(parts: &[&str], in_scope: impl Fn(&str) -> bool, value_paths: bool) -> bool {
     let Some((_, receiver)) = parts.split_last().filter(|(_, receiver)| !receiver.is_empty()) else { return false };
     let is_self = |name: &str| SELF_HEADS.contains(&name);
     if let Some(call) = receiver.iter().position(|part| part.ends_with("()")) {
@@ -195,6 +200,16 @@ mod tests {
             assert!(!known(name, false), "{name}");
         }
         assert!(known("club.owner.find", true) && !known("club.own-er.find", true) && !known("player.owner.find", true));
+    }
+
+    #[test]
+    fn a_constructor_has_a_shared_name_or_the_one_of_its_class() {
+        for (method, class) in [("init", "Club"), ("Club", "Club"), ("lub", "Club"), ("Iterator", "Paddock::Iterator"), ("b", "éb"), ("", "C")] {
+            assert!(names_constructor(method, class), "{method} {class}");
+        }
+        for (method, class) in [("kick", "Club"), ("ub", "Club"), ("addock", "Paddock::Iterator"), ("terator", "Paddock::Iterator")] {
+            assert!(!names_constructor(method, class), "{method} {class}");
+        }
     }
 
     #[test]

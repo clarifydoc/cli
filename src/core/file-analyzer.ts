@@ -33,7 +33,7 @@ import { engineOf } from "./engine-switch.js";
 import type { RefusedFile, RegexAnalysis, RegexFile } from "./regex-file.js";
 import { recordingFolder } from "./seam-recorder.js";
 import { enrichFileDataSources } from "./import-index.js";
-import { rewriteModuleSources, type ImportingFile } from "./module-sources.js";
+import { applyAliasesToComponentPaths, rewriteModuleSources, type ImportingFile } from "./module-sources.js";
 import type { BuildMacros, ParsedStructure, VariableAliasBinding } from "../types/language-plugin.js";
 import { featureEnabled } from "./feature-flags.js";
 import type { CallInfo, ClassInfo, FunctionInfo, ImportInfo, RouteFact } from "../types/analysis.js";
@@ -416,7 +416,7 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       return { analysis, rawSource: null, complexities: [], securityIssues: [], ...(await store(analysis)) };
     }
 
-    const given: RegexFile = { get source() { return text(); }, language: file.language, projectId, testDirectories: getProjectTestDirectories(), ...from, ...(task.deferWrite && { json: { pretty: outputOpts.pretty === true } }) };
+    const given: RegexFile = { get source() { return text(); }, language: file.language, projectId, testDirectories: getProjectTestDirectories(), routeScope, ...from, ...(task.deferWrite && { json: { pretty: outputOpts.pretty === true } }) };
     const byPatterns = filePlugin?.parsing === "regex";
     const adopted = byPatterns ? await adoptedFile(file.language, text, file.relativePath) : null;
     let reads: string[] | undefined;
@@ -451,20 +451,6 @@ export async function analyzeFileOutcome(task: FileTask): Promise<FileResult | S
       console.error(visibleText((err as Error).stack ?? ""));
     }
     return null;
-  }
-}
-
-/** A route's lazily imported component (`() => import('@/views/Home.vue')`), written as a module path: rewritten like an import. */
-function applyAliasesToComponentPaths(a: FileAnalysis, file: ImportingFile): void {
-  const lazy = a.routes.filter((r) => r.componentPath && r.componentPath.includes("/") && !/^[./]/.test(r.componentPath));
-  if (lazy.length === 0) return;
-  const nearest = loadTsconfigAliasesForDir(dirname(file.absolutePath));
-  const aliases = nearest.size > 0 ? nearest : file.tsconfigAliases;
-  for (const r of lazy) {
-    let spec = r.componentPath!;
-    if (aliases.size > 0) spec = applyAliases(spec, aliases, file.projectRoot);
-    if (extensionFamily(file.relativePath) === "script") spec = applySourceRoot(spec, file.absolutePath, file.projectRoot);
-    r.componentPath = spec;
   }
 }
 

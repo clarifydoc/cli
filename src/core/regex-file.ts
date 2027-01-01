@@ -41,6 +41,8 @@ export interface RegexFile extends ImportingFile {
   projectId: string;
   /** The folders the project has declared test code (test-file-detector.ts). */
   testDirectories: readonly string[];
+  /** Where it lies in that part and the frameworks of the part, for a language whose routes follow from them. */
+  routeScope?: { relativePath: string; frameworkIds: readonly string[] };
   /** How its JSON is laid out where the caller writes it; absent: it asks for none. */
   json?: { pretty: boolean };
 }
@@ -127,17 +129,21 @@ async function settled<T>(work: () => Promise<T>): Promise<() => T> {
   }
 }
 
-/** What TypeScript has made of a file as the answer to one question of the unit: a file that another language has read was handed on to it. */
+/**
+ * What TypeScript has made of a file as the answer to one question of the unit: a file that another language has read was handed
+ * on to it. Not where the language has a grammar: there the module picks the language of a component by its script, and reads it.
+ */
 function answerTo(given: RegexFile, made: RegexAnalysis | RefusedFile): RegexReading {
-  if ("refused" in made) return made;
+  if ("refused" in made || manifestFor(given.language)?.parsing === "tree-sitter") return made;
   const { language } = made.analysis;
   return language === (given.readAs ?? given.language) ? made : { readAs: language as Language };
 }
 
-/** A reading with its JSON, where the file asks for that. */
+/** A reading without the constants that are secrets, as the module gives it, and with its JSON where the file asks for that. */
 function withJson(file: RegexFile, reading: RegexAnalysis | RefusedFile): RegexAnalysis | RefusedFile {
-  if ("refused" in reading || !file.json) return reading;
+  if ("refused" in reading) return reading;
   dropSecretConstants(reading.analysis);
+  if (!file.json) return reading;
   return { ...reading, json: encodeFileAnalysis(reading.analysis, file.json) };
 }
 

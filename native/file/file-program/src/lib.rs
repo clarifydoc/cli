@@ -59,7 +59,7 @@ pub use metrics::{BlockStatement, Blocks, Kind, Role, Tail};
 pub use names::{add_once, is_called, member_calls, pair, uses};
 pub use parsed::{decode, Span, Tree};
 pub use program::{Declared, Draft, Head, Language, Program, Texts};
-pub use receivers::receiver_type_name;
+pub use receivers::{is_receiver_known, names_constructor, receiver_type_name, SELF_HEADS};
 pub use recorder::{calls_between, calls_in, calls_of_lines, record, CallLine, FoundCall, Nearest, Receiver, Recorder, CHAIN_END, CHAIN_STEP};
 pub use registrations::{begins_as_address, names_an_address, Binding, ClientBase, EmbeddedFile, Job, MessageHandler, PathCall};
 pub use route::{Hole, Place, Route, RouteFact};

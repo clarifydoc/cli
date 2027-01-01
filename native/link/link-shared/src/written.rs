@@ -4,7 +4,7 @@ use crate::{split_top_level, Split, Tail};
 use model::{closing, is_space, trim, Hidden, BRACKETS, LINE_ENDS};
 use std::borrow::Cow;
 
-pub use model::type_text::closing_bracket;
+pub use model::type_text::{after_word, closing_bracket, is_dotted_name};
 pub use model::{is_name, is_word, trim_end, trim_start};
 
 /// `/^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/`.
@@ -44,11 +44,6 @@ pub fn ends_with_part(text: &str, part: &str, separator: &str) -> bool {
     text.strip_suffix(part).is_some_and(|before| before.is_empty() || before.ends_with(separator))
 }
 
-/// `/^[A-Za-z_][\w.]*$/`: names with dots anywhere behind the first letter.
-pub fn is_dotted_name(text: &str) -> bool {
-    text.starts_with(|first: char| first != '.' && !first.is_ascii_digit()) && text.chars().all(|c| is_word(c) || c == '.')
-}
-
 /// `text[0].toUpperCase() + text.slice(1)`. JavaScript takes half of a letter outside its 16 bits, which has no upper case.
 pub fn upper_first(text: &str) -> String {
     let mut rest = text.chars();
@@ -70,11 +65,6 @@ pub fn without_spaces(text: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(text)
     }
-}
-
-/// What stands behind a word and the white space that has to follow it (`readonly Club[]`: `Club[]`).
-pub fn after_word<'t>(text: &'t str, word: &str) -> Option<&'t str> {
-    text.strip_prefix(word).filter(|rest| rest.starts_with(is_space)).map(trim_start)
 }
 
 /// The name before the first `<` and all that stands between it and the `>` at the very end (`List<Club>`: `List`, `Club`).

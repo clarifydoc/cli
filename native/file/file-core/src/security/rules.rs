@@ -5,12 +5,21 @@ use std::sync::LazyLock;
 use js_regex::{js_regex, JsRegex};
 use model::{trim_end, SecurityCategory, SecuritySeverity};
 
+use super::Finding;
 use crate::marks::{Mark, Word, Words};
 
 /// The pattern of a name of what must stay secret, for a rule that weakens only such a thing.
 // port: src/extractors/plugins/shared/security-context.ts#CREDENTIAL_CONTEXT@a7e6c935f3f0
 pub const CREDENTIAL_CONTEXT: &str =
     "(?:(?<![a-z])(?:[Pp]ass(?:word|wd|phrase)?|[Pp]wd|[Ss]ecret|[Tt]oken|[Ss]ign(?:ature|ed|ing)?|[Ss]alt|[Cc]redential|[Aa]uth(?!or))|PASSWORD|SECRET|TOKEN)";
+
+/// What a second look at a match says of it: that it is none, or what it is instead.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Judgement {
+    pub drop: bool,
+    pub severity: Option<SecuritySeverity>,
+    pub message: Option<String>,
+}
 
 /// What is found by a pattern: one of every text, or one that a language brings.
 pub struct Rule {
@@ -37,6 +46,11 @@ pub struct Rule {
     /// Asked of the code before a match, without the white space between: a match behind a word that it finds is none. Only
     /// where lines are read.
     pub not_behind: Option<fn() -> &'static JsRegex>,
+    /// Asked last, with the text and the byte that the match begins at.
+    pub judge: Option<fn(&str, usize) -> Option<Judgement>>,
+    /// Whether it finds a value that is put into a text, which a template that binds its values makes harmless
+    /// ([`Search::bound_templates`]). Only where lines are read.
+    pub interpolates: bool,
 }
 
 impl Rule {
@@ -56,6 +70,8 @@ impl Rule {
             reads: Reads::Lines,
             can_match: |_| true,
             not_behind: None,
+            judge: None,
+            interpolates: false,
         }
     }
 }
@@ -68,10 +84,22 @@ pub enum Reads {
     Text,
 }
 
+/// Whether a byte of a text is in one of its parts of some kind.
+pub type Holds = Box<dyn Fn(usize) -> bool>;
+
+/// A finding of all lines of a text.
+pub type OfLines = fn(&[&str]) -> Option<Finding>;
+
 /// What the scans of a text look for: the words, and the rules in the order in which their findings are listed.
 pub struct Search {
     pub(crate) words: Words,
     pub(super) rules: Vec<&'static Rule>,
+    /// Reads where a text has data: what begins there is no code, so it is no match but for a rule that is `raw`.
+    pub literals: Option<fn(&str) -> Holds>,
+    /// Reads the templates of a text that bind their values: a match of a rule that `interpolates` is none where it ends in one.
+    pub bound_templates: Option<fn(&str) -> Holds>,
+    /// Looks at all lines at once, after the rules.
+    pub whole: Option<OfLines>,
 }
 
 impl Search {
@@ -80,7 +108,7 @@ impl Search {
     pub fn new(words: &[Word], rules: &'static [Rule]) -> Search {
         let mut rules: Vec<_> = RULES.iter().chain(rules).collect();
         rules.sort_by(|one, next| one.priority.total_cmp(&next.priority));
-        Search { words: Words::new(words), rules }
+        Search { words: Words::new(words), rules, literals: None, bound_templates: None, whole: None }
     }
 
     /// The one of a language that adds nothing.
@@ -193,6 +221,7 @@ static RULES: [Rule; 12] = [
     },
     Rule {
         can_match: |line| line.contains("${"),
+        interpolates: true,
         ..injection(
             Mark::STATEMENT,
             || {

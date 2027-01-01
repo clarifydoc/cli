@@ -41,7 +41,7 @@ name = "file-graphql"
 version = "0.1.0"
 dependencies = [
  "file-core",
- "js_regex",
+ "file-schema",
  "lookup",
  "model",
 ]
@@ -65,6 +65,16 @@ dependencies = [
 
 [[package]]
 name = "file-program"
+version = "0.1.0"
+dependencies = [
+ "file-core",
+ "js_regex",
+ "lookup",
+ "model",
+]
+
+[[package]]
+name = "file-schema"
 version = "0.1.0"
 dependencies = [
  "file-core",
@@ -650,6 +660,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 name = "model"
 version = "0.1.0"
 dependencies = [
+ "js_regex",
  "lookup",
 ]
 

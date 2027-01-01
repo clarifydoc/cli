@@ -266,57 +266,65 @@ impl Record for ArgumentOrigin<'_> {
 
 /// The calls of a body. One whose name says nothing (`find`, `close`) is held: what its receiver is can still say that it
 /// is one of the project, and until that is known it is none of the list.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub struct CallList<'t> {
-    pub list: Vec<Call<'t>>,
-    held: Vec<Held<'t>>,
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallsOf<C> {
+    pub list: Vec<C>,
+    held: Vec<Held<C>>,
 }
+
+pub type CallList<'t> = CallsOf<Call<'t>>;
 
 #[derive(Debug, Clone, PartialEq)]
-struct Held<'t> {
+struct Held<C> {
     /// How many calls the list had when it was found.
     index: usize,
-    call: Call<'t>,
+    call: C,
 }
 
-impl<'t> From<Vec<Call<'t>>> for CallList<'t> {
-    fn from(list: Vec<Call<'t>>) -> Self {
-        CallList { list, held: Vec::new() }
+impl<C> Default for CallsOf<C> {
+    fn default() -> Self {
+        Vec::new().into()
     }
 }
 
-impl<'t> std::ops::Deref for CallList<'t> {
-    type Target = Vec<Call<'t>>;
+impl<C> From<Vec<C>> for CallsOf<C> {
+    fn from(list: Vec<C>) -> Self {
+        CallsOf { list, held: Vec::new() }
+    }
+}
+
+impl<C> std::ops::Deref for CallsOf<C> {
+    type Target = Vec<C>;
 
     fn deref(&self) -> &Self::Target {
         &self.list
     }
 }
 
-impl std::ops::DerefMut for CallList<'_> {
+impl<C> std::ops::DerefMut for CallsOf<C> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.list
     }
 }
 
-impl<'t> CallList<'t> {
+impl<C> CallsOf<C> {
     // port: src/extractors/shared/call-graph.ts#holdNoiseCall@dc861765ee99
-    pub fn hold(&mut self, call: Call<'t>) {
+    pub fn hold(&mut self, call: C) {
         self.held.push(Held { index: self.list.len(), call });
     }
 
     /// The calls that are held.
     // port: src/extractors/shared/call-graph.ts#heldCallsOf@ee3298d2c7b4
-    pub fn held_mut(&mut self) -> impl Iterator<Item = &mut Call<'t>> {
+    pub fn held_mut(&mut self) -> impl Iterator<Item = &mut C> {
         self.held.iter_mut().map(|held| &mut held.call)
     }
 
     /// All calls, the ones that are held behind the others.
-    pub fn all_mut(&mut self) -> impl Iterator<Item = &mut Call<'t>> {
+    pub fn all_mut(&mut self) -> impl Iterator<Item = &mut C> {
         self.list.iter_mut().chain(self.held.iter_mut().map(|held| &mut held.call))
     }
 
-    pub fn held(&self) -> impl Iterator<Item = &Call<'t>> {
+    pub fn held(&self) -> impl Iterator<Item = &C> {
         self.held.iter().map(|held| &held.call)
     }
 
@@ -327,7 +335,7 @@ impl<'t> CallList<'t> {
 
     /// The held calls that `keeps` accepts stand in the list from now on, each where it was found. The others go.
     // port: src/extractors/shared/call-graph.ts#restoreHeldCalls@79660cd37d2c
-    pub fn restore(&mut self, mut keeps: impl FnMut(&mut Call<'t>) -> bool) {
+    pub fn restore(&mut self, mut keeps: impl FnMut(&mut C) -> bool) {
         let held = std::mem::take(&mut self.held);
         if held.is_empty() {
             return;
@@ -345,7 +353,7 @@ impl<'t> CallList<'t> {
     }
 
     /// Puts back each held call that `change` says yes of.
-    pub fn restore_changed(&mut self, mut change: impl FnMut(&mut Call<'t>) -> bool) {
+    pub fn restore_changed(&mut self, mut change: impl FnMut(&mut C) -> bool) {
         let mut at = 0;
         while at < self.held.len() {
             if change(&mut self.held[at].call) {

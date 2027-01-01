@@ -12,8 +12,8 @@ mod complexity;
 mod found;
 mod places;
 
-pub use analysis::{analysis, Prepared, Syntax};
-pub use calls::take_call;
+pub use analysis::{analysis, directives, is_measured, parse_errors, ParseErrors, Prepared, Syntax};
+pub use calls::{is_noise, take_call, API_METHODS};
 pub use complexity::{Complexity, Decisions};
 pub use found::Found;
 pub use places::Places;

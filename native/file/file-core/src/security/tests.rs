@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::marks::Word;
 
 /// The findings of a text that is not a test's.
 fn findings(text: &str) -> Vec<Finding> {
@@ -371,4 +372,47 @@ fn a_followed_value_replaces_the_finding_of_a_pattern() {
     merge(&mut found, Tainted { findings: followed, cleared: vec![(3, SqlInjection)] }, &lines);
     // The second is silenced by its line and the last by the line above; the third stands behind a check.
     assert_eq!(found, [on(1, Ssrf, "pattern"), on(1, SqlInjection, "flow")]);
+}
+
+/// What a language says of its text: here `[` and `]` stand around data, and `<` and `>` around a template that binds.
+#[test]
+fn a_language_says_what_of_its_text_is_none() {
+    fn between(text: &str, open: char, close: char) -> Holds {
+        let part = text.find(open).zip(text.find(close)).map(|(from, to)| from..to);
+        Box::new(move |at| part.as_ref().is_some_and(|part| part.contains(&at)))
+    }
+    let mut search = Search::new(&[], &[]);
+    search.literals = Some(|text| between(text, '[', ']'));
+    search.bound_templates = Some(|text| between(text, '<', '>'));
+    search.whole = Some(|lines| (lines.len() > 3).then(|| on(1, SecurityCategory::DebugStatement, "long")));
+    let of = |text: &str| findings_with(&search, "kit", text, false).iter().map(|one| (one.category, one.line)).collect::<Vec<_>>();
+    // A match counts where it begins, not where a line does. A credential of a known form is one in data too.
+    assert_eq!(of("club [ eval(kit)\n ] eval(kit)\n"), [(EVAL, 2)]);
+    assert_eq!(of("é [ eval(kit) ]\n"), []);
+    assert_eq!(of(&format!("[ {} ]\n", credentials()[0].1)), [(SECRET, 1)]);
+    // A template is safe where the match ends in it; what stands behind it is looked at again.
+    assert_eq!(of("<`SELECT goals FROM ${kit}`>"), []);
+    assert_eq!(of("`SELECT goals FROM ${kit}`"), [(SQL, 1)]);
+    assert_eq!(of("<`SELECT goals FROM ${kit}`> `UPDATE club SET ${kit}`"), [(SQL, 1)]);
+    // The look at all lines comes behind the rules, and before the notes.
+    assert_eq!(of("eval(kit)\n// TODO\n\n\n"), [(EVAL, 1), (SecurityCategory::DebugStatement, 1), (NOTE, 2)]);
+}
+
+#[test]
+fn a_second_look_drops_a_match_or_says_what_it_is() {
+    fn judge(text: &str, at: usize) -> Option<Judgement> {
+        let severity = Some(SecuritySeverity::Low);
+        match text[at..].split(';').next() {
+            Some("debugger(own)") => Some(Judgement { drop: true, ..Judgement::default() }),
+            Some("debugger(late)") => Some(Judgement { severity, message: Some("late".into()), ..Judgement::default() }),
+            _ => None,
+        }
+    }
+    const GOAL: Mark = Mark::own(0);
+    static RULES: [Rule; 1] =
+        [Rule { judge: Some(judge), ..Rule::new(GOAL, SecurityCategory::Xss, SecuritySeverity::High, || js_regex!(r"\bdebugger\b"), "goal") }];
+    let search = Search::new(&[Word::of("debugger", GOAL)], &RULES);
+    let found = findings_with(&search, "kit", "é debugger(own);\né debugger(late);\ndebugger(club);", false);
+    let found: Vec<_> = found.iter().map(|one| (one.line, one.severity, &*one.message)).collect();
+    assert_eq!(found, [(2, SecuritySeverity::Low, "late"), (3, SecuritySeverity::High, "goal")]);
 }

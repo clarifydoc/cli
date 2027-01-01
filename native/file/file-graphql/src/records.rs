@@ -1,9 +1,8 @@
 //! What is written of the types of a schema.
 
-use file_core::{Class, Record, RouteHead, RouteMeta, RouteParam};
+use file_core::{call_head, Class, Record, RouteHead, RouteMeta, RouteParam};
+use file_schema::{Field, Request, SchemaType};
 use model::Writer;
-
-use crate::schema::{Field, SchemaType};
 
 /// A type that holds data.
 // port: src/extractors/plugins/shared/graphql-sdl.ts#extractGraphqlEntities@16518e1c5633
@@ -29,5 +28,16 @@ impl Record for Route<'_> {
         let head = RouteHead { path: &format!("/graphql/{name}"), method: "POST", handler: Some(name), line: *line };
         head.write(&meta, directives.deprecated.iter().map(|text| &**text), out);
         meta.write(out);
+    }
+}
+
+/// What a document asks a server for.
+pub struct Asked(pub Request);
+
+impl Record for Asked {
+    fn write(&self, out: &mut Writer) {
+        let Request { field, line, column } = &self.0;
+        call_head(out, "api-call", "post", &format!("/graphql/{field}"), *line);
+        out.key("column").whole(*column as i64);
     }
 }

@@ -35,6 +35,11 @@ vi.mock("./security-scanner.js", async (original) => {
       }),
   };
 });
+/** The readers of a file too (file-reader-trees.test.ts): `inspection` stands in what TypeScript does with one. */
+vi.mock("./regex-file.js", async (original) => ({
+  ...(await original<typeof import("./regex-file.js")>()),
+  readEither: ((_file, _bytes, readTs) => readTs()) as typeof import("./regex-file.js").readEither,
+}));
 /** The linker has its own tests (linker-module.test.ts), and its module may not be built: with a watch TypeScript links. */
 vi.mock("./link-chain.js", async (original) => {
   const real = await original<typeof import("./link-chain.js")>();

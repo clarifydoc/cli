@@ -89,6 +89,11 @@ impl Danger {
     pub fn redirect(callee: impl Into<Pattern>, argument: usize) -> Self {
         Self::new(callee, argument, SecurityCategory::OpenRedirect, "CWE-601", "the redirect target")
     }
+
+    /// A text is run as code.
+    pub fn code(callee: impl Into<Pattern>, argument: usize) -> Self {
+        Self::new(callee, argument, SecurityCategory::EvalExec, "CWE-95", "the code")
+    }
 }
 
 /// What an expression is worth whose value is less than its text (`ValuePart`).
@@ -153,6 +158,16 @@ pub trait TaintSpec {
     // port: src/extractors/plugins/shared/handler-taint.ts#functionNameOf@f3db060a02d1
     fn function_name<'a>(&self, function: Part<'a>) -> Option<&'a str> {
         function.field("name").map(Part::text)
+    }
+
+    /// What a function is called through where its own name does not do: a variable, the property of an object.
+    fn holder<'a>(&self, _function: Part<'a>) -> Option<Part<'a>> {
+        None
+    }
+
+    /// Whether a call in a function reaches the function that `holder` holds. No other call does.
+    fn is_called(&self, _function: Part, _callee: &str, _holder: Part) -> bool {
+        false
     }
 
     fn parameters<'a>(&self, function: Part<'a>) -> Vec<&'a str> {

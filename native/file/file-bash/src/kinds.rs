@@ -18,4 +18,5 @@ pub const DECISIONS: Decisions = Decisions {
     operators: &["&&", "||"],
     chains: &["list"],
     nested: &["subshell", "command_substitution"],
+    parameters: &[],
 };

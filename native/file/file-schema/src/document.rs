@@ -1,12 +1,11 @@
 //! The documents that a client keeps beside its code: `query Squad { club(id: 1) { name } }`.
 
-use file_core::{call_head, Record};
-use js_regex::units;
+use js_regex::{js_regex, units};
 use lookup::LookupSet;
 use model::type_text::closing_bracket;
-use model::{begins_name, is_space, is_word_byte, trim_start, Writer};
+use model::{begins_name, is_space, is_word_byte, trim_start};
 
-use crate::text::without_hashes;
+use crate::text::{without_descriptions, without_hashes};
 
 const OPERATIONS: [&str; 3] = ["query", "mutation", "subscription"];
 
@@ -15,16 +14,11 @@ const HEAD: usize = 400;
 
 /// A field that an operation asks a server for, at the place of the operation.
 pub struct Request {
-    field: String,
-    line: usize,
-    column: usize,
-}
-
-impl Record for Request {
-    fn write(&self, out: &mut Writer) {
-        call_head(out, "api-call", "post", &format!("/graphql/{}", self.field), self.line);
-        out.key("column").whole(self.column as i64);
-    }
+    pub field: String,
+    /// From 1.
+    pub line: usize,
+    /// From 0, in UTF-16 units.
+    pub column: usize,
 }
 
 /// What the operations of a text, already without its descriptions, ask for: one request for each field.
@@ -69,6 +63,23 @@ fn selection(text: &str, at: usize) -> Option<usize> {
     (units(&rest[..open]) < HEAD).then_some(at + open)
 }
 
+/// The fields that the operation of a text asks for: its first one, or a selection without a keyword before it. A fragment asks
+/// for nothing.
+// port: src/extractors/plugins/shared/graphql-operations.ts#parseGqlOperationRootFields@96a3a5e5e39e
+pub fn asked_fields(text: &str) -> Vec<String> {
+    let text = without_descriptions(text);
+    let text = &*without_hashes(&text);
+    // Behind the last brace no keyword has one: it is not looked for from each of them.
+    let braced = text.rfind('{').map_or("", |last| &text[..=last]);
+    let open = match js_regex!(r"\b(query|mutation|subscription)\b[^{]*\{").exec(braced, 0) {
+        Some(operation) => Some(operation.end() - 1),
+        None => text.find('{').filter(|_| !js_regex!(r"\bfragment\b").test(text) && js_regex!(r"^\s*\{").test(text)),
+    };
+    let Some(open) = open else { return Vec::new() };
+    let end = closing_bracket(text, open, (b'{', b'}')).unwrap_or(text.len());
+    root_fields(&text[open..end]).into_iter().map(str::to_string).collect()
+}
+
 /// The fields that a selection, given from its brace on, asks for itself, each once. An alias is not the name of one.
 // port: src/extractors/plugins/shared/graphql-operations.ts#parseGqlOperationRootFields@96a3a5e5e39e
 fn root_fields(selection: &str) -> Vec<&str> {
@@ -96,4 +107,26 @@ fn root_fields(selection: &str) -> Vec<&str> {
         }
     }
     fields
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_in_code_asks_for_the_fields_of_its_operation() {
+        for (text, fields) in [
+            ("query Squad($id: ID!) { club(id: $id) { name } all: players(first: $all) club }", "club,players"),
+            ("fragment F on Club { name }\nmutation { sign }", "sign"),
+            ("\"\"\" { x } \"\"\" # { y }\n { clubs { name } league", "clubs,league"),
+            ("fragment F on Club { name }", ""),
+            ("query Squad", ""),
+            ("queryKey { a }", ""),
+            ("{ player } # {\nquery", "player"),
+            ("query query mutation { club }", "club"),
+            ("clubs { name }", ""),
+        ] {
+            assert_eq!(asked_fields(text).join(","), fields, "{text}");
+        }
+    }
 }

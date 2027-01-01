@@ -1,6 +1,6 @@
 //! How a type is written: its brackets, and the names and the arguments between them.
 
-use crate::{split_top_level, trim, Split};
+use crate::{is_space, is_word, split_top_level, trim, trim_start, Split};
 
 /// Where the depth of the brackets of one kind is back at none, from `from` on. Other brackets count for nothing.
 // port: src/extractors/shared/type-parser.ts#matchClose@7ef53ba755b4
@@ -68,6 +68,16 @@ pub fn match_generic(text: &str) -> Option<Generic<'_>> {
 // port: src/extractors/shared/type-parser.ts#splitTopLevel@20ed5aff2df7
 pub fn split_on(text: &str, separator: char) -> Vec<&str> {
     split_top_level(text, Split { separator, brackets: "()[]{}<>", quotes: "", trim: true, drop_blank: true, ..Split::default() })
+}
+
+/// `/^[A-Za-z_][\w.]*$/`: names with dots anywhere behind the first letter.
+pub fn is_dotted_name(text: &str) -> bool {
+    text.starts_with(|first: char| first != '.' && !first.is_ascii_digit()) && text.chars().all(|c| is_word(c) || c == '.')
+}
+
+/// What stands behind a word and the white space that has to follow it (`readonly Club[]`: `Club[]`).
+pub fn after_word<'t>(text: &'t str, word: &str) -> Option<&'t str> {
+    text.strip_prefix(word).filter(|rest| rest.starts_with(is_space)).map(trim_start)
 }
 
 #[cfg(test)]

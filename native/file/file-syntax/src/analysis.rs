@@ -65,7 +65,13 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     if let Some(finish) = finish {
         finish(&mut found);
     }
-    found.sources.extend(directives(text));
+    found.sources.extend(directives(text).map(|(name, target)| DataSource {
+        kind: "prop",
+        name: name.into(),
+        target: Some(target.into()),
+        line: 1,
+        ..DataSource::default()
+    }));
     if let Some(docs) = syntax.docs {
         // Of the file as it is written: a language that changes the text leaves the lines where they are.
         let docs = Docs::new(file.text, docs);
@@ -91,7 +97,12 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     facts.write_lists(&mut out);
     of_text.write_lines(&mut out);
     if tree.has_error() {
-        write_errors(&mut out, &tree, units(text));
+        let errors = parse_errors(&tree);
+        out.key("parseErrors").object(|out| {
+            out.key("nodes").whole(errors.nodes.into());
+            out.key("missing").whole(errors.missing.into());
+            out.key("ratio").fraction(errors.ratio);
+        });
     }
     of_text.write_flags(&mut out);
     let measured: Vec<&Function> = found.functions.iter().filter(|function| is_measured(&function.name)).collect();
@@ -112,7 +123,7 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     let mut references = References::new(file.path, file.builtin_types);
     let mut seen = LookupSet::default();
     for function in &found.functions {
-        for (name, line) in called_types(function, file.builtin_types) {
+        for (name, line) in called_types(function.calls.iter().map(|call| (&*call.name, call.line)), file.builtin_types) {
             if seen.insert((name, line, &*function.name)) {
                 references.called(name, line, &function.name, None);
             }
@@ -123,9 +134,18 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints, syntax: &Synta
     Ok(out.finish())
 }
 
-/// How many errors a tree has, and which part of the text is in them. What is below an error is not looked at.
+/// What the grammar does not read of a text.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ParseErrors {
+    pub nodes: u32,
+    pub missing: u32,
+    /// The part of the text that is in the errors, to three places.
+    pub ratio: f64,
+}
+
+/// How many errors a tree has. What is below an error is not looked at.
 // port: src/core/coverage.ts#parseErrorsOf@c87fa101b127
-fn write_errors(out: &mut Writer, tree: &Tree, length: usize) {
+pub fn parse_errors(tree: &Tree) -> ParseErrors {
     let (mut errors, mut missing, mut inside) = (0, 0, 0);
     let mut nodes = tree.nodes();
     while let Some(node) = nodes.next() {
@@ -137,30 +157,25 @@ fn write_errors(out: &mut Writer, tree: &Tree, length: usize) {
             missing += 1;
         }
     }
-    out.key("parseErrors").object(|out| {
-        out.key("nodes").whole(errors);
-        out.key("missing").whole(missing);
-        out.key("ratio").fraction((inside.min(length) as f64 / length.max(1) as f64 * 1000.0).round() / 1000.0);
-    });
+    let length = units(tree.text());
+    ParseErrors { nodes: errors, missing, ratio: (inside.min(length) as f64 / length.max(1) as f64 * 1000.0).round() / 1000.0 }
 }
 
 /// Whether the complexity of a function with this name is one of its own.
 // port: src/core/complexity-analyzer.ts#computeComplexity@32a54c12e44f
 // port: src/extractors/shared/call-graph.ts#HANDED_ON_NAME@611c0e17a6cc
-fn is_measured(name: &str) -> bool {
+pub fn is_measured(name: &str) -> bool {
     !name.starts_with('<') || name != SETUP && !js_regex!(r"^<.+@\d+(?:#\d+)?>$").test(name)
 }
 
-/// What the first line of a file says of where it runs.
+/// What the first line of a file says of where it runs: the directive, and what it means.
 // port: src/core/file-analyzer.ts#detectDirectives@1de31fde5e9a
-fn directives(text: &str) -> impl Iterator<Item = DataSource<'_>> {
+pub fn directives(text: &str) -> impl Iterator<Item = (&'static str, &'static str)> + use<'_> {
     let line = trim_start(text).split('\n').next().unwrap_or_default();
     let said = [("use client", "React Server Component: client boundary"), ("use server", "React Server Component: server action")];
-    said.into_iter()
-        .filter(move |(name, _)| {
-            line.match_indices(name).any(|(at, _)| {
-                matches!((line[..at].chars().next_back(), line[at + name.len()..].chars().next()), (Some('\''), Some('\'')) | (Some('"'), Some('"')))
-            })
+    said.into_iter().filter(move |(name, _)| {
+        line.match_indices(name).any(|(at, _)| {
+            matches!((line[..at].chars().next_back(), line[at + name.len()..].chars().next()), (Some('\''), Some('\'')) | (Some('"'), Some('"')))
         })
-        .map(|(name, target)| DataSource { kind: "prop", name: name.into(), target: Some(target.into()), line: 1, ..DataSource::default() })
+    })
 }

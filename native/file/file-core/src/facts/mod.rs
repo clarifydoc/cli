@@ -10,10 +10,10 @@ pub mod keys;
 mod relation;
 mod source;
 
-pub use call::{ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, Handed, Origin, Reaches, ReceiverSource};
+pub use call::{ArgumentOrigin, ArgumentSource, Call, CallFacts, CallList, CallsOf, Handed, Origin, Reaches, ReceiverSource};
 pub use class::{Class, ClassKind, Field};
 pub use flow::{Cell, Flow};
 pub use function::{FieldUse, Function, Generic, Local, Param, RequestAccess, Response, Test, SETUP};
-pub use import::Import;
+pub use import::{write_warnings, Import};
 pub use relation::{by_entity, Relation, Said};
 pub use source::{BaseRef, DataSource, WhereField, WhereObject};

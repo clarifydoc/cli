@@ -125,6 +125,14 @@ describe("compareJson", () => {
     expect(fieldsOf([1, , 2], [1, null, 2], { kind: "unknown" })).toEqual([]);
   });
 
+  it("compares bytes where they lie, more of them than an array holds items too", () => {
+    const { differences, fields } = compareJson({ json: new Uint8Array([1, 2, 3]) }, { json: new Uint8Array([1, 9]) });
+    expect(differences.map(({ path, kind, a, b }) => [path, kind, a, b])).toEqual([["$.json[1]", "value", 2, 9], ["$.json", "length", 3, 2]]);
+    expect([...fields]).toEqual([["json[]", 1], ["json", 1]]);
+    const many = new Uint8Array(2 ** 27);
+    expect(compareJson(many, many).differences).toEqual([]);
+  });
+
   it("refuses what JSON writes as an empty object", () => {
     for (const [value, name] of [[/home/, "a regular expression"], [new Error("away"), "an error"], [new ArrayBuffer(1), "a buffer"], [new DataView(new ArrayBuffer(1)), "a buffer"], [Promise.resolve(), "a promise"], [() => 1, "a function"], [1n, "a bigint"]] as const) {
       expect(() => compareJson({ kit: value }, { kit: value })).toThrow(name);

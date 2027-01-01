@@ -1,14 +1,14 @@
 import { isUtf8 } from "node:buffer";
-import { FRAMEWORK_IMPORT_HINTS, manifestFor, pluginFor } from "../extractors/registry.js";
+import { astHooksFor, FRAMEWORK_IMPORT_HINTS, manifestFor, pluginFor } from "../extractors/registry.js";
 import type { FileAnalysis, Language } from "../types/analysis.js";
-import { rewriteModuleSources } from "./module-sources.js";
+import { componentNames, rewriteModuleSources } from "./module-sources.js";
 import { checkNativeVersion, nativeCalls, nativeInstance, nativeModule, type AnsweringExports, type NativeCalls, type TextPiece } from "./native-module.js";
 import { readOther } from "./other-files.js";
 import { encodeFileAnalysis } from "./output-writer.js";
 import type { RegexFile, RegexReading } from "./regex-file.js";
 
 /** The `VERSION` of native/file/file-module: what the two sides hand each other. */
-const READER_VERSION = 9;
+const READER_VERSION = 10;
 /** What a module answers instead of an analysis: the other files it asks for, why the file is none of its language, or the language that reads it. */
 const [ASKS, REFUSED, READ_AS] = [2, 3, 4];
 
@@ -103,9 +103,15 @@ function tell(reader: Reader, language: Language): void {
 /** A field of the input, as the crate's comment says it: its name, how many bytes its value has, and the value. */
 const field = (name: string, value: string): string => `${name} ${Buffer.byteLength(value)}\n${value}`;
 
+/** Where a file lies and with what, in a language that reads routes from that. */
+function scopeOf({ language, readAs, routeScope }: RegexFile): string {
+  if (!routeScope || !astHooksFor(readAs ?? language)?.fileRoutes) return "";
+  return field("scoped", routeScope.relativePath) + routeScope.frameworkIds.map((id) => field("framework", id)).join("");
+}
+
 /** What the module is handed for a file: the fields, the `further` ones among them, an empty line and the text. */
 const inputOf = (file: RegexFile, bytes: Uint8Array | undefined, further: string): TextPiece[] => [
-  `${field("path", file.relativePath)}${field("project", file.projectId)}${file.readAs ? field("owner", file.language) : ""}${file.testDirectories.map((folder) => field("tests", folder)).join("")}${further}\n`,
+  `${field("path", file.relativePath)}${field("project", file.projectId)}${file.readAs ? field("owner", file.language) : ""}${file.testDirectories.map((folder) => field("tests", folder)).join("")}${scopeOf(file)}${further}\n`,
   // The bytes of a file in UTF-8 are its text as the module wants it, and to encode that again takes longer than most readings.
   bytes && isUtf8(bytes) ? bytes : file.source,
 ];
@@ -125,12 +131,17 @@ function answersTo(asked: string, projectRoot: string): string {
   return answers;
 }
 
-/** The fields for the modules that the project calls by another name than the file: none where it has read them all. */
+/** The fields for what the project calls by another name than the file, modules and the components of routes: none where it has read them all. */
 function renamedOf(analysis: FileAnalysis, file: RegexFile): string {
-  const known = analysis.imports.map(({ source }) => ({ source }));
-  rewriteModuleSources(known, analysis.language, file);
-  const renamed = new Map(analysis.imports.map(({ source }, i) => [source, known[i]!.source]));
-  return [...renamed].map(([written, name]) => (written === name ? "" : field("module", written) + field("named", name))).join("");
+  const named = (kind: string, names: Iterable<[string, string]>): string =>
+    [...names].map(([written, name]) => (written === name ? "" : field(kind, written) + field("named", name))).join("");
+  const modulesOf = (kind: string, written: string[], commonJs: boolean): string => {
+    const known = written.map((source) => ({ source, commonJs }));
+    rewriteModuleSources(known, analysis.language, file);
+    return named(kind, new Map(written.map((source, i) => [source, known[i]!.source])));
+  };
+  const sources = (commonJs: boolean): string[] => analysis.imports.filter((imported) => (imported.commonJs === true) === commonJs).map(({ source }) => source);
+  return modulesOf("module", [...sources(false), ...(analysis.mockedModules ?? [])], false) + modulesOf("required", sources(true), true) + named("component", componentNames(analysis, file));
 }
 
 /** The languages the module reads. */

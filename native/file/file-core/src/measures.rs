@@ -103,13 +103,13 @@ fn closes(behind: &str) -> bool {
     js_regex!(r"^\s+(?:if|do|select|while|for|case|match|loop|try|with)\b", "i").test(behind)
 }
 
-/// The types that a function names in a call of one of their members, each once a line, with that line. No language that is
-/// read here has an import prefix that leads to a class.
+/// The types that a function names in a call of one of their members, each once a line, with that line. Its calls are given by
+/// their name and line. No language that is read here has an import prefix that leads to a class.
 ///
 // port: src/core/type-reference-extractor.ts#emitClassMethodCallRefs@e469c88e8225
-pub fn called_types<'f>(function: &'f Function, builtin_types: &[&str]) -> Vec<(&'f str, u32)> {
+pub fn called_types<'f>(calls: impl Iterator<Item = (&'f str, u32)>, builtin_types: &[&str]) -> Vec<(&'f str, u32)> {
     let mut seen = LookupSet::default();
-    let named = function.calls.iter().filter_map(|call| Some((named_type(&call.name)?, call.line)));
+    let named = calls.filter_map(|(call, line)| Some((named_type(call)?, line)));
     named.filter(|(name, line)| !builtin_types.contains(name) && seen.insert((*name, *line))).collect()
 }
 

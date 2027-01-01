@@ -8,16 +8,30 @@ use std::borrow::Cow;
 /// Of the options of the TypeScript only those are here that a ported caller sets.
 // port: src/extractors/plugins/shared/text-scan.ts#blankStringAwareComments@9b5d8e9ae4da
 pub fn without_comments_and_strings(text: &str, quotes: &[u8]) -> String {
-    blank(text, quotes, false)
+    blank(text, quotes, Strings::Blank)
+}
+
+/// The same with what stands between the quotes as it is.
+pub fn without_comments(text: &str, quotes: &[u8]) -> String {
+    blank(text, quotes, Strings::Kept)
 }
 
 /// The same of a language whose strings end on their lines, for one line: a quote that nothing closes there is a sign as all
 /// others (`stringsEndAtLine`).
 pub fn line_without_comments_and_strings(line: &str, quotes: &[u8]) -> String {
-    blank(line, quotes, true)
+    blank(line, quotes, Strings::OfLine)
 }
 
-fn blank(text: &str, quotes: &[u8], closes: bool) -> String {
+/// What becomes of the strings.
+#[derive(Clone, Copy, PartialEq)]
+enum Strings {
+    Blank,
+    Kept,
+    /// Blank where they are closed.
+    OfLine,
+}
+
+fn blank(text: &str, quotes: &[u8], strings: Strings) -> String {
     let bytes = text.as_bytes();
     let (mut blanks, mut at) = (Vec::new(), 0);
     while let Some(byte) = bytes.get(at) {
@@ -27,11 +41,13 @@ fn blank(text: &str, quotes: &[u8], closes: bool) -> String {
             while bytes.get(at).is_some_and(|inner| inner != byte) {
                 at += if bytes[at] == b'\\' { 2 } else { 1 };
             }
-            if closes && at >= bytes.len() {
+            if strings == Strings::OfLine && at >= bytes.len() {
                 at = start;
                 continue;
             }
-            blanks.push(start..at.min(bytes.len()));
+            if strings != Strings::Kept {
+                blanks.push(start..at.min(bytes.len()));
+            }
             at += 1;
             continue;
         }
@@ -69,6 +85,7 @@ mod tests {
         let blank = |text| without_comments_and_strings(text, b"\"'`");
         assert_eq!(blank("a(\"b//\", 'c\\'') // d\ne /* f\ng */ h"), "a(\"   \", '   ')     \ne     \n     h");
         assert_eq!(blank("`a\né` b"), "` \n  ` b");
+        assert_eq!(without_comments("a // é\n'//' /* b\nc */ d 'a\\'//' /* e", b"'"), "a      \n'//'     \n     d 'a\\'//'     ");
         assert_eq!((blank("a \"b\\"), blank("a /* b"), blank("a / b")), ("a \"  ".into(), "a     ".into(), "a / b".into()));
     }
 

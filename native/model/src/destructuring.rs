@@ -1,7 +1,6 @@
 //! A destructuring parameter as it is written, which is its name in the facts (`src/extractors/shared/destructuring.ts`).
 
-use crate::written::is_word;
-use model::trim;
+use crate::{is_word, trim};
 
 /// The properties that an object pattern takes at its top, in order, each with the local that it binds; `None` for one that
 /// is taken apart further. Empty for what is no object pattern. A name that comes twice stands where it came first and
@@ -61,6 +60,50 @@ pub fn destructured_array_props(pattern: &str) -> Vec<(&str, Vec<Option<&str>>)>
 pub fn destructured_rest(pattern: &str) -> Option<&str> {
     let body = trim(pattern).strip_prefix('{')?;
     pattern_parts(body)?.into_iter().find_map(|part| trim(part).strip_prefix("...").map(trim).filter(|rest| is_identifier(rest)))
+}
+
+/// The names that a pattern binds, those of the patterns in it too. None of them is a key that it reads (`{ refresh: again }`
+/// binds `again`) or a name of a default (`{ onSave = noop }` binds `onSave`). `None` for what is no pattern of an object or
+/// of an array of this shape.
+// port: src/extractors/shared/destructuring.ts#patternBindings@d6b082bee54f
+pub fn pattern_bindings(pattern: &str) -> Option<Vec<&str>> {
+    let mut out = Vec::new();
+    // The parts that are still to be read, the next one last, each with whether it stands in an object.
+    let mut parts = parts_of(trim(pattern))?;
+    while let Some((part, in_object)) = parts.pop() {
+        let target = if in_object && !part.starts_with("...") { value_of(part)? } else { part };
+        let bound = without_default(target.strip_prefix("...").unwrap_or(target));
+        if is_identifier(bound) {
+            out.push(bound);
+        } else {
+            parts.extend(parts_of(bound)?);
+        }
+    }
+    Some(out)
+}
+
+/// The parts of a pattern that are not blank, the last one first, each with whether it is one of an object.
+fn parts_of(pattern: &str) -> Option<Vec<(&str, bool)>> {
+    let body = pattern.strip_prefix(['{', '['])?;
+    let parts = pattern_parts(body)?;
+    Some(parts.into_iter().rev().map(trim).filter(|part| !part.is_empty()).map(|part| (part, pattern.starts_with('{'))).collect())
+}
+
+/// What a property of an object pattern binds: the property itself where it has no key (`club = home`).
+fn value_of(part: &str) -> Option<&str> {
+    let Some(colon) = top_level_index(part, ':').filter(|colon| top_level_index(part, '=').is_none_or(|eq| *colon < eq)) else { return Some(part) };
+    is_property_key(trim(&part[..colon])).then(|| trim(&part[colon + 1..]))
+}
+
+/// A name, a string, a number or a key in brackets.
+// port: src/extractors/shared/destructuring.ts#PROPERTY_KEY@1f288648fc19
+fn is_property_key(key: &str) -> bool {
+    let within = |open, close| key.strip_prefix(open)?.strip_suffix(close);
+    is_identifier(key)
+        || within('"', '"').is_some_and(|text: &str| !text.contains('"'))
+        || within('\'', '\'').is_some_and(|text: &str| !text.contains('\''))
+        || (!key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit()))
+        || within('[', ']').is_some_and(|text: &str| !text.is_empty() && !text.contains(crate::LINE_ENDS))
 }
 
 /// `/^[A-Za-z_$][\w$]*$/`: a name of JavaScript.
@@ -192,5 +235,18 @@ mod tests {
     fn a_comparison_and_an_arrow_are_no_default() {
         let at = ["a => b", "a == b", "a <= b", "a != b", "a = b", "(a = b)", "'a = b", "= a", "a) = b"].map(|text| top_level_index(text, '='));
         assert_eq!(at, [None, None, None, None, Some(2), None, None, Some(0), None]);
+    }
+
+    #[test]
+    fn a_pattern_binds_names_and_reads_keys() {
+        assert_eq!(
+            pattern_bindings("{ refresh: again, any: ...more, onSave = noop, club: { id: [first, , ...rest] }, ...others }"),
+            Some(vec!["again", "more", "onSave", "first", "rest", "others"])
+        );
+        assert_eq!(pattern_bindings("[club = home(1, 2), { 'on-pick': pick, 11: eleven, [key(a)]: any }]"), Some(vec!["club", "pick", "eleven", "any"]));
+        assert_eq!(pattern_bindings("{}"), Some(vec![]));
+        for unread in ["club", "{ club", "{:keys [a b]}", "{ club.id: id }", "[a.b]", "{ 'club: id }"] {
+            assert_eq!(pattern_bindings(unread), None, "{unread}");
+        }
     }
 }

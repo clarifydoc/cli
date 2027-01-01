@@ -15,7 +15,11 @@
 //! | `other` | the path of another file that the reading has asked for; one field for each |
 //! | `holds` | the text of the `other` before it; without one there is no such file |
 //! | `module` | a module as the file writes its name, which the project calls by another one; one field for each |
-//! | `named` | what the project calls the `module` before it |
+//! | `required` | the same for a module that the file asks for with `require`: a package can give another file then |
+//! | `component` | the same for the file of a component that a route loads |
+//! | `named` | what the project calls the `module`, `required` or `component` before it |
+//! | `scoped` | the path of the file in its part of the project, in a language whose routes follow from where a file lies |
+//! | `framework` | a framework of that part, in such a language; one field for each |
 //!
 //! What a language needs more is a field more, and a new `VERSION`: a feature that is switched on (one field for each). A
 //! field that a file does not need is left out, so it costs that file nothing.
@@ -40,7 +44,8 @@
 //! `holds` are the paths of the scripts in it from the root of the project, each on a line.
 //!
 //! **Names of modules.** What the project calls a module, by its configuration, only the other side knows. It looks at the
-//! imports of an analysis it got. Where a kind of call or a framework follows from the name (`Spec::read`), it calls again
+//! imports of an analysis it got, and where a language has them at the modules that a test replaces and the components of the
+//! routes. Where a kind of call or a framework follows from the name (`Spec::read`), it calls again
 //! with each `module` that has another one.
 
 mod exports;
@@ -52,7 +57,7 @@ pub use reader::{Language, Reader};
 
 /// What the two sides agree on: the exports and what goes through them. `READER_VERSION` of
 /// `src/core/file-reader-module.ts` is the same number.
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 
 /// Why there is no output.
 pub type Done<T> = Result<T, String>;

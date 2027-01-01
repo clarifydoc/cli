@@ -33,6 +33,14 @@ pub struct File<'a> {
     pub builtin_types: &'a [&'a str],
     /// What the project calls a module besides what the file does: each as the file writes it, and that name.
     pub renamed: &'a [(&'a str, &'a str)],
+    /// The same for the modules that it asks for with `require`.
+    pub required: &'a [(&'a str, &'a str)],
+    /// The same for the files of the components that its routes load.
+    pub components: &'a [(&'a str, &'a str)],
+    /// Where the file lies in its part of the project, if routes can follow from that.
+    pub scoped_path: Option<&'a str>,
+    /// The frameworks of that part, if routes can follow from them.
+    pub frameworks: &'a [&'a str],
 }
 
 /// Another file of the project, by the path it was asked for with.

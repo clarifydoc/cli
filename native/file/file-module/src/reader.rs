@@ -51,7 +51,8 @@ impl Reader {
     /// Reads a file of the language with this number from its [`Input`].
     pub fn read(&self, language: usize, input: &str) -> Done<Answer> {
         let reads = self.languages.get(language).ok_or_else(|| no_language(language))?;
-        let Input { path, project, owner, test_directories, other_files, renamed, text } = Input::of(input)?;
+        let given = Input::of(input)?;
+        let (path, owner) = (given.path, given.owner);
         let known = |owner| self.languages.iter().find(|language| language.name == owner).ok_or_else(|| format!("the module reads no {owner}"));
         let owner = owner.map(known).transpose()?;
         let of = owner.unwrap_or(reads);
@@ -60,16 +61,20 @@ impl Reader {
         #[cfg(feature = "faults")]
         fault(path);
         let file = File {
-            text,
+            text: given.text,
             path,
             language: reads.name,
-            project,
-            test_directories: &test_directories,
-            other_files: &other_files,
+            project: given.project,
+            test_directories: &given.test_directories,
+            other_files: &given.other_files,
             owner: owner.map(|owner| owner.spec),
             unsearched: !said.searched,
             builtin_types: &builtin_types,
-            renamed: &renamed,
+            renamed: &given.renamed,
+            required: &given.required,
+            components: &given.components,
+            scoped_path: given.scoped_path,
+            frameworks: &given.frameworks,
         };
         Ok(read(&file, reads.spec, &self.hints))
     }

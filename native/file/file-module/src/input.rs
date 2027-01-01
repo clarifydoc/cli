@@ -16,6 +16,10 @@ pub struct Input<'a> {
     pub test_directories: Vec<&'a str>,
     pub other_files: Vec<OtherFile<'a>>,
     pub renamed: Vec<(&'a str, &'a str)>,
+    pub required: Vec<(&'a str, &'a str)>,
+    pub components: Vec<(&'a str, &'a str)>,
+    pub scoped_path: Option<&'a str>,
+    pub frameworks: Vec<&'a str>,
     pub text: &'a str,
 }
 
@@ -23,6 +27,8 @@ impl<'a> Input<'a> {
     pub fn of(input: &'a str) -> Done<Self> {
         let mut given = Input::default();
         let mut rest = input;
+        // The list that the last name of a module went into.
+        let mut last = None;
         loop {
             let (head, behind) = rest.split_once('\n').ok_or("the fields have no end")?;
             if head.is_empty() {
@@ -38,12 +44,30 @@ impl<'a> Input<'a> {
                 "owner" => given.owner = Some(value),
                 "tests" => given.test_directories.push(value),
                 "other" => given.other_files.push(OtherFile { path: value, text: None }),
-                "module" => given.renamed.push((value, value)),
-                "named" => given.renamed.last_mut().ok_or_else(wrong)?.1 = value,
+                "module" | "required" | "component" => {
+                    given.names(name).push((value, value));
+                    last = Some(name);
+                }
+                "named" => {
+                    if let Some((_, named)) = given.names(last.ok_or_else(wrong)?).last_mut() {
+                        *named = value;
+                    }
+                }
+                "scoped" => given.scoped_path = Some(value),
+                "framework" => given.frameworks.push(value),
                 "holds" => given.other_files.last_mut().ok_or_else(wrong)?.text = Some(value),
                 _ => return Err(wrong()),
             }
             rest = behind;
+        }
+    }
+
+    /// The names that a field goes into.
+    fn names(&mut self, field: &str) -> &mut Vec<(&'a str, &'a str)> {
+        match field {
+            "required" => &mut self.required,
+            "component" => &mut self.components,
+            _ => &mut self.renamed,
         }
     }
 }
@@ -74,13 +98,22 @@ mod tests {
             ("holds", "\n\n"),
             ("module", "@kit"),
             ("named", "src/kit"),
+            ("component", "@/Club.vue"),
+            ("required", "@ball"),
+            ("named", "src/ball"),
+            ("module", "@boot"),
+            ("scoped", "pages/club.ts"),
+            ("framework", "nextjs"),
+            ("framework", "react"),
         ];
         let input = head.map(|(name, value)| field(name, value)).concat() + "\npath 3\n@use";
         let given = Input::of(&input).unwrap();
         assert_eq!((given.path, given.project, given.owner, given.text), ("\u{e9}\nb.scss", "a\0b", Some("kit"), "path 3\n@use"));
         assert_eq!(given.test_directories, ["", "path 1\n"]);
         assert_eq!(given.other_files, [OtherFile { path: "c", text: None }, OtherFile { path: "d", text: Some("\n\n") }]);
-        assert_eq!(given.renamed, [("@kit", "src/kit")]);
+        assert_eq!(given.renamed, [("@kit", "src/kit"), ("@boot", "@boot")]);
+        assert_eq!((given.required, given.components), (vec![("@ball", "src/ball")], vec![("@/Club.vue", "@/Club.vue")]));
+        assert_eq!((given.scoped_path, given.frameworks), (Some("pages/club.ts"), vec!["nextjs", "react"]));
         assert_eq!(Input::of("\n").unwrap().text, "");
     }
 

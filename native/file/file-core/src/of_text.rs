@@ -44,6 +44,16 @@ impl OfText {
         self.flags.minified
     }
 
+    /// Whether it opens as the build of a library does.
+    pub fn is_vendored(&self) -> bool {
+        self.flags.vendored
+    }
+
+    /// Its lines, as an editor counts them.
+    pub fn lines(&self) -> usize {
+        self.flags.lines
+    }
+
     /// Takes what is known of the values of a request into its findings. `lines` are those of its text.
     pub fn add_tainted(&mut self, tainted: Tainted, lines: &[&str]) {
         merge(&mut self.issues, tainted, lines);

@@ -18,19 +18,24 @@ const NOISE_CALLS: &[&str] = &[
     "every", "keys", "values", "entries", "join", "split", "trim", "replace", "parseInt", "parseFloat", "stringify", "parse",
 ];
 
+/// Whether the last part of a name is one that every library has.
+///
+// port: src/extractors/shared/call-graph.ts#isNoise@b6b18b65364b
+pub fn is_noise(name: &str) -> bool {
+    NOISE_CALLS.contains(&name.rsplit_once('.').map_or(name, |(_, member)| member))
+}
+
 /// Takes a call of the body, if its name is a new one there.
 // port: src/extractors/shared/call-graph.ts#extractCalls@228fc188e850
 // port: src/extractors/shared/call-graph.ts#extractTopLevelCalls@1accba4dc435
-// port: src/extractors/shared/call-graph.ts#isNoise@b6b18b65364b
 pub fn take_call<'t>(calls: &mut Calls<'t>, name: &'t str, place: (u32, u32)) {
-    let last = name.rsplit_once('.').map_or(name, |(_, member)| member);
-    calls.take(name, place, NOISE_CALLS.contains(&last));
+    calls.take(name, place, is_noise(name));
 }
 
 /// The members of a client that send a request.
 // port: src/extractors/shared/call-patterns.ts#API_METHODS@5e134ad9992b
 #[rustfmt::skip]
-const API_METHODS: &[&str] = &[
+pub const API_METHODS: &[&str] = &[
     "exchange", "getForObject", "getForEntity", "postForObject", "postForEntity", "send", "request",
 ];
 

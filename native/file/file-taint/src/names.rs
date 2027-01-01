@@ -33,12 +33,16 @@ pub(crate) fn mentions(text: &str, name: &str) -> bool {
 ///
 // port: src/extractors/plugins/shared/handler-taint.ts#boundIdentifiers@82d91a2c3260
 pub fn bound_names<'a>(target: Option<Part<'a>>) -> Vec<&'a str> {
-    let Some(target) = target else { return Vec::new() };
-    match target.kind() {
-        "identifier" | "shorthand_property_identifier_pattern" => vec![target.text()],
-        "pair_pattern" => bound_names(target.field("value")),
-        _ => target.named().into_iter().flat_map(|part| bound_names(Some(part))).collect(),
+    let mut left: Vec<_> = target.into_iter().collect();
+    let mut names = Vec::new();
+    while let Some(part) = left.pop() {
+        match part.kind() {
+            "identifier" | "shorthand_property_identifier_pattern" => names.push(part.text()),
+            "pair_pattern" => left.extend(part.field("value")),
+            _ => left.extend(part.named().into_iter().rev()),
+        }
     }
+    names
 }
 
 /// The names that `of` finds in a part and in all named ones in it, each once.

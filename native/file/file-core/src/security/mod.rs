@@ -2,9 +2,9 @@
 //! the notes of work left to do.
 //!
 //! `rules.rs` holds the rules, in the order in which their findings are listed. A rule that reads line by line reads only
-//! the lines with a mark of it ([`Marks`]). A language adds rules and words of its own in a [`Search`]. What it may add
-//! besides (a text with its strings blanked, a second look at a match, a look at the whole file) is not here: no language
-//! that is read so far has any.
+//! the lines with a mark of it ([`Marks`]). A language adds rules and words of its own in a [`Search`], and there says too
+//! what of its text is no code and what is found in all lines at once. A text with its strings blanked is not here: no
+//! language that is read so far has one.
 
 mod constant;
 mod placeholder;
@@ -16,6 +16,7 @@ mod suppression;
 mod tests;
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 
 use js_regex::{js_regex, Match};
 use model::{cut_text, trim, trim_end, trim_start, SecurityCategory, SecuritySeverity};
@@ -24,7 +25,7 @@ use crate::flags::Flags;
 use crate::marks::{Mark, Marks};
 use crate::source::Source;
 pub use constant::is_secret_constant;
-pub use rules::{Reads, Rule, Search, CREDENTIAL_CONTEXT};
+pub use rules::{Holds, Judgement, Reads, Rule, Search, CREDENTIAL_CONTEXT};
 
 /// A finding in a file; the file is the caller's to name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,21 +74,31 @@ pub fn scan(source: &Source, marks: &Marks, flags: &Flags, search: &Search, path
     if flags.minified {
         return findings;
     }
+    let scan = Scan { source, search, literals: OnceCell::new(), bound: OnceCell::new() };
     for rule in search.rules.iter().filter(|rule| (rule.in_tests || !in_test) && marks.has(rule.mark) && rule.files.is_none_or(|is_for| is_for(path))) {
         match rule.reads {
             Reads::Text => {
                 if (rule.can_match)(source.text().as_str()) {
-                    findings.extend(across_lines(source, rule));
+                    findings.extend(scan.across_lines(rule));
                 }
             }
             Reads::Lines => findings.extend(marked_rows(source, marks, rule.mark).filter_map(|row| {
-                let found = first_counted(source.all_lines(), rule, row)?;
-                judge(source, rule, row, found.start(), found.as_str())
+                let found = scan.first_unbound(rule, row, first_counted(source.all_lines(), rule, row)?)?;
+                scan.judge(rule, row, found.0, found.1)
             })),
         }
     }
+    findings.extend(search.whole.and_then(|whole| whole(source.all_lines())));
     findings.extend(notes(source, marks));
     findings
+}
+
+/// A text, and what is read of all of it where a match asks for it.
+struct Scan<'s, 't> {
+    source: &'s Source<'t>,
+    search: &'s Search,
+    literals: OnceCell<Holds>,
+    bound: OnceCell<Holds>,
 }
 
 /// The rows of a text that have the mark, from 0.
@@ -121,45 +132,76 @@ fn code_before<'s>(lines: &[&'s str], row: usize, column: usize) -> &'s str {
     above.filter(|line| !is_comment(line, line.len())).unwrap_or_default()
 }
 
-/// The findings of a pattern that reads over the ends of lines, each on the line that it begins on.
-fn across_lines(source: &Source, rule: &Rule) -> Vec<Finding> {
-    let begin = source.text().as_str().as_ptr() as usize;
-    let findings = (rule.pattern)().match_all(source.text()).filter_map(|found| {
-        let row = source.row_at(found.start());
-        let column = begin + found.start() - source.all_lines()[row].as_ptr() as usize;
-        judge(source, rule, row, column, found.as_str())
-    });
-    findings.collect()
-}
+impl<'t> Scan<'_, 't> {
+    /// Whether a column of a line is in what `read` finds of the text. The answer of a text is kept.
+    fn is_in(&self, parts: &OnceCell<Holds>, read: Option<fn(&str) -> Holds>, row: usize, column: usize) -> bool {
+        read.is_some_and(|read| parts.get_or_init(|| read(self.source.text().as_str()))(self.offset(row, column)))
+    }
 
-/// The finding of a match that begins at `column` of a line, in bytes, unless the line says that it is none: a comment, a
-/// suppression, a value read from a configuration, a placeholder.
-fn judge(source: &Source, rule: &Rule, row: usize, column: usize, found: &str) -> Option<Finding> {
-    let line = source.all_lines()[row];
-    let secret = rule.category == SecurityCategory::HardcodedSecret;
-    // A credential of a known form is leaked in a comment too.
-    if !(rule.raw && secret) && is_comment(line, column) {
-        return None;
+    /// The byte of the text that stands at a column of a line.
+    fn offset(&self, row: usize, column: usize) -> usize {
+        self.source.all_lines()[row].as_ptr() as usize + column - self.source.text().as_str().as_ptr() as usize
     }
-    if secret && (placeholder::is_placeholder(found) || placeholder::is_key_shaped(found)) {
-        return None;
+
+    /// The first match of a line from this one on that does not end in a template that binds its values: where it begins,
+    /// and its text. The search goes on one sign further, because the value of such a template can hold a query of its own.
+    fn first_unbound(&self, rule: &Rule, row: usize, found: Match<'t>) -> Option<(usize, &'t str)> {
+        let line = self.source.all_lines()[row];
+        let (mut at, mut text) = (found.start(), found.as_str());
+        while rule.interpolates && self.is_in(&self.bound, self.search.bound_templates, row, at + text.char_indices().next_back()?.0) {
+            let from = at + text.chars().next()?.len_utf8();
+            let found = (rule.pattern)().exec(&line[from..], 0)?;
+            (at, text) = (from + found.start(), found.as_str());
+        }
+        Some((at, text))
     }
-    if secret && found.contains("PRIVATE KEY") && !private_key::body_follows(source.all_lines(), row, column + found.len()) {
-        return None;
+
+    /// The findings of a pattern that reads over the ends of lines, each on the line that it begins on.
+    fn across_lines(&self, rule: &Rule) -> Vec<Finding> {
+        let findings = (rule.pattern)().match_all(self.source.text()).filter_map(|found| {
+            let row = self.source.row_at(found.start());
+            self.judge(rule, row, found.start() - self.offset(row, 0), found.as_str())
+        });
+        findings.collect()
     }
-    let above = row.checked_sub(1).map_or("", |above| source.all_lines()[above]);
-    if suppression::is_suppressed(rule.category, line, above) || (secret && is_configured(line, column)) {
-        return None;
+
+    /// The finding of a match that begins at `column` of a line, in bytes, unless the line says that it is none: a comment,
+    /// a suppression, a value read from a configuration, a placeholder.
+    fn judge(&self, rule: &Rule, row: usize, column: usize, found: &str) -> Option<Finding> {
+        let lines = self.source.all_lines();
+        let line = lines[row];
+        let secret = rule.category == SecurityCategory::HardcodedSecret;
+        // A credential of a known form is leaked in a comment too.
+        if !(rule.raw && secret) && is_comment(line, column) {
+            return None;
+        }
+        if !rule.raw && self.is_in(&self.literals, self.search.literals, row, column) {
+            return None;
+        }
+        if secret && (placeholder::is_placeholder(found) || placeholder::is_key_shaped(found)) {
+            return None;
+        }
+        if secret && found.contains("PRIVATE KEY") && !private_key::body_follows(lines, row, column + found.len()) {
+            return None;
+        }
+        let above = row.checked_sub(1).map_or("", |above| lines[above]);
+        if suppression::is_suppressed(rule.category, line, above) || (secret && is_configured(line, column)) {
+            return None;
+        }
+        let judged = rule.judge.and_then(|judge| judge(self.source.text().as_str(), self.offset(row, column))).unwrap_or_default();
+        if judged.drop {
+            return None;
+        }
+        Some(Finding {
+            category: rule.category,
+            severity: judged.severity.unwrap_or(rule.severity),
+            message: judged.message.map_or(Cow::Borrowed(rule.message), Cow::Owned),
+            line: row + 1,
+            snippet: snippet::of(line, secret),
+            cwe: rule.cwe.or_else(|| rules::weakness(rule.category)),
+            flow: Vec::new(),
+        })
     }
-    Some(Finding {
-        category: rule.category,
-        severity: rule.severity,
-        message: Cow::Borrowed(rule.message),
-        line: row + 1,
-        snippet: snippet::of(line, secret),
-        cwe: rule.cwe.or_else(|| rules::weakness(rule.category)),
-        flow: Vec::new(),
-    })
 }
 
 // port: src/core/security-scanner.ts#TRAILING_COMMENT_RE@8e6f92506d89

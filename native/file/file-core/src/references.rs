@@ -54,7 +54,8 @@ impl<'a> References<'a> {
         let generic: Vec<&Class> = classes.iter().filter(|class| !class.type_parameters.is_empty()).collect();
         let relations = by_entity(relations);
         for class in classes {
-            let outer = generic.iter().filter(|outer| encloses(outer, class)).map(|outer| &*outer.type_parameters);
+            let outer =
+                generic.iter().filter(|outer| encloses((outer.line, outer.end_line), (class.line, class.end_line))).map(|outer| &*outer.type_parameters);
             self.class(class, relations.get(&*class.name).map_or(&[], Vec::as_slice), outer.collect());
             for method in &class.methods {
                 self.calls(method, &[&class.name, ".", &method.name].concat(), Some(&class.name));
@@ -122,7 +123,7 @@ impl<'a> References<'a> {
     ///
     // port: src/core/type-reference-extractor.ts#emitClassMethodCallRefs@e469c88e8225
     pub fn calls(&mut self, function: &Function, symbol: &str, class: Option<&str>) {
-        for (name, line) in called_types(function, self.builtin_types) {
+        for (name, line) in called_types(function.calls.iter().map(|call| (&*call.name, call.line)), self.builtin_types) {
             self.called(name, line, symbol, class);
         }
     }
@@ -150,8 +151,9 @@ impl<'a> References<'a> {
     }
 }
 
+/// Whether a class stands in another one, by the lines of the first and the last of each.
+///
 // port: src/core/class-nesting.ts#classEncloses@ada77bef829b
-fn encloses(outer: &Class, inner: &Class) -> bool {
-    let (outer, inner) = ((outer.line, outer.end_line), (inner.line, inner.end_line));
+pub fn encloses(outer: (u32, u32), inner: (u32, u32)) -> bool {
     outer.0 <= inner.0 && inner.1 <= outer.1 && outer != inner
 }

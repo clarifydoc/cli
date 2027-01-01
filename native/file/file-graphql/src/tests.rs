@@ -2,7 +2,7 @@
 
 use file_core::pieces::{json_of, list, values};
 
-use crate::schema::{types, Field, SchemaType};
+use file_schema::{types, Field, SchemaType};
 
 fn json(text: &str) -> String {
     json_of(&super::LANGUAGES, "graphql", text)

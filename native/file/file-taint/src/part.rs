@@ -220,9 +220,10 @@ impl<'a> Part<'a> {
 
     /// Calls `each` for this part and all named ones in it, in the order of the text.
     pub fn each_named(self, each: &mut impl FnMut(Self)) {
-        each(self);
-        for child in self.named() {
-            child.each_named(each);
+        let mut left = vec![self];
+        while let Some(part) = left.pop() {
+            each(part);
+            left.extend(part.named().into_iter().rev());
         }
     }
 }

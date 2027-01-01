@@ -76,6 +76,11 @@ impl<'t> Tree<'t> {
         self.root().and_below()
     }
 
+    /// The node at this place among all of them.
+    pub fn node(&self, index: usize) -> Node<'_> {
+        self.root().at(index as u32)
+    }
+
     /// The nodes in that order from the first one that begins in this line or behind it. The line is counted from 0.
     pub fn nodes_from(&self, row: usize) -> Walk<'_> {
         let first = self.entries.partition_point(|entry| (entry.row as usize) < row);
@@ -188,6 +193,60 @@ impl<'t> Node<'t> {
         self.children().filter(|child| child.is_named())
     }
 
+    /// The child with this number, from 0.
+    pub fn child_at(self, number: usize) -> Option<Node<'t>> {
+        self.children().nth(number)
+    }
+
+    /// The child with this number among those that are named, from 0.
+    pub fn named_child_at(self, number: usize) -> Option<Node<'t>> {
+        self.named_children().nth(number)
+    }
+
+    pub fn child_count(self) -> usize {
+        self.children().count()
+    }
+
+    pub fn named_child_count(self) -> usize {
+        self.named_children().count()
+    }
+
+    pub fn last_child(self) -> Option<Node<'t>> {
+        self.children().last()
+    }
+
+    /// The nodes behind it below the same parent.
+    pub fn behind(self) -> Children<'t> {
+        let next = self.entry().next;
+        Children { next: self.at(next), end: self.parent().map_or(next, |parent| parent.entry().next) }
+    }
+
+    /// The node behind it, as the runtime says it: one that the parser put where this one ends is passed over.
+    pub fn next_sibling(self) -> Option<Node<'t>> {
+        let end = self.end();
+        self.behind().find(|node| (node.start(), node.end()) != (end, end))
+    }
+
+    /// The next one of those that is named.
+    pub fn next_named_sibling(self) -> Option<Node<'t>> {
+        let end = self.end();
+        self.behind().find(|node| node.is_named() && (node.start(), node.end()) != (end, end))
+    }
+
+    pub fn previous_sibling(self) -> Option<Node<'t>> {
+        let parent = self.entry().parent;
+        // The node before this one is the parent, or stands somewhere below the sibling.
+        let mut before = self.index.checked_sub(1).filter(|&before| before != parent)?;
+        while self.at(before).entry().parent != parent {
+            before = self.at(before).entry().parent;
+        }
+        Some(self.at(before))
+    }
+
+    pub fn previous_named_sibling(self) -> Option<Node<'t>> {
+        std::iter::successors(self.previous_sibling(), |node| node.previous_sibling()).find(|node| node.is_named())
+    }
+
     /// The first child of this field. An error has none, as in the runtime.
     pub fn child(self, field: u16) -> Option<Node<'t>> {
         if self.is_error() {
@@ -199,6 +258,21 @@ impl<'t> Node<'t> {
     /// The node and all below it, in the order of the text.
     pub fn and_below(self) -> Walk<'t> {
         Walk { next: self, end: self.entry().next }
+    }
+
+    /// The nodes of these kinds among it and all below it, in the order of the text.
+    pub fn of_kinds(self, kinds: &[u16]) -> impl Iterator<Item = Node<'t>> + use<'t, '_> {
+        self.and_below().filter(|node| kinds.contains(&node.kind()))
+    }
+
+    /// The nodes around it, the nearest first.
+    pub fn ancestors(self) -> impl Iterator<Item = Node<'t>> {
+        std::iter::successors(self.parent(), |node| node.parent())
+    }
+
+    /// The children of this field, in an error too.
+    pub fn children_of(self, field: u16) -> impl Iterator<Item = Node<'t>> {
+        self.children().filter(move |child| child.field() == field)
     }
 
     /// The place among all nodes of the tree, in the order of the text.
