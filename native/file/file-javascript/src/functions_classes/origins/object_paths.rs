@@ -1,6 +1,5 @@
 //! The instances that an object of a module holds, by their paths.
 
-use crate::shared::node_helpers::{declarators, declares_variables, is_function_expression, without_quote_marks};
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
@@ -8,6 +7,7 @@ use lookup::LookupMap;
 use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::Local;
+use crate::shared::node_helpers::{declarators, declares_variables, is_function_expression, parts_of, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 /// How many objects deep an instance is looked for.
@@ -55,9 +55,7 @@ pub fn object_path_types<'t>(index: &Index<'t>) -> Vec<Local<'t>> {
 
 /// What an `export` declares, or the statement itself.
 fn declaration_of(statement: Node<'_>) -> Node<'_> {
-    let k = kinds();
-    let declared = statement.named_children().find(|child| statement.is(k.export_statement) && !child.is(k.comment));
-    declared.unwrap_or(statement)
+    parts_of(statement).next().filter(|_| statement.is(kinds().export_statement)).unwrap_or(statement)
 }
 
 /// The object of a body that is one, or that has one `return` of its own with one.

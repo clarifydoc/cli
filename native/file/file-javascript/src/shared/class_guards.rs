@@ -7,6 +7,7 @@ use file_tree::Node;
 use model::Writer;
 
 use crate::index::Index;
+use crate::node_utils::each_once;
 use crate::records::{Json, Route, RouteFact};
 
 /// What a guard says beside its text, there also where it is empty.
@@ -85,12 +86,7 @@ pub fn collect_class_guard_facts<'t>(index: &Index<'t>, classes: &[GuardedClass<
         if !class.guards.is_empty() {
             fact("class-guards", Writer::text_of(|out| out.object(|out| write_guards(out, &class.guards))));
         }
-        let mut lines: Vec<u32> = Vec::new();
-        for (_, line) in unguarded.iter().filter(|(name, _)| *name == class.name) {
-            if !lines.contains(line) {
-                lines.push(*line);
-            }
-        }
+        let lines = each_once(unguarded.iter().filter(|(name, _)| *name == class.name).map(|(_, line)| *line));
         if !lines.is_empty() {
             let written = |out: &mut Writer| {
                 out.key("lines").list(&lines, |out, line| {

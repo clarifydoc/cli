@@ -7,7 +7,8 @@ use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupSet;
 use model::trim;
 
-use super::{Entities, Written};
+use super::{lc_first, Entities, Written};
+use crate::node_utils::owned;
 use crate::records::{Class, EntityRelation, Property, Text};
 use crate::shared::entities::{
     body_interior_of, column, core_type, decorated_members, entity, items, match_bracket, strip_line_comment, DecoratedMember, WrittenEntity,
@@ -83,7 +84,7 @@ fn table_name<'t>(class: &Class, orm: &str, body: &str) -> Option<Text<'t>> {
     let named = js_regex!(r#"^@?(?:Entity|Table)\s*\(\s*(?:["'`]([^"'`]+)["'`]|\{[^}]*?\b(?:name|tableName)\s*:\s*["'`]([^"'`]+)["'`])"#);
     let of_decorator = || class.decorators.iter().find_map(|decorator| named.exec(&**decorator, 0)?.first_of(1..=2));
     let name = if orm == "lucid" { of_member() } else { None };
-    name.or_else(of_decorator).map(|name| name.to_string().into())
+    name.or_else(of_decorator).map(owned)
 }
 
 /// A table while its members are read.
@@ -115,7 +116,7 @@ impl<'t> Table<'_, 't> {
         let is_key = is_key_column(name);
         let relation = self.relation(decorators, decorator, field.as_ref(), is_key).map(|relation| EntityRelation { cardinality, ..relation });
         if let Some(field) = field.filter(|_| is_key) {
-            self.properties.push(column(field.name.to_string().into(), field.type_name()));
+            self.properties.push(column(owned(field.name), field.type_name()));
         }
         relation
     }
@@ -125,7 +126,7 @@ impl<'t> Table<'_, 't> {
         let confidence = if target.is_some() { "EXTRACTED" } else { "INFERRED" };
         let to_entity = target.or_else(|| field.and_then(|field| self.entity_type(field)))?;
         add_once(&mut self.targets, to_entity.clone());
-        let name = field.map(|field| Text::from(field.name.to_string()));
+        let name = field.map(|field| owned(field.name));
         Some(EntityRelation {
             from_entity: self.class.name.clone(),
             from_line: Some(self.class.line),
@@ -162,7 +163,7 @@ fn column_of<'t>(field: &Field, decorators: &[String]) -> Property<'t> {
     let of = column_db_type(decorators).or_else(|| field.type_name());
     let is_named = decorators.iter().filter(|decorator| is_column_decorator(decorator));
     let physical = is_named.filter_map(|decorator| option_name(decorator_args(decorator)?)).next();
-    Property { column: physical.filter(|physical| *physical != field.name), ..column(field.name.to_string().into(), of) }
+    Property { column: physical.filter(|physical| *physical != field.name), ..column(owned(field.name), of) }
 }
 
 // port: src/extractors/plugins/javascript/entities.ts#JavaScriptEntityExtractor.decoratorName@64c3dabd9f2d
@@ -186,7 +187,7 @@ fn relation_target<'t>(decorator: &str) -> Option<Text<'t>> {
 fn inverse_field<'t>(decorator: &str) -> Option<Text<'t>> {
     let parts = items(decorator_args(decorator)?);
     let field = js_regex!(r"=>\s*[A-Za-z_$][\w$]*\s*\.\s*([A-Za-z_$][\w$]*)").first_group(trim(parts.get(1)?))?;
-    Some(field.to_string().into())
+    Some(owned(field))
 }
 
 /// What the decorator of a column or a table to join by names it.
@@ -210,18 +211,18 @@ fn column_db_type<'t>(decorators: &[String]) -> Option<Text<'t>> {
     let parts = items(decorator_args(decorators.iter().find(|decorator| of_column.test(trim(decorator)))?)?);
     let first = trim(parts.first()?);
     if let Some(positional) = js_regex!(r#"^["'`]([A-Za-z0-9_]+)["'`]$"#).first_group(first) {
-        return Some(positional.to_string().into());
+        return Some(owned(positional));
     }
     let of = js_regex!(r#"\btype\s*:\s*["'`]([A-Za-z0-9_]+)["'`]"#).first_group(first)?;
     Some(match js_regex!(r"\blength\s*:\s*(\d+)").first_group(first) {
         Some(length) => format!("{of}({length})").into(),
-        None => of.to_string().into(),
+        None => owned(of),
     })
 }
 
 // port: src/extractors/plugins/javascript/entities.ts#JavaScriptEntityExtractor.optionName@a082b58bb814
 fn option_name<'t>(args: &str) -> Option<Text<'t>> {
-    js_regex!(r#"\b(?:name|columnName)\s*:\s*["'`]([^"'`]+)["'`]"#).first_group(args).map(|name| name.to_string().into())
+    js_regex!(r#"\b(?:name|columnName)\s*:\s*["'`]([^"'`]+)["'`]"#).first_group(args).map(owned)
 }
 
 /// What stands between the brackets of a decorator.
@@ -266,7 +267,7 @@ impl Field<'_> {
 
     /// The type itself, without a list or a promise around it. One that has no name is taken as written.
     fn type_name<'t>(&self) -> Option<Text<'t>> {
-        core_type(self.of.as_deref()).or_else(|| self.of.as_deref().map(|of| of.to_string().into()))
+        core_type(self.of.as_deref()).or_else(|| self.of.as_deref().map(owned))
     }
 }
 
@@ -283,7 +284,7 @@ fn orm_of<'t>(file: &Written<'_, 't>) -> Text<'t> {
     let of_table = imports.iter().find(|import| import.specifiers.iter().any(|name| name == "Table") && !import.source.starts_with('.'));
     match of_table.map(|import| &*import.source) {
         None | Some("") => "typeorm".into(),
-        Some(package) => package.strip_prefix('@').unwrap_or(package).rsplit('/').next().unwrap_or_default().to_string().into(),
+        Some(package) => owned(package.strip_prefix('@').unwrap_or(package).rsplit('/').next().unwrap_or_default()),
     }
 }
 
@@ -337,12 +338,4 @@ fn find_class_decl(file: &Written, class: &Class) -> Option<usize> {
     let start = (class.line as usize).saturating_sub(1).min(file.lines.len());
     let near = file.lines[start..].iter().take(3).position(|line| declares.test(&**line)).map(|at| start + at);
     near.or_else(|| file.lines.iter().position(|line| declares.test(&**line)))
-}
-
-/// A name with a small first letter.
-///
-// port: src/extractors/plugins/javascript/entities.ts#JavaScriptEntityExtractor.lcFirst@f8d9eca643c0
-pub fn lc_first<'t>(name: &str) -> Text<'t> {
-    let mut letters = name.chars();
-    letters.next().map_or_else(String::new, |first| first.to_lowercase().chain(letters).collect()).into()
 }

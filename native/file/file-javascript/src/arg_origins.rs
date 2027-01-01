@@ -18,7 +18,7 @@ use crate::index::{Index, Names};
 use crate::per_node::PerNode;
 use crate::records::{ArgumentOrigin, DerivedLocal, Origin, Step, Text};
 use crate::shared::node_helpers::{
-    arguments_of, declarators, declared_by, declares_variables, first_argument, is_function, is_function_expression, parts_of, unquoted, without_quote_marks,
+    arguments_of, declared_by, declared_variables, first_argument, is_function, is_function_expression, parts_of, unquoted, without_quote_marks,
 };
 use crate::syntax::{fields, kinds, Steps};
 
@@ -1178,9 +1178,7 @@ fn declares(pattern: Node, name: &str) -> bool {
 fn bindings_in(scope: Node<'_>) -> LookupMap<&str, Binding<'_>> {
     let (k, f) = (kinds(), fields());
     let mut bindings = LookupMap::new();
-    let declarations = scope.named_children().filter_map(declared_by);
-    let declarations = declarations.filter(|part| declares_variables(*part));
-    for declarator in declarations.flat_map(declarators) {
+    for declarator in scope.named_children().filter_map(declared_by).flat_map(declared_variables) {
         let (Some(target), Some(value)) = (declarator.child(f.name), declarator.child(f.value)) else { continue };
         let mut add = |name, key| {
             bindings.entry(name).or_insert(Binding { value, key });
@@ -1275,9 +1273,7 @@ pub fn derived_locals_of<'t>(index: &Index<'t>, function: Node<'t>, locals: &[Te
 // port: src/extractors/plugins/javascript/arg-origins.ts#declaredValue@37c176afa5dc
 fn declared_value<'t>(body: Node<'t>, name: &str) -> Option<Node<'t>> {
     let f = fields();
-    let declarations = body.named_children().filter(|part| declares_variables(*part));
-    let mut declarators = declarations.flat_map(declarators);
-    declarators.find(|declarator| declarator.text_of(f.name) == Some(name))?.child(f.value)
+    body.named_children().flat_map(declared_variables).find(|declarator| declarator.text_of(f.name) == Some(name))?.child(f.value)
 }
 
 // port: src/extractors/plugins/javascript/arg-origins.ts#stripAwait@08ab0cad7626

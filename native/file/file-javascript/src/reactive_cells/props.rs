@@ -6,7 +6,7 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use super::component::{each_source, pattern_names};
-use super::parts::{callback_of, getter_of, import_sources, is_from_vue, VUE_EFFECT, VUE_WATCH};
+use super::parts::{callback_of, called_locals, calls_a_watcher, getter_of, is_from_vue, VUE_EFFECT, VUE_WATCH};
 use super::{CellFacts, PropTrigger};
 use crate::index::Index;
 use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted};
@@ -25,11 +25,10 @@ struct Props<'t> {
 
 impl<'t> Props<'t> {
     /// `const props = defineProps<…>()`, `const { page } = toRefs(props)`, `const size = toRef(props, "size")`.
-    fn of(index: &Index<'t>, sources: &LookupMap<&str, &str>) -> Self {
+    fn of(index: &Index<'t>) -> Self {
         let (k, f) = (kinds(), fields());
         let mut props = Props::default();
-        let named_call = |local: Node<'t>| Some((local.child(f.name)?, local.child_of(f.value, k.call_expression)?));
-        for (name, value) in index.of(k.variable_declarator).filter_map(named_call) {
+        for (name, value) in called_locals(index) {
             let inner = if value.text_of(f.function) == Some("withDefaults") { first_argument(value) } else { Some(value) };
             if !inner.is_some_and(|value| value.is(k.call_expression) && value.text_of(f.function) == Some("defineProps")) {
                 continue;
@@ -40,10 +39,10 @@ impl<'t> Props<'t> {
                 pattern_names(name).for_each(|(local, key)| _ = props.single.insert(local, key.unwrap_or_default()));
             }
         }
-        for (name, value) in index.of(k.variable_declarator).filter_map(named_call) {
+        for (name, value) in called_locals(index) {
             let mut given = arguments_of(value);
             let is_of_props = given.next().is_some_and(|given| given.is(k.identifier) && props.all.contains(given.text()));
-            let hook = value.child_of(f.function, k.identifier).map(Node::text).filter(|hook| is_of_props && is_from_vue(sources, hook));
+            let hook = value.child_of(f.function, k.identifier).map(Node::text).filter(|hook| is_of_props && is_from_vue(index, hook));
             match hook {
                 Some("toRefs") if name.is(k.object_pattern) => {
                     pattern_names(name).for_each(|(local, key)| _ = props.refs.insert(local, key.unwrap_or_default()));
@@ -97,13 +96,12 @@ impl<'t> Props<'t> {
 // port: src/extractors/plugins/javascript/reactive-cells.ts#withPropWatchers@da7f6cb68668
 pub fn add_prop_watchers<'t>(index: &Index<'t>, facts: &mut CellFacts<'t>) {
     let (k, f) = (kinds(), fields());
-    if !js_regex!(r"\bdefineProps\b").test(index.text) || !js_regex!(r"\b(?:watch\w*|whenever|\w+Watch)\s*\(").test(index.text) {
+    if !js_regex!(r"\bdefineProps\b").test(index.text) || !calls_a_watcher(index.text) {
         return;
     }
-    let sources = import_sources(index);
-    let props = Props::of(index, &sources);
+    let props = Props::of(index);
     for call in index.of(k.call_expression) {
-        let Some(hook) = call.child_of(f.function, k.identifier).map(Node::text).filter(|hook| is_from_vue(&sources, hook)) else { continue };
+        let Some(hook) = call.child_of(f.function, k.identifier).map(Node::text).filter(|hook| is_from_vue(index, hook)) else { continue };
         let given: Vec<Node> = arguments_of(call).collect();
         let first = given.first().copied();
         let (read, runs) = if VUE_WATCH.contains(&hook) && given.len() >= 2 {

@@ -7,7 +7,7 @@ use lookup::LookupMap;
 
 use crate::index::Index;
 use crate::records::{DomBinding, Text};
-use crate::shared::node_helpers::{arguments_of, first_given, is_function_expression, strip_quotes};
+use crate::shared::node_helpers::{arguments_of, first_given, first_parameter, is_function_expression, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The methods of jQuery that bind by their name alone: `$("#save").click(save)`.
@@ -109,9 +109,7 @@ fn receiver_selector<'t>(receiver: Node<'t>, lookups: &Lookups<'t>) -> Option<Te
         return None;
     }
     for function in receiver.around().filter(|node| is_function_expression(*node)) {
-        let params = function.child(f.parameters).or_else(|| function.child(f.parameter));
-        let first = params.and_then(|params| if params.is(k.identifier) { Some(params) } else { params.named_child(0) });
-        if first.map(Node::text) != Some(receiver.text()) {
+        if first_parameter(function).map(Node::text) != Some(receiver.text()) {
             continue;
         }
         let call = function.parent()?.parent().filter(|call| call.is(k.call_expression))?;

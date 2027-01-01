@@ -18,7 +18,8 @@ use crate::di::InjectedType;
 use crate::index::{Index, Skip};
 use crate::name_binding::{declared_at, name_binding_fields, NameBinding};
 use crate::nearer_binding::{nearer_receiver, NearerReceiver};
-use crate::records::{ArgumentOrigin, Call, Calls, ExportedName, Origin, ReceiverFrom, Text};
+use crate::node_utils::head_of;
+use crate::records::{Call, Calls, ExportedName, ReceiverFrom, Text};
 use crate::shared::bound_names::{collect_bound_names, is_binding_site, is_nested_scope, runs_for_the_outer, Enclosing};
 use crate::shared::node_helpers::code_text;
 use crate::syntax::{fields, kinds, Steps};
@@ -109,22 +110,13 @@ pub fn extract_calls<'t>(index: &Index<'t>, body: Option<Node<'t>>, skip: Skip<'
 
 /// A name that a body calls or hands on. Whether that is a call is known when all names are read that the body binds.
 struct Found<'t> {
-    name: Text<'t>,
-    node: Node<'t>,
+    /// What its place alone says of it.
+    call: Call<'t>,
     is_reference: bool,
     is_own_member: bool,
-    passed: Option<&'static str>,
-    returned_as: Option<Text<'t>>,
-    library_option: Option<Text<'t>>,
     receiver: Option<InjectedType<'t>>,
-    key: Option<Text<'t>>,
-    arguments: Option<Vec<Text<'t>>>,
-    argument_count: Option<u32>,
-    argument_origins: Vec<ArgumentOrigin<'t>>,
-    index_origin: Option<Origin<'t>>,
     /// The file says what the member is, or a map that it loads.
     is_stated: bool,
-    is_map_member: bool,
     declared_at: Option<NameBinding>,
     /// What is asked of a call alone.
     site: Site<'t>,
@@ -162,43 +154,36 @@ impl<'t> Found<'t> {
     fn new(index: &Index<'t>, name: Text<'t>, node: Node<'t>, is_reference: bool, receiver: Option<InjectedType<'t>>) -> Self {
         let has_type = receiver.as_ref().is_some_and(|receiver| !receiver.of.is_empty());
         Found {
-            node,
             is_reference,
             is_own_member: false,
-            passed: None,
-            returned_as: None,
-            library_option: None,
-            key: None,
-            arguments: None,
-            argument_count: None,
-            argument_origins: Vec::new(),
-            index_origin: None,
             is_stated: false,
-            is_map_member: false,
             declared_at: declared_at(index, node, &name),
             site: if is_reference { Site::default() } else { Site::of(index, node, &name, has_type) },
             receiver,
-            name,
+            call: call_at(index, name, node),
         }
     }
 
     fn call(index: &Index<'t>, name: Text<'t>, call: Node<'t>) -> Self {
         let is_stated = is_stated_member(index, call, &name);
-        let is_map_member = !is_stated && is_noise(&name) && is_imported_member(index, &name);
-        Found {
+        let map_member = !is_stated && is_noise(&name) && is_imported_member(index, &name);
+        let index_origin = index_origin_of(index, call, &name);
+        let found = Found::new(index, name, call, false, receiver_of(index, call));
+        let call = Call {
             key: dispatch_key_of(index, call),
-            arguments: handed_arguments(index, call),
+            args: handed_arguments(index, call),
             argument_count: argument_count(call),
             argument_origins: argument_origins(index, call),
-            index_origin: index_origin_of(index, call, &name),
-            is_stated: is_stated || is_map_member,
-            is_map_member,
-            ..Found::new(index, name, call, false, receiver_of(index, call))
-        }
+            index_origin,
+            map_member,
+            ..found.call
+        };
+        Found { call, is_stated: is_stated || map_member, ..found }
     }
 
     fn passed(index: &Index<'t>, name: Text<'t>, node: Node<'t>, how: &'static str) -> Self {
-        Found { passed: Some(how), ..Found::new(index, name, node, true, None) }
+        let found = Found::new(index, name, node, true, None);
+        Found { call: Call { passed: Some(how), ..found.call }, ..found }
     }
 
     fn argument(index: &Index<'t>, argument: Passed<'t>) -> Self {
@@ -210,31 +195,33 @@ impl<'t> Found<'t> {
             Some(how) => Found::passed(index, extra.name, extra.node, how),
             None => Found::new(index, extra.name, extra.node, false, None),
         };
-        Found { returned_as: extra.returned_as, library_option: extra.library_option, ..found }
+        let returned_as = extra.returned_as.filter(|key| !key.is_empty());
+        let library_option = extra.library_option.filter(|option| !option.is_empty());
+        Found { call: Call { returned_as, library_option, ..found.call }, ..found }
     }
 
     fn head(&self) -> &str {
-        self.name.split('.').next().unwrap_or_default()
+        head_of(&self.call.name)
     }
 
     /// What two calls of a body have in common that are written as one.
-    fn claim(&self, index: &Index<'t>) -> String {
-        let site = &self.site;
-        let mut claim = self.name.to_string();
+    fn claim(&self) -> String {
+        let (call, site) = (&self.call, &self.site);
+        let mut claim = call.name.to_string();
         let mut add = |parts: &[&str]| parts.iter().for_each(|part| claim.push_str(part));
         let of = self.receiver.as_ref().map_or("", |receiver| &receiver.of);
-        let is_at_its_place = !self.argument_origins.is_empty() || self.index_origin.is_some();
-        if let Some(passed) = self.passed {
+        let is_at_its_place = !call.argument_origins.is_empty() || call.index_origin.is_some();
+        if let Some(passed) = call.passed {
             add(&["\0passed"]);
             if passed == "property" {
-                add(&["\0", self.returned_as.as_deref().unwrap_or_default()]);
+                add(&["\0", call.returned_as.as_deref().unwrap_or_default()]);
             }
-        } else if let Some(key) = &self.key {
+        } else if let Some(key) = &call.key {
             add(&["\0", key]);
-        } else if self.arguments.is_none() && is_at_its_place {
-            add(&["\0@", &place(index, self.node)]);
+        } else if call.args.is_none() && is_at_its_place {
+            add(&["\0@", &place(call)]);
         } else {
-            if let Some(arguments) = &self.arguments {
+            if let Some(arguments) = &call.args {
                 add(&["\0(", &arguments.join(","), ")"]);
             }
             if !of.is_empty() {
@@ -254,7 +241,7 @@ impl<'t> Found<'t> {
         if !site.is_bound && !site.is_callback_parameter {
             add(&[&declared_key(self.declared_at)]);
         }
-        if site.verb.is_some() && self.name.contains('.') {
+        if site.verb.is_some() && call.name.contains('.') {
             add(&["\0verb"]);
         }
         if let Some(nearer) = &site.nearer {
@@ -263,14 +250,15 @@ impl<'t> Found<'t> {
         claim
     }
 
-    fn site_key(&self, index: &Index<'t>) -> String {
-        let of = if self.passed == Some("property") { format!("\0{}", self.returned_as.as_deref().unwrap_or_default()) } else { String::new() };
-        format!("{}\0@{}{of}", self.name, place(index, self.node))
+    fn site_key(&self) -> String {
+        let call = &self.call;
+        let of = if call.passed == Some("property") { format!("\0{}", call.returned_as.as_deref().unwrap_or_default()) } else { String::new() };
+        format!("{}\0@{}{of}", call.name, place(call))
     }
 }
 
-fn place(index: &Index, node: Node) -> String {
-    format!("{}:{}", index.line(node), index.column(node))
+fn place(call: &Call) -> String {
+    format!("{}:{}", call.line, call.column.unwrap_or_default())
 }
 
 // port: src/extractors/shared/call-graph.ts#declaredKey@0551606c4454
@@ -299,11 +287,12 @@ fn read_body<'t>(index: &Index<'t>, body: Node<'t>, skip: Skip<'_, 't>) -> Readi
             continue;
         }
         if node.index() != body.index() {
-            if skip.is_some_and(|skip| skip(node)) || is_nested_scope(node) && !runs_for_the_outer(node) {
+            let is_nested = is_nested_scope(node);
+            if skip.is_some_and(|skip| skip(node)) || is_nested && !runs_for_the_outer(node) {
                 walk.pass(node);
                 continue;
             }
-            if let Some(name) = own_function(index, node).filter(|_| is_nested_scope(node)) {
+            if let Some(name) = is_nested.then(|| own_function(index, node)).flatten() {
                 reading.found.push(Found::passed(index, name, node, "argument"));
                 walk.pass(node);
                 continue;
@@ -334,16 +323,16 @@ fn calls_in<'t>(index: &Index<'t>, body: Node<'t>, skip: Skip<'_, 't>) -> Calls<
     for found in found {
         // A name that the body binds is a value, and no function of the project that is called so.
         let is_value = found.is_reference && !found.is_own_member && bound.contains(found.head());
-        if is_value && !(found.passed.is_some() && from_factory.contains(found.head())) {
+        if is_value && !(found.call.passed.is_some() && from_factory.contains(found.head())) {
             continue;
         }
-        let (claim, site) = (found.claim(index), found.site_key(index));
+        let (claim, site) = (found.claim(), found.site_key());
         if seen.contains(&claim) || !seen.insert(site) {
             continue;
         }
-        let (is_reference, is_stated, has_key) = (found.is_reference, found.is_stated, found.key.is_some());
+        let (is_reference, is_stated, has_key) = (found.is_reference, found.is_stated, found.call.key.is_some());
         let has_receiver = found.receiver.as_ref().is_some_and(|receiver| !receiver.of.is_empty() || receiver.qualifier.is_some());
-        let call = found.into_call(index, &enclosing);
+        let call = found.into_call(&enclosing);
         if !has_key && !has_receiver && call.receiver_type.is_none() && !is_stated && is_noise(&call.name) {
             seen.insert(call.name.to_string());
             if !is_reference {
@@ -358,35 +347,22 @@ fn calls_in<'t>(index: &Index<'t>, body: Node<'t>, skip: Skip<'_, 't>) -> Calls<
 }
 
 impl<'t> Found<'t> {
-    fn into_call(self, index: &Index<'t>, enclosing: &Enclosing) -> Call<'t> {
+    fn into_call(self, enclosing: &Enclosing) -> Call<'t> {
         let site = self.site;
-        let is_bound = !self.is_reference && (site.is_bound || enclosing.binds(&self.name));
+        let is_bound = !self.is_reference && (site.is_bound || enclosing.binds(&self.call.name));
         let mut call = Call {
-            line: index.line(self.node),
-            column: Some(index.column(self.node)),
-            passed: self.passed,
-            returned_as: self.returned_as.filter(|key| !key.is_empty()),
-            library_option: self.library_option.filter(|option| !option.is_empty()),
-            map_member: self.is_map_member,
             receiver_rebound: site.is_rebound,
             own_export: site.own_export,
             through_verb: site.verb,
             bound_locally: is_bound || site.is_callback_parameter,
             callback_param: site.is_callback_parameter,
-            args: self.arguments,
-            argument_count: self.argument_count,
-            argument_origins: self.argument_origins,
-            index_origin: self.index_origin,
-            name: self.name,
-            ..Call::default()
+            ..self.call
         };
         if let Some(nearer) = site.nearer {
             state_nearer_receiver(&mut call, nearer);
         }
         name_binding_fields(&mut call, self.declared_at);
-        if self.key.is_some() {
-            call.key = self.key;
-        } else if let Some(receiver) = self.receiver {
+        if let Some(receiver) = self.receiver.filter(|_| call.key.is_none()) {
             if !receiver.of.is_empty() {
                 call.receiver_type = Some(receiver.of);
             }
@@ -444,12 +420,10 @@ pub fn extract_top_level_calls<'t>(index: &Index<'t>) -> Calls<'t> {
             continue;
         }
         let is_nested = is_nested_scope(node);
-        if is_nested {
-            if let Some(name) = own_function(index, node) {
-                module.hand_on(index, name, node);
-                walk.pass(node);
-                continue;
-            }
+        if let Some(name) = is_nested.then(|| own_function(index, node)).flatten() {
+            module.hand_on(index, name, node);
+            walk.pass(node);
+            continue;
         }
         let is_run = node.index() < run_end && runs_for_the_outer(node);
         if is_nested && !is_run && is_module_callback(node) {
@@ -475,7 +449,7 @@ pub fn extract_top_level_calls<'t>(index: &Index<'t>) -> Calls<'t> {
         extras.drain(..).filter(|extra| extra.passed == Some("property") && !extra.name.is_empty()).for_each(|extra| module.hold_member(index, extra));
     }
     for argument in passed {
-        let head = argument.name.split('.').next().unwrap_or_default();
+        let head = head_of(argument.name);
         if argument.is_own_member || functions.contains(head) && !callback_parameter_at(index, argument.node, head) {
             module.pass(index, argument);
         }

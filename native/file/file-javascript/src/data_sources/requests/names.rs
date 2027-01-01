@@ -3,16 +3,15 @@
 use file_tree::Node;
 use lookup::LookupMap;
 
+use super::ResolvedUrl;
+use crate::data_sources::stores::looks_like_url;
 use crate::index::Index;
 use crate::mentions::mentions;
 use crate::records::Text;
-use crate::shared::node_helpers::{declares_variables, enclosing_function_node, first_given, is_function};
+use crate::shared::node_helpers::{declares_variables, enclosing_function_node, first_given, is_function, parameter_list};
 use crate::shared::value_resolver::{fold_value, to_app_relative_url, FoldOptions};
 use crate::syntax::{fields, kinds, Steps};
 use crate::value_capture::ast_to_value_expr;
-
-use super::ResolvedUrl;
-use crate::data_sources::stores::looks_like_url;
 
 /// A name and the node that it is written in: a function, or [`MODULE`].
 type Place<'t> = (&'t str, usize);
@@ -191,8 +190,7 @@ pub fn local_initializer<'t>(index: &Index<'t>, at: Node<'t>) -> Option<Node<'t>
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#declaresParam@62939361e12a
 pub fn declares_param(function: Node<'_>, name: &str) -> bool {
-    let f = fields();
-    let Some(taken) = function.child(f.parameters).or_else(|| function.child(f.parameter)) else { return false };
+    let Some(taken) = parameter_list(function) else { return false };
     if taken.is(kinds().identifier) {
         return taken.text() == name;
     }

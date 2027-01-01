@@ -1,9 +1,10 @@
 //! The function that a binding runs when a call was handed it: a wrapper of the language's libraries, or one of the project.
 
-use crate::node_utils::is_capital;
-use crate::shared::node_helpers::{declared_by, declares_variables, first_given, is_function_expression};
+use crate::node_utils::{is_capital, leaf_of};
+use crate::shared::node_helpers::{declarations_around, declared_variables, declares_variables, first_given, is_function_expression, parameter_list};
 use file_tree::Node;
 use js_regex::js_regex;
+use model::only;
 
 use crate::commonjs_exports::common_js_export;
 use crate::mentions::mentions;
@@ -48,14 +49,7 @@ pub fn wrapped_callee_name<'t>(value: Node<'t>) -> Option<Text<'t>> {
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#wrapperName@653ce85a5ce2
 fn wrapper_name(call: Node<'_>) -> Option<&str> {
-    let callee = call.child(fields().function)?;
-    if callee.is(kinds().identifier) {
-        Some(callee.text())
-    } else if callee.is(kinds().member_expression) {
-        callee.text_of(fields().property)
-    } else {
-        None
-    }
+    leaf_of(call.child(fields().function)?)
 }
 
 /// The function that a wrapper is given, through others in it too (`memo(forwardRef((props, ref) => …))`), or one that is only
@@ -258,23 +252,16 @@ fn is_function(node: Node) -> bool {
 ///
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#handedToMarkup@c9082fd8a8b3
 fn is_handed_to_markup(scope: Node<'_>, name: &str) -> bool {
-    let (k, f) = (kinds(), fields());
+    let k = kinds();
     let mut nodes = scope.and_below();
     while let Some(node) = nodes.next() {
-        if is_function(node) && node != scope {
-            let parameters = node.child(f.parameters).or_else(|| node.child(f.parameter));
-            if parameters.is_some_and(|parameters| mentions(parameters.text(), name)) {
-                nodes.pass(node);
-                continue;
-            }
+        if node == scope {
+            continue;
         }
-        if node.is(k.jsx_expression) && node != scope {
-            let mut inside = node.named_children();
-            if let (Some(only), None) = (inside.next(), inside.next()) {
-                if only.is(k.identifier) && only.text() == name {
-                    return true;
-                }
-            }
+        if is_function(node) && parameter_list(node).is_some_and(|parameters| mentions(parameters.text(), name)) {
+            nodes.pass(node);
+        } else if node.is(k.jsx_expression) && only(node.named_children()).is_some_and(|only| only.is(k.identifier) && only.text() == name) {
+            return true;
         }
     }
     false
@@ -286,17 +273,11 @@ fn is_handed_to_markup(scope: Node<'_>, name: &str) -> bool {
 // port: src/extractors/plugins/javascript/wrapped-functions.ts#enclosingScopes@a75aab83d027
 fn declared_function<'t>(site: Node<'t>, name: &str) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
-    for statement in site.around().filter(|scope| scope.is_one_of(&[k.statement_block, k.program])).flat_map(Node::named_children) {
-        let declaration = declared_by(statement);
-        let Some(declaration) = declaration else { continue };
+    for declaration in declarations_around(site) {
         if declaration.is(k.function_declaration) && declaration.text_of(f.name) == Some(name) {
             return Some(declaration);
         }
-        if !declares_variables(declaration) {
-            continue;
-        }
-        let of_name = |part: &Node| part.is(k.variable_declarator) && part.text_of(f.name) == Some(name);
-        if let Some(declarator) = declaration.named_children().find(of_name) {
+        if let Some(declarator) = declared_variables(declaration).find(|declarator| declarator.text_of(f.name) == Some(name)) {
             let value = declarator.child(f.value)?;
             return if is_function_expression(value) { Some(value) } else { wrapped_function(value) };
         }
@@ -316,7 +297,7 @@ fn returns_function(function: Node<'_>) -> bool {
     if !body.is(k.statement_block) {
         return false;
     }
-    let parameters = function.text_of(f.parameters).or_else(|| function.text_of(f.parameter)).unwrap_or_default();
+    let parameters = parameter_list(function).map(Node::text).unwrap_or_default();
     let mut nodes = body.and_below();
     while let Some(node) = nodes.next() {
         if is_function(node) {

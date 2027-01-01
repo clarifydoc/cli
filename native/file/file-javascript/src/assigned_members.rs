@@ -4,9 +4,12 @@ use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
+use crate::iife_locals::is_function_value;
 use crate::index::Index;
 use crate::records::{Class, Text};
-use crate::shared::node_helpers::{declarators, declared_by, declares_variables, given, parts_of, unquoted};
+use crate::shared::node_helpers::{
+    declared_by, declared_variables, given, is_class, is_function, is_function_declaration, parts_of, unquoted, unwrap_expression,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 mod own_names {
@@ -70,17 +73,11 @@ impl<'t> GivenMembers<'t> {
 ///
 // port: src/extractors/plugins/javascript/assigned-members.ts#bare@c35099ffbb42
 fn bare(node: Option<Node<'_>>) -> Option<Node<'_>> {
-    let k = kinds();
-    let mut node = node?;
-    loop {
-        if node.is(k.type_assertion) {
-            node = node.named_children().last()?;
-        } else if node.is_one_of(&[k.parenthesized_expression, k.as_expression, k.satisfies_expression, k.non_null_expression]) {
-            node = node.named_child(0)?;
-        } else {
-            return Some(node);
-        }
+    let mut node = unwrap_expression(node)?;
+    while node.is(kinds().type_assertion) {
+        node = unwrap_expression(node.named_children().last())?;
     }
+    Some(node)
 }
 
 /// The name that a string or a key writes.
@@ -143,18 +140,16 @@ pub fn state_assigned_members<'t>(index: &Index<'t>, classes: &mut [Class<'t>]) 
 }
 
 fn top_functions<'t>(index: &Index<'t>) -> LookupSet<&'t str> {
-    let (k, f) = (kinds(), fields());
+    let f = fields();
     let mut functions = LookupSet::new();
     let name_of = |node: Node<'t>| node.text_of(f.name).unwrap_or_default();
     for statement in index.tree.root().named_children() {
         let declaration = declared_by(statement).unwrap_or(statement);
-        if declaration.is_one_of(&[k.function_declaration, k.generator_function_declaration]) {
+        if is_function_declaration(declaration) {
             functions.insert(name_of(declaration));
-        } else if declares_variables(declaration) {
-            let is_function = |value: Node| value.is_one_of(&[k.arrow_function, k.function_expression, k.generator_function]);
-            for declarator in declaration.named_children().filter(|declarator| declarator.child(f.value).is_some_and(is_function)) {
-                functions.insert(name_of(declarator));
-            }
+        }
+        for declarator in declared_variables(declaration).filter(|declarator| declarator.child(f.value).is_some_and(is_function_value)) {
+            functions.insert(name_of(declarator));
         }
     }
     functions
@@ -166,17 +161,10 @@ impl<'t> Reading<'t> {
         let (k, f) = (kinds(), fields());
         let mut open: Vec<(Node, Option<&str>)> = root.named_children().map(|node| (node, None)).collect();
         while let Some((node, class)) = open.pop() {
-            if node.is_one_of(&[
-                k.function_declaration,
-                k.generator_function_declaration,
-                k.function_expression,
-                k.generator_function,
-                k.arrow_function,
-                k.method_definition,
-            ]) {
+            if is_function(node) {
                 continue;
             }
-            if node.is_one_of(&[k.class_declaration, k.abstract_class_declaration, k.class]) {
+            if is_class(node) {
                 for member in node.child(f.body).into_iter().flat_map(Node::named_children) {
                     let body = if member.is(k.class_static_block) {
                         Some(member)
@@ -228,7 +216,7 @@ impl<'t> Reading<'t> {
         let (k, f) = (kinds(), fields());
         let Some(name) = node.text_of(f.name).filter(|name| self.classes.contains(*name)) else { return };
         let exports = node.child(f.body).into_iter().flat_map(Node::named_children).filter(|statement| statement.is(k.export_statement));
-        let declarators = exports.filter_map(|export| export.child(f.declaration)).flat_map(declarators);
+        let declarators = exports.filter_map(|export| export.child(f.declaration)).flat_map(declared_variables);
         for declarator in declarators {
             self.given.add(name, declarator.child_of(f.name, k.identifier).map_or(ANY_MEMBER, Node::text));
         }

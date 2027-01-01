@@ -1,6 +1,5 @@
 //! Classes that are written as functions with a prototype.
 
-use crate::shared::node_helpers::{first_given, given, without_quote_marks};
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
@@ -11,6 +10,7 @@ use crate::functions_classes::reader::parse_js_arrow_or_expr;
 use crate::index::Index;
 use crate::node_utils::{is_capital, is_name};
 use crate::records::{Class, Text};
+use crate::shared::node_helpers::{first_given, given, is_function, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A member of such a class.
@@ -79,9 +79,7 @@ fn base_of(node: Option<Node<'_>>) -> Option<Text<'_>> {
 /// Whether a function around a call has a parameter `Object`, which then is not the global one.
 fn object_is_shadowed(call: Node) -> bool {
     let (k, f) = (kinds(), fields());
-    let functions =
-        [k.function_declaration, k.function_expression, k.arrow_function, k.method_definition, k.generator_function_declaration, k.generator_function];
-    call.around().filter(|around| around.is_one_of(&functions)).any(|function| {
+    call.around().filter(|around| is_function(*around)).any(|function| {
         function.child(f.parameters).into_iter().flat_map(Node::named_children).any(|param| {
             let name = if param.is(k.identifier) { Some(param) } else { param.child(f.pattern).or_else(|| param.child(f.name)) };
             name.is_some_and(|name| name.is(k.identifier) && name.text() == "Object")

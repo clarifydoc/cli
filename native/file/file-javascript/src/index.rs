@@ -21,8 +21,9 @@ use crate::data_sources::stores::{MqEvidence, RtkEvidence};
 use crate::destructured_params::ObjectTypes;
 use crate::di::BlockLocals;
 use crate::dispatch_maps::MapNames;
-use crate::functions_classes::bodies::LiteralCollection;
+use crate::element_types::CollectionElement;
 use crate::functions_classes::members::EnclosingTypes;
+use crate::functions_classes::origins::PrototypeClass;
 use crate::held_functions::HeldFunction;
 use crate::iife_locals::ValueNames;
 use crate::imports_exports::{AssignedRequire, Handed, ModuleNames};
@@ -38,6 +39,7 @@ use crate::routes::express::Carried;
 use crate::routes::path_helpers::{MadeRouters, RelativeBindings};
 use crate::routes::verb_shapes::ImportShape;
 use crate::shared::bound_names::EnclosingNames;
+use crate::shared::text_scan::LineStarts;
 use crate::value_flow::ModuleFlow;
 use crate::vuex::{ActionNames, ScopedDeclarations};
 
@@ -73,7 +75,7 @@ tables! {
     /// The classes of the file by name, and whether each has a constructor.
     local_classes: LookupMap<&'t str, bool> = crate::functions_classes::bodies::local_classes_of;
     module_strings: LookupMap<&'t str, Text<'t>> = crate::functions_classes::bodies::module_string_constants;
-    module_collections: LookupMap<&'t str, LiteralCollection<'t>> = crate::functions_classes::bodies::module_literal_collections;
+    module_collections: LookupMap<&'t str, CollectionElement<'t>> = crate::functions_classes::bodies::module_literal_collections;
     /// The same names in the order of the file, each once.
     module_typed: Vec<&'t str> = crate::functions_classes::bodies::module_typed;
     /// The names of the functions and the variables that the file declares.
@@ -82,6 +84,7 @@ tables! {
     token_types: LookupMap<Text<'t>, Text<'t>> = crate::di::collect_injection_token_types;
     dispatch_props: LookupMap<Text<'t>, Text<'t>> = crate::functions_classes::members::dispatch_props_of;
     dispatch_mappers: LookupSet<&'t str> = crate::functions_classes::members::dispatch_mappers_of;
+    prototype_classes: Vec<PrototypeClass<'t>> = crate::functions_classes::members::prototype_classes;
     states_types_in_comments: bool = crate::functions_classes::reader::states_types_in_comments;
     /// The objects whose members are read as those of something else, by the places of their nodes.
     claimed_literals: LookupSet<usize> = crate::functions_classes::members::claimed_literals;
@@ -97,6 +100,8 @@ tables! {
     cells: CellFacts<'t> = crate::reactive_cells::reactive_cells_of;
     library_factory: bool = crate::library_callbacks::imports_library_factory;
     imported_bindings: LookupMap<&'t str, ImportedBinding<'t>> = crate::library_callbacks::imported_bindings;
+    /// The module of each name that the file imports.
+    import_sources: LookupMap<&'t str, &'t str> = crate::reactive_cells::parts::import_sources;
     default_imports: LookupMap<&'t str, &'t str> = crate::library_callbacks::default_imports;
     imported_locals: LookupSet<&'t str> = crate::library_callbacks::imported_locals;
     library_bound_names: LookupSet<&'t str> = crate::library_callbacks::library_bound_names;
@@ -175,8 +180,7 @@ pub struct Index<'t> {
     /// The language of that text. A component file has the one of its script.
     pub language: &'static str,
     pub in_test: bool,
-    /// Where each line begins.
-    lines: Vec<u32>,
+    lines: LineStarts,
     /// Behind each sign of more than one byte: its place, and how many bytes more than units there are up to there.
     wide: Vec<(u32, u32)>,
     /// The nodes of a kind are those of `nodes` from the entry of the kind up to the next.
@@ -188,9 +192,8 @@ pub struct Index<'t> {
 impl<'t> Index<'t> {
     pub fn new(file: &'t File<'t>, tree: &'t Tree<'t>, language: &'static str, in_test: bool) -> Self {
         let text = tree.text();
-        let lines = std::iter::once(0).chain(text.bytes().enumerate().filter(|(_, byte)| *byte == b'\n').map(|(at, _)| at as u32 + 1)).collect();
         let (kinds, nodes) = by_kind(tree);
-        Index { file, tree, text, language, in_test, lines, wide: wide(text), kinds, nodes, tables: Tables::default() }
+        Index { file, tree, text, language, in_test, lines: LineStarts::of(text), wide: wide(text), kinds, nodes, tables: Tables::default() }
     }
 
     /// The nodes of a kind, in the order of the text.
@@ -238,25 +241,30 @@ impl<'t> Index<'t> {
 
     /// The column at which a node begins, from 0.
     pub fn column(&self, node: Node) -> u32 {
-        self.column_of(node.start(), node.row())
+        self.column_of(node.start(), self.line(node))
     }
 
     pub fn end_column(&self, node: Node) -> u32 {
-        self.column_of(node.end(), node.end_row())
+        self.column_of(node.end(), self.end_line(node))
     }
 
-    fn column_of(&self, at: usize, row: usize) -> u32 {
-        self.position(at) - self.position(self.lines[row] as usize)
+    /// The column of a byte, from 0.
+    pub fn column_at(&self, at: usize) -> u32 {
+        self.column_of(at, self.line_of(at))
+    }
+
+    fn column_of(&self, at: usize, line: u32) -> u32 {
+        self.position(at) - self.line_start(line).map_or(0, |start| self.position(start))
     }
 
     /// The line of a byte, from 1.
     pub fn line_of(&self, at: usize) -> u32 {
-        self.lines.partition_point(|start| *start as usize <= at) as u32
+        self.lines.line(at)
     }
 
     /// Where a line begins, counted from 1.
     pub fn line_start(&self, line: u32) -> Option<usize> {
-        self.lines.get((line as usize).checked_sub(1)?).map(|at| *at as usize)
+        self.lines.start(line)
     }
 
     /// The position of a byte.

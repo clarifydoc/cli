@@ -11,7 +11,7 @@ use model::{trim, trim_start};
 
 use crate::di::names_receiver_type;
 use crate::index::{Index, Names};
-use crate::records::{Local, Param};
+use crate::records::{Keyed, Local, Param};
 use crate::syntax::{fields, kinds, Steps};
 
 mod more {
@@ -23,27 +23,7 @@ mod more {
 }
 
 /// Members in the order in which they are written. One that comes twice keeps its first place and has its last type.
-#[derive(Default)]
-struct Members {
-    rows: Vec<(String, String)>,
-    places: LookupMap<String, usize>,
-}
-
-impl Members {
-    fn set(&mut self, key: &str, of: &str) {
-        match self.places.get(key) {
-            Some(place) => self.rows[*place].1 = of.to_string(),
-            None => {
-                self.places.insert(key.to_string(), self.rows.len());
-                self.rows.push((key.to_string(), of.to_string()));
-            }
-        }
-    }
-
-    fn get(&self, key: &str) -> Option<&str> {
-        self.places.get(key).map(|place| self.rows[*place].1.as_str())
-    }
-}
+type Members = Keyed<'static, String>;
 
 /// The parts of a text between the signs of `separators` that stand in no bracket and in no string. The `>` of an arrow closes
 /// nothing. A quote behind a backslash ends no string.
@@ -156,11 +136,15 @@ pub fn param_name_set<'t>(params: &[Param<'t>]) -> Names<'t> {
 ///
 // port: src/extractors/plugins/javascript/destructured-params.ts#objectTypeMembers@afac26cff039
 fn object_type_members(body: &str) -> Members {
+    readable_members(&type_member_parts(body))
+}
+
+fn readable_members(parts: &[(String, String)]) -> Members {
     let mut out = Members::default();
-    for (key, of) in type_member_parts(body) {
+    for (key, of) in parts {
         let is_object = of.starts_with('{') && of.ends_with('}');
         if !of.is_empty() && !of.contains(['=', '(']) && (is_object || !of.contains('{')) {
-            out.set(&key, &of);
+            out.own(key.clone().into(), of.clone());
         }
     }
     out
@@ -181,8 +165,9 @@ fn type_member_parts(body: &str) -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|part| {
             let found = member.exec(part, 0)?;
-            let of = js_regex!(r"^\|\s*").replace(found.get(2)?, "");
-            let of = js_regex!(r"\s*\|\s*(?:undefined|null)\b", "g").replace(of.as_str(), "");
+            let of = found.get(2)?;
+            let of = of.strip_prefix('|').map_or(of, trim_start);
+            let of = js_regex!(r"\s*\|\s*(?:undefined|null)\b", "g").replace(of, "");
             Some((found.get(1)?.to_string(), trim(&of).to_string()))
         })
         .collect()
@@ -192,10 +177,11 @@ fn type_member_parts(body: &str) -> Vec<(String, String)> {
 ///
 // port: src/extractors/plugins/javascript/destructured-params.ts#declaredMembers@093e3d173e45
 fn declared_members(body: &str) -> Members {
-    let mut out = object_type_members(body);
-    for (key, _) in type_member_parts(body) {
+    let parts = type_member_parts(body);
+    let mut out = readable_members(&parts);
+    for (key, _) in parts {
         if out.get(&key).is_none() {
-            out.set(&key, "");
+            out.own(key.into(), String::new());
         }
     }
     out
@@ -235,7 +221,7 @@ impl ObjectTypes {
                 let (mut members, mut bases) = (Members::default(), Vec::new());
                 for part in split_depth(value.text(), b"&", true).into_iter().map(trim) {
                     if part.starts_with('{') {
-                        declared_members(part).rows.iter().for_each(|(key, of)| members.set(key, of));
+                        declared_members(part).rows().iter().for_each(|(key, of)| members.own(key.clone(), of.clone()));
                     } else if !part.is_empty() {
                         bases.push(part.to_string());
                     }
@@ -263,7 +249,7 @@ impl ObjectTypes {
 
     /// The type of a member, which is empty for one that is declared but not read.
     fn member(&self, name: &str, key: &str) -> Option<&str> {
-        self.find(name, |members| members?.get(key))
+        self.find(name, |members| members?.get(key)).map(String::as_str)
     }
 
     /// Whether a type may have members that nobody can name here: another file declares one of its bases.
@@ -347,7 +333,7 @@ impl<'a> Level<'a> {
 
     fn get(&self, key: &str) -> Option<&str> {
         match self {
-            Level::Written(members) => members.get(key),
+            Level::Written(members) => members.get(key).map(String::as_str),
             Level::Declared(types, name) => types.member(name, key),
         }
     }
@@ -468,12 +454,12 @@ fn is_given_again(body: &str, name: &str) -> bool {
 // port: src/extractors/plugins/javascript/destructured-params.ts#inlineMembersOf@95dde8610208
 // port: src/extractors/plugins/javascript/destructured-params.ts#MAX_INLINE_DEPTH@c6a161da0d48
 fn inline_members_of(path: &str, of: &str, depth: usize, out: &mut Vec<Local<'_>>) {
-    for (key, of) in object_type_members(of).rows {
+    for (key, of) in object_type_members(of).rows() {
         let path = format!("{path}.{key}");
-        if names_receiver_type(&of) {
-            out.push(typed(&path, &of));
+        if names_receiver_type(of) {
+            out.push(typed(&path, of));
         } else if depth + 1 < 3 && of.starts_with('{') && of.ends_with('}') {
-            inline_members_of(&path, &of, depth + 1, out);
+            inline_members_of(&path, of, depth + 1, out);
         }
     }
 }
@@ -517,7 +503,7 @@ mod tests {
 
     #[test]
     fn an_object_type_has_the_members_that_can_be_read() {
-        let members = |body: &str| object_type_members(body).rows.into_iter().map(|(key, of)| format!("{key}={of}")).collect::<Vec<_>>();
+        let members = |body: &str| object_type_members(body).rows().iter().map(|(key, of)| format!("{key}={of}")).collect::<Vec<_>>();
         let body = "{ readonly club?: Club | undefined; 'kit': Kit, // the kit: one\n onDone: () => void\n kind:\n | 'a'\n | 'b'; deep: { inner: Inner }; both: A | { b: B }; club: Other }";
         assert_eq!(members(body), ["club=Other", "kit=Kit", "kind='a' | 'b'", "deep={ inner: Inner }"]);
         assert!(members("Club").is_empty() && members("{").is_empty());

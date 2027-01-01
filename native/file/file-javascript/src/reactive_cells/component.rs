@@ -6,12 +6,13 @@ use lookup::{LookupMap, LookupSet};
 
 use super::options::is_falsy_write;
 use super::parts::{
-    callback_of, cell_path, chain_of, field_name, getter_of, import_sources, is_deep, is_falsy, is_of_vue, is_option, is_scope, is_truthy_only, owner_class,
-    read_path, scope_of, steps_path, subscribe_chain, whole, within, Callback, Source, WritesMeeting, MUTATORS, VUE_EFFECT, VUE_WATCH,
+    callback_of, calls_a_watcher, cell_path, chain_of, field_name, fields_in, getter_of, is_deep, is_falsy, is_from_vue, is_option, is_truthy_only,
+    owner_class, read_path, scope_of, scopes_at, steps_path, subscribe_chain, target_path, whole, within, Callback, Source, WritesMeeting, MUTATORS,
+    VUE_EFFECT, VUE_WATCH,
 };
-use super::{held_name, numbered, CellFacts, Cells, TemplateStatement, Trigger, Write};
+use super::{CellFacts, Cells, TemplateStatement, Trigger, Write};
 use crate::index::Index;
-use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted, without_quote_marks, written_target};
+use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, own_member, unquoted, without_quote_marks, written_target};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Calls that answer a cell of Vue.
@@ -121,7 +122,7 @@ impl<'t> Declared<'t> {
 
     /// What a name means at a node.
     fn resolve(&self, name: &str, at: Node<'t>) -> Option<&Cell<'t>> {
-        around(at).filter(|around| is_scope(*around)).find_map(|scope| self.named(scope, name))
+        scopes_at(at).find_map(|scope| self.named(scope, name))
     }
 
     /// The cells that an expression reads: a ref in `x.value`, a reactive object in any member, a route in its query. What the
@@ -143,8 +144,8 @@ impl<'t> Declared<'t> {
                 // `untracked(() => this.club())` reads and does not wait.
                 if callee.is(k.identifier) && callee.text() == "untracked" {
                     walk.pass(node);
-                } else if let Some(class) = class.filter(|_| callee.is(k.member_expression) && callee.child_of(f.object, k.this).is_some()) {
-                    let signal = self.named(class, callee.text_of(f.property).unwrap_or_default());
+                } else if let Some((class, name)) = class.zip(own_member(callee)) {
+                    let signal = self.named(class, name);
                     if let Some(signal) = signal.filter(|_| node.child(f.arguments).is_some_and(|given| given.named_child_count() == 0)) {
                         add(signal, &[], false);
                     }
@@ -254,7 +255,7 @@ impl Frameworks {
         );
         let signals = js_regex!(r"\b(?:signal|model|linkedSignal)\s*(?:<[^>]*>)?\s*\(");
         Frameworks {
-            vue: cells.test(text) && js_regex!(r"\b(?:watch\w*|whenever|\w+Watch)\s*\(").test(text),
+            vue: cells.test(text) && calls_a_watcher(text),
             react: js_regex!(r"\buse(?:Layout|Insertion)?Effect\s*\(").test(text) && js_regex!(r"\buseState\b").test(text),
             angular: js_regex!(r"\b(?:effect|toObservable)\s*\(").test(text) && signals.test(text),
         }
@@ -264,7 +265,6 @@ impl Frameworks {
 struct Reader<'i, 't> {
     index: &'i Index<'t>,
     uses: Frameworks,
-    sources: LookupMap<&'t str, &'t str>,
     declared: Declared<'t>,
     pending: Vec<Pending<'t>>,
     /// The names of routers by the scopes that declare them.
@@ -280,8 +280,8 @@ pub fn read<'t>(index: &Index<'t>, template: &[TemplateStatement<'t>]) -> CellFa
     if !uses.vue && !uses.react && !uses.angular {
         return CellFacts::default();
     }
-    let (sources, declared, routers) = (import_sources(index), Declared::default(), LookupMap::new());
-    let mut reader = Reader { index, uses, sources, declared, routers, pending: Vec::new(), writes: Vec::new(), triggers: Vec::new() };
+    let (declared, routers) = (Declared::default(), LookupMap::new());
+    let mut reader = Reader { index, uses, declared, routers, pending: Vec::new(), writes: Vec::new(), triggers: Vec::new() };
     reader.read_declarations();
     if reader.declared.scopes.is_empty() {
         return CellFacts::default();
@@ -306,11 +306,11 @@ pub fn read<'t>(index: &Index<'t>, template: &[TemplateStatement<'t>]) -> CellFa
 impl<'t> Reader<'_, 't> {
     /// Whether a name is imported from a framework. One that nothing imports may be there without.
     fn is_from(&self, name: &str, is_framework: fn(&str) -> bool, without: bool) -> bool {
-        self.sources.get(name).map_or(without, |source| is_framework(source))
+        self.index.import_sources().get(name).map_or(without, |source| is_framework(source))
     }
 
     fn is_from_vue(&self, name: &str) -> bool {
-        self.is_from(name, is_of_vue, true)
+        is_from_vue(self.index, name)
     }
 
     fn read_declarations(&mut self) {
@@ -426,7 +426,7 @@ impl<'t> Reader<'_, 't> {
         let method = callee.text_of(f.property).unwrap_or_default();
         let object = callee.child(f.object);
         let name = object.filter(|object| object.is(k.identifier)).map(Node::text);
-        let own = object.filter(|object| object.is(k.member_expression) && object.child_of(f.object, k.this).is_some());
+        let own = object.and_then(own_member);
         if self.uses.angular && method == "subscribe" && self.is_from("toObservable", |source| source == "@angular/core/rxjs-interop", false) {
             self.read_subscription(call, first);
         } else if self.uses.react && name == Some("React") && REACT_EFFECT.contains(&method) {
@@ -435,7 +435,7 @@ impl<'t> Reader<'_, 't> {
             }
         } else if let Some(own) = own.filter(|_| self.uses.angular && matches!(method, "set" | "update")) {
             // `this.clubId.set(7)`, `this.picked.update((all) => …)`
-            let signal = owner_class(call).and_then(|class| self.declared.named(class, own.text_of(f.property).unwrap_or_default()));
+            let signal = owner_class(call).and_then(|class| self.declared.named(class, own));
             let target = signal.filter(|signal| signal.kind == CellKind::Signal).map(|signal| (signal.key.clone(), signal.name));
             self.write(target, call, method == "set" && is_switched_off(&given));
         } else if let Some(name) = name.filter(|_| self.uses.vue && matches!(method, "push" | "replace")) {
@@ -463,8 +463,7 @@ impl<'t> Reader<'_, 't> {
     fn read_named_call(&mut self, call: Node<'t>, name: &'t str, given: &[Node<'t>]) {
         let (first, second, options) = (given.first().copied(), given.get(1).copied(), given.get(2).copied());
         if self.uses.react {
-            let mut scopes = around(call).filter(|around| is_scope(*around));
-            let state = scopes.find_map(|scope| self.declared.of_scope(scope).find(|cell| cell.setter == Some(name)));
+            let state = scopes_at(call).find_map(|scope| self.declared.of_scope(scope).find(|cell| cell.setter == Some(name)));
             self.write(state.map(|state| (state.key.clone(), name)), call, is_switched_off(given));
         }
         if self.uses.vue && VUE_WATCH.contains(&name) && self.is_from_vue(name) && given.len() >= 2 {
@@ -511,7 +510,7 @@ impl<'t> Reader<'_, 't> {
                     _ => false,
                 };
                 if is_changed && !(cell.opaque && is_below) {
-                    let path = cell_path(&cell.key, &steps_path(target.steps.iter().map(|step| step.as_deref()), target.mutated)).into();
+                    let path = cell_path(&cell.key, &target_path(target)).into();
                     self.writes.push(Write { cell: path, node: None, line: statement.line, spelling: cell.name.into(), falsy: target.falsy });
                 }
             }
@@ -529,24 +528,18 @@ impl<'t> Reader<'_, 't> {
     /// Each callback that a write runs is a function of its own.
     fn facts(self) -> CellFacts<'t> {
         let meeting = WritesMeeting::new(&self.writes);
-        let mut names: Vec<(Node, String)> = Vec::new();
+        let mut held: Vec<(Node, &str)> = Vec::new();
         let mut places: LookupMap<usize, usize> = LookupMap::new();
         for trigger in &self.triggers {
             let Some(callback) = trigger.runs.node.filter(|callback| self.is_written(&meeting, trigger, *callback)) else { continue };
-            let place = *places.entry(callback.index()).or_insert(names.len());
-            let name = held_name(trigger.hook, callback);
-            if place == names.len() {
-                names.push((callback, name));
-            } else {
-                names[place].1 = name;
+            let place = *places.entry(callback.index()).or_insert(held.len());
+            if place == held.len() {
+                held.push((callback, trigger.hook));
             }
+            held[place].1 = trigger.hook;
         }
         let mut facts = CellFacts::default();
-        for (callback, name) in names {
-            let count = facts.counts.entry(name.clone()).or_insert(0);
-            *count += 1;
-            facts.held.insert(callback.index(), numbered(name, *count).into());
-        }
+        held.into_iter().for_each(|(callback, hook)| facts.hold(hook, callback));
         let is_kept = |trigger: &Trigger| match trigger.runs.node {
             Some(callback) => !trigger.cells.is_empty() && facts.held.contains_key(&callback.index()),
             None => trigger.runs.callee.is_some() && (!trigger.cells.is_empty() || trigger.immediate),
@@ -606,16 +599,14 @@ fn observed_signal<'t>(index: &Index<'t>, call: Node<'t>, class: Node<'t>) -> Op
     let (k, f) = (kinds(), fields());
     let source = subscribe_chain(call)?;
     let mut root = source.root;
-    if root.is(k.member_expression) && root.child_of(f.object, k.this).is_some() {
-        let name = root.text_of(f.property);
-        let mut members = index.below(class, k.public_field_definition).chain(index.below(class, k.field_definition));
-        root = members.find(|field| field_name(*field) == name)?.child(f.value)?;
+    if let Some(name) = own_member(root) {
+        root = fields_in(index, class).find(|field| field_name(*field) == Some(name))?.child(f.value)?;
     }
     if !root.is(k.call_expression) || root.text_of(f.function) != Some("toObservable") {
         return None;
     }
-    let signal = first_argument(root).filter(|signal| signal.is(k.member_expression) && signal.child_of(f.object, k.this).is_some())?;
-    Some((signal.text_of(f.property).filter(|name| !name.is_empty())?, source))
+    let signal = first_argument(root).and_then(own_member).filter(|name| !name.is_empty())?;
+    Some((signal, source))
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@
 use js_regex::{js_regex, mask};
 use lookup::LookupSet;
 
+use crate::reactive_cells::parts::{is_falsy, MUTATORS};
 use crate::records::Text;
 
 /// A name that a statement of a template changes, and the members below it.
@@ -17,10 +18,6 @@ pub struct TemplateTarget<'t> {
     pub mutated: bool,
     pub falsy: bool,
 }
-
-/// Methods that change what they are called on.
-// port: src/extractors/plugins/javascript/template-targets.ts#MUTATORS@baff4d3d707a
-const MUTATORS: [&str; 13] = ["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear"];
 
 /// The names that an expression writes, but for those that the template binds around it and the parameters of its own functions.
 // port: src/extractors/plugins/javascript/template-targets.ts#templateTargets@596910016c89
@@ -48,10 +45,10 @@ pub fn template_targets<'n>(expression: &str, bound: &LookupSet<&str>) -> Vec<Te
         let mut target = |steps, mutated, falsy| targets.push(TemplateTarget { root: root.to_string().into(), steps, mutated, falsy });
         if let Some(assign) = js_regex!(r"^\s*(?:[-+*/%&|^]|\*\*|<<|>>>?|&&|\|\||\?\?)?=(?![=>])").exec(behind, 0) {
             let right = model::trim(plain[found.end() + assign.end()..].split(';').next().unwrap_or_default());
-            target(steps, false, js_regex!(r#"^(?:false|null|undefined|''|""|``|0)$"#).test(right));
+            target(steps, false, is_falsy(right));
         } else if js_regex!(r"^\s*(?:\+\+|--)").test(behind) || js_regex!(r"(?:^|[;,({=:?!&|])\s*(?:\+\+|--)\s*$").test(&blank[..found.start()]) {
             target(steps, false, false);
-        } else if steps.last().is_some_and(|last| last.as_deref().is_some_and(|name| MUTATORS.contains(&name))) && js_regex!(r"^\s*\(").test(behind) {
+        } else if matches!(steps.last(), Some(Some(last)) if MUTATORS.contains(&&**last)) && js_regex!(r"^\s*\(").test(behind) {
             steps.pop();
             target(steps, true, false);
         }

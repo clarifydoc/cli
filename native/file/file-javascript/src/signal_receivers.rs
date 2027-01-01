@@ -1,5 +1,6 @@
 //! Signals of Angular that a call reads its receiver from.
 
+use crate::held_functions::field_name;
 use crate::shared::node_helpers::first_given;
 use file_tree::Node;
 use js_regex::js_regex;
@@ -30,7 +31,7 @@ fn signal_receiver_type<'t>(read: Node<'t>) -> Option<InjectedType<'t>> {
     field.child_of(f.object, k.this)?;
     let name = field.text_of(f.property).filter(|name| !name.is_empty())?;
     let body = read.around().find(|around| around.is(k.class_body))?;
-    let is_named = |member: &Node<'t>| member.child(f.name).or_else(|| member.child(f.property)).is_some_and(|word| word.text() == name);
+    let is_named = |member: &Node<'t>| field_name(*member).is_some_and(|word| word.text() == name);
     let member = body.named_children().find(|member| member.is_one_of(&[k.public_field_definition, k.field_definition]) && is_named(member))?;
     annotated_signal(member.child(f.type_name)).or_else(|| created_signal(member.child(f.value)))
 }

@@ -17,21 +17,26 @@ use crate::syntax::{fields, kinds, Steps};
 type Builders<'t> = LookupSet<&'t str>;
 
 /// A call in a chain: its name and what it is given.
+#[derive(Clone, Copy)]
 struct Step<'t> {
     name: &'t str,
-    args: Vec<Node<'t>>,
+    call: Node<'t>,
 }
 
 impl<'t> Step<'t> {
-    fn of(name: &'t str, call: Node<'t>) -> Self {
-        Step { name, args: given(call).collect() }
+    fn args(self) -> impl Iterator<Item = Node<'t>> {
+        given(self.call)
     }
 
-    fn first_arg(&self) -> Option<Node<'t>> {
-        self.args.first().copied()
+    fn first_arg(self) -> Option<Node<'t>> {
+        first_given(self.call)
     }
 
-    fn is_one_of(&self, names: &[&str]) -> bool {
+    fn first_object(self) -> Option<Node<'t>> {
+        self.first_arg().filter(|arg| arg.is(kinds().object))
+    }
+
+    fn is_one_of(self, names: &[&str]) -> bool {
         names.contains(&self.name)
     }
 }
@@ -168,7 +173,7 @@ fn chain_of<'t>(node: Node<'t>, builders: &Builders) -> Option<Vec<Step<'t>>> {
     let mut node = node;
     while node.is(kinds().call_expression) {
         let member = called_member(node)?;
-        steps.push(Step::of(property_name(member), node));
+        steps.push(Step { name: property_name(member), call: node });
         let object = member.child(fields().object)?;
         if object.is(kinds().identifier) && builders.contains(object.text()) {
             steps.reverse();
@@ -208,6 +213,11 @@ fn entries<'t>(object: Node<'t>) -> impl Iterator<Item = (Node<'t>, Node<'t>)> {
     pairs.filter_map(|pair| Some((pair.child(fields().key)?, pair.child(fields().value)?)))
 }
 
+/// The items of what is a list.
+fn items_of(list: Option<Node<'_>>) -> impl Iterator<Item = Node<'_>> {
+    list.filter(|list| list.is(kinds().array)).into_iter().flat_map(Node::named_children)
+}
+
 fn union(types: Vec<Text>) -> Option<String> {
     (!types.is_empty()).then(|| types.join(" | "))
 }
@@ -230,13 +240,10 @@ impl<'n, 't> Reader<'n, 't> {
     ///
     // port: src/extractors/plugins/javascript/zod-schemas.ts#ZodReader.field@69089d373898
     fn field(&mut self, node: Node<'t>, owner: &str) -> Field<'t> {
-        let Some(mut steps) = (!node.is(kinds().identifier)).then(|| chain_of(node, self.builders)).flatten() else {
-            return named_schema(node);
-        };
-        let rest = steps.split_off(1);
-        let Some(head) = steps.first() else { return Field::unknown() };
+        let steps = chain_of(node, self.builders);
+        let Some((&head, rest)) = steps.as_deref().and_then(<[Step]>::split_first) else { return named_schema(node) };
         match self.dialect {
-            Dialect::Joi | Dialect::Yup => return self.joi_field(head, &rest, owner),
+            Dialect::Joi | Dialect::Yup => return self.joi_field(head, rest, owner),
             Dialect::Typebox => return self.typebox_field(head, owner),
             Dialect::Zod => {}
         }
@@ -265,7 +272,7 @@ impl<'n, 't> Reader<'n, 't> {
     /// TypeBox. A field is needed unless `Optional` stands around it.
     ///
     // port: src/extractors/plugins/javascript/zod-schemas.ts#ZodReader.typeboxField@c614c0f92603
-    fn typebox_field(&mut self, head: &Step<'t>, owner: &str) -> Field<'t> {
+    fn typebox_field(&mut self, head: Step<'t>, owner: &str) -> Field<'t> {
         let first = head.first_arg();
         Field::needed(match head.name {
             "Optional" => return Field { of: self.type_of(first, owner), optional: true },
@@ -277,11 +284,10 @@ impl<'n, 't> Reader<'n, 't> {
             "Literal" => first.and_then(literal_of).unwrap_or("unknown".into()),
             "Array" => format!("{}[]", self.type_of(first, owner)).into(),
             "Union" => {
-                let parts = first.filter(|list| list.is(kinds().array)).into_iter().flat_map(Node::named_children);
-                let parts = parts.map(|part| self.field(part, owner).of).collect();
+                let parts = items_of(first).map(|part| self.field(part, owner).of).collect();
                 union(parts).map_or("unknown".into(), Text::Owned)
             }
-            "Record" => format!("Record<string, {}>", self.type_of(head.args.last().copied(), owner)).into(),
+            "Record" => format!("Record<string, {}>", self.type_of(head.args().last(), owner)).into(),
             "Object" => self.object_type(first, owner).unwrap_or("unknown".into()),
             _ => "unknown".into(),
         })
@@ -290,23 +296,22 @@ impl<'n, 't> Reader<'n, 't> {
     /// Joi and yup. A field can be left out unless it is said to be needed.
     ///
     // port: src/extractors/plugins/javascript/zod-schemas.ts#ZodReader.joiField@5aee6813d6ae
-    fn joi_field(&mut self, head: &Step<'t>, rest: &[Step<'t>], owner: &str) -> Field<'t> {
-        let first_of = |name: &str| rest.iter().find(|step| step.name == name);
-        let mut allowed: Vec<Text> = std::iter::once(head)
+    fn joi_field(&mut self, head: Step<'t>, rest: &[Step<'t>], owner: &str) -> Field<'t> {
+        let first_of = |names: &[&str]| rest.iter().find(|step| step.is_one_of(names)).and_then(|step| step.first_arg());
+        let mut allowed: Vec<Text> = std::iter::once(&head)
             .chain(rest)
             .filter(|step| step.is_one_of(&["valid", "only", "equal"]))
-            .flat_map(|step| step.args.iter().filter_map(|arg| literal_of(*arg)))
+            .flat_map(|step| step.args())
+            .filter_map(literal_of)
             .collect();
-        let lists = rest.iter().filter(|step| step.name == "oneOf").filter_map(Step::first_arg).filter(|list| list.is(kinds().array));
-        allowed.extend(lists.flat_map(Node::named_children).filter_map(literal_of));
+        allowed.extend(rest.iter().filter(|step| step.name == "oneOf").flat_map(|step| items_of(step.first_arg())).filter_map(literal_of));
         let mut of: Text = if let Some(values) = union(allowed) {
             values.into()
         } else if head.name == "array" {
-            let items = first_of("items").or_else(|| first_of("of")).and_then(Step::first_arg).or(head.first_arg());
+            let items = first_of(&["items"]).or_else(|| first_of(&["of"])).or(head.first_arg());
             format!("{}[]", self.type_of(items, owner)).into()
         } else if head.name == "object" {
-            let own = head.first_arg().filter(|arg| arg.is(kinds().object));
-            let object = own.or_else(|| rest.iter().find(|step| step.is_one_of(&["keys", "shape"])).and_then(Step::first_arg));
+            let object = head.first_object().or_else(|| first_of(&["keys", "shape"]));
             self.object_type(object, owner).unwrap_or("Record<string, unknown>".into())
         } else {
             match head.name {
@@ -318,7 +323,7 @@ impl<'n, 't> Reader<'n, 't> {
             }
             .into()
         };
-        let allows_null = |step: &Step| step.name == "allow" && step.args.iter().any(|arg| arg.is(kinds().null));
+        let allows_null = |step: &Step| step.name == "allow" && step.args().any(|arg| arg.is(kinds().null));
         if rest.iter().any(|step| step.name == "nullable" || allows_null(step)) {
             of = format!("{of} | null").into();
         }
@@ -326,7 +331,7 @@ impl<'n, 't> Reader<'n, 't> {
     }
 
     // port: src/extractors/plugins/javascript/zod-schemas.ts#ZodReader.headType@1f68a00baa81
-    fn zod_type(&mut self, head: &Step<'t>, owner: &str) -> Text<'t> {
+    fn zod_type(&mut self, head: Step<'t>, owner: &str) -> Text<'t> {
         let first = head.first_arg();
         match head.name {
             "string" | "uuid" | "email" | "url" | "cuid" => "string".into(),
@@ -338,11 +343,11 @@ impl<'n, 't> Reader<'n, 't> {
                 value => value.map_or("unknown", Node::text).into(),
             },
             "enum" => {
-                let values = first.filter(|list| list.is(kinds().array)).into_iter().flat_map(Node::named_children);
-                union(values.filter(|value| value.is(kinds().string)).map(quoted).collect()).map_or("string".into(), Text::Owned)
+                let values = items_of(first).filter(|value| value.is(kinds().string)).map(quoted);
+                union(values.collect()).map_or("string".into(), Text::Owned)
             }
             "array" => format!("{}[]", self.type_of(first, owner)).into(),
-            "record" => format!("Record<string, {}>", self.type_of(head.args.last().copied(), owner)).into(),
+            "record" => format!("Record<string, {}>", self.type_of(head.args().last(), owner)).into(),
             "object" => self.object_type(first, owner).unwrap_or("unknown".into()),
             _ => "unknown".into(),
         }
@@ -436,7 +441,7 @@ fn named_schema(node: Node) -> Field {
 fn object_literal_of<'t>(value: Node<'t>, builders: &Builders, dialect: Dialect) -> Option<Node<'t>> {
     let chain = chain_of(value, builders)?;
     let head = chain.first().filter(|head| head.name == if dialect == Dialect::Typebox { "Object" } else { "object" })?;
-    let later = |name: &str| chain.iter().find(|step| step.name == name).and_then(Step::first_arg);
+    let later = |name: &str| chain.iter().find(|step| step.name == name).and_then(|step| step.first_arg());
     let object = head.first_arg().or_else(|| match dialect {
         Dialect::Joi => later("keys"),
         Dialect::Yup => later("shape"),
@@ -537,17 +542,17 @@ fn column_of<'t>(name: &'t str, value: Node<'t>) -> Option<Column<'t>> {
     while let Some(call) = next.filter(|node| node.is(kinds().call_expression)) {
         let function = call.child(fields().function)?;
         if function.is(kinds().identifier) {
-            steps.push(Step::of(function.text(), call));
+            steps.push(Step { name: function.text(), call });
             break;
         }
         let member = called_member(call)?;
-        steps.push(Step::of(property_name(member), call));
+        steps.push(Step { name: property_name(member), call });
         // In `t.text()` the maker hangs off the parameter of the table's function.
         next = member.child(fields().object).filter(|object| !object.is(kinds().identifier));
     }
     let made = steps.pop()?;
     let has = |names: &[&str]| steps.iter().any(|step| step.is_one_of(names));
-    let options = made.args.iter().find(|arg| arg.is(kinds().object)).map_or("", |options| options.text());
+    let options = made.args().find(|arg| arg.is(kinds().object)).map_or("", |options| options.text());
     let is_serial = made.is_one_of(&["serial", "smallserial", "bigserial"]);
     let mut of = Text::Borrowed(match made.name {
         "text" | "varchar" | "char" | "uuid" | "citext" | "inet" | "cidr" | "macaddr" | "macaddr8" | "numeric" | "decimal" | "time" | "interval"
@@ -621,8 +626,7 @@ fn drizzle_table(declarator: Node<'_>) -> Option<(&str, Node<'_>)> {
 ///
 // port: src/extractors/plugins/javascript/zod-schemas.ts#maskKeys@8a294fe1413c
 fn masked<'t>(step: &Step<'t>) -> LookupSet<&'t str> {
-    let object = step.first_arg().filter(|object| object.is(kinds().object));
-    let pairs = object.into_iter().flat_map(Node::named_children).filter(|child| child.is(kinds().pair));
+    let pairs = step.first_object().into_iter().flat_map(Node::named_children).filter(|child| child.is(kinds().pair));
     pairs.filter_map(|pair| pair.child(fields().key)).map(plain_key).collect()
 }
 
@@ -675,7 +679,7 @@ fn factory_call<'t>(declarator: Node<'t>) -> Option<(Node<'t>, Vec<Step<'t>>)> {
     let mut call = declarator.child_of(fields().value, kinds().call_expression)?;
     while call.child_of(fields().function, kinds().identifier).is_none() {
         let member = called_member(call)?;
-        rest.push(Step::of(property_name(member), call));
+        rest.push(Step { name: property_name(member), call });
         call = member.child_of(fields().object, kinds().call_expression)?;
     }
     rest.reverse();
@@ -725,7 +729,7 @@ fn table_fields<'t>(
             "partial" => all.iter_mut().for_each(|field| field.is_required = None),
             "required" => all.iter_mut().for_each(|field| field.is_required = Some(true)),
             "extend" => {
-                for (key, value) in step.first_arg().filter(|object| object.is(kinds().object)).into_iter().flat_map(entries) {
+                for (key, value) in step.first_object().into_iter().flat_map(entries) {
                     let key = plain_key(key);
                     let field = reader.field(value, &format!("{name}_{key}")).property(key.into());
                     all.retain(|field| field.name != key);

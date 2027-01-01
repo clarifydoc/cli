@@ -8,6 +8,7 @@ use lookup::LookupSet;
 
 use crate::block_scope::{closure_function_names, is_function_value, NameSet};
 use crate::index::{Index, Names};
+use crate::shared::node_helpers::is_function;
 use crate::syntax::{fields, kinds, Steps};
 
 /// What opens a scope: the calls in it are not those of what stands around it.
@@ -32,16 +33,7 @@ pub fn runs_for_the_outer(node: Node) -> bool {
 ///
 // port: src/extractors/shared/call-graph.ts#isFunctionLike@4a84baf7585e
 fn takes_parameters(node: Node) -> bool {
-    let k = kinds();
-    node.is_one_of(&[
-        k.arrow_function,
-        k.function_expression,
-        k.generator_function,
-        k.function_declaration,
-        k.generator_function_declaration,
-        k.method_definition,
-        k.catch_clause,
-    ])
+    is_function(node) || node.is(kinds().catch_clause)
 }
 
 /// Whether a node can bind names.

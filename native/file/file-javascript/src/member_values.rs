@@ -11,9 +11,11 @@ use crate::block_scope::{bound_by_parameter_at, module_binding_at};
 use crate::dispatch_maps::{dispatch_map_entries, is_named_value};
 use crate::held_functions::{held_function, holds_no_callback, may_be_assigned};
 use crate::index::Index;
-use crate::node_utils::{is_capital, is_name};
+use crate::node_utils::{is_capital, is_name, key_word};
 use crate::records::Text;
-use crate::shared::node_helpers::{declarators, declared_by, declares_variables, first_argument, is_function_expression, unquoted, unwrap_expression};
+use crate::shared::node_helpers::{
+    declarators, declared_by, declares_variables, first_argument, is_function_declaration, is_function_expression, unwrap_expression,
+};
 use crate::syntax::{fields, kinds, Steps};
 use crate::wrapped_functions::wrapped_function;
 
@@ -108,7 +110,7 @@ pub fn block_declarations<'t>(index: &Index<'t>) -> BlockDeclarations<'t> {
                 for declarator in declarators(declaration) {
                     declarator.text_of(f.name).map(|name| declared.values.entry((block.index(), name)).or_insert(declarator));
                 }
-            } else if declaration.is_one_of(&[k.function_declaration, k.generator_function_declaration]) {
+            } else if is_function_declaration(declaration) {
                 declaration.text_of(f.name).map(|name| declared.functions.insert((block.index(), name)));
             }
         }
@@ -174,7 +176,7 @@ fn array_map_entry<'t>(index: &Index<'t>, member: Node<'t>) -> Option<ArrayMapEn
         return is_function.then(|| ArrayMapEntry { name: name.into(), node: member, key: name.into() });
     }
     let key = member.child(f.key).filter(|key| member.is(k.pair) && key.is_one_of(&[k.property_identifier, k.string]))?;
-    let key = if key.is(k.string) { unquoted(key.text()) } else { key.text() };
+    let key = key_word(key);
     let node = unwrap_expression(member.child(f.value)).filter(|_| is_name(key) && !holds_no_callback(key))?;
     let text = node.text();
     let is_function = || {

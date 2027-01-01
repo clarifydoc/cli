@@ -62,11 +62,11 @@ fn behind(text: &str, at: usize) -> usize {
             }
             Open::Quote(_) => {}
             Open::Group(depth) => match byte {
-                b'\'' | b'"' | b'`' => {
+                _ if is_quote(byte) => {
                     around.push(open);
                     open = Open::Quote(byte);
                 }
-                b'(' | b'[' | b'{' => *depth += 1,
+                _ if opens(byte) => *depth += 1,
                 b')' | b']' | b'}' => {
                     *depth -= 1;
                     ends = *depth == 0;

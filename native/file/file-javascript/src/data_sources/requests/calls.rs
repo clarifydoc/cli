@@ -7,7 +7,7 @@ use super::bodies::body_of;
 use super::clients::is_named;
 use super::descriptors::{conditional_method_param, options_method, states_no_method};
 use super::receivers::{is_client, is_client_chain, is_client_instance, is_collection, is_declared, is_global, is_root, is_verb};
-use super::{literal_string, resolve_url_arg, Requested, ResolvedUrl, HTTP_VERBS};
+use super::{literal_string, request, resolve_url_arg, Requested, ResolvedUrl, HTTP_VERBS};
 use crate::data_sources::stores::{
     direct_receiver, ds, expected_for, is_http_root, jquery_shorthand_verb, looks_like_url, member_root, names_source_symbol, reads_for, unbound_this_hole,
     url_shaped,
@@ -17,7 +17,7 @@ use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::{DataSource, Text};
 use crate::routes::verb_call::{classify_verb_call, VerbCallKind};
-use crate::shared::node_helpers::strip_quotes;
+use crate::shared::node_helpers::{arguments_of, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The keys of a request as they are written, each before the one that it would stand behind.
@@ -103,7 +103,7 @@ pub fn http_request<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec<
     let (k, f) = (kinds(), fields());
     let (Some(name), Some(callee)) = (asked.name.as_deref().filter(|_| is_named(asked)), asked.callee) else { return Requested::No };
     let call = asked.call;
-    let jquery = jquery_shorthand_verb(Some(callee), name);
+    let jquery = jquery_shorthand_verb(callee, name);
     let is_short = jquery.is_some();
     if !is_http_root(name) && !is_verb(name) && !is_short || call.parent().is_some_and(|parent| parent.is(k.decorator)) {
         return Requested::No;
@@ -111,9 +111,8 @@ pub fn http_request<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec<
     if !is_short && classify_verb_call(index, call) == VerbCallKind::Route {
         return Requested::No;
     }
-    let given = call.child(f.arguments);
-    let mut first = given.and_then(|given| given.child_at(1));
-    let positional: Vec<Node> = given.into_iter().flat_map(Node::named_children).filter(|given| !given.is(k.comment)).collect();
+    let mut first = call.child(f.arguments).and_then(|given| given.child_at(1));
+    let positional: Vec<Node> = arguments_of(call).collect();
     let sender = Sender::of(index, asked, callee, name, positional.first().copied(), jquery);
     let mut verb: Text = sender.jquery.map_or_else(|| name.to_owned().into(), Text::from);
     // `http.request("POST", url)`: the verb comes first.
@@ -159,14 +158,9 @@ pub fn http_request<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec<
     let Some(is_open) = is_sent(index, &sender, &address, first) else { return Requested::No };
     let request_body = body_of(index, &verb, &positional, first);
     sources.push(ds(DataSource {
-        kind: "api-call",
-        name: verb,
         this_unbound: unbound_this_hole(call, &address.url, &address.alternatives),
         target_choice: address.choice && !address.alternatives.is_empty(),
-        target: Some(address.url),
         target_alternatives: address.alternatives,
-        line: index.line(call),
-        column: Some(index.column(call)),
         base_env: address.base_env.filter(|base| !base.is_empty()),
         client: sender.client(index),
         target_confidence: Some(address.confidence).filter(|confidence| *confidence == "AMBIGUOUS"),
@@ -176,7 +170,7 @@ pub fn http_request<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec<
         response_reads: reads_for(call, name),
         expected_response_fields: expected_for(index, call, name),
         order: ORDER.to_vec(),
-        ..DataSource::default()
+        ..request(index, call, verb, Some(address.url))
     }));
     Requested::Row
 }

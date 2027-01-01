@@ -16,7 +16,10 @@ use lookup::{LookupMap, LookupSet};
 use crate::index::{HeldName, Index, NamesFunction};
 use crate::node_utils::{is_name, key_text};
 use crate::records::{Call, Function, FunctionProp, Keyed, Text};
-use crate::shared::node_helpers::{declared_by, declares_variables, first_argument, is_function, is_function_expression, unquoted, unwrap_expression};
+use crate::shared::node_helpers::{
+    declarations_around, declared_by, declared_variables, first_argument, is_function, is_function_declaration, is_function_expression, parameter_list,
+    unquoted, unwrap_expression,
+};
 use crate::syntax::{fields, kinds, Steps};
 
 #[derive(Clone, Copy)]
@@ -24,6 +27,7 @@ pub struct ImportedBinding<'t> {
     pub imported: &'t str,
     pub source: &'t str,
 }
+
 #[derive(Clone)]
 pub struct LibraryObjectMember<'t> {
     pub method: Text<'t>,
@@ -31,10 +35,12 @@ pub struct LibraryObjectMember<'t> {
     pub node: Node<'t>,
     pub option: Text<'t>,
 }
+
 pub struct LibraryObject<'t> {
     pub holder: Text<'t>,
     pub members: Vec<LibraryObjectMember<'t>>,
 }
+
 /// A member of an object of a library, and the function that it runs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryMethod<'t> {
@@ -361,8 +367,7 @@ fn imported_member_name<'t>(index: &Index<'t>, member: Node<'t>) -> Option<Text<
 
 /// Whether a function has a parameter of this name.
 fn takes_name<'t>(index: &Index<'t>, function: Node<'t>, name: &str) -> bool {
-    let f = fields();
-    is_function(function) && function.child(f.parameters).or_else(|| function.child(f.parameter)).is_some_and(|list| binds_name(index, list, name))
+    is_function(function) && parameter_list(function).is_some_and(|list| binds_name(index, list, name))
 }
 
 /// What a pattern binds, each name with the member that it reads: `{ mutate, mutateAsync: go }`.
@@ -530,10 +535,10 @@ pub fn library_bound_name<'t>(index: &Index<'t>, site: Node<'t>) -> Option<Text<
                 continue;
             }
             let Some(declared) = declared_by(statement) else { continue };
-            if declared.is_one_of(&[k.function_declaration, k.generator_function_declaration, k.class_declaration]) && declared.text_of(f.name) == Some(name) {
+            if (is_function_declaration(declared) || declared.is(k.class_declaration)) && declared.text_of(f.name) == Some(name) {
                 return None;
             }
-            for declarator in declarators(declared) {
+            for declarator in declared_variables(declared) {
                 let Some(target) = declarator.child(f.name) else { continue };
                 if let Some((pattern, built)) = destructured_call(index, declarator) {
                     if let Some((_, key)) = pattern_members(pattern).into_iter().find(|(local, _)| *local == name) {
@@ -550,11 +555,6 @@ pub fn library_bound_name<'t>(index: &Index<'t>, site: Node<'t>) -> Option<Text<
     None
 }
 
-/// The variables of a declaration, none where it is something else.
-fn declarators(declared: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    Some(declared).filter(|declared| declares_variables(*declared)).into_iter().flat_map(crate::shared::node_helpers::declarators)
-}
-
 /// The object of a library that a name of the markup is: what the nearest block around it declares under the name.
 ///
 // port: src/extractors/plugins/javascript/library-callbacks.ts#libraryObjectAt@5ced1278576b
@@ -565,13 +565,10 @@ pub fn library_object_at<'t>(
     held_name: HeldName<'_, 't>,
     names_function: NamesFunction<'_, 't>,
 ) -> Option<Vec<LibraryObjectMember<'t>>> {
-    let k = kinds();
     if !index.library_factory() {
         return None;
     }
-    let blocks = site.around().filter(|around| around.is_one_of(&[k.statement_block, k.program]));
-    let mut declared = blocks.flat_map(Node::named_children).filter_map(declared_by).flat_map(declarators);
-    let declarator = declared.find(|declarator| declarator.text_of(fields().name) == Some(name))?;
+    let declarator = declarations_around(site).flat_map(declared_variables).find(|declarator| declarator.text_of(fields().name) == Some(name))?;
     library_object_members(index, declarator, held_name, names_function).map(|object| object.members)
 }
 
@@ -619,8 +616,8 @@ pub fn library_object_props<'t>(bindings: &[FunctionProp<'t>], members_of: &dyn 
 ///
 // port: src/extractors/plugins/javascript/library-callbacks.ts#derivedMemberKeys@b8ce8fa980a5
 pub fn derived_member_keys<'t>(local: &str, method: &str) -> Vec<Text<'t>> {
-    let last = method.split_once('.').map(|(_, last)| last);
-    last.map_or_else(Vec::new, |last| vec![format!("{local}.{method}").into(), format!("{local}.{last}").into()])
+    let Some((_, last)) = method.split_once('.') else { return Vec::new() };
+    vec![format!("{local}.{method}").into(), format!("{local}.{last}").into()]
 }
 
 /// The name that an expression begins with: `table` of `table.getHeaderGroups()`.
@@ -705,15 +702,14 @@ pub fn derived_object_at<'t>(
     if !index.library_factory() {
         return None;
     }
-    let mut site = site;
-    let mut name = name.to_string();
+    let (mut site, mut name) = (site, name);
     loop {
         let iteration = site.around().take(HOPS).filter_map(iteration_of).find(|iteration| iteration.parameter == name)?;
         let object = library_object_at(index, iteration.call, iteration.root, held_name, names_function);
         if object.is_some() {
             return object;
         }
-        (site, name) = (iteration.call, iteration.root.to_string());
+        (site, name) = (iteration.call, iteration.root);
     }
 }
 

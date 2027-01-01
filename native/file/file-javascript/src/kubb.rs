@@ -56,9 +56,12 @@ fn output_of<'t>(plugin: Node<'t>, root: &str) -> Option<GeneratedOutput<'t>> {
     let (k, f) = (kinds(), fields());
     let (kind, usual) = written_by(plugin.text_of(f.function).filter(|_| plugin.is(k.call_expression))?)?;
     let options = first_given(plugin).filter(|options| options.is(k.object));
-    let output = options.and_then(|options| pairs_of(options).into_iter().find(|(key, _)| key == "output"));
-    let folder = output.and_then(|(_, output)| path_of(output));
+    let folder = options.and_then(|options| value_of(options, "output")).and_then(path_of);
     Some(GeneratedOutput { dir: join_path(root, folder.as_deref().unwrap_or(usual)).into(), kind })
+}
+
+fn value_of<'t>(object: Node<'t>, key: &str) -> Option<Node<'t>> {
+    pairs_of(object).into_iter().find(|(name, _)| name == key).map(|(_, value)| value)
 }
 
 /// What a plugin writes, and the folder it takes if it is told none.
@@ -79,7 +82,7 @@ fn path_of<'t>(node: Node<'t>) -> Option<Text<'t>> {
     if !node.is(kinds().object) {
         return plain_string(Some(node));
     }
-    plain_string(pairs_of(node).into_iter().find(|(key, _)| key == "path").map(|(_, path)| path))
+    plain_string(value_of(node, "path"))
 }
 
 // port: src/extractors/plugins/javascript/kubb.ts#joinPath@1261fc5eb8d9

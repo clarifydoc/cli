@@ -17,10 +17,11 @@ use file_core::Source;
 use file_program::Statement;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
+use model::trim;
 
 use crate::index::Index;
 use crate::records::{Analysis, Class, EntityRelation, Property, SchemaOp, Text};
-use crate::shared::entities::logical_lines;
+use crate::shared::entities::{items, logical_lines, match_bracket};
 
 #[derive(Default)]
 pub struct Entities<'t> {
@@ -63,6 +64,29 @@ pub fn extract_entities<'t>(index: &Index<'t>, analysis: &Analysis<'t>) -> Entit
         supabase::extract(index, &mut found);
     }
     found
+}
+
+/// A text from one of its brackets to the one that closes it, or to the end.
+///
+// port: src/extractors/plugins/javascript/entities.ts#JavaScriptEntityExtractor.balancedBlock@e0c63616e923
+fn balanced_block(text: &str, open: usize) -> &str {
+    match_bracket(text, open).map_or(&text[open..], |close| &text[open..=close])
+}
+
+/// The names in an object without its braces, each with what stands behind its colon.
+fn named_values(object: &str) -> impl Iterator<Item = (&str, &str)> {
+    items(object).into_iter().filter_map(|part| {
+        let found = js_regex!(r#"^["'`]?([A-Za-z_$][\w$]*)["'`]?\s*:\s*([^]*)$"#).exec(trim(part), 0)?;
+        Some((found.get(1)?, found.get(2)?))
+    })
+}
+
+/// A name with a small first letter.
+///
+// port: src/extractors/plugins/javascript/entities.ts#JavaScriptEntityExtractor.lcFirst@f8d9eca643c0
+fn lc_first<'t>(name: &str) -> Text<'t> {
+    let mut letters = name.chars();
+    letters.next().map_or_else(String::new, |first| first.to_lowercase().chain(letters).collect()).into()
 }
 
 /// Whether a text has a sign that one of the mappers leaves.

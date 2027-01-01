@@ -1,6 +1,5 @@
 //! Who listens to a stream that an injected service holds.
 
-use crate::shared::node_helpers::first_argument;
 use std::rc::Rc;
 
 use file_tree::Node;
@@ -8,12 +7,13 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use super::parts::{
-    callback_of, field_name, fields_of, has_call, import_sources, in_constructor, injected_locals, is_of_framework, member_types, owner_class, pipe_source,
-    subscribe_chain, Source,
+    callback_of, field_name, fields_of, has_call, in_constructor, injected_locals, is_of_framework, member_types, owner_class, pipe_source, subscribe_chain,
+    Source,
 };
 use super::{CellFacts, SubjectListener};
 use crate::index::Index;
 use crate::records::{Keyed, Text};
+use crate::shared::node_helpers::{first_argument, own_member};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A member that another one shows, and the service that holds it, if it is not of the class itself.
@@ -40,12 +40,6 @@ pub fn exposed_member(value: Node<'_>, in_constructor: bool) -> Option<Exposed<'
     }
     let via = if holder.is(k.identifier) { in_constructor.then(|| holder.text()) } else { own_member(holder) }?;
     Some(Exposed { observes, via: Some(via) })
-}
-
-/// The name in `this.name`.
-fn own_member(node: Node<'_>) -> Option<&str> {
-    let is_own = node.is(kinds().member_expression) && node.child_of(fields().object, kinds().this).is_some();
-    node.text_of(fields().property).filter(|_| is_own)
 }
 
 /// The members that a class gives a value: its fields, what its constructor assigns, and the getters with one answer. The
@@ -110,7 +104,6 @@ impl<'t> Class<'t> {
 
 struct Listeners<'i, 't> {
     index: &'i Index<'t>,
-    sources: LookupMap<&'t str, &'t str>,
     declared: LookupSet<&'t str>,
     classes: LookupMap<usize, Rc<Class<'t>>>,
     found: Vec<SubjectListener<'t>>,
@@ -126,7 +119,7 @@ impl<'t> Listeners<'_, 't> {
         let known = self.class(class);
         let Some((via, field)) = known.origin(source.root, at) else { return };
         let Some(of) = known.types.get(via) else { return };
-        let is_foreign = self.sources.get(&**of).map_or(!self.declared.contains(&**of), |source| is_of_framework(source));
+        let is_foreign = self.index.import_sources().get(&**of).map_or(!self.declared.contains(&**of), |source| is_of_framework(source));
         if !is_foreign {
             let callbacks = source.callbacks.into_iter().map(|callback| (callback, "pipe")).chain(last.map(|last| (last, "subscribe")));
             self.found.extend(callbacks.map(|(callback, hook)| SubjectListener { callback, hook, via, field, at, class, pending_member }));
@@ -192,7 +185,7 @@ pub fn add_listeners<'t>(index: &Index<'t>, facts: &mut CellFacts<'t>) {
     }
     let classes = index.of_kinds(&[k.class_declaration, k.abstract_class_declaration]);
     let declared = classes.iter().map(|class| class.text_of(fields().name).unwrap_or_default()).collect();
-    let mut listeners = Listeners { index, sources: import_sources(index), declared, classes: LookupMap::new(), found: Vec::new() };
+    let mut listeners = Listeners { index, declared, classes: LookupMap::new(), found: Vec::new() };
     if text.contains(".subscribe(") {
         listeners.read_services();
     }

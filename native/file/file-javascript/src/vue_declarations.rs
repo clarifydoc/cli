@@ -1,8 +1,9 @@
 //! What a component of Vue says of itself: the props it takes, the events it emits, its mixins and its name.
 
-use crate::node_utils::{each_once, is_name};
 use js_regex::{dynamic, js_regex};
 use model::{outside, trim, Hidden};
+
+use crate::node_utils::{each_once, is_name};
 
 /// What a script declares. One that declares nothing of a kind has None there, and not an empty list.
 #[derive(Default)]

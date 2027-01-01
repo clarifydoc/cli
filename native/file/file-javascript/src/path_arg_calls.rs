@@ -3,7 +3,6 @@
 //! The function that is called builds its request from the address it is given. Its own request then has a hole, and the
 //! linker puts the text of each of these calls there.
 
-use crate::node_utils::is_member_path;
 use std::cell::OnceCell;
 
 use file_core::docs::one_spaced;
@@ -12,6 +11,7 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use crate::index::Index;
+use crate::node_utils::{each_once, is_member_path};
 use crate::records::{PathCall, Text};
 use crate::shared::node_helpers::{arguments_of, declarators, declared_by, declares_variables, enclosing_function_node, param_names, strip_quotes, unquoted};
 use crate::syntax::{fields, kinds, Steps};
@@ -199,9 +199,8 @@ impl<'t> Reader<'_, 't> {
 
     fn arguments(&self, call: Node<'t>) -> Vec<Argument<'t>> {
         let k = kinds();
-        let given: Vec<Node> = arguments_of(call).collect();
         // A parameter that is handed on is a hole, which the calls of this function fill.
-        let handed_on = if given.iter().any(|argument| argument.is(k.identifier)) { url_params_of(call) } else { Vec::new() };
+        let handed_on = if arguments_of(call).any(|argument| argument.is(k.identifier)) { url_params_of(call) } else { Vec::new() };
         let text_of = |argument: Node<'t>| {
             if argument.is(k.identifier) {
                 let name = argument.text();
@@ -209,7 +208,7 @@ impl<'t> Reader<'_, 't> {
             }
             literal_arg(argument).map(Text::Borrowed).or_else(|| self.url_member(argument))
         };
-        given.into_iter().map(|node| Argument { node, text: text_of(node), others: None }).collect()
+        arguments_of(call).map(|node| Argument { node, text: text_of(node), others: None }).collect()
     }
 
     fn declared(&self) -> &Declared<'t> {
@@ -241,13 +240,18 @@ impl<'t> Reader<'_, 't> {
         Some(filled.into())
     }
 
-    /// The text of a constant of a function that is declared before a call and nowhere else in the function.
+    /// The value of a constant of a function that is declared before a call and nowhere else in the function.
+    fn constant(&self, function: Node<'t>, call: Node<'t>, name: &str) -> Option<Node<'t>> {
+        let declarator = self.declared().only(function, name)?;
+        let is_before = declarator.constant_of == Some(function.index()) && declarator.node.start() < call.start();
+        declarator.node.child(fields().value).filter(|_| is_before)
+    }
+
+    /// The text of such a constant.
     ///
     // port: src/extractors/plugins/javascript/path-arg-calls.ts#localString@c0b4b7fe3ab5
     fn local_string(&self, function: Node<'t>, call: Node<'t>, name: &str) -> Option<&'t str> {
-        let declarator = self.declared().only(function, name)?;
-        let is_before = declarator.constant_of == Some(function.index()) && declarator.node.start() < call.start();
-        let value = declarator.node.child(fields().value).filter(|_| is_before)?;
+        let value = self.constant(function, call, name)?;
         let is_plain = value.is(kinds().string) || (value.is(kinds().template_string) && !value.text().contains("${"));
         is_plain.then(|| strip_quotes(value.text()))
     }
@@ -259,17 +263,9 @@ impl<'t> Reader<'_, 't> {
     fn choices(&self, call: Node<'t>, url: &str) -> Option<Vec<Text<'t>>> {
         let function = enclosing_function_node(call)?;
         let path = url.split('?').next().unwrap_or_default();
-        let mut names: Vec<&str> = Vec::new();
-        for hole in js_regex!(r"\$\{([A-Za-z_$][\w$]*)\}", "g").match_all(path) {
-            let name = hole.get(1).unwrap_or_default();
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        let mut found = names.into_iter().filter_map(|name| {
-            let declarator = self.declared().only(function, name)?;
-            let is_before = declarator.constant_of == Some(function.index()) && declarator.node.start() <= call.start();
-            let value = declarator.node.child_of(fields().value, kinds().ternary_expression).filter(|_| is_before)?;
+        let names = js_regex!(r"\$\{([A-Za-z_$][\w$]*)\}", "g").match_all(path).filter_map(|hole| hole.get(1));
+        let mut found = each_once(names).into_iter().filter_map(|name| {
+            let value = self.constant(function, call, name).filter(|value| value.is(kinds().ternary_expression))?;
             texts_of_choice(value).filter(|texts| texts.len() > 1).map(|texts| (name, texts))
         });
         let (name, texts) = found.next()?;
@@ -397,11 +393,7 @@ fn module_bindings<'t>(index: &Index<'t>) -> LookupSet<&'t str> {
 fn module_url_objects<'t>(index: &Index<'t>) -> LookupMap<&'t str, LookupSet<&'t str>> {
     let (k, f) = (kinds(), fields());
     let mut objects = LookupMap::new();
-    let declarations = index.tree.root().named_children().filter_map(|statement| {
-        let declared =
-            if statement.is(k.export_statement) { statement.named_children().find(|child| child.is(k.lexical_declaration)) } else { Some(statement) };
-        declared.filter(|declared| declared.is(k.lexical_declaration))
-    });
+    let declarations = index.tree.root().named_children().filter_map(declared_by).filter(|declared| declared.is(k.lexical_declaration));
     for declarator in declarations.flat_map(declarators) {
         let (Some(object), Some(name)) = (declarator.child_of(f.value, k.object), declarator.child_of(f.name, k.identifier)) else { continue };
         let mut keys = LookupSet::new();

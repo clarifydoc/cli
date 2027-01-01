@@ -1,11 +1,11 @@
 //! `<component :is="..">`: the components that such a tag can stand for.
 
-use crate::node_utils::{each_once, is_capital, is_name};
 use js_regex::js_regex;
 
-use crate::bound_listeners::{object_entries, object_literal};
+use crate::bound_listeners::object_literal;
+use crate::node_utils::{each_once, is_capital, is_name};
 use crate::records::{Analysis, SubComponent, Text};
-use crate::vue_elements::Template;
+use crate::vue_elements::{split_literal_items, Template};
 
 /// The most that one tag may stand for.
 // port: src/extractors/plugins/javascript/dynamic-components.ts#MAX_CANDIDATES@d059dd0e21cb
@@ -48,7 +48,7 @@ fn candidates_of<'s>(expression: &'s str, script: &'s str) -> Option<Vec<&'s str
         return Some(each_once([either.get(1)?, either.get(2)?]));
     }
     if let Some(table) = js_regex!(r"^([A-Za-z_$][\w$]*)\s*(?:\[[^\]]+\]|\.[A-Za-z_$][\w$]*)$").first_group(expression) {
-        let entries = object_entries(object_literal(script, table)?).into_iter().filter(|entry| !model::trim(entry).is_empty());
+        let entries = split_literal_items(object_literal(script, table)?).into_iter();
         let names = entries.map(|entry| {
             js_regex!(r#"^\s*(?:['"]?[\w$-]+['"]?|\[[^\]]+\])\s*:\s*([A-Za-z_$][\w$]*)\s*$"#)
                 .first_group(entry)

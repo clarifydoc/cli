@@ -3,13 +3,13 @@
 //! `const modal = this.modals.open(ConfirmDialog)` and `modal.componentInstance.confirmed.subscribe(…)` say in code what
 //! `(confirmed)="…"` says in a template. What the reference itself tells is one too: that the dialog is closed, or put aside.
 
-use crate::shared::node_helpers::{first_argument, is_function_expression};
 use file_tree::Node;
 use js_regex::js_regex;
 
 use crate::index::Index;
 use crate::node_utils::{is_capital, is_name};
 use crate::records::{ComponentSubscription, Text};
+use crate::shared::node_helpers::{first_argument, is_function_expression, parameter_list};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/component-subscriptions.ts#componentSubscriptions@e4b85d1e216c
@@ -82,7 +82,7 @@ fn outcome_of<'t>(index: &Index<'t>, source: Node<'t>, call: Node<'t>) -> Option
     let component = opened_component(index, member.child(f.object)?, call)?.into();
     // A callback with a parameter takes what the dialog was closed with.
     let callback = first_argument(call).filter(|callback| is_function_expression(*callback));
-    let params = callback.and_then(|callback| callback.child(f.parameters).or_else(|| callback.child(f.parameter)));
+    let params = callback.and_then(parameter_list);
     let takes_result = params.is_some_and(|params| params.is(k.identifier) || params.named_child(0).is_some());
     Some(ComponentSubscription { component, event, line: index.line(call), result: Some(result), takes_result })
 }

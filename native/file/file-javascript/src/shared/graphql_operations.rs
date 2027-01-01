@@ -23,14 +23,12 @@ pub fn extract_gql_operation_calls<'t>(index: &Index<'t>) -> Vec<DataSource<'t>>
         if js_regex!(r"\b(?:extend\s+)?type\s+(?:Query|Mutation|Subscription)\b|\bschema\s*\{").test(operation) {
             continue;
         }
-        let line = index.line_of(found.start());
-        let column = index.position(found.start()) - index.line_start(line).map_or(0, |start| index.position(start));
         requests.extend(asked_fields(operation).into_iter().map(|field| DataSource {
             kind: "api-call",
             name: "post".into(),
             target: Some(["/graphql/", &field].concat().into()),
-            line,
-            column: Some(column),
+            line: index.line_of(found.start()),
+            column: Some(index.column_at(found.start())),
             order: vec![("calls", "target")],
             ..DataSource::default()
         }));

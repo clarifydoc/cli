@@ -10,21 +10,17 @@ use super::names::{declared_param_in_scope, is_const, local_initializer};
 use super::receivers::{is_global, is_handed_to_client, is_root, is_verb};
 use super::templates::filled;
 use super::urls::{is_param_hole, Urls};
-use super::{has_prop, literal_string, object_prop_value};
+use super::{has_prop, literal_string, object_prop_value, request, short_key};
 use crate::data_sources::stores::{callee_leaf, ds, is_jquery_ajax, looks_like_url, member_root};
 use crate::index::Index;
 use crate::records::{DataSource, PathValue, Text};
-use crate::shared::node_helpers::{enclosing_function_node, first_given, has_spread, unwrap_expression};
+use crate::shared::node_helpers::{enclosing_function_node, first_given, has_spread, is_function, unwrap_expression};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The keys that only a request has beside its address.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#REQUEST_KEYS@8acb27dd77d1
 const REQUEST_KEYS: [&str; 9] = ["data", "body", "params", "queryParams", "headers", "dataType", "contentType", "traditional", "timeout"];
-
-fn short_key<'t>(object: Node<'t>, key: &str) -> Option<Node<'t>> {
-    object.named_children().find(|member| member.is(kinds().shorthand_property_identifier) && member.text() == key)
-}
 
 /// The value of a name that a constant holds, unless a parameter hides it.
 fn constant<'t>(index: &Index<'t>, name: Node<'t>) -> Option<Node<'t>> {
@@ -153,7 +149,7 @@ fn conditional_requests<'t>(index: &Index<'t>, object: Node<'t>) -> Option<[(Tex
         let url = Urls::of(index).urls_of(choice.child(arm)?, false).into_iter().next()?;
         let url = match head {
             Some(head) => {
-                let value = |name: &str| if name == head.text() { Some(url.clone()) } else { Urls::of(index).lookup(name, whole).map(|found| found.url) };
+                let value = |name: &str| if name == head.text() { Some(url.clone()) } else { Urls::of(index).url_of(name, whole) };
                 filled(whole, &value).into()
             }
             None => url,
@@ -178,7 +174,7 @@ fn handed_to<'t>(index: &Index<'t>, object: Node<'t>) -> Option<Node<'t>> {
         return None;
     }
     let name = declarator.child_of(f.name, k.identifier)?.text();
-    let opens = |around: &Node| crate::shared::node_helpers::is_function(*around) || around.is_one_of(&[k.statement_block, k.program]);
+    let opens = |around: &Node| is_function(*around) || around.is_one_of(&[k.statement_block, k.program]);
     let scope = declarator.around().find(opens)?;
     let mut calls = index.request_facts().handed(index, name).iter();
     let is_behind = |call: &&Node<'t>| call.start() > declarator.end() && scope.index() <= call.index() && call.index() < scope.end_index();
@@ -225,14 +221,7 @@ pub fn request_descriptors<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut 
     let of_callee = || callee.as_ref().filter(|callee| is_verb(callee) && object_prop_value(node, "url").is_some());
     let method = stated.filter(|verb| is_verb(verb)).or_else(|| of_callee().cloned()).map(|verb| verb.to_lowercase());
     let is_read_elsewhere = || has_prop(node, "handler") || is_of_slice(index, node);
-    let row = |name: Text<'t>, target| DataSource {
-        kind: "api-call",
-        name,
-        target: Some(target),
-        line: index.line(node),
-        column: Some(index.column(node)),
-        ..DataSource::default()
-    };
+    let row = |name, target| request(index, node, name, Some(target));
     if let Some(both) = method.is_none().then_some(node).and_then(|node| conditional_requests(index, node)) {
         if !is_read_elsewhere() {
             sources.extend(both.into_iter().map(|(verb, url)| ds(row(verb, url))));

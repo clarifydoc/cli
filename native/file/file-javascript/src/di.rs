@@ -3,6 +3,7 @@
 //! Each function reads one node and says what the source has there: a token as written, a type in the arguments of a type, a
 //! cast, or the class that is constructed. Nothing is looked up elsewhere.
 
+use crate::block_scope::is_boundary;
 use crate::node_utils::is_capital;
 use file_tree::Node;
 use lookup::LookupMap;
@@ -13,7 +14,7 @@ use crate::index::Index;
 use crate::narrowing::narrowed_type;
 use crate::per_node::PerNode;
 use crate::records::Text;
-use crate::shared::node_helpers::{declarators, declared_by, declares_variables, first_given, given, is_function_expression, strip_quotes};
+use crate::shared::node_helpers::{declarators, declared_by, declared_variables, first_given, given, is_function_expression, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A type with the token that a lookup or a decorator names. The type is empty where only a token is known.
@@ -457,11 +458,6 @@ pub fn receiver_type_of_call<'t>(index: &Index<'t>, call: Node<'t>) -> Option<In
     may_state.then(|| expression_type(receiver)).flatten()
 }
 
-/// Whether the scope of a function ends here.
-///
-// port: src/extractors/plugins/javascript/di.ts#FUNCTION_BOUNDARIES@9c5355ebcf29
-pub use crate::block_scope::is_boundary;
-
 /// The type that a `let` or a `const` of an inner block states for a name, where it stands before the call. It hides the
 /// parameter or the variable of the function that has the name too.
 ///
@@ -587,11 +583,8 @@ pub fn collect_injection_token_types<'t>(index: &Index<'t>) -> LookupMap<Text<'t
     if !index.text.contains("InjectionToken") {
         return types;
     }
-    let declarations = index.tree.root().named_children().filter_map(|statement| {
-        let declaration = declared_by(statement)?;
-        declares_variables(declaration).then_some(declaration)
-    });
-    for declarator in declarations.flat_map(declarators) {
+    let declarations = index.tree.root().named_children().filter_map(declared_by);
+    for declarator in declarations.flat_map(declared_variables) {
         let Some(name) = declarator.child_of(f.name, k.identifier) else { continue };
         let is_token = |of: Node<'t>, kind, field| of.is(kind) && of.text_of(field) == Some("InjectionToken");
         let annotated = declarator.child(f.type_name).and_then(|annotation| annotation.named_child(0)).filter(|of| is_token(*of, k.generic_type, f.name));

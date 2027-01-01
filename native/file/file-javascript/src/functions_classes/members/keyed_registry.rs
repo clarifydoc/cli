@@ -1,17 +1,16 @@
 //! Handlers that are registered under a constant, and the functions that name it.
 
-use crate::shared::node_helpers::{first_given, is_function_expression};
 use std::cell::OnceCell;
 
 use file_tree::Node;
 use lookup::LookupSet;
 
-use crate::functions_classes::origins::span_columns;
-use crate::functions_classes::reader::parse_js_arrow_or_expr;
+use crate::functions_classes::reader::{parse_js_arrow_or_expr, standing};
 use crate::index::Index;
 use crate::name_binding::declared_field;
 use crate::records::{Calls, Function, Text};
 use crate::shared::call_graph::{call_at, extract_calls};
+use crate::shared::node_helpers::{first_argument, first_given, is_function_expression};
 use crate::syntax::{fields, kinds, Steps};
 
 /// `handleThunks({ [SIGN_PLAYER]: createHandler('/players') })` and `const signPlayer = createThunk(SIGN_PLAYER)` have only the constant in
@@ -63,24 +62,13 @@ pub(super) fn extract_keyed_registry<'t>(index: &Index<'t>, functions: &mut Vec<
 /// The constants that the calls of the file are given first, where a variable holds what comes of them.
 fn creator_keys_of<'t>(index: &Index<'t>) -> LookupSet<&'t str> {
     let (k, f) = (kinds(), fields());
-    let calls = index.of(k.variable_declarator).filter_map(|declarator| declarator.child_of(f.value, k.call_expression)?.child(f.arguments));
-    let first = calls.filter_map(|arguments| arguments.named_children().find(|argument| !argument.is(k.comment)));
-    first.filter(|first| first.is(k.identifier)).map(Node::text).collect()
+    let calls = index.of(k.variable_declarator).filter_map(|declarator| declarator.child_of(f.value, k.call_expression));
+    calls.filter_map(first_argument).filter(|first| first.is(k.identifier)).map(Node::text).collect()
 }
 
 /// A function of which only its calls are known.
 fn calling<'t>(index: &Index<'t>, name: Text<'t>, node: Node<'t>, is_exported: bool, calls: Calls<'t>) -> Function<'t> {
-    let (column, end_column) = span_columns(index, node);
-    Function {
-        name,
-        is_exported,
-        calls,
-        line: index.line(node),
-        end_line: index.end_line(node),
-        column: Some(column),
-        end_column: Some(end_column),
-        ..Function::default()
-    }
+    Function { name, is_exported, calls, ..standing(index, node) }
 }
 
 #[cfg(test)]

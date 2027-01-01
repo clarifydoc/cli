@@ -1,25 +1,26 @@
 //! A class: what it extends, its methods and its fields.
 
-use crate::di::bare_type_name;
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex, units};
 use lookup::LookupSet;
 
 use super::by_field::ByField;
 use super::fields::{assigned_to_this, constructor_assignments, field_name, has_word, is_field, method_assigned_types, parameter_properties, parse_field};
+use super::own;
 use super::signatures::type_behind;
-use super::{extract_decorators, own};
 use crate::destructured_params::param_name_set;
+use crate::di::bare_type_name;
 use crate::functions_classes::bodies::{accessor_of, finish_body, typed_local_names};
-use crate::functions_classes::origins::{extract_url_templates, request_access_of, returned_segment, span_columns, url_template_record, UrlTemplateFound};
-use crate::functions_classes::reader::{extract_js_params, jsdoc_of, parse_js_arrow_or_expr, put_effects};
+use crate::functions_classes::origins::{extract_url_templates, request_access_of, returned_segment, url_template_record, UrlTemplateFound};
+use crate::functions_classes::reader::{extract_js_params, jsdoc_of, parse_js_arrow_or_expr, put_effects, standing};
 use crate::index::Index;
 use crate::jsdoc::{js_doc_implements, js_doc_is_interface, js_doc_return_type};
 use crate::member_effects::member_effects_of;
+use crate::node_utils::head_of;
 use crate::records::{Cell, Class, Flow, Function, Invoked, Keyed, Param, Property, Text};
 use crate::responses::responses_of;
 use crate::shared::call_graph::extract_calls;
-use crate::shared::node_helpers::{declarators, declares_variables, get_visibility, is_function_expression};
+use crate::shared::node_helpers::{arguments_of, declarators, declares_variables, extract_js_decorators, get_visibility, is_function_expression, parts_of};
 use crate::shared::type_parameter_bounds::type_parameter_names_of;
 use crate::syntax::{fields, kinds, Steps};
 use crate::type_binders::function_type_names;
@@ -91,7 +92,7 @@ pub fn parse_js_class<'t>(index: &Index<'t>, node: Node<'t>, is_exported: bool, 
         name: bound_name.or_else(|| node.text_of(f.name)).unwrap_or("anonymous").into(),
         extends,
         implements,
-        decorators: extract_decorators(node),
+        decorators: extract_js_decorators(node),
         methods: read.methods,
         properties: read.properties,
         is_exported,
@@ -150,7 +151,7 @@ fn arguments_of_base<'t>(body: Node<'t>) -> Vec<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let calls = body.named_children().filter(|statement| statement.is(k.expression_statement)).filter_map(|statement| statement.named_child(0));
     let call = calls.filter(|call| call.is(k.call_expression)).find(|call| call.child_of(f.function, own().super_word).is_some());
-    let arguments = call.and_then(|call| call.child(f.arguments)).into_iter().flat_map(Node::named_children).filter(|argument| !argument.is(k.comment));
+    let arguments = call.into_iter().flat_map(arguments_of);
     arguments.map(|argument| render_url_expr(Some(argument)).unwrap_or_else(|| format!("${{{}}}", argument.text()).into())).collect()
 }
 
@@ -178,6 +179,7 @@ impl<'t> Reading<'_, 't> {
     fn method(&mut self, member: Node<'t>) {
         let (index, f) = (self.index, fields());
         let name = member.text_of(f.name).unwrap_or("anonymous");
+        let is_constructor = name == "constructor";
         let doc = jsdoc_of(index, Some(member));
         let list = member.child(f.parameters);
         let params = extract_js_params(index, list, doc);
@@ -192,21 +194,15 @@ impl<'t> Reading<'_, 't> {
         }
         let addresses = url_template_record(templates, found);
         let read = finish_body(index, extract_calls(index, body, None), body, &names, &params, None);
-        let effects = member_effects_of(index, body, &params, &typed_local_names(&read.local_types), name == "constructor", None);
+        let effects = member_effects_of(index, body, &params, &typed_local_names(&read.local_types), is_constructor, None);
         let return_type = type_behind(member.child(f.return_type)).map(Text::Borrowed).or_else(|| doc.and_then(js_doc_return_type));
         let is_static = has_word(member, "static");
-        let (column, end_column) = span_columns(index, member);
-        let is_constructor = name == "constructor";
         let mut method = Function {
             name: name.into(),
             is_async: member.text().starts_with("async "),
-            decorators: extract_decorators(member),
+            decorators: extract_js_decorators(member),
             calls: read.calls,
-            line: index.line(member),
-            end_line: index.end_line(member),
             type_parameter_names: function_type_names(member),
-            column: Some(column),
-            end_column: Some(end_column),
             is_static,
             sees_outer_type_parameters: is_static.then_some(false),
             accessor: accessor_of(member),
@@ -224,7 +220,7 @@ impl<'t> Reading<'_, 't> {
             url_template_base: addresses.url_template_base,
             return_type,
             params,
-            ..Function::default()
+            ..standing(index, member)
         };
         put_effects(&mut method, effects, doc);
         self.methods.push(method);
@@ -271,7 +267,7 @@ impl<'t> Reading<'_, 't> {
             return;
         }
         let returned = || {
-            let statement = model::only(member.child(f.body)?.named_children().filter(|statement| !statement.is(k.comment)))?;
+            let statement = model::only(parts_of(member.child(f.body)?))?;
             let value = statement.named_child(0).filter(|_| statement.is(k.return_statement))?;
             let target = if value.is_one_of(&[k.as_expression, k.non_null_expression]) { value.named_child(0)? } else { value };
             target.child_of(f.object, k.this).filter(|_| target.is(k.member_expression))?;
@@ -349,7 +345,7 @@ impl<'t> Reading<'_, 't> {
                     continue;
                 }
                 // It may be a method of the base: only a field that the class itself declares is its own.
-                if has_base && !is_declared(member.split('.').next().unwrap_or_default()) {
+                if has_base && !is_declared(head_of(member)) {
                     continue;
                 }
                 let cell = Cell { name: "this".into(), member: Some(member.to_string().into()), module: false };
@@ -379,18 +375,13 @@ fn is_named_for_address(name: &str) -> bool {
 /// declaration.
 fn abstract_method<'t>(index: &Index<'t>, member: Node<'t>) -> Function<'t> {
     let f = fields();
-    let (column, end_column) = span_columns(index, member);
     Function {
         name: member.text_of(f.name).unwrap_or("anonymous").into(),
         params: extract_js_params(index, member.child(f.parameters), None),
         return_type: type_behind(member.child(f.return_type)).map(Text::Borrowed),
-        line: index.line(member),
-        end_line: index.end_line(member),
-        column: Some(column),
-        end_column: Some(end_column),
         is_abstract: true,
         type_parameter_names: function_type_names(member),
-        ..Function::default()
+        ..standing(index, member)
     }
 }
 

@@ -7,6 +7,7 @@ use lookup::{LookupMap, LookupSet};
 use model::{is_space, split_top_level, trim, Split};
 
 use crate::index::Index;
+use crate::node_utils::each_once;
 use crate::records::Text;
 use crate::shared::node_helpers::unquoted;
 
@@ -46,9 +47,7 @@ pub fn extract_path_references<'t>(index: &Index<'t>) -> Vec<Text<'t>> {
     if ["import(", "require(", "path"].into_iter().any(|word| text.contains(word)) {
         paths.extend(computed_loads(text).into_iter().map(Text::Owned));
     }
-    let mut known: LookupSet<Text> = LookupSet::new();
-    paths.retain(|path| known.insert(path.clone()));
-    paths
+    each_once(paths)
 }
 
 /// `QUOTED_RE`: a string in any quotes, on one line.
@@ -79,12 +78,7 @@ fn template_paths(text: &str) -> Vec<String> {
     let is_script = |path: &str| js_regex!(r"^(?:<rootDir>\/|\.{1,2}\/|\/)?[\w@$\-.][\w@$\-./]*\.(?:[cm]?[jt]sx?|vue|svelte)$").test(path);
     let mut paths = Vec::new();
     for template in js_regex!(r"`([^`\n]*)`", "g").match_all(text).filter_map(|found| found.get(1)) {
-        let mut names: Vec<&str> = Vec::new();
-        for name in holes().match_all(template).map(|hole| group(&hole, 1)) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
+        let names = each_once(holes().match_all(template).map(|hole| group(&hole, 1)));
         // What it looks like is asked before the values are filled in: it has no other places, and ends as a script does.
         if names.is_empty() || names.iter().any(|name| !values.contains_key(name)) || !is_script(&holes().replace(template, "x")) {
             continue;

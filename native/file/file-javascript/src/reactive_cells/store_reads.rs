@@ -2,7 +2,6 @@
 //! the store as it is written (`useClubStore`), and the path below the store.
 
 use std::cell::RefCell;
-use std::rc::Rc;
 
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
@@ -11,13 +10,14 @@ use lookup::{LookupMap, LookupSet};
 use super::component::{each_source, pattern_name};
 use super::options::is_falsy_write;
 use super::parts::{
-    callback_of, chain_of, getter_of, import_sources, is_deep, is_from_vue, is_object_of, is_option, is_scope, is_truthy_only, read_path, scope_of, steps_path,
-    whole, MUTATORS, VUE_EFFECT, VUE_WATCH,
+    callback_of, called_locals, calls_a_watcher, chain_of, getter_of, is_deep, is_from_vue, is_object_of, is_option, is_truthy_only, read_path, scope_of,
+    scopes_at, steps_path, whole, MUTATORS, VUE_EFFECT, VUE_WATCH,
 };
 use super::{CellFacts, StoreTrigger, StoreValue, TemplateStatement};
 use crate::index::Index;
+use crate::node_utils::add_new;
 use crate::records::StoreRead;
-use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted, without_quote_marks, written_target};
+use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, nth_parameter, unquoted, without_quote_marks, written_target};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What stands for the store of Vuex, which no name of the project can be. Its paths begin at the root state.
@@ -65,15 +65,6 @@ enum Local<'t> {
     Derived(Vec<StoreRead<'t>>),
 }
 
-/// Adds the reads that are not there yet.
-fn add_reads<'t>(all: &mut Vec<StoreRead<'t>>, more: impl IntoIterator<Item = StoreRead<'t>>) {
-    for read in more {
-        if !all.contains(&read) {
-            all.push(read);
-        }
-    }
-}
-
 /// The key a getter of Vuex is asked for by, in `getters.total` or `getters['clubs/total']`.
 pub fn getter_key(getters: Node<'_>) -> Option<&str> {
     let (k, f) = (kinds(), fields());
@@ -94,20 +85,18 @@ fn vuex_getter_key(store: Node<'_>) -> Option<&str> {
 
 struct Stores<'i, 't> {
     index: &'i Index<'t>,
-    sources: LookupMap<&'t str, &'t str>,
-    locals: LookupMap<usize, LookupMap<&'t str, Rc<Local<'t>>>>,
+    locals: LookupMap<usize, LookupMap<&'t str, Local<'t>>>,
     /// Whether the file has a function or variable, for each name that was asked for.
     declares: RefCell<LookupMap<&'t str, bool>>,
 }
 
 impl<'t> Stores<'_, 't> {
     fn declare(&mut self, at: Node<'t>, name: &'t str, local: Local<'t>) {
-        self.locals.entry(scope_of(self.index, at).index()).or_default().insert(name, Rc::new(local));
+        self.locals.entry(scope_of(self.index, at).index()).or_default().insert(name, local);
     }
 
     fn resolve(&self, name: Node<'t>) -> Option<&Local<'t>> {
-        let scopes = std::iter::once(name).chain(name.ancestors()).filter(|around| is_scope(*around));
-        scopes.filter_map(|scope| self.locals.get(&scope.index())).find_map(|names| names.get(name.text())).map(|local| &**local)
+        scopes_at(name).filter_map(|scope| self.locals.get(&scope.index())).find_map(|names| names.get(name.text()))
     }
 
     /// The composable of the project that is called: one that is imported from there, or one that Nuxt finds by its name.
@@ -115,7 +104,7 @@ impl<'t> Stores<'_, 't> {
     // port: src/extractors/plugins/javascript/store-reads.ts#COMPOSABLE@a26b65ba93e9
     fn composable(&self, callee: Option<Node<'t>>) -> Option<&'t str> {
         let name = callee.filter(|callee| callee.is(kinds().identifier)).map(Node::text).filter(|name| js_regex!(r"^use[A-Z][\w$]*$").test(*name))?;
-        let is_known = match self.sources.get(name) {
+        let is_known = match self.index.import_sources().get(name) {
             Some(source) => is_of_project(source),
             None => !is_built_in(name) && !*self.declares.borrow_mut().entry(name).or_insert_with(|| declares_name(self.index.text, name)),
         };
@@ -135,7 +124,7 @@ impl<'t> Stores<'_, 't> {
         let callee = expression.child(f.function).filter(|_| expression.is(k.call_expression))?;
         let name = (callee.is(k.identifier) && arguments_of(expression).count() <= 1).then(|| callee.text());
         match name {
-            Some("useStore") if self.sources.get("useStore") == Some(&"vuex") => Some(VUEX),
+            Some("useStore") if self.index.import_sources().get("useStore") == Some(&"vuex") => Some(VUEX),
             Some(name) if is_store_factory(name) => Some(name),
             _ => self.composable(Some(callee)),
         }
@@ -151,7 +140,7 @@ impl<'t> Stores<'_, 't> {
             let local = Some(node).filter(|node| node.is(k.identifier)).and_then(|name| self.resolve(name));
             let factory = match local {
                 Some(Local::Derived(of)) => {
-                    add_reads(&mut reads, of.iter().cloned());
+                    add_new(&mut reads, of.iter().cloned());
                     continue;
                 }
                 Some(Local::Member(factory, member)) => {
@@ -159,7 +148,7 @@ impl<'t> Stores<'_, 't> {
                     let read = read_path(node);
                     if let ["value", rest @ ..] = read.path.as_slice() {
                         let path: Vec<&str> = std::iter::once(*member).chain(rest.iter().copied()).collect();
-                        add_reads(&mut reads, store_read(factory, &path, read.deep || rest.is_empty() && !read.returned));
+                        add_new(&mut reads, store_read(factory, &path, read.deep || rest.is_empty() && !read.returned));
                     }
                     continue;
                 }
@@ -171,11 +160,11 @@ impl<'t> Stores<'_, 't> {
                 }
             };
             if let Some(key) = vuex_getter_key(node).filter(|_| factory == VUEX && node.is(k.identifier)) {
-                add_reads(&mut reads, [StoreRead { factory: VUEX.into(), path: format!("{GETTER_READ}{key}").into() }]);
+                add_new(&mut reads, [StoreRead { factory: VUEX.into(), path: format!("{GETTER_READ}{key}").into() }]);
                 continue;
             }
             let read = read_path(node);
-            add_reads(&mut reads, store_read(factory, &read.path, read.deep || !read.returned));
+            add_new(&mut reads, store_read(factory, &read.path, read.deep || !read.returned));
         }
         reads
     }
@@ -187,17 +176,17 @@ impl<'t> Stores<'_, 't> {
         for node in each_source(source) {
             if node.is(k.identifier) {
                 match self.resolve(node) {
-                    Some(Local::Store(factory)) => add_reads(&mut reads, [StoreRead { factory: (*factory).into(), path: "*".into() }]),
+                    Some(Local::Store(factory)) => add_new(&mut reads, [StoreRead { factory: (*factory).into(), path: "*".into() }]),
                     Some(Local::Member(factory, member)) => {
-                        add_reads(&mut reads, [StoreRead { factory: (*factory).into(), path: (*member).into() }]);
+                        add_new(&mut reads, [StoreRead { factory: (*factory).into(), path: (*member).into() }]);
                     }
-                    Some(Local::Derived(of)) => add_reads(&mut reads, of.iter().cloned()),
+                    Some(Local::Derived(of)) => add_new(&mut reads, of.iter().cloned()),
                     None => {}
                 }
             } else if is_function_expression(node) {
-                add_reads(&mut reads, self.reads_of(node.child(fields().body)));
+                add_new(&mut reads, self.reads_of(node.child(fields().body)));
             } else if node.is(k.member_expression) {
-                add_reads(&mut reads, self.reads_of(Some(node)).into_iter().map(all_below));
+                add_new(&mut reads, self.reads_of(Some(node)).into_iter().map(all_below));
             }
         }
         reads
@@ -209,28 +198,27 @@ impl<'t> Stores<'_, 't> {
         let calls = self.index.of(k.call_expression).filter(|call| call.text_of(f.function) == Some("storeToRefs"));
         // What is given to `storeToRefs` is a store, whatever builds it.
         let given_to_refs: LookupSet<&str> = calls.filter_map(|call| first_argument(call)).filter(|given| given.is(k.identifier)).map(Node::text).collect();
-        for local in self.index.of(k.variable_declarator) {
-            let (Some(name), Some(value)) = (local.child(f.name), local.child_of(f.value, k.call_expression)) else { continue };
+        for (bound, value) in called_locals(self.index) {
             let callee = value.child(f.function);
             let hook = callee.filter(|callee| callee.is(k.identifier)).map(Node::text).unwrap_or_default();
             let given: Vec<Node> = arguments_of(value).collect();
             let first = given.first().copied();
-            if name.is(k.identifier) {
-                let name = name.text();
+            if bound.is(k.identifier) {
+                let name = bound.text();
                 let unnamed = Some(hook).filter(|hook| given_to_refs.contains(name) && !hook.is_empty() && given.len() <= 1);
                 if let Some(factory) = self.factory(Some(value)).or(unnamed) {
-                    self.declare(local, name, Local::Store(factory));
-                } else if hook == "computed" && is_from_vue(&self.sources, hook) {
+                    self.declare(bound, name, Local::Store(factory));
+                } else if hook == "computed" && is_from_vue(self.index, hook) {
                     let reads = self.reads_of(getter_of(first));
                     if !reads.is_empty() {
-                        self.declare(local, name, Local::Derived(reads));
+                        self.declare(bound, name, Local::Derived(reads));
                     }
                 } else if let ("toRef", [store, member]) = (hook, given.as_slice()) {
                     if let Some(factory) = self.factory(Some(*store)).filter(|_| member.is(k.string)) {
-                        self.declare(local, name, Local::Member(factory, unquoted(member.text())));
+                        self.declare(bound, name, Local::Member(factory, unquoted(member.text())));
                     }
                 }
-            } else if name.is(k.object_pattern) {
+            } else if bound.is(k.object_pattern) {
                 // `const { total, load } = useClubs()`: each name is a member of what the composable answers.
                 let factory = if hook == "storeToRefs" {
                     self.factory(first).filter(|_| given.len() == 1)
@@ -238,12 +226,12 @@ impl<'t> Stores<'_, 't> {
                     self.composable(callee).filter(|_| !is_store_factory(hook))
                 };
                 let Some(factory) = factory else { continue };
-                for member in name.named_children() {
+                for member in bound.named_children() {
                     let preset = member.child_of(f.left, k.shorthand_property_identifier_pattern).filter(|_| member.is(k.object_assignment_pattern));
                     let named = pattern_name(member).or(preset.map(|name| (name.text(), Some(name.text()))));
                     let Some((name, key)) = named else { continue };
                     if let Some(member) = key.filter(|key| !key.is_empty()) {
-                        self.declare(local, name, Local::Member(factory, member));
+                        self.declare(bound, name, Local::Member(factory, member));
                     }
                 }
             }
@@ -282,14 +270,14 @@ pub fn add_store_watchers<'t>(index: &Index<'t>, facts: &mut CellFacts<'t>, temp
     if !has_composables && !js_regex!(r"Store\b|storeToRefs").test(text) {
         return;
     }
-    let mut stores = Stores { index, sources: import_sources(index), locals: LookupMap::new(), declares: RefCell::default() };
+    let mut stores = Stores { index, locals: LookupMap::new(), declares: RefCell::default() };
     stores.read_declarations();
     facts.store_writes = store_writes_of(index, &mut stores, template);
-    if !js_regex!(r"\b(?:watch\w*|whenever|\w+Watch)\s*\(").test(text) || stores.locals.is_empty() {
+    if !calls_a_watcher(text) || stores.locals.is_empty() {
         return;
     }
     for call in index.of(k.call_expression) {
-        let hook = call.child_of(f.function, k.identifier).map(Node::text).filter(|hook| is_from_vue(&stores.sources, hook));
+        let hook = call.child_of(f.function, k.identifier).map(Node::text).filter(|hook| is_from_vue(index, hook));
         let Some(hook) = hook else { continue };
         let given: Vec<Node> = arguments_of(call).collect();
         let (first, options) = (given.first().copied(), given.get(2).copied());
@@ -324,9 +312,7 @@ fn store_writes_of<'t>(index: &Index<'t>, stores: &mut Stores<'_, 't>, template:
         let callee = call.child_of(f.function, k.member_expression).filter(|callee| callee.text_of(f.property) == Some("$patch"));
         let Some(factory) = callee.and_then(|callee| stores.factory(callee.child(f.object))) else { continue };
         let Some(change) = first_argument(call).filter(|given| is_function_expression(*given)) else { continue };
-        let first = change.child(f.parameters).and_then(|parameters| parameters.named_child(0)).or(change.child(f.parameter));
-        let name = first.and_then(|first| if first.is(k.required_parameter) { first.child(f.pattern) } else { Some(first) });
-        if let Some(name) = name.filter(|name| name.is(k.identifier)) {
+        if let Some(name) = nth_parameter(change, 0).filter(|name| name.is(k.identifier)) {
             stores.declare(name, name.text(), Local::Store(factory));
         }
     }
@@ -374,7 +360,7 @@ fn store_writes_of<'t>(index: &Index<'t>, stores: &mut Stores<'_, 't>, template:
         for target in &statement.targets {
             let Some(local) = top.get(&*target.root) else { continue };
             let below = target.steps.iter().map(Option::as_deref);
-            let (factory, steps) = match &**local {
+            let (factory, steps) = match local {
                 Local::Store(factory) => (*factory, below.collect()),
                 Local::Member(factory, member) => (*factory, std::iter::once(Some(*member)).chain(below).collect::<Vec<_>>()),
                 Local::Derived(_) => continue,

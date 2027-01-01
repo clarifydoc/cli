@@ -3,6 +3,8 @@
 //! It is only said where the file has another function of that name. The lines and the wrappers around functions let one guess
 //! which of several a call means; the scopes of the tree say it. In a bundle every scope uses the same few letters again.
 
+use crate::mentions::is_name_sign;
+use crate::node_utils::key_word;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -17,7 +19,7 @@ use crate::di::is_class_like;
 use crate::index::Index;
 use crate::per_node::PerNode;
 use crate::records::{Call, Span};
-use crate::shared::node_helpers::{given, unquoted};
+use crate::shared::node_helpers::given;
 use crate::syntax::{fields, kinds, kinds_where, Steps};
 use crate::wrapped_functions::{handler_of, wrapped_callee_name, wrapped_function};
 
@@ -108,7 +110,7 @@ fn held_as<'t>(function: Node<'t>) -> Vec<(&'t str, Member<'t>)> {
     let (k, f) = (kinds(), fields());
     let of_object = |object: Option<Node<'t>>, key: Option<Node<'t>>| {
         let key = key.filter(|key| key.is_one_of(&[k.property_identifier, k.string]))?;
-        let name = if key.is(k.string) { unquoted(key.text()) } else { key.text() };
+        let name = key_word(key);
         let holder = object.filter(|object| !name.is_empty() && object.is(k.object)).and_then(object_holder)?;
         Some((name, Member { function, holder }))
     };
@@ -350,7 +352,7 @@ fn loads_elsewhere<'t>(index: &Index<'t>, value: Node<'t>, members: &[Member<'t>
 
 /// The words of a text.
 fn words_of(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !model::is_word(c) && c != '$').filter(|word| !word.is_empty())
+    text.split(|c| !is_name_sign(c)).filter(|word| !word.is_empty())
 }
 
 /// Whether the call whose result a binding holds names what may lead back to a member of the file: the name itself

@@ -1,6 +1,5 @@
 //! The walk that finds functions and classes, and one function of it.
 
-use crate::shared::node_helpers::{declares_variables, given, is_function_expression, unwrap_expression};
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupSet;
@@ -13,13 +12,13 @@ use crate::destructured_params::param_name_set;
 use crate::di::{injection_of, Injection};
 use crate::functions_classes::bodies::{accessor_of, composable_getter_of, composable_locals, finish_body, handed_back, typed_local_names};
 use crate::functions_classes::members::{
-    add_other_classes, add_other_functions, collect_js_class_like, component_factory_object, extract_call_argument_members, extract_decorators,
-    extract_namespace_functions, extract_store_call_actions, extract_vue_options_members, factory_object, function_object_returned, namespace_of,
-    object_assign_args, pinia_store_function, returned_object, type_behind,
+    add_other_classes, add_other_functions, collect_js_class_like, component_factory_object, extract_call_argument_members, extract_namespace_functions,
+    extract_store_call_actions, extract_vue_options_members, factory_object, function_object_returned, namespace_of, object_assign_args, pinia_store_function,
+    returned_object, type_behind,
 };
 use crate::functions_classes::origins::{
-    action_key_name, block_scope_of, extract_url_templates, object_key_name, pinia_store_of, request_access_of, type_parameter_bound, url_template_record,
-    vue_component_options, UrlTemplateFound,
+    action_key_name, block_scope_of, extract_url_templates, object_key_name, pinia_store_of, request_access_of, span_columns, type_parameter_bound,
+    url_template_record, vue_component_options, UrlTemplateFound,
 };
 use crate::iife_locals::iife_local;
 use crate::index::{Index, Skip};
@@ -30,6 +29,7 @@ use crate::node_utils::{is_composable, is_member_path, is_name};
 use crate::records::{Call, Class, Function, Param, Returned, Text};
 use crate::responses::responses_of;
 use crate::shared::call_graph::extract_calls;
+use crate::shared::node_helpers::{declares_variables, extract_js_decorators, given, is_function_expression, key_node, parameter_list, unwrap_expression};
 use crate::syntax::{fields, kinds, Steps};
 use crate::type_binders::function_type_names;
 use crate::wrapped_functions::{exported_function, handler_of, nested_handler_of, wrapped_callee_name, wrapped_function};
@@ -427,13 +427,8 @@ impl<'t> Reader<'_, '_, 't> {
 
 /// A function of which nothing is known but where it stands.
 pub fn standing<'t>(index: &Index<'t>, node: Node<'t>) -> Function<'t> {
-    Function {
-        line: index.line(node),
-        end_line: index.end_line(node),
-        column: Some(index.column(node)),
-        end_column: Some(index.end_column(node)),
-        ..Function::default()
-    }
+    let (column, end_column) = span_columns(index, node);
+    Function { line: index.line(node), end_line: index.end_line(node), column: Some(column), end_column: Some(end_column), ..Function::default() }
 }
 
 /// The type that a function returns: as it is written, or as the comment above it says it.
@@ -450,7 +445,7 @@ pub fn parse_js_function<'t>(index: &Index<'t>, node: Node<'t>, is_exported: boo
     let function = Function {
         name: name.into(),
         is_exported,
-        decorators: extract_decorators(node),
+        decorators: extract_js_decorators(node),
         iife_local: iife_local(index, node, name),
         local_to: anonymous_holder(index, node, name),
         accessor: accessor_of(node),
@@ -475,14 +470,14 @@ pub fn parse_js_arrow_or_expr<'t>(index: &Index<'t>, name: Text<'t>, node: Node<
     let named = declarator.filter(|declarator| declarator.text_of(f.name) == Some(&*name));
     let function = Function {
         is_exported,
-        decorators: declaration.map(|declaration| extract_decorators(declaration)).unwrap_or_default(),
+        decorators: declaration.map(extract_js_decorators).unwrap_or_default(),
         iife_local: named.is_some_and(|declarator| iife_local(index, declarator, &name)),
         local_to: named.and_then(|declarator| anonymous_holder(index, declarator, &name)),
         name,
         ..standing(index, node)
     };
     // `club => …` has one name, and no list.
-    let params = extract_js_params(index, node.child(f.parameters).or_else(|| node.child(f.parameter)), doc);
+    let params = extract_js_params(index, parameter_list(node), doc);
     read_whole(index, function, node, node.child(f.body).or(Some(node)), params, doc, skip)
 }
 
@@ -558,9 +553,8 @@ pub fn extract_object_members<'t>(
     let (k, f) = (kinds(), fields());
     let written = prefix.filter(|prefix| !prefix.is_empty());
     let named = |key: &str| written.map_or_else(|| key.to_string(), |prefix| [prefix, ".", key].concat());
-    let key_of = |member: Node<'t>| member.child(if member.is(k.pair) { f.key } else { f.name });
     let siblings: Option<LookupSet<Text>> = written.filter(|_| this_is_object).map(|_| {
-        let keys = object.named_children().filter_map(|member| object_key_name(key_of(member)));
+        let keys = object.named_children().filter_map(|member| object_key_name(key_node(member)));
         keys.filter(|key| !key.is_empty()).collect()
     });
     let own_this = |function: &mut Function<'t>| {
@@ -578,7 +572,7 @@ pub fn extract_object_members<'t>(
         name.filter(|name| !name.is_empty())
     };
     for member in object.named_children().filter(|member| member.is_one_of(&[k.pair, k.method_definition])) {
-        let Some(key) = key_name(key_of(member)) else { continue };
+        let Some(key) = key_name(key_node(member)) else { continue };
         let name = named(&key);
         if member.is(k.method_definition) {
             let mut function = parse_js_function(index, member, is_exported);

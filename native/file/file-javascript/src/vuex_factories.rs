@@ -12,8 +12,10 @@ use model::Writer;
 
 use crate::functions_classes::members::object_assign_args;
 use crate::index::Index;
+use crate::node_utils::each_once;
+use crate::reactive_cells::parts::option_key;
 use crate::records::{Column, Keyed, Shape, ShapeEntry, ShapeFunction, StoreShapes, Text};
-use crate::shared::node_helpers::{arguments_of, declarators, declares_variables, given, is_function_expression, unquoted};
+use crate::shared::node_helpers::{arguments_of, declarators, declares_variables, given, is_function, is_function_expression};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The deepest expression that is kept.
@@ -144,20 +146,15 @@ impl<'t> Reader<'_, 't> {
         if names.is_empty() {
             return;
         }
-        let mut once: Vec<Text<'t>> = Vec::new();
-        for name in self.shapes.spreads.get(table).cloned().unwrap_or_default().into_iter().chain(names) {
-            if !once.contains(&name) {
-                once.push(name);
-            }
-        }
-        self.shapes.spreads.set(table, once);
+        let known = self.shapes.spreads.get(table).cloned().unwrap_or_default();
+        self.shapes.spreads.set(table, each_once(known.into_iter().chain(names)));
     }
 
     /// The tables that stand in the objects of modules: `{ namespaced: true, actions: { ...clubActions } }`.
     fn sections(&mut self) {
         let (k, f) = (kinds(), fields());
         for pair in self.index.of(k.pair) {
-            let Some(section) = key_name(pair.child(f.key)).filter(|key| is_section(key)) else { continue };
+            let Some(section) = option_key(pair.child(f.key)).filter(|key| is_section(key)) else { continue };
             let (Some(module), Some(value)) = (pair.parent().filter(|around| around.is(k.object)), pair.child(f.value)) else { continue };
             if (value.is(k.object) || !object_assign_args(Some(value)).is_empty()) && is_module(module) {
                 self.spread(section, if value.is(k.object) { spread_names(value) } else { merged_action_names(value) });
@@ -294,25 +291,12 @@ fn unwrapped(node: Node<'_>) -> Option<Node<'_>> {
     Some(node)
 }
 
-// port: src/extractors/plugins/javascript/vuex-factories.ts#FUNCTION_TYPES@9780072c94b7
-fn is_function(node: Node<'_>) -> bool {
-    let k = kinds();
-    node.is_one_of(&[
-        k.arrow_function,
-        k.function_expression,
-        k.function_declaration,
-        k.generator_function,
-        k.generator_function_declaration,
-        k.method_definition,
-    ])
-}
-
 /// Whether an object says `namespaced: true`.
 ///
 // port: src/extractors/plugins/javascript/vuex-factories.ts#declaresNamespaced@b7cb0103a920
 fn is_namespaced(object: Node<'_>) -> bool {
     let (k, f) = (kinds(), fields());
-    let says_so = |pair: Node| pair.is(k.pair) && key_name(pair.child(f.key)) == Some("namespaced") && pair.child_of(f.value, k.true_word).is_some();
+    let says_so = |pair: Node| pair.is(k.pair) && option_key(pair.child(f.key)) == Some("namespaced") && pair.child_of(f.value, k.true_word).is_some();
     object.named_children().any(says_so)
 }
 
@@ -322,7 +306,7 @@ fn is_namespaced(object: Node<'_>) -> bool {
 fn is_module(object: Node<'_>) -> bool {
     let (k, f) = (kinds(), fields());
     let is_part = |entry: Node| {
-        let key = if entry.is(k.pair) { key_name(entry.child(f.key)) } else { entry.is(k.shorthand_property_identifier).then(|| entry.text()) };
+        let key = if entry.is(k.pair) { option_key(entry.child(f.key)) } else { entry.is(k.shorthand_property_identifier).then(|| entry.text()) };
         matches!(key, Some("namespaced" | "mutations" | "getters" | "state"))
     };
     object.named_children().any(is_part) || object.parent().is_some_and(|around| around.is(k.export_statement))
@@ -351,7 +335,7 @@ fn bind_pattern<'t>(pattern: Node<'t>, of: Shape<'t>, locals: &mut Keyed<'t, Opt
         } else if part.is(k.pair_pattern) {
             let value = part.child(f.value).and_then(|value| if value.is(k.assignment_pattern) { value.child(f.left) } else { Some(value) });
             let name = value.filter(|name| name.is(k.identifier)).map(Node::text);
-            name.zip(key_name(part.child(f.key)).filter(|key| !key.is_empty()))
+            name.zip(option_key(part.child(f.key)).filter(|key| !key.is_empty()))
         } else {
             None
         };
@@ -359,15 +343,6 @@ fn bind_pattern<'t>(pattern: Node<'t>, of: Shape<'t>, locals: &mut Keyed<'t, Opt
             locals.set(name, Some(Shape::Member(Some(Rc::clone(&of)), key.into())));
         }
     }
-}
-
-// port: src/extractors/plugins/javascript/vuex-factories.ts#keyName@cf5393679ba3
-fn key_name(key: Option<Node<'_>>) -> Option<&str> {
-    let (k, key) = (kinds(), key?);
-    if key.is(k.string) {
-        return Some(unquoted(key.text()));
-    }
-    key.is_one_of(&[k.property_identifier, k.identifier]).then(|| key.text())
 }
 
 /// An expression as it is kept.
@@ -398,7 +373,7 @@ fn shape<'t>(index: &Index<'t>, node: Option<Node<'t>>, depth: u32) -> Option<Sh
                 return Some(ShapeEntry::Spread(of(entry.named_child(0))));
             }
             let is_method = entry.is(k.method_definition);
-            let key = key_name(entry.child(if is_method { f.name } else { f.key })).filter(|key| !key.is_empty() && (is_method || entry.is(k.pair)))?;
+            let key = option_key(entry.child(if is_method { f.name } else { f.key })).filter(|key| !key.is_empty() && (is_method || entry.is(k.pair)))?;
             let value = if is_method { Some(function_at(index, entry, None)) } else { of(entry.child(f.value)) };
             Some(ShapeEntry::Key(key.into(), value))
         };

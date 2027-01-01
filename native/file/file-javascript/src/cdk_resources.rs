@@ -7,6 +7,7 @@ use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
 
+use crate::data_sources::requests::object_prop_value;
 use crate::index::Index;
 use crate::records::{DeployedEdge, DeployedResource, Text};
 use crate::shared::node_helpers::{first_given, given, plain_string, strip_quotes};
@@ -32,13 +33,6 @@ fn service_of(construct: &str) -> Option<(&'static str, &'static str, &'static s
 /// What stands behind the last point of a name.
 pub fn last_name(name: &str) -> &str {
     name.rfind('.').map_or(name, |point| &name[point + 1..])
-}
-
-// port: src/extractors/plugins/javascript/cdk-resources.ts#propOf@6f1540210fc4
-fn property<'t>(object: Option<Node<'t>>, key: &str) -> Option<Node<'t>> {
-    let (k, f) = (kinds(), fields());
-    let mut pairs = object.filter(|object| object.is(k.object))?.named_children().filter(|part| part.is(k.pair));
-    pairs.find(|pair| strip_quotes(pair.text_of(f.key).unwrap_or_default()) == key)?.child(f.value)
 }
 
 /// The variable that an expression begins with: `orders` of `orders.queueUrl`, and of `this.orders`.
@@ -69,14 +63,14 @@ impl<'t> Stack<'t> {
     fn declare(&mut self, index: &Index<'t>, holder: &'t str, value: Node<'t>) {
         let (k, f) = (kinds(), fields());
         let Some((kind, family, name)) = service_of(value.text_of(f.constructor).unwrap_or_default()) else { return };
-        let props = given(value).nth(2);
-        let name = plain_string(property(props, name)).or_else(|| plain_string(given(value).nth(1))).unwrap_or(holder.into());
-        let handler = plain_string(property(props, "handler")).filter(|handler| !handler.is_empty());
+        let props = given(value).nth(2).filter(|props| props.is(k.object));
+        let property = |key: &str| object_prop_value(props?, key);
+        let name = plain_string(property(name)).or_else(|| plain_string(given(value).nth(1))).unwrap_or(holder.into());
+        let handler = plain_string(property("handler")).filter(|handler| !handler.is_empty());
         let at = self.all.len();
         let mut made = DeployedResource { name, kind, family: Some(family), line: index.line(value), handler, ..DeployedResource::default() };
-        for pair in
-            property(props, "environment").filter(|env| env.is(k.object)).into_iter().flat_map(|env| env.named_children()).filter(|part| part.is(k.pair))
-        {
+        let environment = property("environment").filter(|environment| environment.is(k.object));
+        for pair in environment.into_iter().flat_map(Node::named_children).filter(|part| part.is(k.pair)) {
             let key: Text = strip_quotes(pair.text_of(f.key).unwrap_or_default()).into();
             let from = pair.child(f.value);
             let value = plain_string(from).unwrap_or_else(|| ["${", from.map_or("", Node::text), "}"].concat().into());
@@ -151,12 +145,7 @@ pub fn extract_cdk_resources<'t>(index: &Index<'t>) -> Vec<DeployedResource<'t>>
     for (variable, method, argument) in calls {
         let target = stack.holds(variable);
         // `worker.addEventSource(new SqsEventSource(orders))` and `goals.addSubscription(new LambdaSubscription(worker))`.
-        let is_wrapped = !is_grant(method);
-        let inner = if is_wrapped {
-            argument.and_then(|argument| if argument.is(k.new_expression) { first_given(argument) } else { Some(argument) })
-        } else {
-            argument
-        };
+        let inner = argument.and_then(|argument| if argument.is(k.new_expression) && !is_grant(method) { first_given(argument) } else { Some(argument) });
         let other = stack.holds(root_variable(inner));
         match method {
             "addEventSource" => stack.link(target, other, "event source".into()),

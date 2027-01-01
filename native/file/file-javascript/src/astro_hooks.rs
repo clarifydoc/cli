@@ -51,6 +51,6 @@ pub fn astro_preprocess<'t>(file: &File<'t>) -> Option<Outcome<'t>> {
 fn add_static_paths_call(analysis: &mut Analysis) {
     let paths = analysis.functions.iter().find(|function| function.name == "getStaticPaths");
     if let Some(line) = paths.map(|paths| paths.line) {
-        setup_function(analysis).calls.push(Call { name: "getStaticPaths".into(), line, ..Call::default() });
+        setup_function(&mut analysis.functions).calls.push(Call { name: "getStaticPaths".into(), line, ..Call::default() });
     }
 }

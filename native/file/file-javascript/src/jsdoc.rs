@@ -7,7 +7,7 @@ use js_regex::{js_regex, JsRegex};
 use lookup::LookupMap;
 use model::{first_units, trim};
 
-use crate::node_utils::is_dotted;
+use crate::node_utils::{each_once, is_dotted};
 use crate::records::Text;
 use crate::syntax::{kinds, Steps};
 
@@ -91,13 +91,8 @@ pub fn js_doc_return_type<'t>(doc: &'t str) -> Option<Text<'t>> {
 ///
 // port: src/extractors/plugins/javascript/jsdoc.ts#jsDocThrows@8590d08378e6
 pub fn js_doc_throws<'t>(doc: &'t str) -> Vec<Text<'t>> {
-    let mut names: Vec<Text> = Vec::new();
-    for name in tagged(doc, js_regex!(r"@(?:throws|exception)\b", "g")).flat_map(|(written, _)| written.split('|')).map(trim) {
-        if is_dotted(name) && !names.iter().any(|known| known == name) {
-            names.push(name.into());
-        }
-    }
-    names
+    let names = tagged(doc, js_regex!(r"@(?:throws|exception)\b", "g")).flat_map(|(written, _)| written.split('|')).map(trim);
+    each_once(names.filter(|name| is_dotted(name)).map(Text::from))
 }
 
 // port: src/extractors/plugins/javascript/jsdoc.ts#jsDocTypeTag@6cf4150d008b

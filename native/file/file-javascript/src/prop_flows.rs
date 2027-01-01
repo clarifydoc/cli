@@ -1,6 +1,5 @@
 //! How a value moves between components: what a component gives to those that it uses, and who writes that.
 
-use crate::jsx::is_event_prop;
 use std::cell::LazyCell;
 
 use file_tree::Node;
@@ -9,10 +8,11 @@ use lookup::{LookupMap, LookupSet};
 use model::trim;
 
 use crate::index::Index;
+use crate::jsx::is_event_prop;
 use crate::node_utils::{innermost, innermost_by_line, is_name, NamedLines};
 use crate::prop_bindings::{attached, template_of, Attached, Bound, NOT_PROPS};
 use crate::records::{ArgumentLocals, PropFlows, PropWatcher, PropWrite, RegisteredBy, StateSource, Text, Write, SETUP};
-use crate::shared::node_helpers::{enclosing_function_node, first_given, is_function_expression};
+use crate::shared::node_helpers::{enclosing_function_node, first_given, is_function_expression, unwrap_parenthesized};
 use crate::shared::text_scan::LineStarts;
 use crate::syntax::{fields, kinds, Steps};
 
@@ -91,9 +91,7 @@ fn use_state_value(call: Node<'_>) -> Option<StateSource<'_>> {
     if is_function_expression(init) {
         init = init.child(f.body).filter(|body| !body.is(k.statement_block))?;
     }
-    while init.is(k.parenthesized_expression) {
-        init = init.named_child(0)?;
-    }
+    let init = unwrap_parenthesized(init)?;
     if init.is(k.new_expression) {
         return of_type(init.child_of(f.constructor, k.identifier)?.text());
     }
@@ -230,7 +228,7 @@ fn bound_in_template<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Vec
     let mut bindings = Vec::new();
     for Attached { component, bound, value, at } in attached(template) {
         let Bound::Value(prop) = bound else { continue };
-        let given = PropWrite { component: component.into(), prop: prop.into(), line: lines.line(start + at), ..PropWrite::default() };
+        let given = PropWrite { component: component.into(), prop, line: lines.line(start + at), ..PropWrite::default() };
         let value = trim(value);
         bindings.push(if !is_name(value) || scoped.contains(value) {
             given

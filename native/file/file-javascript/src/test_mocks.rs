@@ -4,7 +4,7 @@ use js_regex::js_regex;
 
 use crate::index::Index;
 use crate::records::Text;
-use crate::shared::node_helpers::{given, strip_quotes};
+use crate::shared::node_helpers::{arguments_of, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The modules that `vi.mock("./club")` and its like replace as a whole, each once. One that keeps the functions of the
@@ -22,7 +22,7 @@ pub fn extract_mocked_modules<'t>(index: &Index<'t>) -> Vec<Text<'t>> {
         if !call.child_of(f.function, k.member_expression).is_some_and(|callee| mocks(callee.text())) {
             continue;
         }
-        let mut arguments = given(call).filter(|node| !node.is(k.comment));
+        let mut arguments = arguments_of(call);
         let Some(module) = arguments.next().filter(|module| module.is(k.string) || module.is(k.template_string) && !module.text().contains("${")) else {
             continue;
         };

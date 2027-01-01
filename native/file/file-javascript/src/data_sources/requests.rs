@@ -97,6 +97,11 @@ pub fn resolve_url_arg<'t>(index: &Index<'t>, node: Node<'t>) -> Option<Resolved
     urls::Urls::of(index).resolve(node)
 }
 
+/// A request that stands at a node.
+fn request<'t>(index: &Index<'t>, node: Node<'t>, name: Text<'t>, target: Option<Text<'t>>) -> DataSource<'t> {
+    DataSource { kind: "api-call", name, target, line: index.line(node), column: Some(index.column(node)), ..DataSource::default() }
+}
+
 /// What is read of the settings of the process: `process.env.PORT`.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.visitNode@85aa33144ee1
@@ -192,6 +197,8 @@ pub fn literal_string<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
 /// The value of a key of an object, written with quotes or without.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#objectPropValue@52e959b2d41e
+// port: src/extractors/plugins/javascript/cdk-resources.ts#propOf@6f1540210fc4
+// port: src/extractors/plugins/javascript/dynamodb.ts#tableNameValue@067fcbd523ec
 pub fn object_prop_value<'t>(object: Node<'t>, key: &str) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
     let is_key = |name: Node| if name.is(k.string) { strip_quotes(name.text()) == key } else { name.text() == key };
@@ -202,6 +209,10 @@ pub fn object_prop_value<'t>(object: Node<'t>, key: &str) -> Option<Node<'t>> {
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#hasProp@3847f88b1ac7
 fn has_prop(object: Node<'_>, key: &str) -> bool {
-    let is_short = |member: Node| member.is(kinds().shorthand_property_identifier) && member.text() == key;
-    object_prop_value(object, key).is_some() || object.named_children().any(is_short)
+    object_prop_value(object, key).is_some() || short_key(object, key).is_some()
+}
+
+/// A key of an object that is a name alone.
+fn short_key<'t>(object: Node<'t>, key: &str) -> Option<Node<'t>> {
+    object.named_children().find(|member| member.is(kinds().shorthand_property_identifier) && member.text() == key)
 }

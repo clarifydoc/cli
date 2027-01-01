@@ -1,6 +1,6 @@
 //! Names that stand for a type or for another name.
 
-use crate::shared::node_helpers::{declarators, declared_by};
+use crate::shared::node_helpers::{declarators, declared_by, declares_constants};
 use file_tree::Node;
 use js_regex::js_regex;
 
@@ -58,7 +58,7 @@ fn on_one_line(text: &str) -> Text<'_> {
 pub fn extract_js_name_aliases<'t>(index: &Index<'t>) -> Vec<NameAlias<'t>> {
     let (k, f) = (kinds(), fields());
     let mut aliases = Vec::new();
-    let constants = top_declarations(index).filter(|top| top.is(k.lexical_declaration) && top.child_at(0).is_some_and(|word| word.is_word("const")));
+    let constants = top_declarations(index).filter(|top| declares_constants(*top));
     for declarator in constants.flat_map(declarators) {
         let (name, value) = (declarator.child_of(f.name, k.identifier), declarator.child_of(f.value, k.identifier));
         let Some((name, value)) = name.zip(value).filter(|(_, value)| value.text() != "undefined") else { continue };

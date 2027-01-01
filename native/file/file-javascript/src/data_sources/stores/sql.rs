@@ -8,6 +8,7 @@ use model::{trim, without_space};
 use super::{push, row};
 use crate::index::{Index, Names};
 use crate::node_utils::is_name;
+use crate::node_utils::last_of;
 use crate::records::{DataSource, Text};
 use crate::shared::node_helpers::strip_quotes;
 use crate::syntax::{fields, kinds, Steps};
@@ -135,7 +136,7 @@ pub fn statement<'t>(node: Option<Node<'t>>) -> Option<Statement<'t>> {
         return None;
     }
     let (verb, table) = table_from(&text)?;
-    let table = table.rsplit('.').next().unwrap_or_default().to_owned();
+    let table = last_of(&table).to_owned();
     Some(Statement { table, access: verb_access(&verb), text })
 }
 

@@ -46,6 +46,11 @@ fn loaded_source<'t>(index: &Index<'t>, node: Node<'t>) -> Option<&'t str> {
     source_of_require(node)
 }
 
+/// What a call stands in, with its value awaited or not.
+pub fn user_of(call: Node<'_>) -> Option<Node<'_>> {
+    call.around().find(|node| !node.is_one_of(&[kinds().parenthesized_expression, kinds().await_expression]))
+}
+
 /// Whether a call has brackets with nothing in them.
 pub fn has_no_arguments(call: Node) -> bool {
     call.child(fields().arguments).is_some_and(|arguments| arguments.named_child(0).is_none())
@@ -179,7 +184,7 @@ pub fn loaded_member_call<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Loade
 pub fn loaded_default_source<'t>(call: Node<'t>) -> Option<Text<'t>> {
     let k = kinds();
     let source = literal_import(call)?;
-    let user = call.around().find(|node| !node.is_one_of(&[k.parenthesized_expression, k.await_expression]))?;
+    let user = user_of(call)?;
     let is_read = user.is(k.member_expression) && user.text_of(fields().property) == Some("default");
     (is_read || user.is_one_of(&[k.arrow_function, k.return_statement])).then_some(source.into())
 }

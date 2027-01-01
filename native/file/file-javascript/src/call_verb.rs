@@ -4,6 +4,7 @@
 use file_tree::Node;
 use js_regex::js_regex;
 
+use crate::shared::node_helpers::{arguments_of, enclosing_function_node};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The function that a call runs through a word.
@@ -73,9 +74,7 @@ const LIBRARY_HEADS: [&str; 30] = [
 // port: src/extractors/plugins/javascript/call-verb.ts#FUNCTION_LIKE@788655508a0d
 fn is_inside_member(call: Node, name: &str) -> bool {
     let (k, f) = (kinds(), fields());
-    let functions =
-        [k.method_definition, k.function_expression, k.arrow_function, k.function_declaration, k.generator_function, k.generator_function_declaration];
-    let Some(function) = call.around().find(|node| node.is_one_of(&functions)) else { return false };
+    let Some(function) = enclosing_function_node(call) else { return false };
     let Some(holder) = function.parent() else { return false };
     if function.is(k.method_definition) {
         holder.is(k.object) && function.text_of(f.name) == Some(name)
@@ -135,8 +134,7 @@ pub fn verb_callee<'t>(call: Node<'t>) -> Option<VerbCallee<'t>> {
 ///
 // port: src/extractors/plugins/javascript/call-verb.ts#argumentNodes@9a7887831547
 pub fn argument_nodes<'t>(call: Node<'t>) -> Vec<Node<'t>> {
-    let Some(list) = call.child(fields().arguments) else { return Vec::new() };
-    list.named_children().filter(|argument| !argument.is(kinds().comment)).collect()
+    arguments_of(call).collect()
 }
 
 /// The arguments that the called function gets: those of a `call` without the receiver, and nothing for an `apply`, whose

@@ -1,6 +1,5 @@
 //! Watchers of the state of Vuex: in the options of a component, and in its code.
 
-use crate::node_utils::is_key;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
@@ -8,13 +7,14 @@ use lookup::{LookupMap, LookupSet};
 use super::component::{each_source, pattern_name};
 use super::options::{computed_members, is_object_of_member, options_objects};
 use super::parts::{
-    callback_of, getter_of, import_sources, is_answer, is_deep, is_from_vue, is_option, member_key, read_path, top_member, whole, Callback, VUE_WATCH,
+    callback_of, called_locals, getter_of, is_answer, is_deep, is_from_vue, is_option, member_key, read_path, top_member, whole, Callback, VUE_WATCH,
 };
 use super::store_reads::{getter_key, is_of_project, GETTER_READ, VUEX};
 use super::{options_watchers, CellFacts, StoreTrigger, WatchCallback};
 use crate::index::Index;
+use crate::node_utils::{add_new, is_key};
 use crate::records::StoreRead;
-use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted};
+use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, nth_parameter, own_member, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The path in `$store.state.clubs.list`.
@@ -57,20 +57,13 @@ impl<'t> Computed<'_, 't> {
         }
         let mut paths: Vec<String> = Vec::new();
         let mut seen: LookupSet<&str> = LookupSet::from_iter([name]);
-        let add = |paths: &mut Vec<String>, more: &[String]| {
-            for path in more {
-                if !paths.contains(path) {
-                    paths.push(path.clone());
-                }
-            }
-        };
         let places = |name: &str| {
             let body = self.bodies.get(name).copied();
             let places: Vec<Node> = body.into_iter().flat_map(|body| self.index.below(body, kinds().this)).collect();
             places.into_iter()
         };
-        let mapped = |name: &str| paths_of(&self.mapped, name).map(Vec::as_slice).unwrap_or_default();
-        add(&mut paths, mapped(name));
+        let mapped = |name: &str| paths_of(&self.mapped, name).into_iter().flatten().cloned();
+        add_new(&mut paths, mapped(name));
         let mut left = vec![places(name)];
         while let Some(rest) = left.last_mut() {
             let Some(this) = rest.next() else {
@@ -83,15 +76,15 @@ impl<'t> Computed<'_, 't> {
             let read = read_path(this);
             let getter = if read.path.starts_with(&["$store", "getters"]) { store_getter_key(this) } else { None };
             if let Some(getter) = getter {
-                add(&mut paths, &[format!("{GETTER_READ}{getter}")]);
+                add_new(&mut paths, [format!("{GETTER_READ}{getter}")]);
             } else if let Some(path) = read.path.strip_prefix(&["$store", "state"]).filter(|path| !path.is_empty()) {
                 let path = path.join(".");
-                add(&mut paths, &[if read.deep || !is_handed_back(top_member(this)) { path + "*" } else { path }]);
+                add_new(&mut paths, [if read.deep || !is_handed_back(top_member(this)) { path + "*" } else { path }]);
             } else if let Some(member) = read.path.first().copied().filter(|member| self.has(member)) {
                 if let Some(known) = self.known.get(member) {
-                    add(&mut paths, known);
+                    add_new(&mut paths, known.iter().cloned());
                 } else if seen.insert(member) {
-                    add(&mut paths, mapped(member));
+                    add_new(&mut paths, mapped(member));
                     left.push(places(member));
                 }
             }
@@ -215,10 +208,9 @@ pub fn state_param_reads(function: Node, number: usize) -> Vec<String> {
     if !is_function_expression(function) && !(number > 0 && function.is(k.method_definition)) {
         return Vec::new();
     }
-    let parameter = function.child(f.parameters).and_then(|parameters| parameters.named_child(number));
-    let parameter = parameter.or(function.child(f.parameter).filter(|_| number == 0));
-    let name = parameter.and_then(|parameter| if parameter.is(k.required_parameter) { parameter.child(f.pattern) } else { Some(parameter) });
-    let (Some(name), Some(body)) = (name.map(Node::text).filter(|name| !name.is_empty()), function.child(f.body)) else { return Vec::new() };
+    let (Some(name), Some(body)) = (nth_parameter(function, number).map(Node::text).filter(|name| !name.is_empty()), function.child(f.body)) else {
+        return Vec::new();
+    };
     let mut paths = Vec::new();
     for place in body.of_kinds(&[k.identifier]).filter(|place| place.text() == name && is_object_of_member(*place)) {
         let read = read_path(place);
@@ -238,9 +230,8 @@ fn is_returned(node: Node) -> bool {
 ///
 // port: src/extractors/plugins/javascript/vuex-state-reads.ts#callbackFor@dd12b4074c76
 fn callback_for(given: Option<Node<'_>>) -> Callback<'_> {
-    let method = given.filter(|given| given.is(kinds().member_expression) && given.child_of(fields().object, kinds().this).is_some());
-    match method {
-        Some(method) => Callback { node: None, callee: method.text_of(fields().property).filter(|name| !name.is_empty()) },
+    match given.and_then(own_member) {
+        Some(method) => Callback { node: None, callee: Some(method).filter(|name| !name.is_empty()) },
         None => callback_of(given),
     }
 }
@@ -262,16 +253,15 @@ pub fn add_vuex_calls<'t>(index: &Index<'t>, facts: &mut CellFacts<'t>) {
     if !js_regex!(r"\$watch|\.watch\s*\(|mapState|mapGetters").test(text) || !js_regex!(r"vuex|\$store|[sS]tore").test(text) {
         return;
     }
-    let sources = import_sources(index);
+    let sources = index.import_sources();
     let is_of_vuex = |name: &str| sources.get(name) == Some(&"vuex");
-    let made = |local: Node<'t>| Some((local.child(f.name)?, local.child_of(f.value, k.call_expression)?));
-    let locals: Vec<(Node, Node)> = index.of(k.variable_declarator).filter_map(made).collect();
+    let locals: Vec<(Node, Node)> = called_locals(index).collect();
     let is_named = |name: &Node| name.is(k.identifier);
     let is_store_made = |value: &Node| value.text_of(f.function) == Some("useStore") && is_of_vuex("useStore");
     let stores: LookupSet<&str> = locals.iter().filter(|(name, value)| is_named(name) && is_store_made(value)).map(|(name, _)| name.text()).collect();
     let is_store = |node: Node| {
         if !node.is(k.identifier) {
-            return node.is(k.member_expression) && node.child_of(f.object, k.this).is_some() && node.text_of(f.property) == Some("$store");
+            return own_member(node) == Some("$store");
         }
         let name = node.text();
         let is_imported = || js_regex!(r"^(?:store|[\w$]*Store)$").test(name) && sources.get(name).is_some_and(|source| is_of_project(source));
@@ -284,12 +274,12 @@ pub fn add_vuex_calls<'t>(index: &Index<'t>, facts: &mut CellFacts<'t>) {
         let given: Vec<Node> = arguments_of(call).collect();
         let [source, runs, ..] = given[..] else { continue };
         let method = callee.text_of(f.property).filter(|_| callee.is(k.member_expression));
-        let (paths, runs): (Vec<String>, _) = if method == Some("$watch") && callee.child_of(f.object, k.this).is_some() {
+        let (paths, runs): (Vec<String>, _) = if own_member(callee) == Some("$watch") {
             let path = if source.is(k.string) { state_key(unquoted(source.text())) } else { answered_state(Some(source)) };
             (path.map(str::to_owned).into_iter().collect(), callback_for(Some(runs)))
         } else if method == Some("watch") && callee.child(f.object).is_some_and(is_store) {
             (state_param_reads(source, 0), callback_for(Some(runs)))
-        } else if callee.is(k.identifier) && VUE_WATCH.contains(&callee.text()) && is_from_vue(&sources, callee.text()) {
+        } else if callee.is(k.identifier) && VUE_WATCH.contains(&callee.text()) && is_from_vue(index, callee.text()) {
             (watched_of(&derived, source), callback_of(Some(runs)))
         } else {
             continue;
@@ -351,11 +341,7 @@ fn watched_of(derived: &LookupMap<&str, Vec<String>>, source: Node) -> Vec<Strin
         let body = node.child(fields().body).filter(|_| is_function_expression(node));
         let read = body.into_iter().flat_map(|body| body.and_below()).filter(|name| name.is(kinds().identifier) && is_object_of_member(*name));
         for name in read.chain(Some(node).filter(|node| node.is(kinds().identifier))) {
-            for path in derived.get(name.text()).into_iter().flatten() {
-                if !paths.contains(path) {
-                    paths.push(path.clone());
-                }
-            }
+            add_new(&mut paths, derived.get(name.text()).into_iter().flatten().cloned());
         }
     }
     paths

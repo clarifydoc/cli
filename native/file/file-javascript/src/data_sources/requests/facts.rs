@@ -1,6 +1,5 @@
 //! What is asked of a whole file by its requests, each answered when it is first asked for.
 
-use crate::shared::node_helpers::given;
 use std::cell::{OnceCell, RefCell};
 
 use file_tree::Node;
@@ -8,10 +7,12 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use super::names::{written, Written};
-use super::{clients, ResolvedUrl};
+use super::{clients, receivers, ResolvedUrl};
+use crate::data_sources::stores::clients::http_instances;
 use crate::index::Index;
 use crate::per_node::PerNode;
 use crate::routes::convex::names_convex;
+use crate::shared::node_helpers::given;
 use crate::shared::value_resolver::Scope;
 use crate::syntax::{fields, kinds, Steps};
 use crate::value_capture::build_scope;
@@ -84,8 +85,7 @@ impl<'t> RequestFacts<'t> {
         let handed = self.handed.get_or_init(|| {
             let mut handed: LookupMap<&'t str, Vec<Node<'t>>> = LookupMap::new();
             for call in index.of(kinds().call_expression) {
-                let arguments = given(call);
-                for argument in arguments.filter(|argument| argument.is(kinds().identifier)) {
+                for argument in given(call).filter(|argument| argument.is(kinds().identifier)) {
                     handed.entry(argument.text()).or_default().push(call);
                 }
             }
@@ -122,17 +122,17 @@ impl<'t> RequestFacts<'t> {
 
     /// Whether a name holds a client with an address of its own.
     pub fn is_instance(&self, index: &Index<'t>, name: &str) -> bool {
-        self.instances.get_or_init(|| crate::data_sources::stores::clients::http_instances(index.text).into_iter().collect()).contains(name)
+        self.instances.get_or_init(|| http_instances(index.text).into_iter().collect()).contains(name)
     }
 
     /// Whether a name is declared as a map, a set or the like.
     pub fn is_collection(&self, index: &Index<'t>, name: &str) -> bool {
-        self.collections.get_or_init(|| super::receivers::collections(index.text)).contains(name)
+        self.collections.get_or_init(|| receivers::collections(index.text)).contains(name)
     }
 
     /// Whether a field or a name is given `fetch` where it has nothing else.
     pub fn is_fetcher(&self, index: &Index<'t>, name: &str) -> bool {
-        self.fetchers.get_or_init(|| super::receivers::fetchers(index.text)).contains(name)
+        self.fetchers.get_or_init(|| receivers::fetchers(index.text)).contains(name)
     }
 
     /// What the text says of a name, read once for each.

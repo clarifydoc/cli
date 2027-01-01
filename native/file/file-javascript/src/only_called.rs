@@ -10,7 +10,7 @@ use lookup::{LookupMap, LookupSet};
 
 use crate::index::Index;
 use crate::records::Function;
-use crate::shared::node_helpers::is_function;
+use crate::shared::node_helpers::{is_function, is_function_declaration};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The nearest function, method or static block around a node.
@@ -32,7 +32,7 @@ fn is_body(node: Node<'_>) -> bool {
 fn declared_by(mention: Node<'_>) -> Option<Node<'_>> {
     let (k, f) = (kinds(), fields());
     let around = mention.parent().filter(|around| around.child(f.name) == Some(mention))?;
-    if around.is_one_of(&[k.function_declaration, k.generator_function_declaration]) {
+    if is_function_declaration(around) {
         return Some(around);
     }
     let value = around.child(f.value).filter(|_| around.is(k.variable_declarator))?;

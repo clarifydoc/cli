@@ -1,12 +1,12 @@
 //! Constants that are a text.
 
-use crate::node_utils::is_key;
 use file_tree::Node;
 use js_regex::{js_regex, units};
 
 use crate::index::Index;
+use crate::node_utils::{is_key, key_of};
 use crate::records::{Keyed, Text};
-use crate::shared::node_helpers::{declarators, declared_by, first_given, unquoted, unwrap_expression, without_quote_marks};
+use crate::shared::node_helpers::{declarators, declared_by, first_given, is_whole_text, unquoted, unwrap_expression, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 mod own_kinds {
@@ -45,8 +45,7 @@ pub fn extract_string_constants<'t>(index: &Index<'t>) -> Keyed<'t, Text<'t>> {
         return constants.found;
     }
     for statement in index.tree.root().named_children() {
-        let declared = declared_by(statement);
-        let Some(declared) = declared else { continue };
+        let Some(declared) = declared_by(statement) else { continue };
         if declared.is(k.lexical_declaration) && declared.children().next().is_some_and(|word| word.is_word("const")) {
             for declarator in declarators(declared) {
                 if let Some(name) = declarator.child_of(f.name, k.identifier) {
@@ -90,8 +89,7 @@ impl<'t> Constants<'t> {
         let (k, f) = (kinds(), fields());
         let mut value = unwrap_expression(value);
         if let Some(call) = value.filter(|value| value.is(k.call_expression) && value.text_of(f.function) == Some("Object.freeze")) {
-            let given = first_given(call);
-            value = unwrap_expression(given);
+            value = unwrap_expression(first_given(call));
         }
         let Some(value) = value else { return };
         if !value.is(k.object) {
@@ -101,9 +99,7 @@ impl<'t> Constants<'t> {
             return;
         }
         for member in value.named_children().filter(|member| member.is(k.pair)) {
-            let written = member.child(f.key).filter(|key| key.is_one_of(&[k.string, k.property_identifier, k.identifier]));
-            let name = written.map(|key| if key.is(k.string) { unquoted(key.text()) } else { key.text() });
-            if let Some(name) = name.filter(|name| is_key(name)) {
+            if let Some(name) = key_of(member).filter(|name| is_key(name)) {
                 self.collect(format!("{key}.{name}").into(), member.child(f.value), depth + 1);
             }
         }
@@ -112,10 +108,7 @@ impl<'t> Constants<'t> {
 
 /// The text of a string or of a template without a hole.
 fn literal<'t>(value: Node<'t>) -> Option<&'t str> {
-    let k = kinds();
-    let value = unwrap_expression(Some(value))?;
-    let is_whole = || value.is(k.template_string) && !value.named_children().any(|part| part.is(k.template_substitution));
-    (value.is(k.string) || is_whole()).then(|| unquoted(value.text()))
+    unwrap_expression(Some(value)).filter(|value| is_whole_text(*value)).map(|value| unquoted(value.text()))
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ use lookup::LookupSet;
 use crate::index::Index;
 use crate::markup_calls::prop_function_name;
 use crate::records::{Analysis, Call, Function, Import, Kind, SETUP};
+use crate::vue_hooks::setup_function;
 
 /// A ref of the script, and what is made of it when the component is set up.
 struct Ref<'t> {
@@ -35,8 +36,13 @@ pub fn add_reactive_triggers<'t>(index: &Index<'t>, analysis: &mut Analysis<'t>)
     }
 }
 
-/// Why no pattern around the name of a ref can fail.
-const IS_PATTERN: &str = "a name is a pattern";
+/// The places where a ref is named by itself, with this behind it.
+fn named(name: &str, behind: &str, flags: &str) -> Rc<JsRegex> {
+    dynamic(&[r"(?<![\w$.])", name, behind].concat(), flags).expect("a name is a pattern")
+}
+
+/// What stands behind a name that ends.
+const END: &str = r"(?![\w$])";
 
 /// A call of what is made of a ref, at the line where the ref is written.
 fn trigger<'t>(imports: &[Import<'t>], name: &'t str, line: u32) -> Call<'t> {
@@ -58,8 +64,7 @@ fn trigger<'t>(imports: &[Import<'t>], name: &'t str, line: u32) -> Call<'t> {
 ///
 // port: src/extractors/plugins/javascript/reactive-triggers.ts#addTemplateTriggers@7e425ad3f1a3
 fn add_template_triggers<'t>(analysis: &mut Analysis<'t>, refs: &[Ref<'t>]) {
-    let writes: Vec<Rc<JsRegex>> =
-        refs.iter().map(|of| dynamic(&format!(r"(?<![\w$.]){}(?:\[[^\]]*\])?\s*=(?![=>])([^;]*)", of.name), "").expect(IS_PATTERN)).collect();
+    let writes: Vec<Rc<JsRegex>> = refs.iter().map(|of| named(of.name, r"(?:\[[^\]]*\])?\s*=(?![=>])([^;]*)", "")).collect();
     let Analysis { elements, functions, imports, .. } = analysis;
     for element in elements {
         let Some(handler) = element.handler.clone().filter(|handler| !handler.is_empty()) else { continue };
@@ -70,13 +75,9 @@ fn add_template_triggers<'t>(analysis: &mut Analysis<'t>, refs: &[Ref<'t>]) {
                 if user.gate && is_off || element.calls.iter().any(|known| *known == user.name) {
                     continue;
                 }
-                let setup = functions.iter().position(|function| function.name == SETUP).unwrap_or_else(|| {
-                    functions.insert(0, Function { name: SETUP.into(), line: 1, end_line: 1, ..Function::default() });
-                    0
-                });
                 element.calls.push(user.name.into());
                 let call = trigger(imports, user.name, element.line);
-                let calls = &mut functions[setup].calls;
+                let calls = &mut setup_function(functions).calls;
                 if !calls.iter().any(|known| known.name == call.name && known.line == call.line) {
                     calls.push(call.clone());
                 }
@@ -109,8 +110,8 @@ fn is_disabling(value: &str) -> bool {
 ///
 // port: src/extractors/plugins/javascript/reactive-triggers.ts#isGateOnly@c182cb831bc8
 fn is_gate_only(name: &str, text: &str) -> bool {
-    let all = dynamic(&format!(r"(?<![\w$.]){name}(?![\w$])"), "g").expect(IS_PATTERN).match_all(text).count();
-    let gates = dynamic(&format!(r"\benabled\s*:\s*{name}(?:\.value)?(?![\w$.])"), "g").expect(IS_PATTERN).match_all(text).count();
+    let all = named(name, END, "g").match_all(text).count();
+    let gates = dynamic(&format!(r"\benabled\s*:\s*{name}(?:\.value)?(?![\w$.])"), "g").expect("a name is a pattern").match_all(text).count();
     all > 0 && all == gates
 }
 
@@ -125,8 +126,7 @@ fn reactive_users<'t>(analysis: &Analysis<'t>, raw: &'t str) -> Vec<Ref<'t>> {
     let mut known = LookupSet::new();
     let declared =
         lines.iter().filter_map(|line| js_regex!(r"^(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:ref|shallowRef)\s*(?:<[^(]*>)?\s*\(").exec(*line, 0)?.get(1));
-    let refs: Vec<(&str, Rc<JsRegex>)> =
-        declared.filter(|name| known.insert(*name)).map(|name| (name, dynamic(&format!(r"(?<![\w$.]){name}(?![\w$])"), "").expect(IS_PATTERN))).collect();
+    let refs: Vec<(&str, Rc<JsRegex>)> = declared.filter(|name| known.insert(*name)).map(|name| (name, named(name, END, ""))).collect();
     if refs.is_empty() {
         return Vec::new();
     }
@@ -177,8 +177,7 @@ fn reactive_users<'t>(analysis: &Analysis<'t>, raw: &'t str) -> Vec<Ref<'t>> {
 // port: src/extractors/plugins/javascript/reactive-triggers.ts#addScriptTriggers@c1486431ac5e
 fn add_script_triggers<'t>(analysis: &mut Analysis<'t>, raw: &'t str, refs: &[Ref<'t>]) {
     let lines: Vec<&str> = raw.split('\n').collect();
-    let writes: Vec<Rc<JsRegex>> =
-        refs.iter().map(|of| dynamic(&format!(r"(?<![\w$.]){}\.value(?:\[[^\]]*\])?\s*=(?!=)(.*)", of.name), "").expect(IS_PATTERN)).collect();
+    let writes: Vec<Rc<JsRegex>> = refs.iter().map(|of| named(of.name, r"\.value(?:\[[^\]]*\])?\s*=(?!=)(.*)", "")).collect();
     let Analysis { functions, imports, .. } = analysis;
     for function in functions.iter_mut().filter(|function| function.name != SETUP) {
         for line in function.line..=function.end_line {

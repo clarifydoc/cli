@@ -1,12 +1,12 @@
 //! What only states members and runs nothing: interfaces, object types that have a name, and enumerations.
 
-use crate::di::bare_type_name;
 use file_tree::Node;
 use model::trim_start;
 
 use super::own;
-use crate::functions_classes::origins::{function_type_of, has_optional_marker, interface_info, span_columns};
-use crate::functions_classes::reader::extract_js_params;
+use crate::di::bare_type_name;
+use crate::functions_classes::origins::{function_type_of, has_optional_marker, interface_info};
+use crate::functions_classes::reader::{extract_js_params, standing};
 use crate::index::Index;
 use crate::records::{Class, Function, Property, Text};
 use crate::shared::node_helpers::{declared_by, strip_quotes};
@@ -94,17 +94,12 @@ impl<'t> Members<'t> {
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#JavaScriptExtractor.signatureFn@70d7d7a3c54c
 fn signature<'t>(index: &Index<'t>, name: &'t str, params: Option<Node<'t>>, returned: Option<&'t str>, at: Node<'t>) -> Function<'t> {
-    let (column, end_column) = span_columns(index, at);
     let mut function = Function {
         name: name.into(),
         params: extract_js_params(index, params, None),
         return_type: returned.map(Text::Borrowed),
-        line: index.line(at),
-        end_line: index.end_line(at),
-        column: Some(column),
-        end_column: Some(end_column),
         type_parameter_names: function_type_names(at),
-        ..Function::default()
+        ..standing(index, at)
     };
     if !function.type_parameter_names.is_empty() {
         function.order.push(("typeParameterNames", ""));

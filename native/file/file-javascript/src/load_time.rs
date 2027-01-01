@@ -1,6 +1,6 @@
 //! What a module reads while it loads.
 
-use crate::shared::node_helpers::{declarators, declared_by, declares_variables};
+use crate::shared::node_helpers::{declarators, declared_by, declares_variables, is_callee, is_class, with_brackets};
 use file_tree::Node;
 use lookup::LookupMap;
 
@@ -12,11 +12,6 @@ use crate::syntax::{fields, kinds, Steps};
 fn is_function(node: Node) -> bool {
     let k = kinds();
     node.is_one_of(&[k.function_declaration, k.generator_function_declaration, k.function_expression, k.generator_function, k.arrow_function])
-}
-
-// port: src/extractors/plugins/javascript/load-time.ts#CLASSES@0c652a44b778
-fn is_class(node: Node) -> bool {
-    node.is_one_of(&[kinds().class_declaration, kinds().class, kinds().abstract_class_declaration])
 }
 
 /// Whether nothing in a node is read while the module runs: it names types.
@@ -43,13 +38,9 @@ fn is_of_types(node: Node) -> bool {
 // port: src/extractors/plugins/javascript/load-time.ts#runsAtOnce@70ff7cc6bb2b
 fn runs_at_once(function: Node) -> bool {
     let k = kinds();
-    let mut outer = function;
-    while let Some(brackets) = outer.parent().filter(|parent| parent.is(k.parenthesized_expression)) {
-        outer = brackets;
-    }
-    let Some(parent) = outer.parent() else { return false };
-    (parent.is(k.call_expression) && parent.child(fields().function) == Some(outer))
-        || (parent.is(k.arguments) && parent.parent().is_some_and(|call| call.is_one_of(&[k.new_expression, k.call_expression])))
+    let outer = with_brackets(function);
+    let call = outer.parent().filter(|arguments| arguments.is(k.arguments)).and_then(Node::parent);
+    is_callee(outer) || call.is_some_and(|call| call.is_one_of(&[k.new_expression, k.call_expression]))
 }
 
 /// The children of a node that run when the code around it does.

@@ -1,8 +1,9 @@
 //! The markup of a file of Svelte, and what of it calls functions of the script.
 
-use crate::jsx::is_event_prop;
 use js_regex::js_regex;
+use model::{closing, Hidden};
 
+use crate::jsx::is_event_prop;
 use crate::node_utils::{is_capital, is_name};
 use crate::records::{ElementRequest, FunctionProp, InteractiveElement, TemplateNode, Text};
 use crate::shared::text_scan::LineStarts;
@@ -229,7 +230,7 @@ fn attributes_from(markup: &str, from: usize) -> (Vec<Attribute<'_>>, usize) {
         if first == '{' {
             let end = brace_end(markup, at);
             let inner = model::trim(in_braces(markup, at, end));
-            if js_regex!(r"^[a-zA-Z_$][\w$]*$").test(inner) {
+            if is_name(inner) {
                 attributes.push(Attribute { name: inner, value: Some(inner) });
             }
             at = end;
@@ -285,28 +286,7 @@ fn after_space(text: &str, from: usize) -> usize {
 
 /// Behind the brace that closes the one at `open`, or the end of the text.
 fn brace_end(text: &str, open: usize) -> usize {
-    let bytes = text.as_bytes();
-    let (mut depth, mut at) = (0, open);
-    while let Some(&byte) = bytes.get(at) {
-        match byte {
-            b'\'' | b'"' | b'`' => {
-                at += 1;
-                while bytes.get(at).is_some_and(|next| *next != byte) {
-                    at += if bytes[at] == b'\\' { 2 } else { 1 };
-                }
-            }
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return at + 1;
-                }
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    bytes.len()
+    closing(text, open, Hidden::ESCAPED, "{}").map_or(text.len(), |end| end + 1)
 }
 
 /// What stands between two braces. Of a text that ends before the second, all but the last sign.

@@ -1,6 +1,5 @@
 //! Requests that a library sends for a function of its own: Convex, RTK Query, `httpResource` of Angular, tRPC.
 
-use crate::node_utils::each_once;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
@@ -10,21 +9,17 @@ use super::descriptors::held_literal;
 use super::facts::Trigger;
 use super::receivers::{is_verb, plain_chain};
 use super::urls::{is_hole, Urls};
-use super::{has_prop, literal_string, object_prop_value, resolve_url_arg};
+use super::{has_prop, literal_string, object_prop_value, request, resolve_url_arg};
 use crate::convex_data::{convex_db_access, convex_reference};
 use crate::data_sources::stores::{ds, option_string, refetch_binding, returned_values};
-use crate::data_sources::visit::Asked;
+use crate::data_sources::visit::{callee_of, Asked};
 use crate::index::Index;
+use crate::node_utils::each_once;
 use crate::records::{DataSource, Text};
 use crate::shared::node_helpers::{
     enclosing_function_node, first_argument, first_given, is_function, is_function_expression, strip_quotes, unwrap_parenthesized,
 };
 use crate::syntax::{fields, kinds, Steps};
-
-/// A call as a request, with nothing said yet of where it goes.
-fn request<'t>(index: &Index<'t>, call: Node<'t>, name: Text<'t>, target: Option<Text<'t>>) -> DataSource<'t> {
-    DataSource { kind: "api-call", name, target, line: index.line(call), column: Some(index.column(call)), ..DataSource::default() }
-}
 
 /// Convex: a request for a function of the server, and what such a function reads of its tables.
 ///
@@ -77,11 +72,7 @@ pub fn triggers<'t>(index: &Index<'t>) -> LookupMap<&'t str, Vec<Trigger<'t>>> {
     let mut triggers: LookupMap<&'t str, Vec<Trigger>> = LookupMap::new();
     let said = index.request_facts().said(index);
     for call in index.of(k.call_expression) {
-        let mut callee = call.child(f.function);
-        if let Some(awaited) = callee.filter(|callee| callee.is(k.await_expression)) {
-            callee = awaited.named_children().last().or(callee);
-        }
-        let Some(hook) = callee.filter(|callee| callee.is(k.identifier)).map(Node::text) else { continue };
+        let Some(hook) = callee_of(call).filter(|callee| callee.is(k.identifier)).map(Node::text) else { continue };
         let Some(endpoint) = of_hook(hook).filter(|_| index.imported_databases().names.contains(hook)) else { continue };
         let Some(declarator) = call.parent().filter(|declarator| declarator.is(k.variable_declarator)) else { continue };
         let pattern = declarator.child(f.name);

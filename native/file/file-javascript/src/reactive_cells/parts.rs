@@ -9,8 +9,9 @@ use super::Write;
 use crate::index::Index;
 use crate::node_utils::is_name;
 use crate::records::{Keyed, Text};
-use crate::shared::node_helpers::{arguments_of, first_argument, is_function_expression, unquoted};
+use crate::shared::node_helpers::{arguments_of, first_argument, is_function, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};
+use crate::template_targets::TemplateTarget;
 
 /// The writes that run what watches a cell, as `same_cell` says it, from tables of the cells written.
 pub struct WritesMeeting<'w> {
@@ -70,6 +71,7 @@ pub const VUE_EFFECT: [&str; 3] = ["watchEffect", "watchPostEffect", "watchSyncE
 /// Members of an array, a set or a map that change what they are called on.
 ///
 // port: src/extractors/plugins/javascript/reactive-cells.ts#MUTATORS@baff4d3d707a
+// port: src/extractors/plugins/javascript/template-targets.ts#MUTATORS@baff4d3d707a
 pub const MUTATORS: [&str; 13] = ["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear"];
 
 /// Whether a module gives Vue's own functions, or those of VueUse and Nuxt.
@@ -81,8 +83,13 @@ pub fn is_of_vue(source: &str) -> bool {
 }
 
 /// Whether a name is Vue's, or one that nothing imports.
-pub fn is_from_vue(sources: &LookupMap<&str, &str>, name: &str) -> bool {
-    sources.get(name).is_none_or(|source| is_of_vue(source))
+pub fn is_from_vue(index: &Index, name: &str) -> bool {
+    index.import_sources().get(name).is_none_or(|source| is_of_vue(source))
+}
+
+/// Whether a text calls a watcher at all.
+pub fn calls_a_watcher(text: &str) -> bool {
+    js_regex!(r"\b(?:watch\w*|whenever|\w+Watch)\s*\(").test(text)
 }
 
 /// Whether a module is Angular itself or the library of its observables.
@@ -110,16 +117,12 @@ pub fn is_truthy_only(hook: &str) -> bool {
 ///
 // port: src/extractors/plugins/javascript/reactive-cells.ts#SCOPES@e19bca978851
 pub fn is_scope(node: Node) -> bool {
-    let k = kinds();
-    node.is_one_of(&[
-        k.program,
-        k.arrow_function,
-        k.function_expression,
-        k.method_definition,
-        k.function_declaration,
-        k.generator_function_declaration,
-        k.generator_function,
-    ])
+    node.is(kinds().program) || is_function(node)
+}
+
+/// The scopes at a node, the innermost first. One that is a scope itself is among them.
+pub fn scopes_at(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    std::iter::once(node).chain(node.ancestors()).filter(|around| is_scope(*around))
 }
 
 /// The function or the file whose names a node adds to.
@@ -141,11 +144,14 @@ pub fn in_constructor(node: Node) -> bool {
     node.ancestors().find(|around| around.is(kinds().method_definition)).is_some_and(|method| method.text_of(fields().name) == Some("constructor"))
 }
 
+/// The fields that stand in a class, those of the classes in it too. A grammar has only one of the two kinds.
+pub fn fields_in<'a, 't>(index: &'a Index<'t>, class: Node<'t>) -> impl Iterator<Item = Node<'t>> + use<'a, 't> {
+    index.below(class, kinds().public_field_definition).chain(index.below(class, kinds().field_definition))
+}
+
 /// The fields of a class, those of the classes in it left out.
 pub fn fields_of<'a, 't>(index: &'a Index<'t>, class: Node<'t>) -> impl Iterator<Item = Node<'t>> + use<'a, 't> {
-    // A grammar has only one of the two kinds.
-    let (own, other) = (index.below(class, kinds().public_field_definition), index.below(class, kinds().field_definition));
-    own.chain(other).filter(move |field| owner_class(*field) == Some(class))
+    fields_in(index, class).filter(move |field| owner_class(*field) == Some(class))
 }
 
 pub fn field_name(field: Node<'_>) -> Option<&str> {
@@ -225,20 +231,23 @@ pub fn injected_locals<'t>(index: &Index<'t>, class: Node<'t>) -> LookupSet<&'t 
 ///
 // port: src/extractors/plugins/javascript/reactive-cells.ts#stepsPath@cd0f1dede02b
 pub fn steps_path<'s>(steps: impl IntoIterator<Item = Option<&'s str>>, mutated: bool) -> Vec<&'s str> {
-    let mut is_known = true;
-    let mut path: Vec<&str> = steps
-        .into_iter()
-        .map_while(|step| {
-            step.or_else(|| {
-                is_known = false;
-                None
-            })
-        })
-        .collect();
-    if !is_known || mutated {
+    let mut path = Vec::new();
+    for step in steps {
+        let Some(step) = step else {
+            path.push("[]");
+            return path;
+        };
+        path.push(step);
+    }
+    if mutated {
         path.push("[]");
     }
     path
+}
+
+/// The same for what a statement of the template writes, below the name it begins with.
+pub fn target_path<'s>(target: &'s TemplateTarget) -> Vec<&'s str> {
+    steps_path(target.steps.iter().map(Option::as_deref), target.mutated)
 }
 
 /// A cell and the members below it (`12:filters.league`).
@@ -335,6 +344,7 @@ pub fn is_option(options: Option<Node>, name: &str) -> bool {
 }
 
 // port: src/extractors/plugins/javascript/reactive-cells.ts#optionKey@9168f5e80529
+// port: src/extractors/plugins/javascript/vuex-factories.ts#keyName@cf5393679ba3
 pub fn option_key(key: Option<Node<'_>>) -> Option<&str> {
     let (key, k) = (key?, kinds());
     if key.is(k.string) {
@@ -434,8 +444,12 @@ pub fn callback_of(given: Option<Node<'_>>) -> Callback<'_> {
     Callback { node: given.filter(|given| is_function_expression(*given)), callee: named.map(Node::text) }
 }
 
-/// The module of each name that the file imports.
-///
+/// The variables that are given what a call answers, each with the call.
+pub fn called_locals<'a, 't>(index: &'a Index<'t>) -> impl Iterator<Item = (Node<'t>, Node<'t>)> + use<'a, 't> {
+    let (k, f) = (kinds(), fields());
+    index.of(k.variable_declarator).filter_map(|local| Some((local.child(f.name)?, local.child_of(f.value, k.call_expression)?)))
+}
+
 // port: src/extractors/plugins/javascript/reactive-cells.ts#importSources@8c5a26a3f14d
 pub fn import_sources<'t>(index: &Index<'t>) -> LookupMap<&'t str, &'t str> {
     let (k, f) = (kinds(), fields());

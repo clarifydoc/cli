@@ -15,10 +15,13 @@ use model::without_space;
 use crate::call_verb::verb_callee;
 use crate::imports_exports::local_require_binding;
 use crate::index::{Index, Names};
-use crate::node_utils::is_name;
+use crate::node_utils::{is_name, key_word};
 use crate::per_node::PerNode;
 use crate::records::{ExportedName, Span, Text};
-use crate::shared::node_helpers::{declarators, declares_variables, enclosing_function_node, is_function_expression, parameter_list, unquoted, untyped};
+use crate::shared::node_helpers::{
+    declarators, declared_variables, declares_variables, enclosing_function_node, is_function_declaration, is_function_expression, parameter_list, unquoted,
+    untyped,
+};
 use crate::syntax::{fields, kinds, kinds_where, Steps};
 
 /// Names of the text.
@@ -54,6 +57,7 @@ pub fn span_of<'t>(index: &Index<'t>, node: Node<'t>) -> Span {
 /// Where the scope of a function ends: a block right below one of these is its body.
 ///
 // port: src/extractors/plugins/javascript/block-scope.ts#FUNCTION_BOUNDARIES@9c5355ebcf29
+// port: src/extractors/plugins/javascript/di.ts#FUNCTION_BOUNDARIES@9c5355ebcf29
 pub fn is_boundary(node: Node) -> bool {
     let k = kinds();
     node.is_one_of(&[
@@ -93,10 +97,6 @@ pub fn is_function_value(node: Node) -> bool {
     node.is_one_of(&[k.arrow_function, k.function_expression, k.generator_function, k.class])
 }
 
-fn is_function_declaration(node: Node) -> bool {
-    node.is_one_of(&[kinds().function_declaration, kinds().generator_function_declaration])
-}
-
 fn is_class_declaration(node: Node) -> bool {
     node.is_one_of(&[kinds().class_declaration, kinds().abstract_class_declaration])
 }
@@ -112,6 +112,11 @@ fn is_head(node: Node) -> bool {
 /// A function that is the value of a variable is listed under its name.
 fn is_declared_value(function: Node) -> bool {
     function.parent().is_some_and(|parent| parent.is(kinds().variable_declarator))
+}
+
+/// Whether the calls in a function are listed under a name of its own, and not under that of the function around it.
+fn is_listed(function: Node) -> bool {
+    is_symbol_boundary(function) || is_declared_value(function)
 }
 
 /// The named nodes below a function without those below another function in it.
@@ -140,6 +145,11 @@ fn statements<'t>(block: Node<'t>, holders: &[u16]) -> Vec<Node<'t>> {
         }
     }
     statements
+}
+
+/// The statements of a block, also those in the cases of a `switch`.
+fn block_statements<'t>(block: Node<'t>) -> Vec<Node<'t>> {
+    statements(block, &[kinds().switch_case, kinds().switch_default])
 }
 
 /// Whether the file sets a member path to this name (`GARAGE.kit.Car = Car`) and declares a function of the name.
@@ -205,18 +215,21 @@ fn declarator_names<'t>(index: &Index<'t>, declaration: Node<'t>, with_functions
     bound.flat_map(|declarator| pattern_names(declarator.child(f.name))).collect()
 }
 
+/// The names of the variables and the classes of a statement, and those of its functions only on demand.
+fn statement_names<'t>(index: &Index<'t>, statement: Node<'t>, with_functions: bool) -> Vec<&'t str> {
+    if declares_variables(statement) {
+        return declarator_names(index, statement, with_functions);
+    }
+    let has_name = is_class_declaration(statement) || (with_functions && is_function_declaration(statement));
+    statement.text_of(fields().name).filter(|_| has_name).into_iter().collect()
+}
+
 /// The names that the statements of a block declare.
 ///
 // port: src/extractors/plugins/javascript/block-scope.ts#declaredIn@ab504c45416d
 pub fn declared_in<'t>(index: &Index<'t>, block: Node<'t>) -> Rc<NameSet<'t>> {
     index.scopes().declared_in.of(block, || {
-        let names = statements(block, &[kinds().switch_case, kinds().switch_default]).into_iter().flat_map(|statement| {
-            if declares_variables(statement) {
-                declarator_names(index, statement, false)
-            } else {
-                statement.text_of(fields().name).filter(|_| is_class_declaration(statement)).into_iter().collect()
-            }
-        });
+        let names = block_statements(block).into_iter().flat_map(|statement| statement_names(index, statement, false));
         names.collect()
     })
 }
@@ -305,8 +318,7 @@ pub fn declarators_of<'t>(function: Node<'t>, only_vars: bool) -> impl Iterator<
 ///
 // port: src/extractors/plugins/javascript/block-scope.ts#declaratorsIn@da3d9407e017
 pub fn declarators_in(block: Node<'_>) -> Vec<Node<'_>> {
-    let statements = statements(block, &[kinds().switch_case, kinds().switch_default]);
-    statements.into_iter().filter(|statement| declares_variables(*statement)).flat_map(declarators).collect()
+    block_statements(block).into_iter().flat_map(declared_variables).collect()
 }
 
 /// Whether the text loads a module by `require` anywhere.
@@ -429,7 +441,7 @@ pub fn bound_in_function_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -
                 return true;
             }
             // A function that this scope declares is what the name means here, though a scope around it binds a `var`.
-            if declared_functions(index, scope).contains(&name) || is_symbol_boundary(scope) || is_declared_value(scope) {
+            if declared_functions(index, scope).contains(&name) || is_listed(scope) {
                 return false;
             }
         }
@@ -451,7 +463,7 @@ fn is_parameter_shadowed<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> b
             if parameters_of(index, scope).contains(name) {
                 return is_shadowed;
             }
-            if is_symbol_boundary(scope) || is_declared_value(scope) {
+            if is_listed(scope) {
                 return false;
             }
         }
@@ -523,8 +535,7 @@ pub fn callback_parameter_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str) 
         // `then(({ kickoff }) => kickoff())` takes the export of a module, and a `var` of the name is a variable that the
         // function sets: neither is a value handed in. A renamed one (`({ chain: t }) => t()`) is.
         if parameters_of(index, scope).contains(name) {
-            let is_listed = is_symbol_boundary(scope) || is_declared_value(scope);
-            return !is_listed && !is_injected(scope) && !is_shorthand_parameter(scope, name) && !is_var();
+            return !is_listed(scope) && !is_injected(scope) && !is_shorthand_parameter(scope, name) && !is_var();
         }
         if declared_functions(index, scope).contains(&name) || is_var() {
             return false;
@@ -779,14 +790,7 @@ pub fn rebound_below_module_at<'t>(index: &Index<'t>, site: Node<'t>, name: &str
 // port: src/extractors/plugins/javascript/block-scope.ts#everyNameIn@eaf57cf9093c
 fn every_name_in<'t>(index: &Index<'t>, block: Node<'t>) -> Rc<NameSet<'t>> {
     index.scopes().every_name.of(block, || {
-        let names = statements(block, &[kinds().switch_case, kinds().switch_default]).into_iter().flat_map(|statement| {
-            if declares_variables(statement) {
-                declarator_names(index, statement, true)
-            } else {
-                let has_name = is_function_declaration(statement) || is_class_declaration(statement);
-                statement.text_of(fields().name).filter(|_| has_name).into_iter().collect()
-            }
-        });
+        let names = block_statements(block).into_iter().flat_map(|statement| statement_names(index, statement, true));
         names.collect()
     })
 }
@@ -935,7 +939,7 @@ fn has_key(value: Option<Node>, key: &str) -> bool {
                 return member.text() == key;
             }
             let written = member.child(f.key).or_else(|| member.child(f.name)).filter(|_| member.is_one_of(&[k.pair, k.method_definition]));
-            written.is_some_and(|written| if written.is(k.string) { unquoted(written.text()) } else { written.text() } == key)
+            written.is_some_and(|written| key_word(written) == key)
         })
     })
 }
@@ -949,7 +953,7 @@ pub fn own_member_object_at<'t>(index: &Index<'t>, site: Node<'t>, head: &str, k
     for scope in site.around().take_while(|scope| !scope.is(kinds().program)) {
         if is_block(scope) {
             if declared_in(index, scope).contains(head) {
-                let mut declared = scope.named_children().filter(|statement| declares_variables(*statement)).flat_map(declarators);
+                let mut declared = scope.named_children().flat_map(declared_variables);
                 return declared.find(|declarator| declarator.text_of(f.name) == Some(head)).is_some_and(|declarator| has_key(declarator.child(f.value), key));
             }
         } else if is_head(scope) {
@@ -969,17 +973,15 @@ pub fn own_member_object_at<'t>(index: &Index<'t>, site: Node<'t>, head: &str, k
 fn top_level_names<'t>(index: &Index<'t>, program: Node<'t>) -> Rc<NameSet<'t>> {
     let (k, f) = (kinds(), fields());
     index.scopes().top_level.of(program, || {
-        let names = statements(program, &[k.switch_case, k.switch_default]).into_iter().flat_map(|statement| -> Vec<&'t str> {
+        let names = block_statements(program).into_iter().flat_map(|statement| -> Vec<&'t str> {
             if statement.is(k.export_statement) {
                 let declaration = statement.child(f.declaration).filter(|declaration| declares_variables(*declaration));
                 declaration.map_or_else(Vec::new, |declaration| declarator_names(index, declaration, false))
             } else if statement.is(k.import_statement) {
                 let clause = statement.named_children().find(|child| child.is(k.import_clause));
                 clause.into_iter().flat_map(Node::and_below).filter(|node| node.is(k.identifier)).map(Node::text).collect()
-            } else if declares_variables(statement) {
-                declarator_names(index, statement, false)
             } else {
-                statement.text_of(f.name).filter(|_| is_class_declaration(statement)).into_iter().collect()
+                statement_names(index, statement, false)
             }
         });
         names.collect()

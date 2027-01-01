@@ -95,13 +95,15 @@ fn visit_node<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut Vec<DataSourc
     }
 }
 
+/// What a call calls. `await run<Club>(…)` is read as a call of `await run`.
+pub fn callee_of<'t>(call: Node<'t>) -> Option<Node<'t>> {
+    let callee = call.child(kinds().function)?;
+    let awaited = Some(callee).filter(|callee| callee.kind() == kinds().await_expression);
+    awaited.and_then(|awaited| awaited.named_children().last()).or(Some(callee))
+}
+
 fn visit_call<'t>(index: &Index<'t>, call: Node<'t>, sources: &mut Vec<DataSource<'t>>) {
-    let kinds = kinds();
-    let mut callee = call.child(kinds.function);
-    // `await run<Club>(…)` is read as a call of `await run`.
-    if let Some(awaited) = callee.filter(|callee| callee.kind() == kinds.await_expression) {
-        callee = awaited.named_children().last().or(callee);
-    }
+    let callee = callee_of(call);
     let injected_fetch = callee.is_some_and(|callee| requests::is_injected_fetch(index, callee));
     let name = if injected_fetch { Some("fetch".into()) } else { stores::callee_leaf(callee) };
     let mut asked = Asked { call, callee, name, injected_fetch, requested: false };

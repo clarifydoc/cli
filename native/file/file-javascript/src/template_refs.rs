@@ -1,9 +1,9 @@
 //! The names by which a script reaches a component of its template.
 
-use crate::node_utils::each_once;
 use js_regex::js_regex;
 use lookup::LookupMap;
 
+use crate::node_utils::each_once;
 use crate::records::{SubComponent, Text};
 use crate::shared::dispatch_names::tag_key;
 use crate::template_tree::is_component_tag;

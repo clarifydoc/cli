@@ -13,6 +13,7 @@ use model::is_space;
 
 use crate::prepare::{Outcome, Prepared};
 use crate::records::{Analysis, Call, Function, Kind};
+use crate::shared::text_scan::LineStarts;
 
 // port: src/extractors/plugins/javascript/aura-controllers.ts#auraScriptPreprocess@e65b98d11b55
 // port: src/extractors/plugins/javascript/aura-controllers.ts#AURA_SCRIPT@681e3010c0c5
@@ -62,9 +63,10 @@ fn add_calls(analysis: &mut Analysis, text: &str, is_helper: bool, name: &str) {
         }
     }
     let blank = without_comments(text, b"\"'`");
+    let lines = LineStarts::of(text);
     let mut state = |pattern: &JsRegex, before: &str, target: &str| {
         for found in pattern.match_all(&*blank) {
-            add_call(analysis, text, &found, before, target);
+            add_call(analysis, text, &lines, &found, before, target);
         }
     };
     state(js_regex!(r#"\.get\(\s*(["'])c\.([A-Za-z_]\w*)\1\s*\)"#, "g"), "c.", "aura-action:");
@@ -72,9 +74,8 @@ fn add_calls(analysis: &mut Analysis, text: &str, is_helper: bool, name: &str) {
     state(js_regex!(r#"\$A\s*\.\s*get\(\s*(["'])e\.(?:[A-Za-z_]\w*:)?([A-Za-z_]\w*)\1\s*\)"#, "g"), "fire:e.", "aura-app-event:");
 }
 
-fn add_call(analysis: &mut Analysis, text: &str, found: &Match, before: &str, target: &str) {
-    let above = &text[..found.start()];
-    let line = above.matches('\n').count() as u32 + 1;
+fn add_call(analysis: &mut Analysis, text: &str, lines: &LineStarts, found: &Match, before: &str, target: &str) {
+    let line = lines.line(found.start());
     let Some(function) = innermost(&mut analysis.functions, line) else { return };
     let name = found.get(2).unwrap_or_default();
     function.calls.push(Call {
@@ -82,7 +83,7 @@ fn add_call(analysis: &mut Analysis, text: &str, found: &Match, before: &str, ta
         kind: Kind::CrossFile,
         target: Some([target, name].concat().into()),
         line,
-        column: Some(units(&above[above.rfind('\n').map_or(0, |end| end + 1)..]) as u32),
+        column: Some(units(&text[lines.start(line).unwrap_or(0)..found.start()]) as u32),
         argument_count: Some(1),
         confidence: Some("EXTRACTED"),
         ..Call::default()

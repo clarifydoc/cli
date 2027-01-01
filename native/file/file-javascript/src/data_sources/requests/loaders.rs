@@ -1,14 +1,15 @@
 //! What asks for something when it is made: a stream, a page of API documentation, a table of DynamoDB, a queue of AWS.
 
-use crate::shared::node_helpers::first_given;
 use file_tree::Node;
+use model::without_space;
 
 use super::calls::is_held_in_page;
-use super::{literal_string, object_prop_value, resolve_url_arg};
+use super::{literal_string, object_prop_value, request, resolve_url_arg};
 use crate::data_sources::stores::{ds, queue_target};
 use crate::dynamodb::dynamo_access;
 use crate::index::Index;
 use crate::records::{DataSource, Text};
+use crate::shared::node_helpers::{arguments_of, first_given};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The address that a stream or a page of documentation loads, and the verb.
@@ -26,13 +27,13 @@ fn loader_request<'t>(node: Node<'t>) -> Option<(Node<'t>, Text<'t>)> {
         let callee = node.child(f.function)?;
         let is_init = callee.is(k.member_expression) && callee.child_of(f.object, k.identifier).is_some_and(|page| page.text() == "Redoc");
         let is_page = callee.is(k.identifier) && matches!(callee.text(), "SwaggerUIBundle" | "SwaggerUI");
-        if is_init && model::without_space(callee.text()) == "Redoc.init" {
+        if is_init && without_space(callee.text()) == "Redoc.init" {
             "Redoc"
         } else {
             is_page.then_some(callee)?.text()
         }
     };
-    let mut given = node.child(f.arguments)?.named_children().filter(|given| !given.is(k.comment));
+    let mut given = arguments_of(node);
     let first = given.next()?;
     if name.starts_with("Swagger") {
         let address = object_prop_value(Some(first).filter(|options| options.is(k.object))?, "url")?;
@@ -53,14 +54,9 @@ pub fn loader_request_row<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut V
     let Some((address, name)) = loader_request(node) else { return false };
     let Some(address) = resolve_url_arg(index, address).filter(|address| !is_held_in_page(&address.url)) else { return false };
     sources.push(ds(DataSource {
-        kind: "api-call",
-        name,
-        target: Some(address.url),
         target_choice: address.choice && !address.alternatives.is_empty(),
         target_alternatives: address.alternatives,
-        line: index.line(node),
-        column: Some(index.column(node)),
-        ..DataSource::default()
+        ..request(index, node, name, Some(address.url))
     }));
     true
 }

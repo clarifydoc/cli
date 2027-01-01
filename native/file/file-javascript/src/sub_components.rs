@@ -1,12 +1,12 @@
 //! The components that JSX uses, and those that a file registers for every template.
 
-use crate::node_utils::is_capital;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
 
 use crate::index::Index;
 use crate::jsx::{attribute_name, attributes, jsx_kinds, tag_name};
+use crate::node_utils::is_capital;
 use crate::records::{Import, NamespaceMember, SubComponent, Text};
 use crate::shared::node_helpers::{first_given, first_parameter, given, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};

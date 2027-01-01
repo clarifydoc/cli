@@ -6,7 +6,6 @@ use lookup::{LookupMap, LookupSet};
 use super::angular::angular_classes;
 use super::closures::close_over;
 use super::keyed_registry::extract_keyed_registry;
-use super::prototypes::prototype_classes;
 use super::{own, parse_js_class, run_by_framework};
 use crate::angularjs::angular_member;
 use crate::assigned_members::state_assigned_members;
@@ -22,9 +21,8 @@ use crate::zod_schemas::extract_zod_schemas;
 
 /// Adds the functions that the walk has not found, and settles what needs all of them.
 pub fn add_other_functions<'t>(index: &Index<'t>, mut functions: Vec<Function<'t>>) -> Vec<Function<'t>> {
-    let of_prototypes = prototype_classes(index);
-    if !of_prototypes.is_empty() {
-        functions = without_prototype_members(functions, &of_prototypes);
+    if !index.prototype_classes().is_empty() {
+        functions = without_prototype_members(functions, index.prototype_classes());
     }
     if index.text.contains("]:") {
         extract_keyed_registry(index, &mut functions);
@@ -92,7 +90,7 @@ pub fn add_other_classes<'t>(index: &Index<'t>, classes: &mut Vec<Class<'t>>) {
     // The types of requests that a route checks with.
     classes.extend(extract_zod_schemas(index));
     let declared: LookupSet<Text> = classes.iter().map(|class| class.name.clone()).collect();
-    let others = prototype_classes(index).into_iter().map(|of| of.class).chain(angular_classes(index));
+    let others = index.prototype_classes().iter().map(|of| of.class.clone()).chain(angular_classes(index));
     classes.extend(others.filter(|class| !declared.contains(&class.name)));
     state_assigned_members(index, classes);
 }

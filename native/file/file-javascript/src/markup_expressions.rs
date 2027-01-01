@@ -16,6 +16,7 @@ use crate::markup_calls::{has_project_callee, sends_request};
 use crate::records::Function;
 use crate::template_scopes::template_scopes;
 use crate::template_targets::{encode_targets, template_targets};
+use crate::vue_elements::opening_tags;
 use crate::vue_sfc::Blanked;
 
 /// What is put in the place of a part of the template.
@@ -92,7 +93,7 @@ fn vue_template_writes(template: &str) -> Vec<Span> {
         return spans;
     }
     let scopes = template_scopes(template);
-    for tag in js_regex!(r#"<([a-zA-Z][a-zA-Z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)\/?\s*>"#, "g").match_all(template) {
+    for tag in opening_tags(template) {
         let Some(attributes) = tag.span(2).filter(|part| has_statements(&template[part.clone()])) else { continue };
         let bound: LookupSet<&str> = scopes.at.get(&tag.start()).iter().flat_map(|scopes| scopes.iter()).flat_map(|scope| &scope.names).copied().collect();
         let statements = js_regex!(r#"(?:^|\s)(@[\w:.-]+|v-on:[\w:.-]+|v-model(?::[\w-]+)?(?:\.\w+)*)\s*=\s*("([^"]*)"|'([^']*)')"#, "g");

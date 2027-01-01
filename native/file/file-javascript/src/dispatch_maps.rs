@@ -5,10 +5,11 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use crate::arg_origins::expression_origin;
+use crate::iife_locals::is_function_value;
 use crate::index::Index;
-use crate::node_utils::is_name;
+use crate::node_utils::{is_name, key_word};
 use crate::records::{Origin, Text};
-use crate::shared::node_helpers::{arguments_of, is_function_expression, unquoted, unwrap_parenthesized};
+use crate::shared::node_helpers::{arguments_of, declares_constants, is_function_expression, parameter_list, unquoted, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 use crate::wrapped_functions::peel_types;
 
@@ -72,6 +73,11 @@ pub fn is_named_value(text: &str) -> bool {
     js_regex!(r"^(?!undefined$|null$|true$|false$)[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").test(text)
 }
 
+/// Whether a value is such a name.
+pub fn names_value(value: Node) -> bool {
+    value.is_one_of(&[kinds().identifier, kinds().member_expression]) && is_named_value(value.text())
+}
+
 /// What stands under parentheses and what only says a type (`{ … } as const`), under `<Club>club` too, which the `untyped` of the other
 /// readers keeps. Where nothing stands below, it is the wrapper itself.
 ///
@@ -84,8 +90,7 @@ fn untyped<'t>(value: Option<Node<'t>>) -> Option<Node<'t>> {
 /// The name that a `const` binds, for a declarator of one.
 fn constant_name(declarator: Node<'_>) -> Option<&str> {
     let k = kinds();
-    let declaration = declarator.parent().filter(|around| declarator.is(k.variable_declarator) && around.is(k.lexical_declaration))?;
-    declaration.child_at(0).filter(|word| word.is_word("const"))?;
+    declarator.parent().filter(|around| declarator.is(k.variable_declarator) && declares_constants(*around))?;
     declarator.child_of(fields().name, k.identifier).map(Node::text)
 }
 
@@ -137,12 +142,12 @@ fn map_of_object(object: Node<'_>) -> Option<ExportedMap<'_>> {
         }
         let (key, value) = (member.child(f.key), member.child(f.value));
         let (key, value) = key.zip(value).filter(|_| member.is(k.pair))?;
-        let entry = DispatchMapEntry { value, key: if key.is(k.string) { unquoted(key.text()) } else { key.text() } };
-        if value.is_one_of(&[k.arrow_function, k.function_expression, k.generator_function]) {
+        let entry = DispatchMapEntry { value, key: key_word(key) };
+        if is_function_value(value) {
             if key.is_one_of(&[k.property_identifier, k.string]) {
                 map.inline.push(entry);
             }
-        } else if value.is_one_of(&[k.identifier, k.member_expression]) && is_named_value(value.text()) {
+        } else if names_value(value) {
             map.entries.push(entry);
         } else {
             return None;
@@ -242,10 +247,7 @@ fn is_computed(key: Option<Node>) -> bool {
 
 /// A call of a name or of a member, under what says a type of it.
 fn named_call<'t>(value: Option<Node<'t>>) -> Option<Node<'t>> {
-    let k = kinds();
-    let call = untyped(value).filter(|value| value.is(k.call_expression))?;
-    let callee = call.child(fields().function)?;
-    (callee.is_one_of(&[k.identifier, k.member_expression]) && is_named_value(callee.text())).then_some(call)
+    untyped(value).filter(|value| value.is(kinds().call_expression) && value.child(fields().function).is_some_and(names_value))
 }
 
 /// A record of what calls give: `const stores = { [Kind.Club]: useClubStore(), player: usePlayerStore() }`. A lookup in it at
@@ -325,10 +327,9 @@ pub fn switch_record_entries<'t>(index: &Index<'t>, declarator: Node<'t>) -> Opt
     let holder = constant_name(declarator)?;
     let call = declarator.child_of(f.value, k.call_expression)?;
     let arguments: Vec<_> = arguments_of(call).collect();
-    let parameters = |function: Node<'t>| function.child(f.parameters).or_else(|| function.child(f.parameter));
     let function = call.child(f.function)?.under(&[k.parenthesized_expression])?;
     let (switch, origin) = if is_function_expression(function) {
-        if !arguments.is_empty() || parameters(function).is_some_and(|list| list.named_child_count() > 0) {
+        if !arguments.is_empty() || parameter_list(function).is_some_and(|list| list.named_child_count() > 0) {
             return None;
         }
         let switch = sole_switch(function)?;
@@ -336,7 +337,7 @@ pub fn switch_record_entries<'t>(index: &Index<'t>, declarator: Node<'t>) -> Opt
     } else {
         let [argument] = arguments[..] else { return None };
         let helper = local_function(index.tree.root(), function.is(k.identifier).then(|| function.text())?)?;
-        let list = parameters(helper)?;
+        let list = parameter_list(helper)?;
         let only = if list.is(k.identifier) { list } else { list.named_child(0).filter(|_| list.named_child_count() == 1)? };
         let name = if only.is(k.identifier) { only } else { only.child_of(f.pattern, k.identifier).filter(|_| only.is(k.required_parameter))? };
         let switch = sole_switch(helper)?;

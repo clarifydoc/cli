@@ -9,13 +9,14 @@ use lookup::{LookupMap, LookupSet};
 
 use crate::functions_classes::origins::pinia_store_of;
 use crate::index::Index;
-use crate::node_utils::{innermost, is_composable, is_key, NamedLines};
+use crate::node_utils::{each_once, is_composable, is_key, NamedLines};
 use crate::reactive_cells::options::{is_falsy_write, is_object_of_member};
-use crate::reactive_cells::parts::{cell_path, chain_of, getter_of, import_sources, is_object_of, read_path, steps_path, MUTATORS};
-use crate::reactive_cells::{state_param_reads, VUEX};
-use crate::records::{GetterReads, Keyed, StateWrite, StoreDerived, StoreWatch, StoreWatcher, StoreWrite, Text, SETUP};
+use crate::reactive_cells::parts::{cell_path, chain_of, getter_of, read_path, steps_path, MUTATORS};
+use crate::reactive_cells::{getter_key, state_param_reads, writer_of, VUEX};
+use crate::records::{GetterReads, Keyed, StateWrite, StoreDerived, StoreWatch, StoreWatcher, StoreWrite, Text};
 use crate::shared::node_helpers::{
-    declarators, declared_by, declares_variables, first_argument, first_parameter, is_function_expression, unquoted, without_quote_marks, written_target,
+    declarators, declared_by, declares_variables, first_argument, first_parameter, is_function_expression, nth_parameter, unwrap_parenthesized,
+    without_quote_marks, written_target,
 };
 use crate::syntax::{fields, kinds, Steps};
 
@@ -48,8 +49,7 @@ fn watchers<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Vec<StoreWat
     let mut known: LookupSet<(Text, u32)> = LookupSet::new();
     let mut watchers = Vec::new();
     for trigger in &facts.store_triggers {
-        let named = trigger.runs.node.map(|node| node.index()).and_then(|node| facts.held.get(&node).or_else(|| facts.option_names.get(&node)));
-        let function = named.cloned().or(trigger.runs.callee.map(Into::into)).filter(|name| declared.contains(&**name));
+        let function = facts.name_of(&trigger.runs).filter(|name| declared.contains(&**name));
         let line = index.line(trigger.at);
         if let Some(function) = function.filter(|function| known.insert((function.clone(), line))) {
             watchers.push(StoreWatcher { reads: trigger.reads.clone(), function, line, immediate: trigger.immediate, truthy_only: trigger.truthy_only });
@@ -64,11 +64,7 @@ fn writes_through_factories<'t>(index: &Index<'t>, functions: &[NamedLines<'t>])
     let mut known: LookupSet<(&str, &str, Text, u32)> = LookupSet::new();
     let mut writes = Vec::new();
     for write in index.cells().store_writes.iter().filter(|write| write.factory != VUEX) {
-        let function = match write.node {
-            None => Some(Text::Borrowed(SETUP)),
-            Some(_) => innermost(functions, write.line).map(|function| function.name.clone()),
-        };
-        let Some(function) = function.filter(|name| !name.is_empty()) else { continue };
+        let Some(function) = writer_of(functions, write.node, write.line) else { continue };
         if known.insert((write.factory, &write.path, function.clone(), write.line)) {
             writes.push(StoreWrite {
                 store: write.factory.into(),
@@ -222,10 +218,7 @@ impl<'t> Setup<'t> {
                     setup.computeds.insert(name, getter);
                 }
             }
-            let mut answer = statement.named_child(0).filter(|_| statement.is(k.return_statement));
-            while let Some(inside) = answer.filter(|answer| answer.is(k.parenthesized_expression)) {
-                answer = inside.named_child(0);
-            }
+            let answer = statement.named_child(0).filter(|_| statement.is(k.return_statement)).and_then(unwrap_parenthesized);
             for member in answer.filter(|answer| answer.is(k.object)).into_iter().flat_map(Node::named_children) {
                 if member.is(k.shorthand_property_identifier) {
                     setup.exposed.set(member.text(), member.text().into());
@@ -298,8 +291,7 @@ impl<'t> Stores<'_, 't> {
     // port: src/extractors/plugins/javascript/store-watch.ts#pushWrite@ddf78325fdc6
     fn write(&mut self, store: &Text<'t>, node: Node<'t>, path: &[&str], falsy: bool, instance: bool) {
         let line = self.index.line(node);
-        let function = innermost(self.functions, line).map(|function| function.name.clone()).filter(|name| !name.is_empty());
-        let Some(function) = function else { return };
+        let Some(function) = writer_of(self.functions, Some(node), line) else { return };
         let joined = path.join(".");
         if self.known.insert((store.clone(), joined.clone(), function.clone(), line)) {
             let spelling = path.iter().find(|step| **step != "[]").copied().unwrap_or_default();
@@ -434,19 +426,17 @@ fn tables<'t>(index: &Index<'t>, member: &'static str, is_variable: impl Fn(&str
 // port: src/extractors/plugins/javascript/store-watch.ts#vuexStateWrites@3b4da40c8f4c
 fn vuex_state_writes<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Vec<StateWrite<'t>> {
     let (k, f) = (kinds(), fields());
-    let sources = import_sources(index);
     let mut known: LookupSet<(String, Text, u32)> = LookupSet::new();
     let mut found = Vec::new();
     let mut write = |node: Node<'t>, path: &[&'t str], falsy: bool| {
         let line = index.line(node);
-        let function = innermost(functions, line).map(|function| function.name.clone()).filter(|name| !name.is_empty());
         let path = if path.first() == Some(&"[]") { &[] } else { path };
-        let Some(function) = function.filter(|function| known.insert((path.join("."), function.clone(), line))) else { return };
+        let Some(function) = writer_of(functions, Some(node), line).filter(|function| known.insert((path.join("."), function.clone(), line))) else { return };
         let spelling = path.first().copied().unwrap_or_default().into();
         found.push(StateWrite { path: path.join(".").into(), function, line, spelling, falsy });
     };
     let is_own = |callee: &str| js_regex!(r"^(?:Object\.assign|Vue\.set|Vue\.delete|Vue\.\$set|\$set)$").test(callee);
-    let is_of_vue = |callee: &str| matches!(callee, "set" | "del") && sources.get(callee) == Some(&"vue");
+    let is_of_vue = |callee: &str| matches!(callee, "set" | "del") && index.import_sources().get(callee) == Some(&"vue");
     for (_, table) in tables(index, "mutations", |name| js_regex!(r"(?:^|[a-z])[mM]utations$").test(name)) {
         for member in table.named_children() {
             let mutation = if member.is(k.pair) { member.child(f.value).filter(|value| is_function_expression(*value)) } else { Some(member) };
@@ -483,28 +473,11 @@ fn vuex_state_writes<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Vec
 ///
 // port: src/extractors/plugins/javascript/store-watch.ts#getterKeysOf@cd22f694024c
 fn getter_keys_of<'t>(function: Node<'t>, number: usize) -> Vec<Text<'t>> {
-    let (k, f) = (kinds(), fields());
-    let parameter = function.child(f.parameters).and_then(|parameters| parameters.named_child(number));
-    let name = parameter.and_then(|parameter| if parameter.is(k.required_parameter) { parameter.child(f.pattern) } else { Some(parameter) });
-    let name = name.map(Node::text).filter(|name| is_key(name));
-    let (Some(name), Some(body)) = (name, function.child(f.body)) else { return Vec::new() };
-    let key = |place: Node<'t>| {
-        let around = place.parent().filter(|around| is_object_of(place, *around))?;
-        match around.kind() {
-            kind if kind == k.member_expression => around.text_of(f.property),
-            kind if kind == k.subscript_expression => around.child_of(f.index, k.string).map(|key| unquoted(key.text())),
-            _ => None,
-        }
-    };
-    let names = [k.identifier];
+    let name = nth_parameter(function, number).map(Node::text).filter(|name| is_key(name));
+    let (Some(name), Some(body)) = (name, function.child(fields().body)) else { return Vec::new() };
+    let names = [kinds().identifier];
     let places = body.of_kinds(&names).filter(|place| place.text() == name);
-    unique(places.filter_map(key).filter(|key| !key.is_empty()))
-}
-
-/// Each text once, where it stands first.
-fn unique<'t, T: Into<Text<'t>>>(texts: impl IntoIterator<Item = T>) -> Vec<Text<'t>> {
-    let mut known: LookupSet<Text> = LookupSet::new();
-    texts.into_iter().map(Into::into).filter(|text| known.insert(text.clone())).collect()
+    each_once(places.filter_map(getter_key).filter(|key| !key.is_empty()).map(Into::into))
 }
 
 /// The state and the other getters that each getter of Vuex reads.
@@ -524,9 +497,9 @@ fn vuex_getter_reads<'t>(index: &Index<'t>) -> Vec<GetterReads<'t>> {
             let reads = GetterReads {
                 name: name.into(),
                 table: table.into(),
-                paths: unique(paths),
+                paths: each_once(paths.into_iter().map(Into::into)),
                 getters: getter_keys_of(getter, 1),
-                root_paths: unique(state_param_reads(getter, 2)),
+                root_paths: each_once(state_param_reads(getter, 2).into_iter().map(Into::into)),
                 root_getters: getter_keys_of(getter, 3),
             };
             let is_any = !reads.paths.is_empty() || !reads.getters.is_empty() || !reads.root_paths.is_empty() || !reads.root_getters.is_empty();
@@ -540,11 +513,9 @@ fn vuex_getter_reads<'t>(index: &Index<'t>) -> Vec<GetterReads<'t>> {
 
 /// The state that a getter reads that is written as a method. What it is used for is not looked at.
 fn method_reads(method: Node) -> Vec<String> {
-    let (k, f) = (kinds(), fields());
-    let parameter = method.child(f.parameters).and_then(|parameters| parameters.named_child(0));
-    let name = parameter.and_then(|parameter| if parameter.is(k.required_parameter) { parameter.child(f.pattern) } else { Some(parameter) });
-    let (Some(name), Some(body)) = (name.map(Node::text).filter(|name| !name.is_empty()), method.child(f.body)) else { return Vec::new() };
-    let names = [k.identifier];
+    let name = nth_parameter(method, 0).map(Node::text).filter(|name| !name.is_empty());
+    let (Some(name), Some(body)) = (name, method.child(fields().body)) else { return Vec::new() };
+    let names = [kinds().identifier];
     let places = body.of_kinds(&names).filter(|place| place.text() == name && is_object_of_member(*place));
     let reads = places.map(read_path).filter(|read| !read.path.is_empty());
     reads.map(|read| read.path.join(".") + if read.deep { "*" } else { "" }).collect()

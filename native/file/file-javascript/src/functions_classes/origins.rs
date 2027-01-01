@@ -21,7 +21,7 @@ use crate::mentions::places;
 use crate::node_utils::{is_dotted, is_name};
 use crate::records::{Class, EntryOf, Function, Lines, Local, Param, RequestDescriptor, RequestParam, Text};
 use crate::request_access::{scan_request_access, REQUEST_PARAM_NAMES};
-use crate::shared::node_helpers::{declares_variables, given, is_function_expression, unquoted, unwrap_parenthesized};
+use crate::shared::node_helpers::{declares_variables, given, is_function, is_function_expression, key_node, parts_of, unquoted, unwrap_parenthesized};
 use crate::shared::type_parameter_bounds::type_parameter_names_of;
 use crate::shared::value_resolver::{fold_value, FoldOptions, Scope, Unknown, ValueExpr};
 use crate::syntax::{fields, kinds, Steps};
@@ -45,6 +45,7 @@ pub struct AssignedArms<'t> {
     pub locals: Vec<Option<TypedLocal<'t>>>,
     pub assignments: Vec<Node<'t>>,
 }
+
 #[derive(Default)]
 pub struct UrlTemplateFound<'t> {
     /// Asked for and not found is `Some(None)`.
@@ -52,6 +53,7 @@ pub struct UrlTemplateFound<'t> {
     pub property: Option<Text<'t>>,
     pub entry_of: Option<EntryOf<'t>>,
 }
+
 /// What the addresses of a function say of it.
 #[derive(Default)]
 pub struct UrlTemplateRecord<'t> {
@@ -61,6 +63,7 @@ pub struct UrlTemplateRecord<'t> {
     pub request_descriptor: Option<RequestDescriptor<'t>>,
     pub returns_entry_of: Option<EntryOf<'t>>,
 }
+
 /// A store of Pinia.
 pub struct PiniaStore<'t> {
     pub binding: &'t str,
@@ -68,6 +71,7 @@ pub struct PiniaStore<'t> {
     pub options: Option<Node<'t>>,
     pub setup: Option<Node<'t>>,
 }
+
 /// A class that is written as a function with a prototype.
 pub struct PrototypeClass<'t> {
     pub class: Class<'t>,
@@ -128,7 +132,7 @@ fn arms_of(statement: Node<'_>) -> Option<Vec<Vec<Node<'_>>>> {
     let mut open = statement;
     while open.is(k.if_statement) {
         arms.push(open.child(f.consequence).map_or(Vec::new(), statements_of));
-        open = open.child(f.alternative)?.named_children().find(|child| !child.is(k.comment))?;
+        open = parts_of(open.child(f.alternative)?).next()?;
     }
     if arms.is_empty() {
         return None;
@@ -138,9 +142,8 @@ fn arms_of(statement: Node<'_>) -> Option<Vec<Vec<Node<'_>>>> {
 }
 
 fn statements_of(branch: Node<'_>) -> Vec<Node<'_>> {
-    let k = kinds();
-    if branch.is(k.statement_block) {
-        branch.named_children().filter(|child| !child.is(k.comment)).collect()
+    if branch.is(kinds().statement_block) {
+        parts_of(branch).collect()
     } else {
         vec![branch]
     }
@@ -218,8 +221,7 @@ pub fn top_level_local_types<'t>(index: &Index<'t>) -> Vec<Local<'t>> {
 // port: src/extractors/plugins/javascript/functions-classes.ts#returnedSegment@cb489ddf2b01
 pub fn returned_segment<'t>(body: Option<Node<'t>>) -> Option<Text<'t>> {
     let k = kinds();
-    let mut statements = body.filter(|body| body.is(k.statement_block))?.named_children().filter(|child| !child.is(k.comment));
-    let only = statements.next().filter(|only| statements.next().is_none() && only.is(k.return_statement))?;
+    let only = model::only(parts_of(body.filter(|body| body.is(k.statement_block))?)).filter(|only| only.is(k.return_statement))?;
     let segment = unquoted(only.named_child(0).filter(|value| value.is(k.string))?.text());
     js_regex!(r"^[a-z][\w-]*(?:\/[\w-]+)*$").test(segment).then(|| segment.into())
 }
@@ -440,10 +442,8 @@ pub fn type_parameter_bound<'t>(index: &Index<'t>, from: Node<'t>, written: Opti
 
 fn bound_around<'t>(from: Node<'t>, name: &str) -> Option<&'t str> {
     let (k, f, own) = (kinds(), fields(), own_kinds::kinds());
-    let functions =
-        [k.function_declaration, k.method_definition, k.arrow_function, k.function_expression, k.generator_function_declaration, k.generator_function];
     let others = [k.class_declaration, k.abstract_class_declaration, k.class, own.method_signature, own.abstract_method_signature];
-    let owners = std::iter::once(from).chain(from.around()).filter(|node| node.is_one_of(&functions) || node.is_one_of(&others));
+    let owners = std::iter::once(from).chain(from.around()).filter(|node| is_function(*node) || node.is_one_of(&others));
     let lists = owners.filter_map(|owner| owner.child(f.type_parameters).or_else(|| owner.named_children().find(|child| child.is(k.type_parameters))));
     let entry = lists.flat_map(Node::named_children).find(|entry| entry.is(k.type_parameter) && entry.text_of(f.name) == Some(name))?;
     let bound = entry.named_children().find(|child| child.is(own.constraint))?.named_child(0)?.text();
@@ -480,22 +480,11 @@ pub fn vue_component_options<'t>(value: Node<'t>) -> Option<Node<'t>> {
 // port: src/extractors/plugins/javascript/functions-classes.ts#isVueComponentOptions@0cd9da507633
 // port: src/extractors/plugins/javascript/functions-classes.ts#VUE_OPTION_KEYS@0439477e4633
 pub fn is_vue_component_options<'t>(object: Node<'t>) -> bool {
-    let (k, f) = (kinds(), fields());
-    let keys =
-        object.named_children().map(
-            |member| {
-                if member.is(k.pair) {
-                    member.child(f.key)
-                } else {
-                    member.child(f.name).filter(|_| member.is(k.method_definition))
-                }
-            },
-        );
     let is_option = |name: &str| {
         matches!(name, "data" | "methods" | "computed" | "watch" | "props" | "components" | "template")
             || matches!(name, "render" | "setup" | "mixins" | "emits" | "created" | "mounted" | "beforeMount")
     };
-    keys.filter_map(object_key_name).any(|name| is_option(&name))
+    object.named_children().filter_map(|member| object_key_name(key_node(member))).any(|name| is_option(&name))
 }
 
 /// The key of an object where it can be the name of something: a name, or a text that reads as one.

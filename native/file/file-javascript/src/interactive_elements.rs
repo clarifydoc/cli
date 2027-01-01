@@ -1,14 +1,14 @@
 //! The elements of JSX that do something, and what the lists hold that a template goes over.
 
-use crate::node_utils::{is_capital, is_dotted};
-use crate::shared::node_helpers::is_function_expression;
 use file_tree::Node;
 use js_regex::{dynamic, js_regex};
 use model::trim;
 
 use crate::index::Index;
 use crate::jsx::{attributes, is_event_prop, jsx_kinds, tag_name};
+use crate::node_utils::{is_capital, is_dotted};
 use crate::records::{InteractiveElement, Keyed, Text};
+use crate::shared::node_helpers::is_function_expression;
 use crate::shared::text_scan::matching_bracket;
 use crate::syntax::{fields, kinds, Steps};
 use crate::template_tree::interactive_html;
@@ -43,8 +43,7 @@ fn handler_object<'t>(attribute: Node<'t>) -> Option<&'t str> {
     let value = attribute.children().find(|child| child.is(kinds().jsx_expression))?;
     let member = value.named_child(0).filter(|member| value.named_child_count() == 1 && member.is(kinds().member_expression))?;
     let object = member.text_of(fields().object)?;
-    let is_chain = is_dotted(object);
-    (is_chain && object.split('.').next() != Some("this")).then_some(object)
+    (is_dotted(object) && object.split('.').next() != Some("this")).then_some(object)
 }
 
 /// The function that an attribute hands on, or the first one that the function written there calls.

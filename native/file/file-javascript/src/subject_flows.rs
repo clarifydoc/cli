@@ -1,5 +1,6 @@
 //! Who sends on a subject, and who listens.
 
+use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
@@ -43,7 +44,7 @@ pub fn subject_flows<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Opt
         return None;
     }
     let mut types = Types::default();
-    for class in index.of_kinds(&[kinds().class_declaration, kinds().class, kinds().abstract_class_declaration]) {
+    for class in classes(index) {
         let members = member_types(index, class);
         if let Some(name) = class.text_of(fields().name).filter(|name| !name.is_empty() && !members.is_empty()) {
             types.set(name, members);
@@ -58,6 +59,11 @@ pub fn subject_flows<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Opt
     Some(SubjectFlows { subjects, nexts, listens, types: Some(types).filter(|types| !types.is_empty()) })
 }
 
+fn classes<'t>(index: &Index<'t>) -> Vec<Node<'t>> {
+    let k = kinds();
+    index.of_kinds(&[k.class_declaration, k.class, k.abstract_class_declaration])
+}
+
 /// The members of the classes that are subjects or show one, and which are subjects. One that shows a member its class does not
 /// have is left out.
 fn subjects<'t>(index: &Index<'t>, types: &Types<'t>) -> (Option<Vec<Subject<'t>>>, LookupSet<(&'t str, &'t str)>) {
@@ -65,7 +71,7 @@ fn subjects<'t>(index: &Index<'t>, types: &Types<'t>) -> (Option<Vec<Subject<'t>
     let mut own: LookupSet<(&str, &str)> = LookupSet::new();
     let mut known: LookupSet<(&str, &str)> = LookupSet::new();
     let mut found: Vec<(&str, &str, Option<Exposed>)> = Vec::new();
-    for class in index.of_kinds(&[k.class_declaration, k.class, k.abstract_class_declaration]) {
+    for class in classes(index) {
         let Some(name) = class.text_of(f.name).filter(|name| !name.is_empty()) else { continue };
         for (field, value, in_constructor) in given_members(index, class) {
             let made = value.text_of(f.constructor).filter(|_| value.is(k.new_expression));

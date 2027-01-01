@@ -18,7 +18,8 @@ pub fn bound_listeners<'t>(template: Template<'_, 't>, script: &str) -> Vec<Inte
         let (Some(component), attributes) = (tag.get(1), tag.get(2).unwrap_or_default()) else { continue };
         let object = js_regex!(r#"(?:^|\s)v-bind\s*=\s*(?:"([A-Za-z_$][\w$]*)"|'([A-Za-z_$][\w$]*)')"#).exec(attributes, 0);
         let Some(name) = object.and_then(|object| object.first_of(1..=2)) else { continue };
-        if js_regex!(r"^(?:[a-z]+)$").test(component) || js_regex!(r"^(?:template|slot|component)$").test(component) {
+        // A tag of HTML, `slot`, `template` and `component` take no listeners in an object.
+        if component.bytes().all(|sign| sign.is_ascii_lowercase()) {
             continue;
         }
         for (event, handler) in object_literal(script, name).map(listeners_of).unwrap_or_default() {
@@ -53,7 +54,7 @@ pub fn object_literal<'s>(script: &'s str, name: &str) -> Option<&'s str> {
 
 /// The entries of an object, as they are written.
 // port: src/extractors/plugins/javascript/bound-listeners.ts#objectEntries@1792be0ba1a9
-pub fn object_entries(body: &str) -> Vec<&str> {
+fn object_entries(body: &str) -> Vec<&str> {
     split_top_level(body, Split { escapes: STRINGS, ..Split::default() })
 }
 

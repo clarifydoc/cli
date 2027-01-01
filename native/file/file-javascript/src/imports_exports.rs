@@ -7,20 +7,21 @@ use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
-use crate::block_scope::{binding_scope_at, bound_below_module_at, BindingScope, NameSet};
+use crate::block_scope::{binding_scope_at, bound_below_module_at, is_function_value, BindingScope, NameSet};
 use crate::commonjs_exports::common_js_export;
 use crate::functions_classes::origins::table_entry;
 use crate::index::{Index, Names};
 use crate::load_time::load_time_names;
-use crate::loaded_members::{has_no_arguments, is_import_call};
-use crate::mentions::places_of;
+use crate::loaded_members::{has_no_arguments, is_import_call, user_of};
+use crate::mentions::{is_name_sign, places_of};
 use crate::records::{EntryOf, Export, Import, Keyed, Lines, Text};
 use crate::shared::node_helpers::{
-    declarators, declared_by, declares_variables, enclosing_function_node, first_argument, given, is_function, is_function_expression, param_names, parts_of,
-    strip_quotes,
+    declarators, declared_variables, declares_variables, enclosing_function_node, first_argument, given, is_function, is_function_declaration,
+    is_function_expression, param_names, parameter_list, parts_of, strip_quotes,
 };
 use crate::shared::process_spawns::spawn_imports;
 use crate::syntax::{fields, kinds, Steps};
+use crate::type_aliases::top_declarations;
 use crate::wrapped_functions::{exported_function, handler_of, peel_types, wrapped_default_name, wrapped_function};
 
 type Aliases<'t> = Keyed<'t, Text<'t>>;
@@ -203,7 +204,7 @@ fn collect_imports<'t>(index: &Index<'t>, imports: &mut Vec<Import<'t>>) -> Vec<
     if text.contains("import(") {
         dynamic_imports(index, imports);
     }
-    if js_regex!(r"\brequire\s*\(").test(text) {
+    if *index.has_require() {
         if js_regex!(r"\.(?:register|use)\s*\(").test(text) {
             registered_requires(index, imports);
         }
@@ -653,15 +654,15 @@ pub fn module_names<'t>(index: &Index<'t>) -> ModuleNames<'t> {
     let (k, f) = (kinds(), fields());
     let mut names = ModuleNames::default();
     for statement in index.tree.root().named_children() {
-        if statement.is_one_of(&[k.class_declaration, k.function_declaration, k.generator_function_declaration]) {
+        if is_function_declaration(statement) || statement.is(k.class_declaration) {
             if let Some(name) = statement.text_of(f.name).filter(|name| !name.is_empty()) {
                 names.declared.insert(name);
             }
         }
-        for declarator in Some(statement).filter(|statement| declares_variables(*statement)).into_iter().flat_map(declarators) {
+        for declarator in declared_variables(statement) {
             let (Some(value), Some(target)) = (declarator.child(f.value), declarator.child(f.name)) else { continue };
             let is_name = target.is(k.identifier);
-            if is_name && (is_function_expression(value) || value.is_one_of(&[k.generator_function, k.class])) {
+            if is_name && is_function_value(value) {
                 names.declared.insert(target.text());
             }
             if source_of_require(value).is_none_or(str::is_empty) {
@@ -787,7 +788,7 @@ pub fn assigned_requires<'t>(index: &Index<'t>) -> Vec<AssignedRequire<'t>> {
     }
     // How often the module declares a name without a value; with one it counts twice.
     let mut unset: LookupMap<&str, usize> = LookupMap::new();
-    for declarator in index.tree.root().named_children().filter(|statement| declares_variables(*statement)).flat_map(declarators) {
+    for declarator in index.tree.root().named_children().flat_map(declared_variables) {
         if let Some(name) = declarator.child_of(f.name, k.identifier) {
             let count = unset.entry(name.text()).or_default();
             *count = if declarator.text_of(f.value).is_none_or(is_unset) { *count + 1 } else { 2 };
@@ -799,7 +800,7 @@ pub fn assigned_requires<'t>(index: &Index<'t>) -> Vec<AssignedRequire<'t>> {
     for write in writes {
         let target = write.child(f.left).or_else(|| write.child(f.argument));
         let Some(target) = target.filter(|target| !target.is_one_of(&[k.member_expression, k.subscript_expression])) else { continue };
-        for name in target.text().split(|c| !model::is_word(c) && c != '$').filter(|name| is_open(name)) {
+        for name in target.text().split(|c| !is_name_sign(c)).filter(|name| is_open(name)) {
             let writes = writes_of.entry(name).or_default();
             if writes.last() != Some(&write) {
                 writes.push(write);
@@ -862,10 +863,6 @@ fn is_bundled_require<'t>(node: Node<'t>) -> bool {
 /// The path of `require("./x")`.
 ///
 // port: src/extractors/plugins/javascript/imports-exports.ts#requiredSource@d7770a446602
-pub fn required_source<'t>(node: Node<'t>) -> Option<Text<'t>> {
-    source_of_require(node).map(Text::Borrowed)
-}
-
 pub fn source_of_require(node: Node<'_>) -> Option<&str> {
     let (k, f) = (kinds(), fields());
     if !node.is(k.call_expression) || node.text_of(f.function) != Some("require") {
@@ -913,7 +910,7 @@ struct DynamicBinding<'t> {
 // port: src/extractors/plugins/javascript/imports-exports.ts#dynamicBindings@3794a9a6751f
 fn dynamic_bindings(call: Node<'_>) -> Option<DynamicBinding<'_>> {
     let (k, f) = (kinds(), fields());
-    let user = call.around().find(|node| !node.is_one_of(&[k.parenthesized_expression, k.await_expression]))?;
+    let user = user_of(call)?;
     let target = if user.is(k.variable_declarator) {
         user.child(f.name)?
     } else {
@@ -921,8 +918,7 @@ fn dynamic_bindings(call: Node<'_>) -> Option<DynamicBinding<'_>> {
             return None;
         }
         let callback = user.parent().filter(|call| call.is(k.call_expression))?.child(f.arguments)?.named_child(0)?;
-        let parameters = Some(callback).filter(|callback| is_function_expression(*callback))?;
-        let parameters = parameters.child(f.parameters).or_else(|| parameters.child(f.parameter))?;
+        let parameters = parameter_list(Some(callback).filter(|callback| is_function_expression(*callback))?)?;
         let first = if parameters.is(k.formal_parameters) { parameters.named_child(0)? } else { parameters };
         // TypeScript has the name of a parameter in one more node.
         if first.is_one_of(&[k.required_parameter, k.optional_parameter]) {
@@ -1040,7 +1036,7 @@ fn default_table_entry<'t>(function: Node<'t>) -> Option<EntryOf<'t>> {
     } else {
         body
     };
-    let parameters = function.child(f.parameters).or_else(|| function.child(f.parameter))?;
+    let parameters = parameter_list(function)?;
     let name_of = |parameter: Node<'t>| if parameter.is(k.identifier) { parameter.text() } else { parameter.text_of(f.pattern).unwrap_or_default() };
     let names: Names = if parameters.is(k.identifier) {
         std::iter::once(parameters.text().into()).collect()
@@ -1060,7 +1056,7 @@ fn top_level_initializer<'t>(index: &Index<'t>, name: &str) -> Option<Node<'t>> 
 // port: src/extractors/plugins/javascript/imports-exports.ts#initializers@0855b932c082
 pub fn top_level_values<'t>(index: &Index<'t>) -> LookupMap<&'t str, Node<'t>> {
     let mut held = LookupMap::new();
-    for declarator in index.tree.root().named_children().filter_map(declared_by).filter(|node| declares_variables(*node)).flat_map(declarators) {
+    for declarator in top_declarations(index).flat_map(declared_variables) {
         if let (Some(name), Some(value)) = (declarator.text_of(fields().name), declarator.child(fields().value)) {
             held.entry(name).or_insert(value);
         }
@@ -1339,7 +1335,7 @@ mod tests {
     fn a_module_of_node_is_read_in_plain_javascript() {
         with_grammar(Grammar::JavaScript, "let chain; try { chain = require('./chain'); } catch {} let kit = require('./a'); kit = require('./b');", |index| {
             assert_eq!(assigned_require_names(index), ["chain"]);
-            let calls: Vec<_> = index.tree.nodes().filter(|node| node.is(kinds().call_expression)).filter_map(|call| required_source(call)).collect();
+            let calls: Vec<_> = index.tree.nodes().filter(|node| node.is(kinds().call_expression)).filter_map(|call| source_of_require(call)).collect();
             assert_eq!(calls, ["./chain", "./a", "./b"]);
         });
     }

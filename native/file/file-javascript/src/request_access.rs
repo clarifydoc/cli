@@ -2,9 +2,10 @@
 
 use std::rc::Rc;
 
-use js_regex::{dynamic, escape, js_regex, JsRegex, Match};
+use js_regex::{dynamic, escape, JsRegex, Match};
 use lookup::LookupSet;
 
+use crate::node_utils::is_name;
 use crate::records::RequestParam;
 
 /// The names that a handler has for its request.
@@ -26,8 +27,7 @@ pub const REQUEST_PARAM_NAMES: [&str; 3] = ["req", "request", "ctx"];
 // port: src/extractors/plugins/javascript/request-access.ts#scanRequestAccess@87b4e80f50d8
 // port: src/extractors/plugins/javascript/request-access.ts#IDENT@abb061300148
 pub fn scan_request_access<'t>(text: &'t str, request: &str) -> Vec<RequestParam<'t>> {
-    let is_name = js_regex!(r"^[A-Za-z_$][\w$]*$");
-    if !is_name.test(request) || !text.contains(request) {
+    if !is_name(request) || !text.contains(request) {
         return Vec::new();
     }
     let base = format!(r"\b{}(\.request)?", escape(request));
@@ -46,7 +46,7 @@ pub fn scan_request_access<'t>(text: &'t str, request: &str) -> Vec<RequestParam
         for part in found.get(1).unwrap_or_default().split(',') {
             let part = model::trim(part);
             let name = model::trim(part.strip_prefix("...").unwrap_or(part).split([':', '=']).next().unwrap_or_default());
-            if is_name.test(name) {
+            if is_name(name) {
                 reads.push((found.start(), binding_of(source), name));
             }
         }

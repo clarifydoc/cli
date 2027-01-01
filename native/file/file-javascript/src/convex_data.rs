@@ -1,10 +1,10 @@
 //! What a function of Convex reads and writes.
 
-use crate::node_utils::is_key;
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use model::without_space;
 
+use crate::node_utils::is_key;
 use crate::records::Text;
 use crate::shared::node_helpers::{first_given, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
@@ -13,6 +13,7 @@ pub struct ConvexReference<'t> {
     pub method: Text<'t>,
     pub target: Text<'t>,
 }
+
 pub struct ConvexAccess<'t> {
     pub table: Option<Text<'t>>,
     /// `read` or `write`.

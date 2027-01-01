@@ -1,8 +1,8 @@
 //! The elements of JSX, their tags and what those say.
 
-use crate::node_utils::is_capital;
 use file_tree::Node;
 
+use crate::node_utils::is_capital;
 use crate::syntax::{fields, Steps};
 
 mod names {

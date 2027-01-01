@@ -13,6 +13,7 @@ use crate::index::Names;
 use crate::library_callbacks::{add_derived_library_members, derived_template_locals, library_holders_of, library_object_props};
 use crate::markup_expressions::{mark_template_calls, template_lines, with_vue_expressions};
 use crate::mentions::places;
+use crate::node_utils::add_new;
 use crate::option_callbacks::extract_option_callbacks;
 use crate::prepare::{then_finish, Outcome, Prepared};
 use crate::prop_bindings::{keep_prop_loops, vue_array_function_props, vue_passed_function_props};
@@ -45,12 +46,12 @@ pub fn vue_preprocess<'t>(file: &File<'t>) -> Option<Outcome<'t>> {
     prepared.finish.push(Box::new(move |analysis, index| {
         mark_template_calls(&mut analysis.functions, &lines);
         with_default_export(analysis);
-        add_named_files(raw, analysis);
-        analysis.template = sfc.tree(raw);
-        let script = sfc.script().unwrap_or_default();
+        let lines = LineStarts::of(raw);
+        add_named_files(raw, &lines, analysis);
+        analysis.template = sfc.tree(raw, &lines);
+        let script = sfc.script();
         let declared = read_vue_declarations(&script);
         let takes_mixins = mark_mixins(&mut analysis.imports, &declared.mixins);
-        let lines = LineStarts::of(raw);
         let text = sfc.template.filter(|template| !template.is_empty());
         let template = text.map(|text| Template { raw, text, start: raw.find(text).unwrap_or(0), lines: &lines });
         let owned = |names: Vec<&str>| names.into_iter().map(|name| Text::from(name.to_string())).collect::<Vec<_>>();
@@ -88,8 +89,7 @@ pub fn vue_preprocess<'t>(file: &File<'t>) -> Option<Outcome<'t>> {
 }
 
 /// `<script src="./club.ts">` loads its script. What a template or a style is taken from is only named.
-fn add_named_files<'t>(raw: &'t str, analysis: &mut Analysis<'t>) {
-    let lines = LineStarts::of(raw);
+fn add_named_files<'t>(raw: &'t str, lines: &LineStarts, analysis: &mut Analysis<'t>) {
     let tags = js_regex!(r#"<(script|template|style)\b([^>]*?)(?<![\w:@.-])src\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)')[^>]*>"#, "gi");
     for tag in tags.match_all(raw) {
         let Some(source) = tag.first_of(3..=4).filter(|source| !js_regex!(r"^(?:[a-z][a-z0-9+.-]*:|\/\/)", "i").test(*source)) else { continue };
@@ -181,12 +181,8 @@ impl<'t, H: Clone + PartialEq> Holders<'t, H> {
 
     /// Each once.
     fn held(&self, name: &str) -> Option<Vec<H>> {
-        let mut all: Vec<H> = Vec::new();
-        for one in self.0.iter().filter_map(|holders| holders.get(name)).flatten() {
-            if !all.contains(one) {
-                all.push(one.clone());
-            }
-        }
+        let mut all = Vec::new();
+        add_new(&mut all, self.0.iter().filter_map(|holders| holders.get(name)).flatten().cloned());
         self.has(name).then_some(all)
     }
 }
@@ -215,7 +211,7 @@ fn add_passed_functions<'t>(raw: &str, analysis: &mut Analysis<'t>) {
     if passed.is_empty() || !js_regex!(r"<script\b[^>]*\bsetup\b", "i").test(raw) {
         return;
     }
-    let setup = setup_function(analysis);
+    let setup = setup_function(&mut analysis.functions);
     for call in passed {
         if !setup.calls.iter().any(|known| known.line == call.line && known.name == call.name) {
             setup.calls.push(call);
@@ -224,12 +220,12 @@ fn add_passed_functions<'t>(raw: &str, analysis: &mut Analysis<'t>) {
 }
 
 /// What runs when a component is made. One whose script calls nothing gets it here.
-pub fn setup_function<'a, 't>(analysis: &'a mut Analysis<'t>) -> &'a mut Function<'t> {
-    let at = analysis.functions.iter().position(|function| function.name == SETUP).unwrap_or_else(|| {
-        analysis.functions.insert(0, Function { end_line: 1, line: 1, ..Function::setup(Calls::default()) });
+pub fn setup_function<'a, 't>(functions: &'a mut Vec<Function<'t>>) -> &'a mut Function<'t> {
+    let at = functions.iter().position(|function| function.name == SETUP).unwrap_or_else(|| {
+        functions.insert(0, Function::setup(Calls::default()));
         0
     });
-    &mut analysis.functions[at]
+    &mut functions[at]
 }
 
 /// A script that takes mixins itself has their members by their names too, as a component has.

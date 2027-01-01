@@ -99,6 +99,7 @@ fn code_of_span<'t>(index: &Index<'t>, start: usize, end: usize) -> Text<'t> {
 /// Whether the body of a node runs when it is called, and not when the file loads.
 ///
 // port: src/extractors/shared/node-helpers.ts#FUNCTION_NODE@e8260cea9b5a
+// port: src/extractors/plugins/javascript/vuex-factories.ts#FUNCTION_TYPES@9780072c94b7
 pub fn is_function(node: Node) -> bool {
     let k = kinds();
     node.is_one_of(&[
@@ -121,6 +122,28 @@ pub fn is_function_expression(node: Node) -> bool {
     node.is_one_of(&[kinds().arrow_function, kinds().function_expression])
 }
 
+/// `function play() {…}`, also with a `*`.
+pub fn is_function_declaration(node: Node) -> bool {
+    node.is_one_of(&[kinds().function_declaration, kinds().generator_function_declaration])
+}
+
+/// A class, declared or written as a value.
+///
+// port: src/extractors/plugins/javascript/load-time.ts#CLASSES@0c652a44b778
+pub fn is_class(node: Node) -> bool {
+    node.is_one_of(&[kinds().class_declaration, kinds().class, kinds().abstract_class_declaration])
+}
+
+/// The parentheses around a node, the outermost ones, or the node itself.
+pub fn with_brackets(node: Node<'_>) -> Node<'_> {
+    node.around().take_while(|around| around.is(kinds().parenthesized_expression)).last().unwrap_or(node)
+}
+
+/// Whether a node is what a call calls.
+pub fn is_callee(node: Node) -> bool {
+    node.parent().is_some_and(|call| call.is(kinds().call_expression) && call.child(fields().function) == Some(node))
+}
+
 /// The function that a node stands in, nothing at the top of a module.
 ///
 // port: src/extractors/shared/node-helpers.ts#enclosingFunctionNode@892057491e10
@@ -141,6 +164,23 @@ pub fn first_parameter(function: Node<'_>) -> Option<Node<'_>> {
     list.and_then(|list| list.named_child(0)).or_else(|| function.child(fields().parameter))
 }
 
+/// What the parameter with this number is bound to, from 0: its name or its pattern, without its type.
+pub fn nth_parameter(function: Node<'_>, number: usize) -> Option<Node<'_>> {
+    let list = function.child(fields().parameters);
+    let parameter = list.and_then(|list| list.named_child(number)).or_else(|| function.child(fields().parameter).filter(|_| number == 0))?;
+    if parameter.is(kinds().required_parameter) {
+        parameter.child(fields().pattern)
+    } else {
+        Some(parameter)
+    }
+}
+
+/// The name in `this.name`.
+pub fn own_member(node: Node<'_>) -> Option<&str> {
+    node.child_of(fields().object, kinds().this).filter(|_| node.is(kinds().member_expression))?;
+    node.text_of(fields().property)
+}
+
 /// The names that a function binds as parameters, in their order. One that is taken apart is empty.
 ///
 // port: src/extractors/shared/node-helpers.ts#paramNames@49fce24bb8b7
@@ -150,10 +190,14 @@ pub fn param_names<'t>(function: Node<'t>) -> Vec<Text<'t>> {
         return vec![single.text().into()];
     }
     let Some(list) = function.child(f.parameters) else { return Vec::new() };
-    let parameters = list.named_children().filter(|parameter| !parameter.is(k.comment));
-    let patterns = parameters.map(|parameter| parameter.child(f.pattern).unwrap_or(parameter));
+    let patterns = parts_of(list).map(|parameter| parameter.child(f.pattern).unwrap_or(parameter));
     let names = patterns.map(|pattern| if pattern.is(k.assignment_pattern) { pattern.child(f.left) } else { Some(pattern) });
     names.map(|name| name.filter(|name| name.is(k.identifier)).map_or("", Node::text).into()).collect()
+}
+
+/// What a member of an object is written under: the key of a pair, the name of a method.
+pub fn key_node(member: Node<'_>) -> Option<Node<'_>> {
+    member.child(if member.is(kinds().method_definition) { fields().name } else { fields().key })
 }
 
 /// What a call is given, the comments between too.
@@ -263,6 +307,22 @@ pub fn declarators(declaration: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     declaration.named_children().filter(|child| child.is(kinds().variable_declarator))
 }
 
+/// The same of any statement: one that declares no variables has none.
+pub fn declared_variables(statement: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    Some(statement).filter(|statement| declares_variables(*statement)).into_iter().flat_map(declarators)
+}
+
+/// Whether a declaration is one with `const`.
+pub fn declares_constants(declaration: Node) -> bool {
+    declaration.is(kinds().lexical_declaration) && declaration.child_at(0).is_some_and(|word| word.is_word("const"))
+}
+
+/// What the blocks around a place and the file declare, the nearest block first.
+pub fn declarations_around(site: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let blocks = site.around().filter(|around| around.is_one_of(&[kinds().statement_block, kinds().program]));
+    blocks.flat_map(Node::named_children).filter_map(declared_by)
+}
+
 /// The text of a string literal, also under `as const`, `satisfies`, parentheses and `!`. With `holes` a template that has some
 /// is one too, as it is written, and with `replace` what stands under `.replace('{id}', id)`.
 ///
@@ -277,6 +337,12 @@ pub fn literal_string<'t>(node: Option<Node<'t>>, holes: bool, replace: bool) ->
     }
     let is_whole = || holes || !node.named_children().any(|part| part.is(k.template_substitution));
     (node.is(k.string) || (node.is(k.template_string) && is_whole())).then(|| strip_quotes(node.text()).into())
+}
+
+/// A string, or a template without a hole.
+pub fn is_whole_text(node: Node) -> bool {
+    let k = kinds();
+    node.is(k.string) || (node.is(k.template_string) && !node.named_children().any(|part| part.is(k.template_substitution)))
 }
 
 /// The text of a string literal that has no holes.
@@ -310,6 +376,7 @@ pub fn get_visibility<'t>(node: Node<'t>) -> Option<&'static str> {
 /// between two of them is part of the run, any other named node ends it.
 ///
 // port: src/extractors/shared/node-helpers.ts#extractJsDecorators@4098695074eb
+// port: src/extractors/plugins/javascript/functions-classes.ts#JavaScriptExtractor.extractDecorators@4a03e38652ce
 pub fn extract_js_decorators<'t>(node: Node<'t>) -> Vec<Text<'t>> {
     let before = std::iter::successors(node.previous_named_sibling(), |sibling| sibling.previous_named_sibling());
     let run = before.take_while(|sibling| sibling.is_one_of(&[kinds().decorator, kinds().comment])).filter(|sibling| sibling.is(kinds().decorator));

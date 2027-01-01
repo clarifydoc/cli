@@ -298,9 +298,10 @@ fn keep_under<'t>(more: &mut Binding<'t>, name: Text<'t>) {
 fn register_call<'t>(index: &Index<'t>, call: Node<'t>) -> Option<Binding<'t>> {
     let (k, f) = (kinds(), fields());
     let callee = call.child(f.function)?;
-    let method = match callee.is(k.member_expression) {
-        true => callee.text_of(f.property)?,
-        false => Some(callee.text()).filter(|name| callee.is(k.identifier) && *name != "register")?,
+    let method = if callee.is(k.member_expression) {
+        callee.text_of(f.property)?
+    } else {
+        Some(callee.text()).filter(|name| callee.is(k.identifier) && *name != "register")?
     };
     if !matches!(method, "register" | "registerSingleton" | "registerType" | "registerInstance") {
         return None;

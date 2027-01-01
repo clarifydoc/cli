@@ -4,8 +4,8 @@ use file_program::add_once;
 use js_regex::{dynamic, escape, js_regex};
 use model::trim;
 
-use super::mongoose::balanced_block;
-use super::{Entities, Written};
+use super::{balanced_block, Entities, Written};
+use crate::node_utils::owned;
 use crate::records::{EntityRelation, Property, Text};
 use crate::shared::entities::{column, entity, items, WrittenEntity};
 use crate::shared::node_helpers::unquoted;
@@ -32,11 +32,11 @@ pub fn extract<'t>(file: &Written<'_, 't>, found: &mut Entities<'t>) {
             properties.push(field.column());
             if let Some(target) = field.target {
                 found.relations.push(field.relation(name, target));
-                add_once(&mut targets, target.to_string().into());
+                add_once(&mut targets, owned(target));
             }
         }
         found.entities.push(entity(WrittenEntity {
-            name: name.to_string().into(),
+            name: owned(name),
             orm: "convex".into(),
             properties,
             implements: targets,
@@ -70,17 +70,17 @@ impl<'f> Field<'f> {
     fn column<'t>(&self) -> Property<'t> {
         let of = match self.target {
             Some(target) => Some(Text::from(format!("Id<\"{target}\">{}", if self.is_array { "[]" } else { "" }))),
-            None => self.kind.map(|kind| kind.to_string().into()),
+            None => self.kind.map(owned),
         };
-        column(self.name.to_string().into(), of)
+        column(owned(self.name), of)
     }
 
     fn relation<'t>(&self, table: &str, target: &str) -> EntityRelation<'t> {
-        let name = Text::from(self.name.to_string());
+        let name = owned(self.name);
         EntityRelation {
-            from_entity: table.to_string().into(),
+            from_entity: owned(table),
             from_field: name.clone(),
-            to_entity: target.to_string().into(),
+            to_entity: owned(target),
             cardinality: if self.is_array { "one-to-many" } else { "many-to-one" },
             foreign_key: Some((!self.is_array).then_some(name)),
             optional: self.is_optional.then_some(true),

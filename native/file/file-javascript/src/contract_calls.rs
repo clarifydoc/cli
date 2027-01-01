@@ -7,9 +7,9 @@ use lookup::{LookupMap, LookupSet};
 use model::compare;
 
 use crate::index::Index;
-use crate::node_utils::is_name;
+use crate::node_utils::{is_name, key_of};
 use crate::records::{ContractCall, Text};
-use crate::shared::node_helpers::{declarators, declared_by, declares_variables, first_given, has_spread, unquoted};
+use crate::shared::node_helpers::{declarators, declared_by, declares_variables, first_given, has_spread, parts_of, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/contract-calls.ts#contractCalls@c49f3fa790f5
@@ -91,7 +91,7 @@ fn held<'t>(declarator: Node<'t>) -> Option<(&'t str, Node<'t>)> {
 // port: src/extractors/plugins/javascript/contract-calls.ts#CONTRACT_CALLEE@4da259bbeecf
 fn by_options<'t>(index: &Index<'t>, pair: Node<'t>, objects: &LookupMap<&'t str, Node<'t>>) -> Option<ContractCall<'t>> {
     let (k, f) = (kinds(), fields());
-    if key_of(pair) != Some("functionName") {
+    if key_of(pair).as_deref() != Some("functionName") {
         return None;
     }
     let name = literal(pair.child(f.value)?).filter(|name| is_name(name))?;
@@ -108,7 +108,7 @@ fn by_options<'t>(index: &Index<'t>, pair: Node<'t>, objects: &LookupMap<&'t str
     } else {
         return None;
     };
-    let arguments = object.named_children().find(|member| member.is(k.pair) && key_of(*member) == Some("args"));
+    let arguments = object.named_children().find(|member| member.is(k.pair) && key_of(*member).as_deref() == Some("args"));
     let arguments = arguments.and_then(|arguments| unwrap(arguments.child(f.value)?)).filter(|arguments| arguments.is(k.array));
     Some(ContractCall { function_name: name.into(), abi: abi.map(Text::from), via, line: index.line(pair), argument_count: arguments.and_then(count) })
 }
@@ -207,9 +207,7 @@ fn is_of_library_object(method: &str) -> bool {
 
 /// How many values a list has. A spread one leaves that open.
 fn count(list: Node<'_>) -> Option<u32> {
-    let k = kinds();
-    let is_open = has_spread(list);
-    (!is_open).then(|| list.named_children().filter(|item| !item.is(k.comment)).count() as u32)
+    (!has_spread(list)).then(|| parts_of(list).count() as u32)
 }
 
 /// The text of a literal on one line, or of a template without values in it.
@@ -251,12 +249,6 @@ fn abi_name(node: Node<'_>) -> Option<&str> {
     }
 }
 
-// port: src/extractors/plugins/javascript/contract-calls.ts#keyOf@dc4a559a55e5
-fn key_of(pair: Node<'_>) -> Option<&str> {
-    let key = pair.child(fields().key)?;
-    Some(if key.is(kinds().string) { unquoted(key.text()) } else { key.text() })
-}
-
 /// The interface that an object states, or one of the module that it spreads.
 ///
 // port: src/extractors/plugins/javascript/contract-calls.ts#abiOfObject@97489bc69ce2
@@ -283,7 +275,7 @@ fn abi_of_object<'t>(object: Node<'t>, objects: &LookupMap<&'t str, Node<'t>>, d
 // port: src/extractors/plugins/javascript/contract-calls.ts#hasKey@7026421b20de
 fn states(member: Node<'_>, key: &str) -> bool {
     let k = kinds();
-    (member.is(k.pair) && key_of(member) == Some(key)) || (member.is(k.shorthand_property_identifier) && member.text() == key)
+    (member.is(k.pair) && key_of(member).as_deref() == Some(key)) || (member.is(k.shorthand_property_identifier) && member.text() == key)
 }
 
 // port: src/extractors/plugins/javascript/contract-calls.ts#calleeName@54b352435f28

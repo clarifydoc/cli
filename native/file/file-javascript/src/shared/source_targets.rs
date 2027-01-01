@@ -1,8 +1,8 @@
 //! The module that a place of data belongs to, and what it reads there.
 
-use crate::node_utils::{is_capital, is_constant, is_name};
 use js_regex::js_regex;
 
+use crate::node_utils::{is_capital, is_constant, is_name, last_of};
 use crate::records::{DataSource, Import, Text};
 use crate::variable_aliases::VariableAliases;
 
@@ -123,7 +123,7 @@ fn entity_segment(name: &str) -> Option<&str> {
 // port: src/core/import-index.ts#GENERIC_ARG_RE@a107c62b75e6
 fn entity_from_generic(text: &str) -> Option<&str> {
     let argument = js_regex!(r"<\s*([A-Za-z_][\w.]*)\s*>").exec(text, 0)?.get(1)?;
-    argument.rsplit('.').next().filter(|last| is_capital(last) && is_identifier(last))
+    Some(last_of(argument)).filter(|last| is_capital(last) && is_identifier(last))
 }
 
 // port: src/core/import-index.ts#isIdentifier@8330a12a65d9

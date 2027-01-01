@@ -4,9 +4,10 @@ use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use model::trim;
 
+use crate::data_sources::requests::object_prop_value;
 use crate::index::Index;
 use crate::records::Text;
-use crate::shared::node_helpers::{declares_variables, first_given, plain_string, strip_quotes};
+use crate::shared::node_helpers::{declares_variables, first_given, plain_string};
 use crate::syntax::{fields, kinds, Steps};
 
 pub struct DynamoAccess<'t> {
@@ -38,7 +39,7 @@ pub fn dynamo_access<'t>(index: &Index<'t>, node: Node<'t>) -> Option<DynamoAcce
         return None;
     };
     let request = request_object(first_given(node)?)?;
-    let (table, env) = match table_of(index, table_name_value(request)?)? {
+    let (table, env) = match table_of(index, object_prop_value(request, "TableName")?)? {
         Named::Table(table) => (Some(table), None),
         Named::Setting(name) => (None, Some(name)),
     };
@@ -112,13 +113,6 @@ fn request_object<'t>(argument: Node<'t>) -> Option<Node<'t>> {
     let blocks = argument.ancestors().filter(|around| around.is_one_of(&[k.statement_block, k.program]));
     let declarations = blocks.flat_map(Node::named_children).filter_map(declaration);
     declarations.flat_map(Node::named_children).find_map(object)
-}
-
-// port: src/extractors/plugins/javascript/dynamodb.ts#tableNameValue@067fcbd523ec
-fn table_name_value(request: Node<'_>) -> Option<Node<'_>> {
-    let (k, f) = (kinds(), fields());
-    let key = |pair: Node<'_>| pair.child(f.key).is_some_and(|key| (if key.is(k.string) { strip_quotes(key.text()) } else { key.text() }) == "TableName");
-    request.children().filter(|member| member.is(k.pair)).find(|pair| key(*pair))?.child(f.value)
 }
 
 #[cfg(test)]

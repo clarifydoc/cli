@@ -1,14 +1,15 @@
 //! What a component gives to all below it under a key, and what one below takes: `provide('transfer', onTransfer)` and
 //! `const transfer = inject('transfer')`. Vue looks the key up while the page runs, so only the key joins the two.
 
-use crate::reactive_cells::parts::is_of_vue;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
 
 use crate::index::Index;
+use crate::reactive_cells::parts::is_of_vue;
+use crate::reactive_cells::pattern_names;
 use crate::records::{ContextValue, Text};
-use crate::shared::node_helpers::{arguments_of, plain_string, unquoted};
+use crate::shared::node_helpers::{arguments_of, own_member, plain_string, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// A function that is given and one that is taken, and the same for a value by its type.
@@ -53,12 +54,8 @@ fn taken_apart<'t>(index: &Index<'t>) -> LookupMap<&'t str, (&'t str, &'t str)> 
         let Some(pattern) = declared.child_of(f.name, k.object_pattern) else { continue };
         let value = declared.child(f.value).and_then(|value| if value.is(k.await_expression) { value.named_child(0) } else { Some(value) });
         let Some(from) = value.filter(|value| value.is(k.call_expression)).and_then(|call| call.child_of(f.function, k.identifier)) else { continue };
-        for part in pattern.named_children() {
-            if part.is(k.shorthand_property_identifier_pattern) {
-                names.insert(part.text(), (from.text(), part.text()));
-            } else if let Some(name) = part.child_of(f.value, k.identifier).filter(|_| part.is(k.pair_pattern)) {
-                names.insert(name.text(), (from.text(), part.text_of(f.key).unwrap_or_default()));
-            }
+        for (name, key) in pattern_names(pattern) {
+            names.insert(name, (from.text(), key.unwrap_or_default()));
         }
     }
     names
@@ -68,18 +65,13 @@ fn taken_apart<'t>(index: &Index<'t>) -> LookupMap<&'t str, (&'t str, &'t str)> 
 ///
 // port: src/extractors/plugins/javascript/provide-inject.ts#contextValueOf@3d57b013ccdb
 fn function_by_key<'t>(index: &Index<'t>, call: Node<'t>, gives: bool, arguments: &[Node<'t>]) -> Option<ContextValue<'t>> {
-    let (k, f) = (kinds(), fields());
     let key = written_key(arguments.first().copied())?;
     let line = index.line(call);
     if !gives {
         return Some(ContextValue { kind: "inject", key, name: holder_of(call)?.into(), line, ..ContextValue::default() });
     }
     let [_, value] = arguments else { return None };
-    let name = if value.is(k.identifier) {
-        value.text()
-    } else {
-        value.child_of(f.object, k.this).filter(|_| value.is(k.member_expression)).and_then(|_| value.text_of(f.property)).filter(|name| !name.is_empty())?
-    };
+    let name = if value.is(kinds().identifier) { value.text() } else { own_member(*value).filter(|name| !name.is_empty())? };
     Some(ContextValue { kind: "provide", key, name: name.into(), line, ..ContextValue::default() })
 }
 

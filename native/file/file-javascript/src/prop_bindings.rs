@@ -1,25 +1,26 @@
 //! What a component is given in JSX and in a template.
 
-use crate::jsx::is_event_prop;
 use file_tree::Node;
 use js_regex::{built, js_regex, JsRegex};
 use lookup::LookupSet;
 use model::trim;
 
 use crate::arg_origins::{expression_origin, template_value_origin, FoundOrigin};
-use crate::dispatch_map_props::{dispatch_map_at, project_import_of};
+use crate::dispatch_map_props::{dispatch_map_at, project_import_of, MapHeld};
 use crate::held_functions::held_function;
 use crate::index::{Index, Names};
 use crate::interactive_elements::{inline_callbacks_of, is_inline_function, literal_callbacks_of};
+use crate::jsx::is_event_prop;
 use crate::library_callbacks::{
     default_import_source, derived_member_keys, derived_object_at, imported_binding, library_object_at, ImportedBinding, ITERATORS,
 };
 use crate::member_values::names_function;
 use crate::node_utils::{is_capital, is_constant, is_name, is_own_member};
 use crate::records::{Call, FunctionProp, Import, Imported, InteractiveElement, Origin, PropBinding, PropElement, Text, UnreadPropBinding};
-use crate::shared::node_helpers::{first_argument, given, is_function_expression, strip_quotes, unquoted};
+use crate::shared::node_helpers::{first_argument, given, is_function_expression, nth_parameter, strip_quotes, unquoted};
 use crate::shared::text_scan::LineStarts;
 use crate::syntax::{fields, kinds, Steps};
+use crate::vue_elements::camel_case;
 
 mod more {
     file_tree::kinds! {
@@ -70,11 +71,6 @@ fn has_component_tag(text: &str) -> bool {
     js_regex!(r"<[A-Z][\w.]*[\s/>]").test(text)
 }
 
-/// `club-id` as `clubId`.
-fn camel(name: &str) -> String {
-    js_regex!(r"-([a-z0-9])", "g").replace_with(name, |dash| dash.get(1).unwrap_or_default().to_ascii_uppercase())
-}
-
 /// The template of a component file with the byte that it begins at: from the first opening tag to the last closing one.
 pub fn template_of(raw: &str) -> Option<(usize, &str)> {
     let start = js_regex!(r"<template\b", "i").exec(raw, 0)?.start();
@@ -85,7 +81,7 @@ pub fn template_of(raw: &str) -> Option<(usize, &str)> {
 /// What an attribute of a template binds to a value.
 pub enum Bound<'t> {
     /// `:club-id="clubId"`, with the name of the property as the component has it.
-    Value(String),
+    Value(Text<'t>),
     /// `club-id="…"`, under the name that is written.
     Text(&'t str),
 }
@@ -105,7 +101,7 @@ pub fn attached(template: &str) -> Vec<Attached<'_>> {
     for tag in js_regex!(r"<([A-Z][\w]*|[a-z][\w]*-[\w-]*)(?=[\s/>])", "g").match_all(template) {
         let component = tag.get(1).unwrap_or_default();
         for Attribute { name, value, at } in attributes_after(template, tag.end()) {
-            let bound = js_regex!(r"^(?::|v-bind:)([\w-]+)$").first_group(name).map(camel);
+            let bound = js_regex!(r"^(?::|v-bind:)([\w-]+)$").first_group(name).map(camel_case);
             if !bound.as_ref().is_some_and(|name| NOT_PROPS.contains(&&**name)) {
                 all.push(Attached { component, bound: bound.map_or(Bound::Text(name), Bound::Value), value, at });
             }
@@ -266,13 +262,13 @@ fn given_in_template<'t>(index: &Index<'t>) -> Given<'t> {
     let mut declared: Option<Names<'t>> = None;
     let lines = LineStarts::of(raw);
     for Attached { component, bound, value, at } in attached(template) {
-        let at = |prop: String| Place { component, prop: prop.into(), line: lines.line(start + at) };
+        let at = |prop: Text<'t>| Place { component, prop, line: lines.line(start + at) };
         let at = match bound {
             Bound::Value(prop) => at(prop),
             Bound::Text(name) => {
                 let plain = js_regex!(r"^[a-z][\w-]*$").test(name) && !js_regex!(r"^(?:v-|data-|aria-)").test(name);
                 if plain && !NOT_PROPS.contains(&name) && is_name_literal(value) {
-                    given.bindings.push(at(camel(name)).literal(value));
+                    given.bindings.push(at(camel_case(name)).literal(value));
                 }
                 continue;
             }
@@ -455,10 +451,7 @@ impl<'t> Site<'_, 't> {
     /// The functions of a table that a name is. `before` stands before each key.
     fn table(&self, name: &str, before: &str) -> Option<Vec<FunctionProp<'t>>> {
         let held = dispatch_map_at(self.index, self.node, name)?;
-        let prop = |held: crate::dispatch_map_props::MapHeld<'t>| FunctionProp {
-            handler_import: held.handler_import,
-            ..self.at.member(&[before, &held.key].concat(), held.name)
-        };
+        let prop = |held: MapHeld<'t>| FunctionProp { handler_import: held.handler_import, ..self.at.member(&[before, &held.key].concat(), held.name) };
         Some(held.into_iter().map(prop).collect())
     }
 
@@ -561,8 +554,7 @@ pub fn jsx_prop_elements<'t>(index: &Index<'t>) -> Vec<PropElement<'t>> {
             return None;
         }
         let function = given(call).find(|argument| is_function_expression(*argument))?;
-        let first = function.child(f.parameters).and_then(|parameters| parameters.named_child(0)).or_else(|| function.child(f.parameter))?;
-        let local = if first.is(k.required_parameter) { first.child(f.pattern)? } else { first };
+        let local = nth_parameter(function, 0)?;
         let (line, end_line) = (index.line(function), index.end_line(function));
         local.is(k.identifier).then(|| PropElement { source: source.into(), local: local.text().into(), line, end_line })
     };
@@ -597,8 +589,8 @@ pub fn vue_array_function_props<'t>(
                 None
             };
             let Some(found) = found else { continue };
-            let prop = camel(bound.get(1).unwrap_or_default());
-            let at = Place { component, prop: prop.into(), line: lines.line(start + tag.start()) };
+            let prop = camel_case(bound.get(1).unwrap_or_default());
+            let at = Place { component, prop, line: lines.line(start + tag.start()) };
             for (key, names) in found.rows() {
                 for name in names {
                     if name.ends_with('@') {

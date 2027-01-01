@@ -17,6 +17,7 @@ use lookup::{LookupMap, LookupSet};
 
 pub use classes::parse_js_class;
 pub use closures::EnclosingTypes;
+pub use prototypes::prototype_classes;
 pub use signatures::type_behind;
 pub use steps::{add_other_classes, add_other_functions};
 
@@ -24,11 +25,12 @@ use crate::functions_classes::bodies::type_data_members;
 use crate::functions_classes::origins::{action_key_name, is_vue_component_options, object_key_name, pinia_store_of, PiniaStore};
 use crate::functions_classes::reader::{extract_js_classes, extract_object_members, parse_js_arrow_or_expr, parse_js_function, standing, MAX_NAMESPACE_DEPTH};
 use crate::index::Index;
+use crate::node_utils::last_of;
 use crate::reactive_cells::options_watchers;
 use crate::records::{Class, Function, Text};
 use crate::routes::convex::names_convex;
 use crate::shared::node_helpers::{
-    declarators, declares_variables, extract_js_decorators, given, is_function_expression, untyped, unwrap_expression, unwrap_parenthesized,
+    arguments_of, declarators, declares_variables, given, is_function_expression, key_node, parts_of, untyped, unwrap_expression, unwrap_parenthesized,
 };
 use crate::syntax::{fields, kinds, Steps};
 use crate::vue_macros::is_hook_name;
@@ -159,7 +161,7 @@ pub fn extract_store_call_actions<'t>(index: &Index<'t>, call: Node<'t>, functio
             if !is_method && !member.is(k.pair) {
                 continue;
             }
-            let Some(key) = action_key_name(member.child(if is_method { f.name } else { f.key })).filter(|key| !key.is_empty()) else { continue };
+            let Some(key) = action_key_name(key_node(member)).filter(|key| !key.is_empty()) else { continue };
             let name: Text = [&*section, ".", &*key].concat().into();
             if is_method {
                 functions.push(Function { name, ..parse_js_function(index, member, false) });
@@ -249,7 +251,7 @@ fn has_options(callee: &str) -> bool {
         || js_regex!(r"^(?:withDefaults|computed|ref|shallowRef|reactive|toRef|customRef|watch\w*|provide|inject)$").test(callee)
         || callee.starts_with('$')
         || js_regex!(r"^define[A-Z]\w*$").test(callee)
-        || is_hook_name(callee.rsplit('.').next().unwrap_or_default())
+        || is_hook_name(last_of(callee))
 }
 
 fn add_argument_members<'t>(index: &Index<'t>, object: Node<'t>, path: &str, depth: u32, functions: &mut Vec<Function<'t>>) {
@@ -262,7 +264,7 @@ fn add_argument_members<'t>(index: &Index<'t>, object: Node<'t>, path: &str, dep
         if !is_method && !member.is(k.pair) {
             continue;
         }
-        let Some(key) = object_key_name(member.child(if is_method { f.name } else { f.key })).filter(|key| !key.is_empty()) else { continue };
+        let Some(key) = object_key_name(key_node(member)).filter(|key| !key.is_empty()) else { continue };
         // These sections are those of a store.
         if depth == 0 && matches!(&*key, "actions" | "mutations") {
             continue;
@@ -329,11 +331,6 @@ pub fn collect_js_class_like<'t>(index: &Index<'t>, node: Node<'t>, classes: &mu
     }
 }
 
-// port: src/extractors/plugins/javascript/functions-classes.ts#JavaScriptExtractor.extractDecorators@4a03e38652ce
-pub fn extract_decorators<'t>(node: Node<'t>) -> Vec<Text<'t>> {
-    extract_js_decorators(node)
-}
-
 /// The second argument of each `connect(…)` of React-Redux.
 fn connected<'i, 't>(index: &'i Index<'t>) -> impl Iterator<Item = Node<'t>> + use<'i, 't> {
     let calls = index.text.contains("connect(").then_some(kinds().call_expression).into_iter().flat_map(|kind| index.of(kind));
@@ -362,7 +359,7 @@ pub fn dispatch_props_of<'t>(index: &Index<'t>) -> LookupMap<Text<'t>, Text<'t>>
         let mapper = is_name.then(|| value_of(argument.text(), &is_function_expression)).flatten();
         for member in mapper.and_then(factory_object).into_iter().flat_map(Node::named_children) {
             let is_method = member.is(k.method_definition);
-            let key = object_key_name(member.child(if is_method { f.name } else { f.key })).filter(|key| !key.is_empty());
+            let key = object_key_name(key_node(member)).filter(|key| !key.is_empty());
             if let Some(key) = key.filter(|_| is_method || member.child(f.value).is_some_and(is_function_expression)) {
                 let function = [argument.text(), ".", &*key].concat().into();
                 props.insert(key, function);
@@ -399,8 +396,7 @@ fn holds_function(member: Node) -> bool {
 // port: src/extractors/plugins/javascript/functions-classes.ts#functionObjectReturned@eee6cb3b2573
 pub fn function_object_returned<'t>(function: Node<'t>, least: usize, mixed: bool) -> Option<Node<'t>> {
     let object = factory_object(function)?;
-    let members = object.named_children().filter(|member| !member.is(kinds().comment));
-    let (functions, others): (Vec<Node>, Vec<Node>) = members.partition(|member| holds_function(*member));
+    let (functions, others): (Vec<Node>, Vec<Node>) = parts_of(object).partition(|member| holds_function(*member));
     (functions.len() >= least && (mixed || others.is_empty())).then_some(object)
 }
 
@@ -411,7 +407,7 @@ pub fn factory_object<'t>(function: Node<'t>) -> Option<Node<'t>> {
     let k = kinds();
     returned_object(function).or_else(|| {
         let body = function.child_of(fields().body, k.statement_block)?;
-        let last = body.named_children().filter(|statement| !statement.is(k.comment)).last()?;
+        let last = parts_of(body).last()?;
         untyped(last.named_child(0).filter(|_| last.is(k.return_statement))?).filter(|value| value.is(k.object))
     })
 }
@@ -433,7 +429,7 @@ pub fn component_factory_object<'t>(function: Node<'t>) -> Option<Node<'t>> {
 pub fn object_assign_args<'t>(node: Option<Node<'t>>) -> Vec<Node<'t>> {
     let (k, f) = (kinds(), fields());
     let call = node.and_then(unwrap_parenthesized).filter(|call| call.is(k.call_expression) && call.text_of(f.function) == Some("Object.assign"));
-    call.and_then(|call| call.child(f.arguments)).into_iter().flat_map(Node::named_children).filter(|argument| !argument.is(k.comment)).collect()
+    call.into_iter().flat_map(arguments_of).collect()
 }
 
 /// The objects whose members another reader has made functions of: those that answer for the methods of a contract.

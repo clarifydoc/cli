@@ -71,7 +71,7 @@ fn import_types_as_names(text: &str) -> (String, Vec<Taken>) {
     names.sort_by_key(|name| name.start);
     let mut written = String::with_capacity(text.len());
     let mut from = 0;
-    for name in names.into_iter() {
+    for name in names {
         if name.start >= from {
             written.push_str(&text[from..name.start]);
             written.extend(std::iter::repeat_n('_', units(&text[name.clone()])));

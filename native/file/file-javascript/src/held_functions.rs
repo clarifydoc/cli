@@ -11,6 +11,7 @@
 //! - `<useFixtures:arg0@34>`: one that a hook is handed and that only calls a property of the component.
 
 use crate::jsx::is_event_prop;
+use crate::option_callbacks::holds_props;
 use std::cell::OnceCell;
 
 use file_tree::Node;
@@ -26,7 +27,7 @@ use crate::library_callbacks::library_callback_name;
 use crate::node_utils::{is_capital, is_member_path, is_name, key_text};
 use crate::reactive_cells::reactive_callback_name;
 use crate::records::Text;
-use crate::shared::node_helpers::{first_argument, is_function_expression, parts_of, unquoted};
+use crate::shared::node_helpers::{first_argument, is_callee, is_function_declaration, is_function_expression, parts_of, unquoted, with_brackets};
 use crate::syntax::{fields, kinds, Steps};
 use crate::value_flow::import_clauses;
 
@@ -233,7 +234,7 @@ pub fn callable_names<'t>(index: &Index<'t>) -> LookupSet<&'t str> {
 }
 
 /// The name of a variable or of a field, which the grammars have under two words.
-fn field_name(holder: Node<'_>) -> Option<Node<'_>> {
+pub fn field_name(holder: Node<'_>) -> Option<Node<'_>> {
     holder.child(fields().name).or_else(|| holder.child(fields().property))
 }
 
@@ -249,13 +250,12 @@ pub fn holds_no_callback(key: &str) -> bool {
 /// The name of an option of a component that the script opens, or of a member of an object in a list that is declared.
 ///
 // port: src/extractors/plugins/javascript/held-functions.ts#pairName@1a74713db31c
-// port: src/extractors/plugins/javascript/held-functions.ts#PROPS_KEYS@97c18def3d07
 fn pair_name<'t>(index: &Index<'t>, pair: Node<'t>, line: u32, is_imported: &dyn Fn(&str) -> bool) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let key = key_text(pair.child(f.key)).filter(|key| !key.is_empty())?;
     let object = pair.parent().filter(|around| around.is(k.object))?;
     if js_regex!(r"^on[A-Z]\w*$").test(&*key) {
-        let is_props = |outer: &Node<'t>| matches!(key_text(outer.child(f.key)).as_deref(), Some("props" | "componentProps" | "propsData" | "attrs"));
+        let is_props = |outer: &Node<'t>| key_text(outer.child(f.key)).is_some_and(|key| holds_props(&key));
         let outer = object.parent().filter(|outer| outer.is(k.pair) && is_props(outer)).and_then(Node::parent).filter(|outer| outer.is(k.object));
         let options = outer.unwrap_or(object);
         let arguments = options.parent().filter(|around| around.is(k.arguments));
@@ -271,7 +271,7 @@ fn pair_name<'t>(index: &Index<'t>, pair: Node<'t>, line: u32, is_imported: &dyn
     let holder = array_holder(index, list).filter(|holder| !holder.is_empty())?;
     // What gives markup under a property is no handler.
     let gives_markup =
-        |value: Node<'t>| [more::kinds().jsx_element, more::kinds().jsx_self_closing_element].iter().any(|kind| index.below(value, *kind).len() > 0);
+        |value: Node<'t>| [more::kinds().jsx_element, more::kinds().jsx_self_closing_element].iter().any(|kind| index.below(value, *kind).next().is_some());
     if holder.contains(':') && pair.child(f.value).is_some_and(gives_markup) {
         return None;
     }
@@ -334,17 +334,9 @@ fn identifier_text(node: Node<'_>) -> Option<Text<'_>> {
 ///
 // port: src/extractors/plugins/javascript/held-functions.ts#insideFunction@cd3dd15235ab
 fn inside_function(node: Node) -> bool {
-    let k = kinds();
-    let is_declared = |around: &Node| around.is_one_of(&[k.method_definition, k.function_declaration, k.generator_function_declaration]);
-    let Some(function) = node.around().find(|around| is_declared(around) || is_function_expression(*around)) else { return false };
-    if is_declared(&function) {
-        return true;
-    }
-    let mut callee = function;
-    while let Some(around) = callee.parent().filter(|around| around.is(k.parenthesized_expression)) {
-        callee = around;
-    }
-    !callee.parent().is_some_and(|call| call.is(k.call_expression) && call.child(fields().function) == Some(callee))
+    let is_declared = |around: Node| is_function_declaration(around) || around.is(kinds().method_definition);
+    let function = node.around().find(|around| is_declared(*around) || is_function_expression(*around));
+    function.is_some_and(|function| is_declared(function) || !is_callee(with_brackets(function)))
 }
 
 /// A statement whose blocks run where they are written.

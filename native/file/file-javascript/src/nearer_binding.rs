@@ -3,7 +3,6 @@
 //! `clubs.forEach((club) => club.save())` inside `run(club: Garage)` is a call on the parameter of the callback. The scopes are
 //! read from the call upward, so only those around it count.
 
-use crate::shared::node_helpers::{declarators, parameter_list};
 use file_tree::Node;
 use model::collection_element::collection_element_text;
 
@@ -12,9 +11,10 @@ use crate::di::{bare_type_name, expression_type, stated_name};
 use crate::element_types::{hands_element, keeps_elements};
 use crate::functions_classes::bodies::member_chain_text;
 use crate::index::Index;
-use crate::node_utils::{is_capital, is_dotted, is_name};
+use crate::node_utils::{is_capital, is_dotted, is_name, last_of};
 use crate::records::Text;
 use crate::shared::call_graph::call_chain_text;
+use crate::shared::node_helpers::{declarators, parameter_list, parts_of};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What a binding states of the name it binds: a type, or where its value comes from. Often nothing.
@@ -96,7 +96,7 @@ fn present_type(written: Option<Node<'_>>) -> Option<Node<'_>> {
     let k = kinds();
     let mut written = written?;
     while written.is(k.union_type) {
-        written = model::only(written.named_children().filter(|member| !member.is(k.comment) && !matches!(member.text(), "null" | "undefined")))?;
+        written = model::only(parts_of(written).filter(|member| !matches!(member.text(), "null" | "undefined")))?;
     }
     Some(written)
 }
@@ -181,18 +181,17 @@ fn source_text<'t>(index: &Index<'t>, node: Node<'t>, spelled: Spelled<'_, 't>) 
 fn parameter_stated<'t>(index: &Index<'t>, function: Node<'t>, name: &str, spelled: Spelled<'_, 't>) -> NearerReceiver<'t> {
     let (k, f) = (kinds(), fields());
     let nothing = NearerReceiver::default();
-    let is_said = |node: &Node<'t>| !node.is(k.comment);
     let parameters: Vec<Node> = match parameter_list(function) {
         None => return nothing,
         Some(single) if single.is(k.identifier) => vec![single],
-        Some(list) => list.named_children().filter(is_said).collect(),
+        Some(list) => parts_of(list).collect(),
     };
     let binds = |parameter: &Node<'t>| parameter.child(f.pattern).unwrap_or(*parameter).text() == name;
     let Some(at) = parameters.iter().position(binds) else { return nothing };
     if let Some(annotation) = parameters[at].child(f.type_name) {
         return stated_type(annotation);
     }
-    let arguments = function.parent().filter(|around| around.is(k.arguments) && around.named_children().find(is_said) == Some(function));
+    let arguments = function.parent().filter(|around| around.is(k.arguments) && parts_of(*around).next() == Some(function));
     let call = arguments.and_then(Node::parent).filter(|call| call.is(k.call_expression));
     let Some(callee) = call.and_then(|call| call.child_of(f.function, k.member_expression)) else { return nothing };
     let last = |method: &str| usize::from(matches!(method, "sort" | "toSorted"));
@@ -227,7 +226,7 @@ fn declaration_stated<'t>(index: &Index<'t>, declarators: impl IntoIterator<Item
 
 /// Names with dots between them, of which the last begins with a capital: `League.Club`.
 fn is_class_path(text: &str) -> bool {
-    is_dotted(text) && text.rsplit('.').next().is_some_and(is_capital)
+    is_dotted(text) && is_capital(last_of(text))
 }
 
 /// What the head of a loop states of a variable that it binds.

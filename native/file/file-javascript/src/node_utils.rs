@@ -15,6 +15,7 @@ use crate::syntax::{fields, kinds, Steps};
 /// The key of a pair: a word, or what a string holds.
 ///
 // port: src/extractors/plugins/javascript/node-utils.ts#keyOf@c495d3151948
+// port: src/extractors/plugins/javascript/contract-calls.ts#keyOf@dc4a559a55e5
 pub fn key_of<'t>(pair: Node<'t>) -> Option<Text<'t>> {
     written_key(pair).map(Text::Borrowed)
 }
@@ -25,6 +26,26 @@ fn written_key(pair: Node<'_>) -> Option<&str> {
         return Some(unquoted(key.text()));
     }
     key.is_one_of(&[kinds().property_identifier, kinds().identifier]).then(|| key.text())
+}
+
+/// What a key says: what stands in the quotes of a string, and any other one as it is written.
+pub fn key_word(key: Node<'_>) -> &str {
+    if key.is(kinds().string) {
+        unquoted(key.text())
+    } else {
+        key.text()
+    }
+}
+
+/// The last name of what is called: `kick` of `kick` and of `club.player.kick`.
+pub fn leaf_of(callee: Node<'_>) -> Option<&str> {
+    if callee.is(kinds().identifier) {
+        Some(callee.text())
+    } else if callee.is(kinds().member_expression) {
+        callee.text_of(fields().property)
+    } else {
+        None
+    }
 }
 
 /// The pairs of an object with their keys, in its order. Of two with one key the last counts, at the place of the first.
@@ -84,6 +105,8 @@ pub fn is_own_member(text: &str) -> bool {
 }
 
 /// The name of a constant, as in `HOME_GROUND`: `/^[A-Z][A-Z0-9_]*$/`.
+///
+// port: src/extractors/plugins/javascript/bus-events.ts#CONSTANT_NAME@25e4d8a5a416
 pub fn is_constant(name: &str) -> bool {
     js_regex!(r"^[A-Z][A-Z0-9_]*$").test(name)
 }
@@ -96,6 +119,16 @@ pub fn is_composable(name: &str) -> bool {
 /// Whether a text begins with a capital letter, as the name of a class or a component does: `/^[A-Z]/`.
 pub fn is_capital(text: &str) -> bool {
     text.starts_with(|first: char| first.is_ascii_uppercase())
+}
+
+/// The first name of a chain: `club` of `club.stadium.name`.
+pub fn head_of(chain: &str) -> &str {
+    chain.split('.').next().unwrap_or_default()
+}
+
+/// The last one: `name`.
+pub fn last_of(chain: &str) -> &str {
+    chain.rsplit('.').next().unwrap_or_default()
 }
 
 /// A call, awaited or in parentheses too.
@@ -138,10 +171,24 @@ pub fn innermost_by_line<'a, 't>(functions: &'a [NamedLines<'t>]) -> Vec<Option<
     lines
 }
 
+/// A text that was made while reading, as one that lives as long as the file.
+pub fn owned<'t>(text: &str) -> Text<'t> {
+    Text::Owned(text.to_string())
+}
+
 /// What is in a list, each once, in its order.
 pub fn each_once<T: Clone + Eq + Hash>(all: impl IntoIterator<Item = T>) -> Vec<T> {
     let mut seen = LookupSet::default();
     all.into_iter().filter(|one| seen.insert(one.clone())).collect()
+}
+
+/// Adds what is not there yet.
+pub fn add_new<T: PartialEq>(all: &mut Vec<T>, more: impl IntoIterator<Item = T>) {
+    for one in more {
+        if !all.contains(&one) {
+            all.push(one);
+        }
+    }
 }
 
 #[cfg(test)]

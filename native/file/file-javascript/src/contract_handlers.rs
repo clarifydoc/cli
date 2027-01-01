@@ -14,7 +14,7 @@ use model::without_space;
 use crate::index::Index;
 use crate::node_utils::{is_dotted, is_name};
 use crate::records::Text;
-use crate::shared::node_helpers::{arguments_of, is_function_expression, unquoted};
+use crate::shared::node_helpers::{arguments_of, is_function_expression, parameter_list, unquoted};
 use crate::syntax::{fields, kinds, kinds_where, Steps};
 
 /// A member that answers for a method of the contract.
@@ -24,6 +24,7 @@ pub struct ContractMember<'t> {
     pub line: u32,
     pub handler: Text<'t>,
 }
+
 #[derive(Clone)]
 pub struct ContractObject<'t> {
     /// `thrift` or `grpc`.
@@ -184,7 +185,7 @@ fn held_object<'t>(index: &Index<'t>, name: &str, call: Node<'t>) -> Option<Node
     // A parameter of a function around the call is what the name means there.
     let functions = kinds_where(|kind| js_regex!(r"function|arrow|method").test(kind));
     for function in call.around().filter(|node| node.is_one_of(&functions)) {
-        let Some(params) = function.child(f.parameters).or_else(|| function.child(f.parameter)) else { continue };
+        let Some(params) = parameter_list(function) else { continue };
         let mut names = params.and_below().filter(|node| node.is_one_of(&[k.identifier, k.shorthand_property_identifier_pattern]));
         if params.text() == name || names.any(|known| known.text() == name) {
             return None;

@@ -22,7 +22,7 @@ use crate::node_utils::{is_capital, is_name};
 use crate::records::{Call, Cell, Flow, Invoked, Param, Text};
 use crate::shared::call_graph::generic_resolve_call_name;
 use crate::shared::destructuring::destructured_props;
-use crate::shared::node_helpers::{declarators, declares_variables, first_argument, first_given, parts_of, unquoted};
+use crate::shared::node_helpers::{declarators, declares_variables, first_argument, first_given, parameter_list, parts_of, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 mod more {
@@ -246,7 +246,7 @@ fn is_literal(from: &Cell) -> bool {
 // port: src/extractors/plugins/javascript/value-flow.ts#parameterNames@78734fcdb67c
 fn plain_parameters<'t>(function: Node<'t>) -> impl Iterator<Item = &'t str> {
     let (k, f) = (kinds(), fields());
-    let list = function.child(f.parameters).or_else(|| function.child(f.parameter));
+    let list = parameter_list(function);
     let alone = list.filter(|list| list.is(k.identifier));
     let listed = list.filter(|_| alone.is_none()).into_iter().flat_map(Node::named_children);
     let names = listed.filter_map(move |parameter| if parameter.is(k.identifier) { Some(parameter) } else { parameter.child_of(f.pattern, k.identifier) });

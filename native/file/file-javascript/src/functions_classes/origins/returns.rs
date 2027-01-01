@@ -7,6 +7,7 @@ use model::without_space;
 
 use super::{own_kinds, MAX_URL_TEMPLATES};
 use crate::index::Names;
+use crate::node_utils::each_once;
 use crate::records::Text;
 use crate::shared::node_helpers::{declarators, declares_variables, unwrap_parenthesized};
 use crate::shared::value_resolver::ValueExpr;
@@ -26,7 +27,7 @@ const MOST_CONDITIONS: usize = 3;
 const MOST_SWITCHES: usize = 2;
 
 /// What a statement stands under.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Guard<'t> {
     /// A parameter that is tested, `?` and a condition on anything else, or `?` alone for an `else`.
     When(Text<'t>),
@@ -231,12 +232,7 @@ struct Guards<'g, 't> {
 
 impl<'g, 't> Guards<'g, 't> {
     fn of(given: &'g [Given<'t>]) -> Self {
-        let mut all: Vec<&Guard> = Vec::new();
-        for guard in given.iter().filter_map(|given| given.guard.as_ref()) {
-            if !all.contains(&guard) {
-                all.push(guard);
-            }
-        }
+        let all = each_once(given.iter().filter_map(|given| given.guard.as_ref()));
         let conditions = all.iter().copied().filter(|guard| matches!(guard, Guard::When(_))).take(MOST_CONDITIONS).collect();
         Guards { all, conditions }
     }

@@ -1,11 +1,11 @@
 //! What changes something that is held.
 
-use crate::shared::classify::last_of;
 use file_tree::Node;
 use js_regex::js_regex;
 
 use crate::index::Index;
-use crate::records::Mutation;
+use crate::node_utils::last_of;
+use crate::records::{Mutation, Text};
 use crate::shared::mutations::truncate;
 use crate::shared::node_helpers::code_text;
 use crate::syntax::{fields, kinds, Steps};
@@ -28,9 +28,7 @@ pub fn visit_node<'t>(index: &Index<'t>, node: Node<'t>, mutations: &mut Vec<Mut
     if node.is(k.call_expression) {
         let Some(callee) = node.child(f.function).filter(|callee| may_change(*callee)) else { return };
         let name = code_text(index, callee);
-        let first = || {
-            node.child(f.arguments).filter(|list| list.child_count() > 1).and_then(|list| list.child_at(1)).and_then(|value| truncate(Some(value.text()), MOST))
-        };
+        let first = || shortened(node.child(f.arguments).and_then(|list| list.child_at(1)));
         if js_regex!(r"^set[A-Z]").test(&*name) || name == "setState" {
             mutations.push(row("setState", name.clone(), first()));
         }
@@ -39,7 +37,7 @@ pub fn visit_node<'t>(index: &Index<'t>, node: Node<'t>, mutations: &mut Vec<Mut
         }
     } else if node.is(k.assignment_expression) {
         let Some(left) = node.child(f.left) else { return };
-        let value = || node.child(f.right).and_then(|value| truncate(Some(value.text()), MOST));
+        let value = || shortened(node.child(f.right));
         if left.is(k.member_expression) && left.text_of(f.property) == Some("value") {
             mutations.push(row("ref-mutation", left.text().into(), value()));
         }
@@ -47,6 +45,11 @@ pub fn visit_node<'t>(index: &Index<'t>, node: Node<'t>, mutations: &mut Vec<Mut
             mutations.push(row("assignment", left.text().into(), value()));
         }
     }
+}
+
+/// The beginning of a value.
+fn shortened<'t>(value: Option<Node<'t>>) -> Option<Text<'t>> {
+    truncate(value.map(Node::text), MOST)
 }
 
 /// Whether it can be one of the names: the text of a long chain is not read for each of its calls.

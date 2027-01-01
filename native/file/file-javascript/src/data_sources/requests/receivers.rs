@@ -1,16 +1,16 @@
 //! What a call is made on: a client for requests, or something of the file that only has the same verbs.
 
-use crate::node_utils::{is_key, is_member_path};
-use crate::shared::node_helpers::unwrap_parenthesized;
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupSet;
-use model::trim;
+use model::without_space;
 
 use super::names::value_of;
 use super::HTTP_VERBS;
-use crate::data_sources::stores::{callee_leaf, direct_receiver, fetch_operand, is_http_root, member_root};
+use crate::data_sources::stores::{callee_leaf, direct_receiver, fetch_operand, is_fetch, is_http_root, member_root};
 use crate::index::Index;
+use crate::node_utils::{is_key, is_member_path};
+use crate::shared::node_helpers::{code_text, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/data-sources.ts#HTTP_ROOTS@5c31d66b15f6
@@ -47,7 +47,7 @@ pub fn plain_chain<'t>(index: &Index<'t>, function: Node<'t>) -> Option<String> 
     if !function.is(member) || head.named_child(0).is_some() {
         return None;
     }
-    Some(model::without_space(&crate::shared::node_helpers::code_text(index, function)).into_owned())
+    Some(without_space(&code_text(index, function)).into_owned())
 }
 
 /// A chain that begins with a client and does not go through the data of a request: `http.params.get("x")` reads a parameter.
@@ -141,11 +141,9 @@ pub fn is_collection(index: &Index, name: &str) -> bool {
 
 /// Whether one side of a choice, as it is written, is `fetch`.
 ///
-// port: src/extractors/plugins/javascript/data-sources.ts#FETCH_OPERAND_RE@0d60a74946d4
 fn holds_fetch(value: &str) -> bool {
     let sides = js_regex!(r"\?\?|\|\|").split(value, None);
-    sides.len() > 1
-        && sides.into_iter().flatten().any(|side| js_regex!(r"^\(?\s*(?:(?:globalThis|window|self|global)\s*\??\.\s*)?fetch\s*\)?$").test(trim(side)))
+    sides.len() > 1 && sides.into_iter().flatten().any(is_fetch)
 }
 
 /// The fields and names that are given `fetch` where nothing else is there.

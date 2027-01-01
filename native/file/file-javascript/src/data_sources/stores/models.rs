@@ -1,15 +1,15 @@
 //! Whether a call on an object is one on a table: what the names of its chain say, and what the file loads.
 
-use crate::node_utils::is_capital;
 use file_tree::Node;
 use js_regex::js_regex;
 use model::trim;
 
 use super::{chain_head, is_model_like_root};
-use crate::call_verb::argument_nodes;
 use crate::data_sources::requests::{chain_has_orm_evidence, literal_string};
 use crate::index::Index;
+use crate::node_utils::is_capital;
 use crate::records::Text;
+use crate::shared::node_helpers::first_argument;
 use crate::syntax::{fields, kinds, Steps};
 
 /// A method of an ORM that changes rows.
@@ -164,7 +164,7 @@ pub fn is_of_value<'t>(chain: &str, call: Node<'t>) -> bool {
     if !joins && !builds(head) {
         return false;
     }
-    let argument = argument_nodes(first_call(call)).first().copied();
+    let argument = first_argument(first_call(call));
     if joins {
         let separator = literal_string(argument);
         return argument.is_none() || separator.is_some_and(|separator| !js_regex!(r"^[A-Za-z_][\w.]*$").test(&*separator));

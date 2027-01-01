@@ -1,10 +1,10 @@
 //! What the handlers of a template call.
 
-use crate::node_utils::each_once;
 use js_regex::js_regex;
 use lookup::LookupSet;
 
 use crate::index::{Index, Names};
+use crate::node_utils::each_once;
 use crate::records::{Call, Function, InteractiveElement, Text};
 
 /// Whether a file has its markup outside of every function of its script.

@@ -1,6 +1,5 @@
 //! What a call reads or writes that is no request: databases, queues, stores, the state of a component.
 
-use crate::routes::verb_shapes::is_server_router;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::LookupMap;
@@ -12,10 +11,15 @@ use crate::data_sources::visit::Asked;
 use crate::expected_response::expected_response_fields_of;
 use crate::index::{Index, Names};
 use crate::node_utils::is_name;
+use crate::node_utils::last_of;
 use crate::records::{Call, DataSource, Text, WhereField};
 use crate::response_reads::{response_reads_of, BodyStyle};
+use crate::routes::verb_shapes::is_server_router;
 use crate::shared::call_graph::extract_calls;
-use crate::shared::node_helpers::{code_text, enclosing_function_node, strip_quotes, unquoted, without_brackets};
+use crate::shared::node_helpers::{
+    arguments_of, code_text, enclosing_function_node, first_argument, first_given, parameter_list, strip_quotes, unquoted, without_brackets,
+    without_quote_marks,
+};
 use crate::syntax::{fields, kinds, Steps};
 use crate::vue_macros::is_vue_macro;
 
@@ -49,25 +53,29 @@ pub struct MqEvidence<'t> {
     pub redis: bool,
     pub mqtt: bool,
 }
+
 pub struct MqttTopic<'t> {
     pub target: Option<Text<'t>>,
     pub reference: Option<Text<'t>>,
 }
+
 /// The base address that a slice of RTK Query has.
 #[derive(Default)]
 pub struct RtkEvidence<'t> {
     pub slice: bool,
     pub base: Text<'t>,
 }
-pub struct VectorAccess<'t> {
-    pub collection: Option<Text<'t>>,
+
+struct VectorAccess<'t> {
+    collection: Option<Text<'t>>,
     /// `read` or `write`.
-    pub access: &'static str,
+    access: &'static str,
 }
-pub struct SupabaseTable<'t> {
-    pub table: Text<'t>,
-    pub verb: Option<Text<'t>>,
-    pub access: Option<&'static str>,
+
+struct SupabaseTable<'t> {
+    table: Text<'t>,
+    verb: Option<Text<'t>>,
+    access: Option<&'static str>,
 }
 
 const PUBLISH: &str = "queue-publish";
@@ -87,21 +95,9 @@ fn of_entity<'t>(source: DataSource<'t>, entity: Option<Text<'t>>) -> DataSource
     DataSource { entity, order, ..source }
 }
 
-/// The argument at a place. A comment is one too.
-fn argument(call: Node<'_>, at: usize) -> Option<Node<'_>> {
-    call.child(fields().arguments)?.named_child(at)
-}
-
 /// The string that a node is, unless it is empty.
 fn stated<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
     literal_string(node).filter(|text| !text.is_empty())
-}
-
-/// The text of a key without a quote at its beginning and one at its end.
-fn bare_key(key: &str) -> &str {
-    const QUOTES: [char; 2] = ['\'', '"'];
-    let key = key.strip_prefix(QUOTES).unwrap_or(key);
-    key.strip_suffix(QUOTES).unwrap_or(key)
 }
 
 fn without_this(receiver: &str) -> &str {
@@ -186,7 +182,7 @@ pub fn queue_worker<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut Vec<Dat
         return false;
     }
     if index.queues().bull_queues.is_some() {
-        if let Some(queue) = stated(argument(node, 0)) {
+        if let Some(queue) = stated(first_given(node)) {
             push(sources, row(CONSUME, "BullMQ: Worker", Some(queue), index.line(node)));
         }
     }
@@ -206,7 +202,7 @@ pub fn queue_processor<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut Vec<
     if !is_decorator(node, "Processor") {
         return false;
     }
-    let queue = index.queues().bull_queues.as_ref().and_then(|_| stated(argument(node, 0)));
+    let queue = index.queues().bull_queues.as_ref().and_then(|_| stated(first_given(node)));
     if let Some(queue) = queue {
         let holder = node.parent().and_then(|decorator| decorator.parent());
         let class = holder.and_then(|holder| if holder.is(k.export_statement) { holder.child(f.declaration) } else { Some(holder) });
@@ -224,7 +220,7 @@ pub fn event_listener<'t>(index: &Index<'t>, node: Node<'t>, sources: &mut Vec<D
     if !is_decorator(node, "OnEvent") {
         return false;
     }
-    let event = if index.queues().nest_events { stated(argument(node, 0)) } else { None };
+    let event = if index.queues().nest_events { stated(first_given(node)) } else { None };
     if let Some(event) = event {
         let mut method = node.parent().and_then(|decorator| decorator.next_named_sibling());
         while let Some(decorator) = method.filter(|next| next.is(kinds().decorator)) {
@@ -420,7 +416,7 @@ pub fn emitter_call<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec<
         let key = if handler.is(k.shorthand_property_identifier) {
             Some(handler.text())
         } else {
-            handler.child(f.key).or_else(|| handler.child(f.name)).map(|key| bare_key(key.text()))
+            handler.child(f.key).or_else(|| handler.child(f.name)).map(|key| without_quote_marks(key.text()))
         };
         if let Some(key) = key.filter(|key| js_regex!(r"^[\w:.-]+$").test(*key)) {
             push(sources, row(CONSUME, name.clone(), Some(key.into()), index.line(*handler)));
@@ -575,7 +571,7 @@ pub fn component_state<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut V
 
 /// The request that the key of SWR is.
 fn requested_key<'t>(index: &Index<'t>, call: Node<'t>) -> Option<DataSource<'t>> {
-    let key = argument(call, 0)?;
+    let key = first_given(call)?;
     let key = if key.is(kinds().array) { key.named_child(0)? } else { key };
     let resolved = resolve_url_arg(index, key).filter(|resolved| looks_like_url(&resolved.url))?;
     Some(ds(DataSource {
@@ -665,7 +661,7 @@ pub fn database_call<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec
         && asked.callee.is_some_and(|callee| callee.is(k.identifier))
         && index.text.contains("astro:content")
     {
-        let collection = literal_string(argument(call, 0)).filter(|collection| js_regex!(r"^[\w-]+$").test(&**collection));
+        let collection = literal_string(first_given(call)).filter(|collection| js_regex!(r"^[\w-]+$").test(&**collection));
         if let Some(collection) = collection {
             push(sources, of_table(format!("astro.content.{name}"), collection, Some("read")));
             return;
@@ -675,7 +671,7 @@ pub fn database_call<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec
         return;
     }
     let kysely = kysely_table(index, call, name);
-    let statement = if sends_statement(name) { sql::statement(argument(call, 0)) } else { None };
+    let statement = if sends_statement(name) { sql::statement(first_given(call)) } else { None };
     // All that is written before the arguments.
     let chain = match asked.member() {
         Some(callee) if statement.is_some() || kysely.is_some() || may_name_a_table(index, callee, name) => &*code_text(index, callee),
@@ -685,7 +681,7 @@ pub fn database_call<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec
     match asked.member().and_then(|_| clients::client_kind(index, chain)) {
         Some(ClientKind::Api) => return,
         Some(ClientKind::Vectors) => {
-            if let Some(VectorAccess { collection, access }) = vector_store_access(Some(name), call) {
+            if let Some(VectorAccess { collection, access }) = vector_store_access(name, call) {
                 let entity = collection.clone().filter(|collection| !collection.is_empty());
                 let source = of_entity(row("database", chain.to_owned(), collection, line), entity);
                 push(sources, DataSource { access: Some(access), ..source });
@@ -712,13 +708,13 @@ pub fn database_call<'t>(index: &Index<'t>, asked: &Asked<'t>, sources: &mut Vec
         && !js_regex!(r"\.(?:selectFrom|insertInto|updateTable|deleteFrom|replaceInto|mergeInto)\s*\(").test(chain)
         && models::has_evidence(index, chain)
     {
-        let table = drizzle_table(call, Some(name)).filter(|table| !table.is_empty());
+        let table = drizzle_table(call, name).filter(|table| !table.is_empty());
         push(
             sources,
             DataSource {
                 receiver_is_instance: models::is_of_schema(chain),
                 access: models::access_of(name),
-                where_fields: orm_where_fields(index, call, Some(name)),
+                where_fields: orm_where_fields(index, call, name),
                 ..of_entity(row("database", chain.to_owned(), None, line), table)
             },
         );
@@ -782,10 +778,10 @@ fn kysely_table<'t>(index: &Index<'t>, call: Node<'t>, method: &str) -> Option<T
     if !matches!(method, "selectFrom" | "insertInto" | "updateTable" | "deleteFrom" | "replaceInto" | "mergeInto") {
         return None;
     }
-    let written = literal_string(argument(call, 0))?;
+    let written = literal_string(first_given(call))?;
     let table = js_regex!(r"^([A-Za-z_]\w*(?:\.\w+)*)(?:\s+as\s+\w+)?$").first_group(&*written)?;
     let is_defined = method == "selectFrom" && index.kysely_tables().contains(table);
-    (!is_defined).then(|| table.rsplit('.').next().unwrap_or_default().to_owned().into())
+    (!is_defined).then(|| last_of(table).to_owned().into())
 }
 
 /// The names of the tables that the queries of Kysely in this file define for themselves.
@@ -837,12 +833,11 @@ pub fn returned_values<'t>(index: &Index<'t>, function: Node<'t>) -> Vec<Node<'t
     let k = kinds();
     let Some(body) = function.child(fields().body) else { return Vec::new() };
     if !body.is(k.statement_block) {
-        return if body.is(k.parenthesized_expression) { body.named_child(0) } else { Some(body) }.into_iter().collect();
+        return without_brackets(body).into_iter().collect();
     }
     let own = enclosing_function_node(body);
     let returns = index.below(body, k.return_statement).filter(|at| enclosing_function_node(*at) == own);
-    let values = returns.filter_map(|at| at.named_child(0));
-    values.map(|value| if value.is(k.parenthesized_expression) { value.named_child(0).unwrap_or(value) } else { value }).collect()
+    returns.filter_map(|at| at.named_child(0)).map(|value| without_brackets(value).unwrap_or(value)).collect()
 }
 
 /// How a client hands over the body of an answer.
@@ -886,7 +881,7 @@ pub fn queue_target<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
     if let Some(setting) = setting {
         return setting.first_of(1..=2).map(Text::from);
     }
-    node.is_one_of(&[k.identifier, k.member_expression]).then(|| node.text().rsplit('.').next().unwrap_or_default().into())
+    node.is_one_of(&[k.identifier, k.member_expression]).then(|| last_of(node.text()).into())
 }
 
 /// The names that hold an emitter which the file makes, and `this` where a class of it is one.
@@ -956,12 +951,14 @@ pub fn ds<'t>(source: DataSource<'t>) -> DataSource<'t> {
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#ormWhereFields@9ccfa5bb5aed
 // port: src/extractors/plugins/javascript/data-sources.ts#QUERY_OPTION_KEYS@5af619d3832a
-pub fn orm_where_fields<'t>(index: &Index<'t>, call: Node<'t>, name: Option<&str>) -> Vec<WhereField<'t>> {
+fn orm_where_fields<'t>(index: &Index<'t>, call: Node<'t>, name: &str) -> Vec<WhereField<'t>> {
     let (k, f) = (kinds(), fields());
-    let first = call.child(f.arguments).and_then(|all| all.named_children().find(|argument| !argument.is(k.comment)));
-    let (Some(first), Some(name)) = (first.filter(|first| first.is(k.object)), name) else { return Vec::new() };
-    let options: Vec<_> =
-        first.named_children().filter(|option| option.is(k.pair)).map(|option| (bare_key(option.text_of(f.key).unwrap_or_default()), option)).collect();
+    let Some(first) = first_argument(call).filter(|first| first.is(k.object)) else { return Vec::new() };
+    let options: Vec<_> = first
+        .named_children()
+        .filter(|option| option.is(k.pair))
+        .map(|option| (without_quote_marks(option.text_of(f.key).unwrap_or_default()), option))
+        .collect();
     let is_option = |key: &str| {
         matches!(
             key,
@@ -995,8 +992,8 @@ pub fn orm_where_fields<'t>(index: &Index<'t>, call: Node<'t>, name: Option<&str
 }
 
 // port: src/extractors/plugins/javascript/data-sources.ts#firstArgIsFunction@c1690275667f
-pub fn first_arg_is_function(call: Node<'_>) -> bool {
-    argument(call, 0).is_some_and(|first| first.is_one_of(&[kinds().arrow_function, kinds().function_expression]))
+fn first_arg_is_function(call: Node<'_>) -> bool {
+    first_given(call).is_some_and(|first| first.is_one_of(&[kinds().arrow_function, kinds().function_expression]))
 }
 
 /// What a method is called on, one step before it: `http` of `this.http.get`.
@@ -1036,11 +1033,10 @@ fn is_of_jquery(function: Node) -> bool {
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#jqueryShorthandVerb@4ea72b802969
 // port: src/extractors/plugins/javascript/data-sources.ts#JQUERY_SHORTHANDS@a38848b01441
-pub fn jquery_shorthand_verb(function: Option<Node<'_>>, leaf: &str) -> Option<&'static str> {
-    function.filter(|function| is_of_jquery(*function))?;
+pub fn jquery_shorthand_verb(function: Node<'_>, leaf: &str) -> Option<&'static str> {
     match leaf {
-        "get" | "getJSON" => Some("get"),
-        "post" => Some("post"),
+        "get" | "getJSON" if is_of_jquery(function) => Some("get"),
+        "post" if is_of_jquery(function) => Some("post"),
         _ => None,
     }
 }
@@ -1064,7 +1060,7 @@ fn before_chain<'t>(function: Node<'t>, is_link: impl Fn(&str) -> bool) -> Optio
 /// The name that a chain of `.on(…)` begins with.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#onChainRoot@a48fe1b891c3
-pub fn on_chain_root<'t>(function: Node<'t>) -> Option<Text<'t>> {
+fn on_chain_root<'t>(function: Node<'t>) -> Option<Text<'t>> {
     let root = before_chain(function, |link| matches!(link, "on" | "once" | "off"))?;
     root.is(kinds().identifier).then(|| root.text().into())
 }
@@ -1072,7 +1068,7 @@ pub fn on_chain_root<'t>(function: Node<'t>) -> Option<Text<'t>> {
 /// The socket before the rooms that are chosen: `server` of `this.server.to(room).emit`.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#socketTarget@5d521727665c
-pub fn socket_target<'t>(function: Node<'t>) -> Option<Text<'t>> {
+fn socket_target<'t>(function: Node<'t>) -> Option<Text<'t>> {
     let root = before_chain(function, |link| matches!(link, "to" | "in" | "of" | "except" | "volatile" | "compress" | "timeout"))?;
     let name = if root.is(kinds().identifier) { Some(root.text()) } else { member_of_this(root) };
     name.map(Text::from)
@@ -1083,10 +1079,7 @@ pub fn socket_target<'t>(function: Node<'t>) -> Option<Text<'t>> {
 // port: src/extractors/plugins/javascript/data-sources.ts#enclosingParameters@56f8250ca6fb
 pub fn enclosing_parameters<'t>(node: Node<'t>) -> Names<'t> {
     let (k, f) = (kinds(), fields());
-    let function = enclosing_function_node(node);
-    let Some(taken) = function.and_then(|function| function.child(f.parameters).or_else(|| function.child(f.parameter))) else {
-        return Names::default();
-    };
+    let Some(taken) = enclosing_function_node(node).and_then(parameter_list) else { return Names::default() };
     if taken.is(k.identifier) {
         return Names::from_iter([taken.text().into()]);
     }
@@ -1130,9 +1123,8 @@ pub fn callee_leaf<'t>(function: Option<Node<'t>>) -> Option<Text<'t>> {
 // port: src/extractors/plugins/javascript/data-sources.ts#vectorStoreAccess@d3d27d7a1792
 // port: src/extractors/plugins/javascript/data-sources.ts#VECTOR_READS@d5ad0d366b71
 // port: src/extractors/plugins/javascript/data-sources.ts#VECTOR_WRITES@88bd7b6adf96
-pub fn vector_store_access<'t>(verb: Option<&str>, call: Node<'t>) -> Option<VectorAccess<'t>> {
+fn vector_store_access<'t>(verb: &str, call: Node<'t>) -> Option<VectorAccess<'t>> {
     let k = kinds();
-    let verb = verb?;
     let access = if js_regex!(r"^(?:search|searchBatch|query|queryPoints|queryBatch|retrieve|scroll|count|recommend|discover|getCollection|get|collectionExists|facet)$").test(verb) {
         "read"
     } else if js_regex!(r"^(?:upsert|delete|deletePoints|createCollection|recreateCollection|deleteCollection|updateCollection|setPayload|overwritePayload|deletePayload|clearPayload|updateVectors|deleteVectors|batchUpdate|createPayloadIndex|deletePayloadIndex|insert|add|update)$").test(verb) {
@@ -1140,7 +1132,7 @@ pub fn vector_store_access<'t>(verb: Option<&str>, call: Node<'t>) -> Option<Vec
     } else {
         return None;
     };
-    let first = argument(call, 0);
+    let first = first_given(call);
     let collection = match first {
         Some(first) if first.is_one_of(&[k.string, k.template_string]) => Some(strip_quotes(first.text()).into()),
         Some(first) if first.is(k.object) => {
@@ -1155,13 +1147,13 @@ pub fn vector_store_access<'t>(verb: Option<&str>, call: Node<'t>) -> Option<Vec
 /// The table of `supabase.from("clubs")`. The verb behind it says what is done.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#supabaseTable@f44f042e93b3
-pub fn supabase_table<'t>(call: Node<'t>, function: Option<Node<'t>>) -> Option<SupabaseTable<'t>> {
+fn supabase_table<'t>(call: Node<'t>, function: Option<Node<'t>>) -> Option<SupabaseTable<'t>> {
     let (k, f) = (kinds(), fields());
     let function = function.filter(|function| function.is(k.member_expression))?;
     if !js_regex!(r"supabase", "i").test(function.text_of(f.object).unwrap_or_default()) {
         return None;
     }
-    let table = argument(call, 0).filter(|argument| argument.is_one_of(&[k.string, k.template_string]))?;
+    let table = first_given(call).filter(|argument| argument.is_one_of(&[k.string, k.template_string]))?;
     let table = strip_quotes(table.text());
     if !js_regex!(r"^[A-Za-z_][\w.]*$").test(table) {
         return None;
@@ -1178,7 +1170,6 @@ pub fn supabase_table<'t>(call: Node<'t>, function: Option<Node<'t>>) -> Option<
 /// Whether one side of a choice is `fetch` itself.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#fetchOperand@99f1d01c6204
-// port: src/extractors/plugins/javascript/data-sources.ts#FETCH_OPERAND_RE@0d60a74946d4
 pub fn fetch_operand<'t>(expression: Node<'t>) -> bool {
     let (k, f) = (kinds(), fields());
     let sides = |choice: Node<'t>| [choice.child(f.right), choice.child(f.left)].into_iter().flatten();
@@ -1188,11 +1179,18 @@ pub fn fetch_operand<'t>(expression: Node<'t>) -> bool {
             open.extend(node.named_child(0));
         } else if node.is(k.binary_expression) && matches!(node.text_of(f.operator), Some("??" | "||")) {
             open.extend(sides(node));
-        } else if js_regex!(r"^\(?\s*(?:(?:globalThis|window|self|global)\s*\??\.\s*)?fetch\s*\)?$").test(trim(node.text())) {
+        } else if is_fetch(node.text()) {
             return true;
         }
     }
     false
+}
+
+/// Whether an operand, as it is written, is `fetch` of the platform.
+///
+// port: src/extractors/plugins/javascript/data-sources.ts#FETCH_OPERAND_RE@0d60a74946d4
+pub fn is_fetch(written: &str) -> bool {
+    js_regex!(r"^\(?\s*(?:(?:globalThis|window|self|global)\s*\??\.\s*)?fetch\s*\)?$").test(trim(written))
 }
 
 /// A name of a client for requests.
@@ -1275,7 +1273,7 @@ pub fn chain_head(name: &str) -> Text<'_> {
 // port: src/extractors/plugins/javascript/data-sources.ts#CLIENT_API_SEGMENT@d6c6c38e8183
 // port: src/extractors/plugins/javascript/data-sources.ts#ORM_ROOTS@3557b4f264ab
 // port: src/extractors/plugins/javascript/data-sources.ts#NON_ACCESS_LEAVES@798a847953b4
-pub fn is_orm_call(name: &str) -> bool {
+fn is_orm_call(name: &str) -> bool {
     let parts: Vec<&str> = name.split('.').collect();
     let [.., receiver, leaf] = parts[..] else { return false };
     let root = parts[0];
@@ -1346,17 +1344,17 @@ fn is_builtin_object(name: &str) -> bool {
 /// The table that Drizzle is given: `db.insert(clubs).values(…)`.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#drizzleTable@eacda227543c
-pub fn drizzle_table<'t>(node: Node<'t>, name: Option<&str>) -> Option<Text<'t>> {
+pub fn drizzle_table<'t>(node: Node<'t>, name: &str) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
-    if !matches!(name, Some("insert" | "update" | "delete")) {
+    if !matches!(name, "insert" | "update" | "delete") {
         return None;
     }
     let next = node.parent().filter(|parent| parent.is(k.member_expression)).and_then(|member| member.text_of(f.property));
     if !matches!(next, Some("values" | "set" | "where" | "returning")) {
         return None;
     }
-    let table = argument(node, 0).filter(|table| table.is_one_of(&[k.identifier, k.member_expression]))?;
-    table.text().rsplit('.').next().map(Text::from)
+    let table = first_given(node).filter(|table| table.is_one_of(&[k.identifier, k.member_expression]))?;
+    Some(last_of(table.text()).into())
 }
 
 fn is_prop(name: &str) -> bool {
@@ -1366,7 +1364,7 @@ fn is_prop(name: &str) -> bool {
 /// The names in an object or in a list of props.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#propNamesOf@ab367724d1c6
-pub fn prop_names_of<'t>(value: Option<Node<'t>>) -> Vec<Text<'t>> {
+fn prop_names_of<'t>(value: Option<Node<'t>>) -> Vec<Text<'t>> {
     let k = kinds();
     let Some(value) = value else { return Vec::new() };
     let names: Vec<Text> = if value.is(k.object) {
@@ -1392,13 +1390,13 @@ pub fn option_key<'t>(member: Node<'t>) -> Option<Text<'t>> {
         member
     };
     let is_name = key.is_one_of(&[k.property_identifier, k.string]) && key != member || key.is(k.shorthand_property_identifier);
-    is_name.then(|| bare_key(key.text()).into())
+    is_name.then(|| without_quote_marks(key.text()).into())
 }
 
 /// Whether an object holds the options of a component, and says which props or data it has.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#isOptionsComponent@495ca8402bec
-pub fn is_options_component<'t>(object: Node<'t>) -> bool {
+fn is_options_component<'t>(object: Node<'t>) -> bool {
     let (k, f) = (kinds(), fields());
     let Some(parent) = object.parent() else { return false };
     let is_component = parent.is(k.export_statement)
@@ -1414,7 +1412,7 @@ pub fn is_options_component<'t>(object: Node<'t>) -> bool {
 /// The keys of the object that `data` returns.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#dataKeysOf@c5d87e1f379b
-pub fn data_keys_of<'t>(member: Node<'t>) -> Vec<Text<'t>> {
+fn data_keys_of<'t>(member: Node<'t>) -> Vec<Text<'t>> {
     let keys = returned_object(member).into_iter().flat_map(|object| object.named_children()).filter_map(|member| option_key(member));
     keys.filter(|key| js_regex!(r"^[\w$]+$").test(&**key)).collect()
 }
@@ -1435,9 +1433,9 @@ fn returned_object(member: Node<'_>) -> Option<Node<'_>> {
 /// The keys of a store that a helper of Vuex is given, with the module before them.
 ///
 // port: src/extractors/plugins/javascript/data-sources.ts#mappedStoreKeys@a632d3df5c03
-pub fn mapped_store_keys<'t>(call: Node<'t>) -> Vec<Text<'t>> {
+fn mapped_store_keys<'t>(call: Node<'t>) -> Vec<Text<'t>> {
     let (k, f) = (kinds(), fields());
-    let arguments: Vec<Node> = call.child(f.arguments).into_iter().flat_map(|all| all.named_children()).filter(|argument| !argument.is(k.comment)).collect();
+    let arguments: Vec<Node> = arguments_of(call).collect();
     let Some(map) = arguments.last() else { return Vec::new() };
     let module = if arguments.len() > 1 {
         let Some(module) = literal_string(Some(arguments[0])) else { return Vec::new() };
@@ -1462,14 +1460,14 @@ pub fn mapped_store_keys<'t>(call: Node<'t>) -> Vec<Text<'t>> {
 // port: src/extractors/plugins/javascript/data-sources.ts#declaredProps@e52827eb4aa2
 pub fn declared_props<'t>(call: Node<'t>) -> Vec<Text<'t>> {
     let (k, f) = (kinds(), fields());
-    let given = call.child(f.arguments).and_then(|all| all.named_children().find(|argument| !argument.is(k.comment)));
+    let given = first_argument(call);
     if given.is_some() {
         return prop_names_of(given);
     }
     let types = call.child(f.type_arguments).or_else(|| call.named_children().find(|child| child.is(k.type_arguments)));
     let literal = types.and_then(|types| types.named_children().find(|of| of.is(types::kinds().object_type)));
     let members = literal.into_iter().flat_map(|literal| literal.named_children()).filter(|member| member.is(types::kinds().property_signature));
-    members.filter_map(|member| Some(bare_key(member.text_of(f.name)?))).filter(|name| is_prop(name)).map(Text::from).collect()
+    members.filter_map(|member| Some(without_quote_marks(member.text_of(f.name)?))).filter(|name| is_prop(name)).map(Text::from).collect()
 }
 
 /// Whether the holes of an address read a `this` that is not the one of the class around: a plain function is given its own.

@@ -4,15 +4,15 @@ use js_regex::js_regex;
 use lookup::LookupMap;
 use model::trim;
 
-use super::sequelize::named_value;
-use super::{Entities, Written};
-use crate::records::{EntityRelation, Text};
-use crate::shared::entities::{column, core_type, entity, items, match_bracket, WrittenEntity};
+use super::{balanced_block, named_values, Entities, Written};
+use crate::node_utils::owned;
+use crate::records::{EntityRelation, Property, Text};
+use crate::shared::entities::{column, core_type, entity, WrittenEntity};
 
 /// What the object of a schema says.
 #[derive(Default)]
-struct Schema<'s> {
-    fields: Vec<(&'s str, Option<Text<'s>>)>,
+struct Schema<'s, 't> {
+    properties: Vec<Property<'t>>,
     refs: Vec<Ref<'s>>,
     line: u32,
 }
@@ -43,7 +43,7 @@ pub fn extract<'t>(file: &Written<'_, 't>, found: &mut Entities<'t>) {
 /// The collection of `model("Player", playerSchema)` or `model("Player", new Schema({ … }))`.
 ///
 // port: src/extractors/plugins/javascript/entities.ts#JavaScriptEntityExtractor.processMongooseModel@03733c71b193
-fn model<'s>(text: &'s str, line: u32, schemas: &LookupMap<&'s str, Schema<'s>>, found: &mut Entities) {
+fn model<'s, 't>(text: &'s str, line: u32, schemas: &LookupMap<&'s str, Schema<'s, 't>>, found: &mut Entities<'t>) {
     let Some(call) = js_regex!(r#"\bmodel\s*(?:<[^>]*>)?\s*\(\s*["'`]([^"'`]+)["'`]\s*,\s*([^]*)$"#).exec(text, 0) else { return };
     let (name, rest) = (call.get(1).unwrap_or_default(), trim(call.get(2).unwrap_or_default()));
     let is_inline = js_regex!(r"^new\s+(?:[A-Za-z_$][\w$]*\.)?Schema\s*(?:<[^>]*>)?\s*\(\s*\{").test(rest);
@@ -55,28 +55,27 @@ fn model<'s>(text: &'s str, line: u32, schemas: &LookupMap<&'s str, Schema<'s>>,
     let mut targets = Vec::new();
     for of in &schema.refs {
         found.relations.push(EntityRelation {
-            from_entity: name.to_string().into(),
-            from_field: of.field.to_string().into(),
-            to_entity: of.target.to_string().into(),
+            from_entity: owned(name),
+            from_field: owned(of.field),
+            to_entity: owned(of.target),
             cardinality: if of.is_array { "one-to-many" } else { "many-to-one" },
             orm: Some("mongoose".into()),
             confidence: Some("EXTRACTED"),
             ..EntityRelation::default()
         });
-        file_program::add_once(&mut targets, of.target.to_string().into());
+        file_program::add_once(&mut targets, owned(of.target));
     }
-    let owned = |of: &Text| Text::from(of.to_string());
     found.entities.push(entity(WrittenEntity {
-        name: name.to_string().into(),
+        name: owned(name),
         orm: "mongoose".into(),
-        properties: schema.fields.iter().map(|(name, of)| column(name.to_string().into(), of.as_ref().map(owned))).collect(),
+        properties: schema.properties.clone(),
         implements: targets,
         line: schema.line,
         ..WrittenEntity::default()
     }));
 }
 
-impl<'s> Schema<'s> {
+impl<'s> Schema<'s, '_> {
     /// Reads `{ … }`.
     ///
     // port: src/extractors/plugins/javascript/entities.ts#JavaScriptEntityExtractor.parseSchemaFields@be96cfb0d99e
@@ -84,8 +83,8 @@ impl<'s> Schema<'s> {
         let inner = block.strip_prefix('{').unwrap_or(block);
         let inner = inner.strip_suffix('}').unwrap_or(inner);
         let mut schema = Schema { line, ..Schema::default() };
-        for (name, value) in items(inner).into_iter().filter_map(|part| named_value(trim(part))) {
-            schema.fields.push((name, type_of(value)));
+        for (name, value) in named_values(inner) {
+            schema.properties.push(column(owned(name), type_of(value)));
             schema.refs.extend(Ref::of(name, value));
         }
         schema
@@ -105,13 +104,6 @@ impl<'s> Ref<'s> {
         let is_array = js_regex!(r"^\s*\[").test(value) || js_regex!(r"\btype\s*:\s*\[").test(value);
         Some(Ref { field, target, is_array })
     }
-}
-
-/// A text from one of its brackets to the one that closes it, or to the end.
-///
-// port: src/extractors/plugins/javascript/entities.ts#JavaScriptEntityExtractor.balancedBlock@e0c63616e923
-pub fn balanced_block(text: &str, open: usize) -> &str {
-    match_bracket(text, open).map_or(&text[open..], |close| &text[open..=close])
 }
 
 /// Connects the two fields where two collections hold keys of each other, and each only one. The code does not say that they

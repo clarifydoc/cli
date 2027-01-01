@@ -5,7 +5,8 @@ use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
 use crate::call_hooks::is_trpc_call;
-use crate::index::{Index, Names};
+use crate::index::Names;
+use crate::node_utils::{head_of, last_of};
 use crate::records::{Call, Import, Kind, Text};
 use crate::variable_aliases::{VariableAlias, VariableAliases};
 use crate::vue_macros::is_vue_macro;
@@ -65,11 +66,10 @@ fn lists_original(import: &Import, name: &Text) -> bool {
 /// Says of each call what it reaches, by the imports that hold at its line.
 ///
 // port: src/core/import-scope.ts#classifyInScope@9203e0b6cb1f
-pub fn classify<'t>(index: &Index<'t>, calls: &mut [Call<'t>], imports: &[Import<'t>], scope: &CallScope<'_, 't>) {
+pub fn classify<'t>(calls: &mut [Call<'t>], imports: &[Import<'t>], scope: &CallScope<'_, 't>) {
     if calls.is_empty() {
         return;
     }
-    debug_assert!(matches!(index.language, "typescript" | "javascript"));
     let scoped = scoped_rows(imports);
     let of_file = || imports.iter().filter(|import| import.scope.is_none()).map(|import| Row { import, hidden: Vec::new() });
     if scoped.is_empty() {
@@ -141,9 +141,8 @@ impl<'i, 't> Modules<'i, 't> {
     ///
     // port: src/extractors/shared/call-graph.ts#importsByLastSegmentOf@8447d9011d89
     fn by_last_segment(&self, root: &str) -> Option<&'i Text<'t>> {
-        let sources = self.rows.iter().filter(|row| !row.import.is_type).map(|row| &row.import.source);
-        let mut named = sources.filter(|source| source.rsplit('.').next() == Some(root));
-        named.next()
+        let mut sources = self.rows.iter().filter(|row| !row.import.is_type).map(|row| &row.import.source);
+        sources.find(|source| last_of(source) == root)
     }
 
     /// The module by whose name with dots a call begins: the longest of them.
@@ -290,12 +289,8 @@ const DATABASE_ROOTS: &[&str] = &["prisma", "mongoose", "sequelize", "knex", "ty
 ///
 // port: src/extractors/shared/call-patterns.ts#matchesRoot@ea986aaa0beb
 fn has_root(name: &str, roots: &[&str]) -> bool {
-    let root = name.split('.').next().unwrap_or_default().to_lowercase();
+    let root = head_of(name).to_lowercase();
     roots.contains(&&*root)
-}
-
-pub fn last_of(name: &str) -> &str {
-    name.rsplit('.').next().unwrap_or_default()
 }
 
 /// Whether what a call gives is a handle of a database, and no row of it.
@@ -378,7 +373,6 @@ fn is_executor_method(method: &str) -> bool {
 mod tests {
     use super::*;
     use crate::records::{Column, Lines};
-    use crate::testkit::with_tree;
 
     fn import<'t>(source: &'t str, names: &[&'t str]) -> Import<'t> {
         Import { source: source.into(), specifiers: names.iter().map(|name| (*name).into()).collect(), line: 1, ..Import::default() }
@@ -386,21 +380,19 @@ mod tests {
 
     /// What a call of each name reaches: its kind, its target and how sure that is.
     fn reached(names: &[&'static str], imports: &[Import<'static>], scope: &CallScope<'_, 'static>) -> Vec<String> {
-        with_tree("", |index| {
-            let call = |name: &&'static str| Call { name: (*name).into(), line: 5, ..Call::default() };
-            let mut calls: Vec<Call> = names.iter().map(call).collect();
-            classify(index, &mut calls, imports, scope);
-            let told = |call: &Call| {
-                let of = [call.target.as_deref(), call.via.as_deref(), call.member.as_deref(), call.head_member.as_deref()].into_iter().flatten();
-                [format!("{:?}", call.kind)]
-                    .into_iter()
-                    .chain(of.map(str::to_string))
-                    .chain(call.confidence.map(|sure| sure[..1].to_string()))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
-            calls.iter().map(told).collect()
-        })
+        let call = |name: &&'static str| Call { name: (*name).into(), line: 5, ..Call::default() };
+        let mut calls: Vec<Call> = names.iter().map(call).collect();
+        classify(&mut calls, imports, scope);
+        let told = |call: &Call| {
+            let of = [call.target.as_deref(), call.via.as_deref(), call.member.as_deref(), call.head_member.as_deref()].into_iter().flatten();
+            [format!("{:?}", call.kind)]
+                .into_iter()
+                .chain(of.map(str::to_string))
+                .chain(call.confidence.map(|sure| sure[..1].to_string()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        calls.iter().map(told).collect()
     }
 
     #[test]
@@ -472,17 +464,13 @@ mod tests {
         file.aliases.set("db", made(""));
         let scope = CallScope { of_file: Some(&file), ..CallScope::default() };
         let keys_of = |name: &'static str, confidence| {
-            with_tree("", |index| {
-                let mut calls = [Call { name: name.into(), confidence, ..Call::default() }];
-                classify(index, &mut calls, &[], &scope);
-                let mut out = model::Writer::default();
-                calls[0].write(&mut out);
-                let text = out.finish();
-                let mut keys: Vec<_> =
-                    ["member", "headMember", "confidence", "via"].into_iter().filter_map(|key| Some((text.find(&format!("\"{key}\":"))?, key))).collect();
-                keys.sort_unstable();
-                keys.into_iter().map(|(_, key)| key).collect::<Vec<_>>().join(" ")
-            })
+            let mut calls = [Call { name: name.into(), confidence, ..Call::default() }];
+            classify(&mut calls, &[], &scope);
+            let text = model::Writer::text_of(|out| calls[0].write(out));
+            let mut keys: Vec<_> =
+                ["member", "headMember", "confidence", "via"].into_iter().filter_map(|key| Some((text.find(&format!("\"{key}\":"))?, key))).collect();
+            keys.sort_unstable();
+            keys.into_iter().map(|(_, key)| key).collect::<Vec<_>>().join(" ")
         };
         assert_eq!(keys_of("relegate", Some("EXTRACTED")), "confidence member via");
         assert_eq!(keys_of("relegate", None), "member via");

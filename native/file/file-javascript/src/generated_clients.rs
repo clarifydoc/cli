@@ -6,7 +6,7 @@ use file_tree::Node;
 
 use crate::index::Index;
 use crate::records::DataSource;
-use crate::shared::node_helpers::{declares_variables, strip_quotes};
+use crate::shared::node_helpers::{declarators, declares_variables, strip_quotes};
 use crate::syntax::{fields, kinds, Steps};
 
 /// The name that such a client gives to what it asks for.
@@ -27,7 +27,7 @@ pub fn generated_client_call<'t>(index: &Index<'t>, declarator: Node<'t>) -> Opt
     // port: src/extractors/plugins/javascript/generated-clients.ts#enclosingBlock@823f9542980f
     let block = declarator.around().find(|node| node.is(k.statement_block))?;
     let declarations = block.named_children().filter(|statement| declares_variables(*statement));
-    let path = declarations.flat_map(Node::named_children).find(|node| node.is(k.variable_declarator) && node.text_of(f.name) == Some("localVarPath"))?;
+    let path = declarations.flat_map(declarators).find(|declarator| declarator.text_of(f.name) == Some("localVarPath"))?;
     Some(DataSource {
         kind: "api-call",
         name: method.into(),

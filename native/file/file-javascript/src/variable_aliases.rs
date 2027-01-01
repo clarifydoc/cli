@@ -1,6 +1,6 @@
 //! Names that hold something of another module.
 
-use crate::shared::node_helpers::is_function_expression;
+use crate::shared::node_helpers::{declarators, is_function_expression, without_brackets};
 use std::borrow::Cow;
 
 use file_tree::Node;
@@ -66,7 +66,7 @@ pub fn extract_js_variable_aliases<'t>(index: &Index<'t>, imports: &[Import<'t>]
         if node.is(own_kinds::kinds().property_signature) {
             reader.typed_property(node, &props);
         } else {
-            node.children().filter(|child| child.is(kinds().variable_declarator)).for_each(|declarator| reader.declarator(declarator));
+            declarators(node).for_each(|declarator| reader.declarator(declarator));
         }
     }
     // Only now is it known what the holders hold.
@@ -354,12 +354,7 @@ fn bind_to_this<'t>(bindings: &mut Bindings<'t>, key: &'t str, name: &str) {
 
 /// What a function returns at its end, also in parentheses.
 fn returned(body: Node<'_>) -> Option<Node<'_>> {
-    let last = body.named_children().filter(|statement| statement.is(kinds().return_statement)).last()?.named_child(0)?;
-    if last.is(kinds().parenthesized_expression) {
-        last.named_child(0)
-    } else {
-        Some(last)
-    }
+    without_brackets(body.named_children().filter(|statement| statement.is(kinds().return_statement)).last()?.named_child(0)?)
 }
 
 /// Whether a path names code of the project: a relative one, or one that begins as an alias does (`@/`, `~/`, `#/`).

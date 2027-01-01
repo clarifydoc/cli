@@ -4,7 +4,9 @@ use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
 
-use super::parts::{cell_path, chain_of, getter_of, groups, is_falsy, is_object_of, is_option, member_key, read_path, steps_path, whole, Callback, MUTATORS};
+use super::parts::{
+    cell_path, chain_of, getter_of, groups, is_falsy, is_object_of, is_option, member_key, read_path, steps_path, target_path, whole, Callback, MUTATORS,
+};
 use super::{options_watchers, CellFacts, Cells, TemplateStatement, Trigger, Watch, WatchCallback, Write};
 use crate::index::Index;
 use crate::node_utils::is_name;
@@ -180,8 +182,7 @@ pub fn add_options_api<'t>(index: &Index<'t>, facts: &mut CellFacts<'t>, templat
     for statement in template {
         for target in &statement.targets {
             for options in &components {
-                let key = format!("{}:{}", index.line(*options), target.root);
-                let cell = cell_path(&key, &steps_path(target.steps.iter().map(|step| step.as_deref()), target.mutated)).into();
+                let cell = cell_path(&format!("{}:{}", index.line(*options), target.root), &target_path(target)).into();
                 facts.writes.push(Write { cell, node: None, line: statement.line, spelling: target.root.clone(), falsy: target.falsy });
             }
         }

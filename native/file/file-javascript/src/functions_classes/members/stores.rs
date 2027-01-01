@@ -12,7 +12,7 @@ use crate::functions_classes::reader::extract_object_members;
 use crate::index::Index;
 use crate::name_binding::declared_field;
 use crate::records::{Call, Class, Function, Text};
-use crate::shared::node_helpers::{declarators, declares_variables, is_function_expression, unwrap_parenthesized};
+use crate::shared::node_helpers::{declarators, declares_variables, is_function_expression, key_node, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 use crate::url_expr::render_url_expr;
 use crate::wrapped_functions::wrapped_function;
@@ -45,7 +45,7 @@ pub(super) fn pinia_store_class<'t>(index: &Index<'t>, store: &PiniaStore<'t>, d
 /// Reads the actions, the getters or the state of a store.
 fn add_option<'t>(index: &Index<'t>, member: Node<'t>, methods: &mut Vec<Function<'t>>, values: &mut ByField<'t, Text<'t>>) {
     let (k, f) = (kinds(), fields());
-    let key = member.child(if member.is(k.pair) { f.key } else { f.name }).filter(|_| member.is_one_of(&[k.pair, k.method_definition]));
+    let key = key_node(member).filter(|_| member.is_one_of(&[k.pair, k.method_definition]));
     match object_key_name(key).as_deref() {
         Some("actions" | "getters") => {
             if let Some(object) = member.child_of(f.value, k.object) {

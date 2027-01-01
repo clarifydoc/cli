@@ -127,6 +127,7 @@ fn is_static_file(path: &str) -> bool {
     js_regex!(r"\.(?:html?|css|js|mjs|map|png|jpe?g|gif|svg|webp|ico|pdf|txt|xml|json|woff2?|ttf|zip)$", "i").test(path)
 }
 
+#[derive(Clone)]
 struct Request {
     method: String,
     path: String,
@@ -325,7 +326,7 @@ impl Tag<'_> {
         let own_view_post = request.is_none() && self.inline.is_none() && posts_to_own_view(attributes, &method);
         let element = InteractiveElement { own_view_post, ..self.element("form", "submit") };
         let form = OpenForm { method, request, own_view_post };
-        let sent = form.request.as_ref().filter(|_| self.inline.is_none()).map(Request::again);
+        let sent = form.request.as_ref().filter(|_| self.inline.is_none()).cloned();
         forms.push(form);
         with_request(element, sent)
     }
@@ -334,17 +335,11 @@ impl Tag<'_> {
     fn submit<'t>(&self, form: Option<&OpenForm>) -> InteractiveElement<'t> {
         let attributes = self.attributes;
         let own = form_request(attributes, "formaction", "formmethod", form.map_or("GET", |form| &form.method));
-        let request = own.or_else(|| form?.request.as_ref().map(Request::again));
+        let request = own.or_else(|| form?.request.clone());
         let is_plain = request.is_none() && self.inline.is_none() && form.is_some_and(|form| form.own_view_post);
         let own_view_post = is_plain && !js_regex!(r"(?:^|\s)formaction\s*=", "i").test(attributes);
         let element = InteractiveElement { own_view_post, ..self.element("button", "click") };
         with_request(element, request.filter(|_| self.inline.is_none()))
-    }
-}
-
-impl Request {
-    fn again(&self) -> Self {
-        Request { method: self.method.clone(), path: self.path.clone() }
     }
 }
 

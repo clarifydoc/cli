@@ -1,10 +1,10 @@
 //! The markup of a component, tag after tag: which components are in it, and in which others they stand.
 
-use crate::node_utils::is_capital;
 use std::ops::Range;
 
 use js_regex::{built, js_regex, JsRegex};
 
+use crate::node_utils::is_capital;
 use crate::records::{TemplateNode, Text};
 use crate::shared::text_scan::LineStarts;
 
@@ -115,17 +115,19 @@ pub fn interactive_html(tag: &str) -> Option<&'static str> {
 // port: src/parsers/template-tree.ts#FRAMEWORK_BUILTINS@47f8f3740786
 const FRAMEWORK_BUILTINS: [&str; 8] = ["template", "slot", "component", "transition", "transition-group", "keep-alive", "teleport", "suspense"];
 
-/// `ClubCard`, `club-card`, `clubCard`: a name with a capital is one of a component even where HTML has it too.
+/// `ClubCard`, `club-card`, `clubCard`.
+pub fn has_component_name(tag: &str) -> bool {
+    is_capital(tag) || tag.contains('-') || js_regex!(r"[a-z][A-Z]").test(tag)
+}
+
+/// A name with a capital is one of a component even where HTML has it too.
 // port: src/parsers/template-tree.ts#isComponentTag@6b62f591da7d
 pub fn is_component_tag(tag: &str) -> bool {
     let lower = &*tag.to_lowercase();
     if FRAMEWORK_BUILTINS.contains(&lower) {
         return false;
     }
-    if is_capital(tag) {
-        return true;
-    }
-    !NON_COMPONENT_TAGS.contains(&lower) && (tag.contains('-') || js_regex!(r"[a-z][A-Z]").test(tag))
+    is_capital(tag) || !NON_COMPONENT_TAGS.contains(&lower) && has_component_name(tag)
 }
 
 /// `club-card` as `ClubCard`.

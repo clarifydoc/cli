@@ -2,7 +2,7 @@
 
 use file_tree::Node;
 
-use crate::node_utils::is_name;
+use crate::node_utils::{each_once, is_name};
 use crate::records::Text;
 use crate::shared::type_parameter_bounds::type_parameter_names_of;
 use crate::syntax::{fields, kinds, Steps};
@@ -37,14 +37,8 @@ pub fn alias_type_names<'t>(declaration: Node<'t>) -> Vec<Text<'t>> {
 
 /// The names of the list and those bound in the types of these fields, each once.
 fn bound_names<'t>(declaration: Node<'t>, written: &[u16]) -> Vec<Text<'t>> {
-    let mut names: Vec<Text> = Vec::new();
     let inside = written.iter().flat_map(|field| type_binder_names(declaration.child(*field)));
-    for name in type_parameter_names_of(declaration).into_iter().chain(inside) {
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names
+    each_once(type_parameter_names_of(declaration).into_iter().chain(inside))
 }
 
 #[cfg(test)]

@@ -107,7 +107,8 @@ impl<'c, 'a: 'c> Options<'c, 'a> {
 /// Whether a key of the options holds the properties of the component.
 ///
 // port: src/extractors/plugins/javascript/option-callbacks.ts#PROPS_KEYS@0e817a2d4701
-fn holds_props(key: &str) -> bool {
+// port: src/extractors/plugins/javascript/held-functions.ts#PROPS_KEYS@97c18def3d07
+pub fn holds_props(key: &str) -> bool {
     matches!(key, "props" | "componentProps" | "propsData" | "attrs")
 }
 

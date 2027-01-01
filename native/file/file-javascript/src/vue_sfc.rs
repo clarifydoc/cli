@@ -5,6 +5,7 @@ use std::ops::Range;
 use js_regex::js_regex;
 use model::is_space;
 
+use crate::node_utils::each_once;
 use crate::records::TemplateNode;
 use crate::shared::text_scan::LineStarts;
 use crate::template_tree::{build_html_template_tree, extract_script_blocks, Dialect, ScriptBlock};
@@ -27,14 +28,14 @@ impl<'t> VueSfc<'t> {
     }
 
     /// The texts of all scripts, one below the other.
-    pub fn script(&self) -> Option<String> {
-        script_of(&self.scripts)
+    pub fn script(&self) -> String {
+        self.scripts.iter().map(|script| script.text).collect::<Vec<_>>().join("\n")
     }
 
     /// The elements of the template that are components, or that something is bound to.
-    pub fn tree(&self, source: &str) -> Vec<TemplateNode<'t>> {
+    pub fn tree(&self, source: &str, lines: &LineStarts) -> Vec<TemplateNode<'t>> {
         match self.template {
-            Some(template) if !template.is_empty() => build_html_template_tree(template, source.find(template).unwrap_or(0), &LineStarts::of(source), &VUE),
+            Some(template) if !template.is_empty() => build_html_template_tree(template, source.find(template).unwrap_or(0), lines, &VUE),
             _ => Vec::new(),
         }
     }
@@ -48,11 +49,6 @@ pub fn script_language(scripts: &[ScriptBlock]) -> &'static str {
     } else {
         "javascript"
     }
-}
-
-fn script_of(scripts: &[ScriptBlock]) -> Option<String> {
-    let texts: Vec<&str> = scripts.iter().map(|script| script.text).collect();
-    (!texts.is_empty()).then(|| texts.join("\n"))
 }
 
 /// Up to the last end of a template: one can hold others, for the slots of a component.
@@ -74,14 +70,8 @@ const VUE: Dialect = Dialect {
 /// The events that a tag listens to, each once.
 // port: src/parsers/vue-sfc.ts#extractVueListeners@eaa995ace41c
 fn extract_vue_listeners(attributes: &str) -> Vec<String> {
-    let mut events: Vec<String> = Vec::new();
-    for listener in js_regex!(r"(?:^|\s)(?:@|v-on:)([a-zA-Z][\w:-]*)(?:\.[\w.-]+)?\s*=", "g").match_all(attributes) {
-        let event = listener.get(1).unwrap_or_default();
-        if !events.iter().any(|known| known == event) {
-            events.push(event.to_string());
-        }
-    }
-    events
+    let listeners = js_regex!(r"(?:^|\s)(?:@|v-on:)([a-zA-Z][\w:-]*)(?:\.[\w.-]+)?\s*=", "g").match_all(attributes);
+    each_once(listeners.filter_map(|listener| Some(listener.get(1)?.to_string())))
 }
 
 // port: src/parsers/vue-sfc.ts#extractVueProps@6fcce8490dfb
@@ -230,8 +220,8 @@ mod tests {
     #[test]
     fn a_template_ends_where_the_last_one_does() {
         let parts = VueSfc::of("<script>a</script><template><template #kit></template>b</template><script setup>c</script>");
-        assert_eq!((parts.template, parts.script().as_deref()), (Some("<template #kit></template>b"), Some("a\nc")));
-        assert_eq!((VueSfc::of("<p>").template, VueSfc::of("<p>").script()), (None, None));
+        assert_eq!((parts.template, &*parts.script()), (Some("<template #kit></template>b"), "a\nc"));
+        assert_eq!((VueSfc::of("<p>").template, &*VueSfc::of("<p>").script()), (None, ""));
     }
 
     #[test]
@@ -244,7 +234,7 @@ mod tests {
     #[test]
     fn the_tree_of_a_template_has_components_and_what_is_bound() {
         let source = "\n<template>\n<div v-for=\"c in clubs\"><club-card :club=\"c\" @save=\"s\"><button @click=\"go\"/></club-card></div><input v-model=\"q\"><a>x</a></template>";
-        let tree = VueSfc::of(source).tree(source);
+        let tree = VueSfc::of(source).tree(source, &LineStarts::of(source));
         assert_eq!((tree.len(), &*tree[0].name, tree[0].line, tree[0].repeated), (2, "ClubCard", 3, true));
         assert_eq!((tree[0].listeners.len(), tree[0].children[0].element, tree[0].children[0].repeated), (1, Some("button"), true));
         assert_eq!((tree[1].element, tree[1].repeated), (Some("input"), false));

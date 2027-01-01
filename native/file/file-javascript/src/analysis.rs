@@ -19,6 +19,7 @@ use crate::prepare::{prepare, Finish, Outcome};
 use crate::records::{Analysis, Call, Calls, Class, DataSource, Function, Json, ParseErrors, Text};
 use crate::shared::call_graph::extract_top_level_calls;
 use crate::shared::classify::{classify, CallScope, FileScope};
+use crate::shared::destructuring::pattern_bindings;
 use crate::shared::kept::{drop_secrets, keep_shared_line_columns};
 use crate::shared::source_targets::enrich_file_data_sources;
 use crate::shared::typed_receivers::restore_typed_receiver_calls;
@@ -46,12 +47,12 @@ pub fn analysis(file: &File, spec: &Spec, hints: &FrameworkHints) -> Result<Stri
 fn read_file<'t>(kept: &'t Kept<'t>, file: &'t File<'t>, spec: &Spec, hints: &FrameworkHints) -> Result<String, Answer> {
     // 1. What is parsed.
     let own = if file.language == "javascript" { "javascript" } else { "typescript" };
-    let (language, embedded, finish, changed) = match prepare(file, own) {
-        None => (own, false, Vec::new(), false),
+    let (language, embedded, finish) = match prepare(file, own) {
+        None => (own, false, Vec::new()),
         Some(Outcome::Skip(why)) => return Err(Answer::Refused(why)),
         Some(Outcome::Read(prepared)) => {
             kept.text.get_or_init(|| prepared.text);
-            (prepared.language, prepared.embedded, prepared.finish, true)
+            (prepared.language, prepared.embedded, prepared.finish)
         }
     };
     let text = kept.text.get().map_or(file.text, String::as_str);
@@ -63,7 +64,8 @@ fn read_file<'t>(kept: &'t Kept<'t>, file: &'t File<'t>, spec: &Spec, hints: &Fr
     let index = &Index::new(file, tree, language, is_test(file, spec));
 
     let source = Source::new(file.text);
-    let parsed = changed.then(|| Source::new(text));
+    let parsed = kept.text.get().map(|text| Source::new(text));
+    let read_text = parsed.as_ref().unwrap_or(&source);
     let mut of_text = OfText::new(&source, parsed.as_ref(), file, spec);
     let mut analysis = frame(index, &of_text);
 
@@ -84,12 +86,12 @@ fn read_file<'t>(kept: &'t Kept<'t>, file: &'t File<'t>, spec: &Spec, hints: &Fr
 
     // 28. How hard the functions are, and where the values of a request go.
     analysis.complexities = complexities::complexities_of(index, &analysis);
-    if !index.in_test && !OfText::new(parsed.as_ref().unwrap_or(&source), None, file, spec).is_minified() {
+    if !index.in_test && !OfText::new(read_text, None, file, spec).is_minified() {
         let taint = taint::javascript_taint(index);
         if !taint.functions.is_empty() || !taint.calls.is_empty() {
             analysis.taint = Json(Writer::text_of(|out| taint.write_facts(out)));
         }
-        of_text.add_tainted(taint.tainted, parsed.as_ref().unwrap_or(&source).all_lines());
+        of_text.add_tainted(taint.tainted, read_text.all_lines());
     }
 
     // 29. The comments above what is declared. 30. No secret is written.
@@ -201,7 +203,7 @@ fn declarations<'t>(index: &Index<'t>, analysis: &mut Analysis<'t>, embedded: bo
     analysis.module_names = module_names::extract_js_module_names(index);
 
     let scope = file_scope(analysis, aliases);
-    classify_all(index, analysis, &scope);
+    classify_all(analysis, &scope);
     scope
 }
 
@@ -284,17 +286,17 @@ fn nested(functions: &[Function]) -> Vec<bool> {
 }
 
 /// 15. What each call reaches, by what the file loads, names and binds.
-fn classify_all<'t>(index: &Index<'t>, analysis: &mut Analysis<'t>, of_file: &FileScope<'t>) {
+fn classify_all<'t>(analysis: &mut Analysis<'t>, of_file: &FileScope<'t>) {
     let imports = &analysis.imports;
     let methods = analysis.classes.iter_mut().flat_map(|class| &mut class.methods);
     for function in analysis.functions.iter_mut().chain(methods) {
         let scope = CallScope { of_file: Some(of_file), of_function: true, params: param_names(function), origins: receiver_origins(function) };
-        classify(index, &mut function.calls, imports, &scope);
+        classify(&mut function.calls, imports, &scope);
     }
     let scope = outside(of_file);
     let routes = analysis.routes.iter_mut().map(|route| &mut route.calls);
     let sources = analysis.sources.iter_mut().map(|source| &mut source.calls);
-    routes.chain(sources).for_each(|calls| classify(index, calls, imports, &scope));
+    routes.chain(sources).for_each(|calls| classify(calls, imports, &scope));
 }
 
 /// For a call that stands in no function.
@@ -304,10 +306,8 @@ fn outside<'s, 't>(of_file: &'s FileScope<'t>) -> CallScope<'s, 't> {
 
 /// The names that the parameters of a function bind. One that takes an object apart binds those of its pattern.
 fn param_names<'t>(function: &Function<'t>) -> Names<'t> {
-    let words = |text: &str| js_regex!(r"[A-Za-z_$][\w$]*", "g").match_all(text).map(|found| found.as_str().to_string()).collect();
-    let bound = |name| shared::destructuring::pattern_bindings(name).map(|bound| bound.into_iter().map(Text::into_owned).collect());
-    let names = function.params.iter().flat_map(|param| -> Vec<String> { bound(&*param.name).unwrap_or_else(|| words(&param.name)) });
-    names.map(Text::Owned).collect()
+    let words = |text: &str| js_regex!(r"[A-Za-z_$][\w$]*", "g").match_all(text).map(|found| found.as_str().to_string().into()).collect();
+    function.params.iter().flat_map(|param| -> Vec<Text> { pattern_bindings(&param.name).unwrap_or_else(|| words(&param.name)) }).collect()
 }
 
 /// The names of a function that hold the result of a call of which no type is known. One that is bound twice says nothing.
@@ -370,7 +370,7 @@ fn finish_and_markup<'t>(index: &Index<'t>, analysis: &mut Analysis<'t>, of_file
     let declared: Names = functions.chain(analysis.classes.iter().flat_map(|class| &class.methods).map(|method| &method.name)).cloned().collect();
     let mut calls = markup_calls::markup_calls(index, &analysis.elements, &declared);
     if !calls.is_empty() {
-        classify(index, &mut calls, &analysis.imports, &outside(of_file));
+        classify(&mut calls, &analysis.imports, &outside(of_file));
         let own = &mut setup_of(&mut analysis.functions).calls;
         let count = own.len();
         for call in calls {
@@ -390,7 +390,7 @@ fn finish_and_markup<'t>(index: &Index<'t>, analysis: &mut Analysis<'t>, of_file
     analysis.bus_events = bus_events::bus_events(index);
     analysis.contract_calls = contract_calls::contract_calls(index);
     for mut function in markup_calls::markup_functions(index, &analysis.elements, &declared) {
-        classify(index, &mut function.calls, &analysis.imports, &outside(of_file));
+        classify(&mut function.calls, &analysis.imports, &outside(of_file));
         analysis.functions.push(function);
     }
 }

@@ -3,7 +3,6 @@
 //! It goes into functions that are written in place, whose calls count for the body, and leaves out those that are declared and
 //! classes: they are read for themselves. A name has a type only where all its bindings in the body agree on it.
 
-use crate::shared::node_helpers::{first_given, is_function_expression, untyped, unwrap_parenthesized};
 use std::cell::OnceCell;
 
 use file_tree::Node;
@@ -14,13 +13,14 @@ use super::elements::{is_function_option, is_plain, is_written_to, literal_eleme
 use super::{annotated_type, declared_local, member_chain_text, result_chains, Scanned, TypedLocal};
 use crate::di::{initializer_type, names_receiver_type};
 use crate::dispatch_maps::{record_entries, record_index_origin, record_member_chain, switch_record_entries};
-use crate::element_types::{collection_element, hands_element, keeps_elements};
+use crate::element_types::{collection_element, hands_element, keeps_elements, CollectionElement};
 use crate::functions_classes::origins::{assigned_arms, conditional_locals};
 use crate::index::{Index, Names, Skip};
 use crate::loaded_members::{is_import_call, is_member_loader_body, loaded_default_source, loaded_member_call};
 use crate::name_binding::declared_field;
 use crate::records::{Call, Kind, Local, Param, Text};
 use crate::shared::call_graph::call_chain_text;
+use crate::shared::node_helpers::{first_given, is_function_expression, parameter_list, parts_of, untyped, unwrap_parenthesized};
 use crate::syntax::{fields, kinds, Steps};
 
 mod more {
@@ -29,13 +29,6 @@ mod more {
         kinds: do_statement, while_statement;
         fields: ;
     }
-}
-
-/// The type of the elements of a list. A loop over a `Map` gives pairs of a key and one of them.
-#[derive(Clone)]
-struct Elements<'t> {
-    element: Text<'t>,
-    is_map: bool,
 }
 
 /// What a name gets one by one.
@@ -47,7 +40,7 @@ enum Given<'t> {
 
 /// What an expression goes through.
 enum Collection<'t> {
-    Known(Elements<'t>),
+    Known(CollectionElement<'t>),
     Of(Text<'t>),
 }
 
@@ -87,7 +80,7 @@ pub struct Scan<'s, 't> {
     names: Vec<(Text<'t>, Bindings<'t>)>,
     places: LookupMap<Text<'t>, usize>,
     /// The lists of the body. One that is nothing hides the list of the module that has its name.
-    lists: LookupMap<Text<'t>, Option<Elements<'t>>>,
+    lists: LookupMap<Text<'t>, Option<CollectionElement<'t>>>,
     callbacks: LookupMap<usize, Callback<'t>>,
     /// The names that are written after they are declared.
     reassigned: LookupSet<&'t str>,
@@ -129,8 +122,7 @@ impl<'s, 't> Scan<'s, 't> {
             scan.hide_rebound();
         }
         for param in params {
-            let list = collection_element(param.of.as_deref()).map(|of| Elements { element: of.element, is_map: of.map });
-            scan.lists.insert(param.name.clone(), list);
+            scan.lists.insert(param.name.clone(), collection_element(param.of.as_deref()));
         }
         scan
     }
@@ -222,7 +214,7 @@ impl<'s, 't> Scan<'s, 't> {
     fn add_returned(&mut self, statement: Node<'t>) {
         self.add_spreads(statement.named_child(0));
         if let Some(mut chains) = self.out.returned_from.take() {
-            let value = statement.named_children().find(|value| !value.is(kinds().comment));
+            let value = parts_of(statement).next();
             self.out.returned_from = result_chains(self.index, value, &mut chains).then_some(chains);
         }
     }
@@ -368,7 +360,7 @@ impl<'s, 't> Scan<'s, 't> {
     /// elements.
     fn bind_params(&mut self, function: Node<'t>) {
         let (k, f) = (kinds(), fields());
-        let params = function.child(f.parameters).or_else(|| function.child(f.parameter));
+        let params = parameter_list(function);
         let (Some(handed), Some(params)) = (self.callbacks.remove(&function.index()), params) else { return self.bind_pattern(params, &[]) };
         let names: Vec<Node> = match params.is(k.identifier) {
             true => vec![params],
@@ -383,12 +375,11 @@ impl<'s, 't> Scan<'s, 't> {
         }
     }
 
-    fn list(&self, name: &str) -> Option<Elements<'t>> {
+    fn list(&self, name: &str) -> Option<CollectionElement<'t>> {
         if let Some(own) = self.lists.get(name) {
             return own.clone();
         }
-        let of_module = (!self.is_module()).then_some(name).and_then(|name| self.index.module_collections().get(name))?;
-        Some(Elements { element: of_module.element.clone(), is_map: of_module.map })
+        self.index.module_collections().get(name).filter(|_| !self.is_module()).cloned()
     }
 
     /// The list that an expression reads: a name, or a chain on one that keeps its elements. Where the text states no type for it,
@@ -426,7 +417,7 @@ impl<'s, 't> Scan<'s, 't> {
         let Some(method) = member.text_of(f.property).filter(|method| hands_element(method)) else { return };
         let given = match self.collection_of(member.child(f.object)) {
             // The `forEach` of a `Map` gives the value first. It has none of the others.
-            Some(Collection::Known(list)) if !list.is_map || method == "forEach" => Given::Typed(list.element),
+            Some(Collection::Known(list)) if !list.map || method == "forEach" => Given::Typed(list.element),
             Some(Collection::Of(from)) => Given::Of(from, false),
             _ => return,
         };
@@ -445,12 +436,12 @@ impl<'s, 't> Scan<'s, 't> {
             node = node.named_child(0)?;
         }
         if node.is(k.identifier) {
-            return self.list(node.text()).map(|list| (Given::Typed(list.element), list.is_map));
+            return self.list(node.text()).map(|list| (Given::Typed(list.element), list.map));
         }
         if node.is(k.call_expression) {
             let member = node.child_of(f.function, k.member_expression);
             let object = member.and_then(|member| member.child_of(f.object, k.identifier));
-            if let Some(list) = object.and_then(|object| self.list(object.text())).filter(|list| list.is_map) {
+            if let Some(list) = object.and_then(|object| self.list(object.text())).filter(|list| list.map) {
                 return match member.and_then(|member| member.text_of(f.property)) {
                     Some("values") => Some((Given::Typed(list.element), false)),
                     Some("entries") => Some((Given::Typed(list.element), true)),
@@ -459,7 +450,7 @@ impl<'s, 't> Scan<'s, 't> {
             }
             return match self.collection_of(Some(node))? {
                 Collection::Of(from) => Some((Given::Of(from, is_awaited), false)),
-                Collection::Known(list) => (!list.is_map).then_some((Given::Typed(list.element), false)),
+                Collection::Known(list) => (!list.map).then_some((Given::Typed(list.element), false)),
             };
         }
         let from = Some(node).filter(|node| node.is(k.member_expression) && !is_awaited).and_then(|node| member_chain_text(node))?;
@@ -539,11 +530,11 @@ impl<'s, 't> Scan<'s, 't> {
     fn note_list(&mut self, declarator: Node<'t>, name: &'t str, children: &[Node<'t>]) {
         let annotation = children.iter().find(|child| child.is(kinds().type_annotation));
         let list = match annotation {
-            Some(annotation) => collection_element(Some(annotated_type(*annotation))).map(|of| Elements { element: of.element, is_map: of.map }),
+            Some(annotation) => collection_element(Some(annotated_type(*annotation))),
             None => {
                 let is_constant = declarator.parent().and_then(|declaration| declaration.child_at(0)).is_some_and(|word| word.is_word("const"));
                 let element = value_of(children).filter(|_| is_constant).and_then(literal_element_type).filter(|_| !self.is_written(name));
-                element.map(|element| Elements { element: element.into(), is_map: false })
+                element.map(|element| CollectionElement { element: element.into(), map: false })
             }
         };
         if list.is_some() {
@@ -748,12 +739,9 @@ enum AtAlias<'t> {
 fn add_each<'t>(bindings: Vec<TypedLocal<'t>>, found: &mut Vec<Local<'t>>) {
     let from = found.len();
     for local in bindings.into_iter().map(|binding| binding.local) {
+        let key = local.key.as_deref().unwrap_or_default();
         let is_known = |known: &Local| {
-            let key = |local: &Local<'t>| local.key.clone().unwrap_or_default();
-            known.from == local.from
-                && known.awaited == local.awaited
-                && known.element == local.element
-                && *key(&local) == *known.key.as_deref().unwrap_or_default()
+            known.from == local.from && known.awaited == local.awaited && known.element == local.element && known.key.as_deref().unwrap_or_default() == key
         };
         if !found[from..].iter().any(is_known) {
             found.push(local);

@@ -6,7 +6,7 @@ use model::{is_space, trim, without_space};
 
 use super::names::{address_of, declared_param_in_scope, declares_param, function_with_param, is_address, is_const, url_object_path, value_of, written_before};
 use super::templates::{filled, with_values_spliced};
-use super::{literal_string, object_prop_value, ResolvedUrl, EXTRACTED, INFERRED};
+use super::{literal_string, object_prop_value, short_key, ResolvedUrl, EXTRACTED, INFERRED};
 use crate::index::Index;
 use crate::node_utils::{awaited_call, each_once, is_member_path};
 use crate::records::Text;
@@ -242,18 +242,13 @@ impl<'a, 't> Urls<'a, 't> {
             several.extend(name.and_then(|name| Some((name, self.local_urls(name, node)?))));
         }
         if let [(several, values)] = several.as_slice() {
-            let with = |value: &Text<'t>| {
-                filled(node, &|name| if name == *several { Some(value.clone()) } else { self.lookup(name, node).map(|found| found.url) }).into()
-            };
+            let with = |value: &Text<'t>| filled(node, &|name| if name == *several { Some(value.clone()) } else { self.url_of(name, node) }).into();
             let urls = each_once(values.iter().map(with));
             return first_of(urls, true);
         }
         let head = node.named_child(0).filter(|head| head.is(k.template_substitution) && head.start() == node.start() + 1);
         let head = head.and_then(|head| head.named_child(0)).filter(|head| head.is(k.identifier)).map(Node::text);
-        let value = |name: &str| {
-            let found = self.lookup(name, node).map(|found| found.url);
-            found.or_else(|| self.held_builder_call(name, node).filter(|_| head == Some(name)))
-        };
+        let value = |name: &str| self.url_of(name, node).or_else(|| self.held_builder_call(name, node).filter(|_| head == Some(name)));
         Some(ResolvedUrl::written(filled(node, &value).into()))
     }
 
@@ -363,7 +358,7 @@ impl<'a, 't> Urls<'a, 't> {
     /// The address that a name holds. One made of a field of the class is read as it is written: the field stays a hole.
     ///
     // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.lookupUrl@4025da209b1e
-    pub fn lookup(self, name: &str, at: Node<'t>) -> Option<ResolvedUrl<'t>> {
+    fn lookup(self, name: &str, at: Node<'t>) -> Option<ResolvedUrl<'t>> {
         let k = kinds();
         if self.inline < MOST_INLINE {
             let value = value_of(self.index, name, at).filter(|value| value.is_one_of(&[k.template_string, k.binary_expression]));
@@ -373,6 +368,11 @@ impl<'a, 't> Urls<'a, 't> {
             }
         }
         address_of(self.index, name, at)
+    }
+
+    /// The same, without what else is known of it.
+    pub fn url_of(self, name: &str, at: Node<'t>) -> Option<Text<'t>> {
+        self.lookup(name, at).map(|found| found.url)
     }
 
     /// The call whose answer a name holds, as a hole.
@@ -464,7 +464,7 @@ impl<'a, 't> Urls<'a, 't> {
             if piece.is(k.string) {
                 strip_quotes(piece.text()).into()
             } else {
-                filled(piece, &|name| self.lookup(name, piece).map(|found| found.url))
+                filled(piece, &|name| self.url_of(name, piece))
             }
         };
         let query = |at: usize, piece: Node<'t>| if at == 0 { None } else { query_or_nothing(value(piece)?) };
@@ -476,8 +476,8 @@ impl<'a, 't> Urls<'a, 't> {
         for (at, piece) in pieces.into_iter().enumerate() {
             if let Some(text) = query(at, piece).or(Some(piece).filter(|piece| is_text(*piece))) {
                 url.push_str(&written(text));
-            } else if let Some(found) = piece.is(k.identifier).then(|| self.lookup(piece.text(), piece)).flatten() {
-                url.push_str(&found.url);
+            } else if let Some(found) = piece.is(k.identifier).then(|| self.url_of(piece.text(), piece)).flatten() {
+                url.push_str(&found);
             } else {
                 let held = value(piece).filter(|value| value.is(k.call_expression)).unwrap_or(piece);
                 url.push_str(&hole(&spaced(held.text())));
@@ -500,9 +500,9 @@ impl<'a, 't> Urls<'a, 't> {
             } else if members && node.is(k.member_expression) && is_member_path(node.text()) {
                 urls.push(hole(node.text()));
             } else if node.is(k.template_string) {
-                urls.push(filled(node, &|name| self.lookup(name, node).map(|found| found.url)).into());
+                urls.push(filled(node, &|name| self.url_of(name, node)).into());
             } else if node.is(k.identifier) {
-                urls.push(self.lookup(node.text(), node).map_or_else(|| hole(node.text()), |found| found.url));
+                urls.push(self.url_of(node.text(), node).unwrap_or_else(|| hole(node.text())));
             } else if node.is(k.binary_expression) {
                 urls.extend(self.of_sum(node).filter(|url| !url.is_empty()));
             } else {
@@ -519,8 +519,8 @@ impl<'a, 't> Urls<'a, 't> {
         if let Some(value) = object_prop_value(object, key) {
             return each_once(self.urls_of(value, false));
         }
-        let short = object.named_children().find(|part| part.is(kinds().shorthand_property_identifier) && part.text() == key);
-        short.map(|short| self.lookup(key, short).map_or_else(|| hole(key), |found| found.url)).into_iter().collect()
+        let short = short_key(object, key);
+        short.map(|short| self.url_of(key, short).unwrap_or_else(|| hole(key))).into_iter().collect()
     }
 }
 

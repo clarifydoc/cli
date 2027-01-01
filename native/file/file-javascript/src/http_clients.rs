@@ -8,7 +8,7 @@ use model::{first_units, without_space};
 use crate::index::Index;
 use crate::records::{ClientRegistration, Keyed, Text};
 use crate::service_config::js_base_ref_of;
-use crate::shared::node_helpers::{first_given, unquoted, without_quote_marks};
+use crate::shared::node_helpers::{first_given, is_whole_text, unquoted, without_quote_marks};
 use crate::shared::proxy_kit::{quoted, without_last_slashes};
 use crate::syntax::{fields, kinds, Steps};
 
@@ -85,13 +85,9 @@ fn generated_client_proxies<'t>(index: &Index<'t>) -> Vec<ClientRegistration<'t>
         let source = without_quote_marks(import.text_of(f.source).unwrap_or_default());
         js_regex!(r"(?:^|\/)(?:generated|gen|__generated__)(?:\/|$)|typescript-(?:axios|fetch|angular)|openapi-client|-api-client$", "i").test(source)
     };
-    let mut generated: LookupSet<&str> = LookupSet::new();
-    for import in index.of(k.import_statement).filter(is_generated) {
-        let names = index.below(import, k.import_specifier).filter_map(|name| name.text_of(f.alias).or_else(|| name.text_of(f.name)));
-        for name in names.filter(|name| js_regex!(r"^[A-Z]\w*Api$").test(*name)) {
-            generated.insert(name);
-        }
-    }
+    let imported = index.of(k.import_statement).filter(is_generated).flat_map(|import| index.below(import, k.import_specifier));
+    let names = imported.filter_map(|name| name.text_of(f.alias).or_else(|| name.text_of(f.name)));
+    let generated: LookupSet<&str> = names.filter(|name| js_regex!(r"^[A-Z]\w*Api$").test(*name)).collect();
     let made = index.of(k.new_expression).filter_map(|made| Some((made.text_of(f.constructor)?, made)));
     let mut seen: LookupSet<&str> = LookupSet::new();
     made.filter(|(class, _)| generated.contains(class) && seen.insert(class)).map(|(class, made)| proxy(class, index.line(made))).collect()
@@ -135,17 +131,16 @@ fn is_quoted_path(text: &str) -> bool {
 // port: src/extractors/plugins/javascript/http-clients.ts#basePath@7ce4d0995fff
 fn base_path(written: Option<Node>) -> Option<String> {
     let (k, f) = (kinds(), fields());
-    let is_whole = |text: &Node| text.is(k.string) || (text.is(k.template_string) && !text.named_children().any(|part| part.is(k.template_substitution)));
     let mut node = written;
     let mut behind = Vec::new();
     let mut path = loop {
         let base = node?;
         if base.is(k.parenthesized_expression) {
-            node = base.named_child_at(0);
+            node = base.named_child(0);
             continue;
         }
         if !base.is(k.binary_expression) {
-            let text = Some(base).filter(is_whole).map(|text| unquoted(text.text()))?;
+            let text = is_whole_text(base).then(|| unquoted(base.text()))?;
             let path = js_regex!(r"^[a-z][a-z0-9+.-]*:\/\/[^/]*(.*)$", "i").first_group(text).unwrap_or(text);
             if !path.is_empty() && !path.starts_with('/') {
                 return None;

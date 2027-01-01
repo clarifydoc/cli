@@ -4,6 +4,7 @@ use file_tree::Node;
 
 use crate::index::Index;
 use crate::node_utils::is_name;
+use crate::node_utils::last_of;
 use crate::records::Text;
 use crate::response_reads::{block_of, declarator_of, BodyStyle};
 use crate::syntax::{fields, kinds, Steps};
@@ -16,12 +17,9 @@ mod type_kinds {
     }
 }
 
-/// Types whose members need not be there.
+/// Types that have the members of what they are given. `Partial` is none of them: its members need not be there.
 ///
 // port: src/extractors/plugins/javascript/expected-response.ts#PARTIAL@8c3f2ec6b359
-const PARTIAL: [&str; 2] = ["Partial", "DeepPartial"];
-/// Types that have the members of what they are given.
-///
 // port: src/extractors/plugins/javascript/expected-response.ts#UNWRAP@919e1e7145e6
 const UNWRAPPED: [&str; 5] = ["Readonly", "Required", "NonNullable", "Awaited", "Promise"];
 
@@ -76,9 +74,9 @@ fn required_of_type<'t>(index: &Index<'t>, written: Node<'t>) -> Vec<&'t str> {
         }
         if node.is(k.generic_type) {
             let name = node.text_of(f.name).or_else(|| node.named_child(0).map(Node::text)).unwrap_or_default();
-            written = type_argument_of(node).filter(|_| UNWRAPPED.contains(&name) && !PARTIAL.contains(&name));
+            written = type_argument_of(node).filter(|_| UNWRAPPED.contains(&name));
         } else if node.is_one_of(&[k.type_identifier, k.nested_type_identifier]) {
-            let name = if node.is(k.nested_type_identifier) { node.text().rsplit('.').next().unwrap_or_default() } else { node.text() };
+            let name = last_of(node.text());
             let declarations = index.of_kinds(&[k.interface_declaration, k.type_alias_declaration]);
             let Some(declared) = declarations.into_iter().find(|declared| declared.text_of(f.name) == Some(name)) else { break };
             if declared.is(k.interface_declaration) {

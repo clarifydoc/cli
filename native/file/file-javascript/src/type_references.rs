@@ -211,10 +211,12 @@ fn extract_ts_type_references<'t>(index: &Index<'t>) -> Vec<NamedType<'t>> {
             scopes.pop();
         }
         let binds = node.kind() == k.variable_declarator || node.is_one_of(&casts);
-        let placeholders = match binds {
-            true => type_binder_names(stated_type(node)),
-            false if node.is_one_of(&generic) => type_parameter_names_of(node),
-            false => Vec::new(),
+        let placeholders = if binds {
+            type_binder_names(stated_type(node))
+        } else if node.is_one_of(&generic) {
+            type_parameter_names_of(node)
+        } else {
+            Vec::new()
         };
         let (symbol, class) = scopes.last().map_or((None, None), |scope| (scope.symbol, scope.class));
         let is_placeholder = |name: &str| holds(&placeholders, name) || scopes.iter().any(|scope| holds(&scope.placeholders, name));

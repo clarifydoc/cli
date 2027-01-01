@@ -1,6 +1,5 @@
 //! The names that a template of Vue binds for what stands in an element: the variables of a loop, and what a slot gives.
 
-use crate::node_utils::{is_capital, is_name};
 use std::rc::Rc;
 
 use file_core::{one_space_a_unit, without_comments_and_strings};
@@ -8,8 +7,9 @@ use js_regex::{dynamic, js_regex};
 use lookup::LookupMap;
 use model::{is_space, trim};
 
+use crate::node_utils::is_name;
 use crate::records::Keyed;
-use crate::template_tree::VOID_ELEMENTS;
+use crate::template_tree::{has_component_name, VOID_ELEMENTS};
 
 /// Names that hold in an element.
 #[derive(Debug, PartialEq)]
@@ -73,7 +73,7 @@ pub fn template_scopes(template: &str) -> TemplateScopes<'_> {
             }
             continue;
         }
-        let is_custom = is_capital(tag) || tag.contains('-') || js_regex!(r"[a-z][A-Z]").test(tag);
+        let is_custom = has_component_name(tag);
         let mut own = Vec::new();
         let mut the_loop = None;
         if let Some(scope) = loop_scope(attributes).map(Rc::new) {

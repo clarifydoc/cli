@@ -1,6 +1,5 @@
 //! What the template of a file of Vue binds: events, functions as properties, and what its slots are given.
 
-use crate::node_utils::{is_capital, is_name};
 use std::rc::Rc;
 
 use js_regex::{built, dynamic, js_regex, JsRegex, Match};
@@ -9,10 +8,11 @@ use model::{split_top_level, trim, Split};
 
 use crate::interactive_elements::{inline_callbacks_of, is_inline_function, literal_callbacks_of};
 use crate::mentions::places;
+use crate::node_utils::is_name;
 use crate::records::{FunctionProp, InteractiveElement, ScopeName, SlotFunction, SlotSource, Text};
 use crate::shared::text_scan::LineStarts;
 use crate::template_scopes::{template_scopes, ScopeOf, Slot, TemplateScope};
-use crate::template_tree::interactive_html;
+use crate::template_tree::{has_component_name, interactive_html};
 
 /// The signs that open a text in a script.
 pub const STRINGS: &str = "\"'`";
@@ -274,7 +274,7 @@ pub fn slot_functions<'t>(template: Template<'_, 't>, hands_on: &dyn Fn(&str) ->
 }
 
 /// `on-confirm` as `onConfirm`.
-fn camel_case(prop: &str) -> Text<'_> {
+pub fn camel_case(prop: &str) -> Text<'_> {
     if !prop.contains('-') {
         return prop.into();
     }
@@ -288,7 +288,7 @@ const RESERVED: [&str; 6] = ["ref", "key", "is", "class", "style", "slot"];
 /// What a tag is. One with a capital in it or with a `-` is a component.
 // port: src/extractors/plugins/javascript/interactive-elements.ts#resolveVueElementType@918ea3f5a75a
 fn element_type(tag: &str) -> &'static str {
-    let is_component = || tag == "component" || is_capital(tag) || tag.contains('-') || js_regex!(r"[a-z][A-Z]").test(tag);
+    let is_component = || tag == "component" || has_component_name(tag);
     interactive_html(&tag.to_lowercase()).unwrap_or(if is_component() { "custom" } else { "button" })
 }
 

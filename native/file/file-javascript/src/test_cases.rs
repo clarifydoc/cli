@@ -6,7 +6,7 @@ use js_regex::js_regex;
 
 use crate::index::{Index, Skip};
 use crate::records::{Function, TestCase, Text};
-use crate::shared::node_helpers::{given, is_function_expression, unquoted};
+use crate::shared::node_helpers::{arguments_of, is_function_expression, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// Makes the function of a case: its name, its node, and what is none of its own.
@@ -75,7 +75,7 @@ pub fn test_case_functions<'t>(index: &Index<'t>, build: BuildCase<'_, 't>) -> V
 fn registered(call: Node<'_>) -> Option<Registration<'_>> {
     let f = fields();
     let name = registration_name(call.child(f.function)?)?;
-    let arguments = || given(call).filter(|node| !node.is(kinds().comment));
+    let arguments = || arguments_of(call);
     let callback = arguments().find(|node| is_function_expression(*node))?;
     let kind = match name {
         // port: src/extractors/plugins/javascript/test-cases.ts#SUITES@afc043fe7f0a

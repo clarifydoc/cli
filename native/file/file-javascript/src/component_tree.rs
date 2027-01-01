@@ -1,10 +1,10 @@
 //! The components that JSX shows, one in another.
 
-use crate::node_utils::is_capital;
 use file_tree::Node;
 
 use crate::index::Index;
 use crate::jsx::{attributes, is_event_prop, jsx_kinds, tag_name};
+use crate::node_utils::is_capital;
 use crate::records::TemplateNode;
 use crate::sub_components::jsx_props;
 use crate::syntax::{fields, kinds, Steps};

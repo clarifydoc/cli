@@ -17,9 +17,10 @@ use file_tree::Node;
 use lookup::{LookupMap, LookupSet};
 use model::compare;
 
+pub use self::component::pattern_names;
 use self::options::{own_members, watch_of};
 use self::parts::{groups, is_truthy_only, Callback, WritesMeeting};
-pub use self::store_reads::VUEX;
+pub use self::store_reads::{getter_key, VUEX};
 pub use self::vuex_state_reads::state_param_reads;
 use crate::index::Index;
 use crate::node_utils::{innermost, NamedLines};
@@ -119,22 +120,27 @@ pub struct CellFacts<'t> {
     pub subject_listens: Vec<SubjectListener<'t>>,
     pub store_triggers: Vec<StoreTrigger<'t>>,
     pub store_writes: Vec<StoreValue<'t>>,
-    /// How many functions are held by one hook in one line.
-    counts: LookupMap<String, u32>,
+    counts: Counts,
 }
 
 impl<'t> CellFacts<'t> {
-    /// Names a function by its line and what runs it, if it has no such name yet. The second one of a line is `<watch@12#2>`.
+    /// Names a function by its line and what runs it, if it has no such name yet.
     ///
     // port: src/extractors/plugins/javascript/reactive-cells.ts#holdCallbacks@2ae28eacb886
     fn hold(&mut self, hook: &str, callback: Node<'t>) {
         if self.held.contains_key(&callback.index()) {
             return;
         }
-        let name = held_name(hook, callback);
-        let count = self.counts.entry(name.clone()).or_insert(0);
-        *count += 1;
-        self.held.insert(callback.index(), numbered(name, *count).into());
+        let name = self.counts.numbered(held_name(hook, callback));
+        self.held.insert(callback.index(), name.into());
+    }
+
+    /// The name of the function that a callback is.
+    pub fn name_of(&self, runs: &Callback<'t>) -> Option<Text<'t>> {
+        match runs.node {
+            Some(node) => self.held.get(&node.index()).or_else(|| self.option_names.get(&node.index())).cloned(),
+            None => runs.callee.map(Into::into),
+        }
     }
 }
 
@@ -142,11 +148,27 @@ fn held_name(hook: &str, callback: Node) -> String {
     format!("<{hook}@{}>", callback.row() + 1)
 }
 
-/// The name of the one with this number among those of one name.
-fn numbered(name: String, number: u32) -> String {
-    match name.strip_suffix('>') {
-        Some(name) if number > 1 => format!("{name}#{number}>"),
-        _ => name,
+/// How many functions there are of each name.
+#[derive(Default)]
+struct Counts(LookupMap<String, u32>);
+
+impl Counts {
+    /// The name of one more of these: the second one of a line is `<watch@12#2>`.
+    fn numbered(&mut self, name: String) -> String {
+        let count = self.0.entry(name.clone()).or_insert(0);
+        *count += 1;
+        match name.strip_suffix('>') {
+            Some(start) if *count > 1 => format!("{start}#{count}>"),
+            _ => name,
+        }
+    }
+}
+
+/// The function that gives a value in a line. A statement of the template, which has no node, is the component's own.
+pub fn writer_of<'t>(functions: &[NamedLines<'t>], node: Option<Node<'t>>, line: u32) -> Option<Text<'t>> {
+    match node {
+        None => Some(Text::Borrowed(SETUP)),
+        Some(_) => innermost(functions, line).map(|function| function.name.clone()).filter(|name| !name.is_empty()),
     }
 }
 
@@ -196,13 +218,9 @@ pub fn options_watchers<'t>(index: &Index<'t>, options: Node<'t>) -> Vec<Watch<'
     let Some(group) = groups(options, "watch").last() else { return Vec::new() };
     let taken = own_members(options);
     let mut found: Vec<Watch> = group.named_children().flat_map(|member| watch_of(index, member, &taken)).collect();
-    let mut counts: LookupMap<String, u32> = LookupMap::new();
+    let mut counts = Counts::default();
     for name in found.iter_mut().flat_map(|watch| &mut watch.callbacks).filter_map(|callback| callback.name.as_mut()) {
-        let count = counts.entry(name.to_string()).or_insert(0);
-        *count += 1;
-        if *count > 1 {
-            *name = numbered(name.to_string(), *count).into();
-        }
+        *name = counts.numbered(name.to_string()).into();
     }
     found
 }
@@ -216,13 +234,8 @@ pub fn reactive_cells<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Op
     let mut triggers = Vec::new();
     let mut runs_at_setup = false;
     for trigger in &facts.triggers {
-        let option_name = trigger.runs.node.and_then(|node| facts.option_names.get(&node.index()));
-        let name: Option<Text> = match trigger.runs.node {
-            Some(node) => facts.held.get(&node.index()).or(option_name).cloned(),
-            None => trigger.runs.callee.map(Into::into),
-        };
-        let Some(function) = name.filter(|name| declared.contains(&**name)) else { continue };
-        runs_at_setup |= trigger.immediate && option_name.is_some();
+        let Some(function) = facts.name_of(&trigger.runs).filter(|name| declared.contains(&**name)) else { continue };
+        runs_at_setup |= trigger.immediate && trigger.runs.node.is_some_and(|node| facts.option_names.contains_key(&node.index()));
         let mut cells: Vec<Text> = trigger.cells.iter().map(|cell| cell.to_string().into()).collect();
         cells.sort_by(|a, b| compare(a, b));
         let (line, truthy_only) = (index.line(trigger.at), is_truthy_only(trigger.hook));
@@ -235,12 +248,7 @@ pub fn reactive_cells<'t>(index: &Index<'t>, functions: &[NamedLines<'t>]) -> Op
     let mut writes = Vec::new();
     let mut known = LookupSet::new();
     for (write, _) in facts.writes.iter().zip(is_met).filter(|(_, is_met)| *is_met) {
-        // A statement of the template is the component's own.
-        let function = match write.node {
-            None => Some(Text::Borrowed(SETUP)),
-            Some(_) => innermost(functions, write.line).map(|function| function.name.clone()).filter(|name| !name.is_empty()),
-        };
-        let Some(function) = function else { continue };
+        let Some(function) = writer_of(functions, write.node, write.line) else { continue };
         if known.insert((write.cell.clone(), function.clone(), write.line)) {
             let cell = write.cell.to_string().into();
             writes.push(CellWrite { cell, function, line: write.line, spelling: write.spelling.clone(), falsy: write.falsy });

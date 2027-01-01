@@ -7,7 +7,7 @@ use lookup::{LookupMap, LookupSet};
 
 use crate::index::Index;
 use crate::records::{BusEvent, Text};
-use crate::shared::node_helpers::{arguments_of, declarators, declared_by, declares_variables, is_function, param_names, unquoted};
+use crate::shared::node_helpers::{arguments_of, declared_by, declared_variables, is_function, param_names, unquoted};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What a call does with a bus.
@@ -19,13 +19,6 @@ fn bus_method(name: &str) -> Option<&'static str> {
         "on" | "$on" | "once" | "$once" | "addListener" => Some("listen"),
         _ => None,
     }
-}
-
-/// `CMD_RELOAD`, `LEAGUE_EVENTS.CLUB_SAVED`.
-///
-// port: src/extractors/plugins/javascript/bus-events.ts#CONSTANT_NAME@25e4d8a5a416
-fn is_constant_name(name: &str) -> bool {
-    is_constant(name)
 }
 
 /// What stands in a call for an event or a listener. `within` is the function whose parameter it is.
@@ -97,9 +90,7 @@ impl<'i, 't> Module<'i, 't> {
                 }
                 continue;
             }
-            let declaration = declared_by(statement);
-            let declaration = declaration.filter(|declaration| declares_variables(*declaration));
-            for declarator in declaration.into_iter().flat_map(declarators) {
+            for declarator in declared_by(statement).into_iter().flat_map(declared_variables) {
                 if let Some(name) = declarator.child_of(f.name, k.identifier) {
                     module.declared.insert(name.text(), declarator.child(f.value));
                 }
@@ -129,15 +120,15 @@ impl<'i, 't> Module<'i, 't> {
 
     /// A text, a constant of the module, or a parameter of the function around it.
     fn event(&self, node: Node<'t>, constants_only: bool) -> Option<Named<'t>> {
-        let quoted = |text| Some(Named::free(format!("'{text}'")));
+        let quoted = |text| Named::free(format!("'{text}'"));
         if let Some(text) = literal_text(node) {
-            return quoted(text);
+            return Some(quoted(text));
         }
         let text = node.text();
         if node.is(kinds().identifier) {
-            let may_be = || !constants_only || is_constant_name(text);
+            let may_be = || !constants_only || is_constant(text);
             if let Some(held) = self.value(text).and_then(literal_text) {
-                return may_be().then(|| quoted(held)).flatten();
+                return may_be().then(|| quoted(held));
             }
             if self.has(text) {
                 return may_be().then(|| Named::free(text));
@@ -146,7 +137,7 @@ impl<'i, 't> Module<'i, 't> {
         }
         if node.is(kinds().member_expression) && js_regex!(r"^[A-Za-z_$][\w$]*(?:\.[\w$]+)+$").test(text) {
             let (first, last) = (text.split('.').next().unwrap_or_default(), text.rsplit('.').next().unwrap_or_default());
-            return (self.has(first) && (!constants_only || is_constant_name(last))).then(|| Named::free(text));
+            return (self.has(first) && (!constants_only || is_constant(last))).then(|| Named::free(text));
         }
         None
     }

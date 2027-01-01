@@ -1,24 +1,16 @@
 //! What the guards of a route say, and what it takes.
 
-use std::borrow::Cow;
-
 use file_core::{disables_filter, path_param_names, Guard};
 use model::Literal;
 
+use crate::node_utils::each_once;
 use crate::records::{Auth, Filter, RequestParam, Route, Text};
 
 /// What asks a guard: `KitGuard.canActivate`, each once.
 ///
 // port: src/extractors/shared/route-metadata.ts#guardMiddlewareCalls@9b1f2d5ebdd6
 pub fn guard_middleware_calls<'t>(guards: &[Guard]) -> Vec<Text<'t>> {
-    let mut calls: Vec<Text> = Vec::new();
-    for class in guards.iter().flat_map(|guard| &guard.classes) {
-        let call = [class, ".canActivate"].concat();
-        if !calls.contains(&Cow::Borrowed(&*call)) {
-            calls.push(call.into());
-        }
-    }
-    calls
+    each_once(guards.iter().flat_map(|guard| &guard.classes)).into_iter().map(|class| [class, ".canActivate"].concat().into()).collect()
 }
 
 /// Who may call what these guards stand before. Without a guard nothing is said.

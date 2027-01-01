@@ -10,9 +10,10 @@ use js_regex::{js_regex, units};
 use lookup::LookupMap;
 
 use crate::index::Index;
-use crate::node_utils::is_dotted;
+use crate::node_utils::{each_once, is_dotted};
+use crate::reactive_cells::parts::is_scope;
 use crate::records::{StoreModule, Text};
-use crate::shared::node_helpers::unquoted;
+use crate::shared::node_helpers::{parameter_list, unquoted, unwrap_parenthesized, without_quote_marks};
 use crate::syntax::{fields, kinds, Steps};
 
 // port: src/extractors/plugins/javascript/vuex.ts#extractStoreModules@fc208dbea466
@@ -76,9 +77,7 @@ fn is_store(object: Node<'_>) -> bool {
 ///
 // port: src/extractors/plugins/javascript/vuex.ts#keyText@9bcd893d38f0
 fn key_of<'t>(pair: Node<'t>) -> Option<&'t str> {
-    let key = pair.text_of(fields().key)?;
-    let key = key.strip_prefix(['\'', '"']).unwrap_or(key);
-    Some(key.strip_suffix(['\'', '"']).unwrap_or(key))
+    pair.text_of(fields().key).map(without_quote_marks)
 }
 
 /// The most names that a dispatch may stand for.
@@ -97,13 +96,7 @@ pub fn dispatch_key_of_args<'t>(index: &Index<'t>, arguments: &[Node<'t>]) -> Op
     let names = action_names(index, arguments.first().copied(), 0).filter(|names| (1..=MAX_NAMES).contains(&names.len()))?;
     let is_root = |pair: Node| pair.is(k.pair) && key_of(pair) == Some("root") && pair.child_of(f.value, k.true_word).is_some();
     let root = if arguments.get(2).is_some_and(|options| options.is(k.object) && options.named_children().any(is_root)) { "/" } else { "" };
-    let mut once: Vec<String> = Vec::new();
-    for name in names {
-        if !once.contains(&name) {
-            once.push(name);
-        }
-    }
-    Some(once.iter().map(|name| [root, name].concat()).collect::<Vec<_>>().join("|").into())
+    Some(each_once(names).iter().map(|name| [root, name].concat()).collect::<Vec<_>>().join("|").into())
 }
 
 /// What the expressions of a file can be that a dispatch names, by the node and how deep in the name it stands. An entry of one
@@ -131,10 +124,7 @@ fn action_names<'t>(index: &Index<'t>, node: Option<Node<'t>>, depth: u32) -> Na
 // port: src/extractors/plugins/javascript/vuex.ts#actionNames@a8b6b1be7eb2
 fn read_action_names<'t>(index: &Index<'t>, node: Node<'t>, depth: u32) -> Names {
     let (k, f) = (kinds(), fields());
-    let mut node = node;
-    while node.is(k.parenthesized_expression) {
-        node = node.named_child(0)?;
-    }
+    let node = unwrap_parenthesized(node)?;
     if depth > 4 {
         return None;
     }
@@ -275,8 +265,7 @@ pub fn scoped_declarations<'t>(index: &Index<'t>) -> ScopedDeclarations<'t> {
 
 /// Whether a function has a word among its parameters.
 fn takes(scope: Node<'_>, word: &str) -> bool {
-    let (k, f) = (kinds(), fields());
-    let parameters = scope.text_of(f.parameters).or_else(|| scope.text_of(f.parameter)).filter(|_| !scope.is(k.program));
+    let parameters = parameter_list(scope).map(Node::text);
     parameters.is_some_and(|parameters| js_regex!(r"[\w$]+", "g").match_all(parameters).into_iter().any(|found| found.as_str() == word))
 }
 
@@ -285,17 +274,7 @@ fn takes(scope: Node<'_>, word: &str) -> bool {
 // port: src/extractors/plugins/javascript/vuex.ts#scopeOf@2589a552b2a3
 // port: src/extractors/plugins/javascript/vuex.ts#SCOPE_NODES@479ecaae4810
 fn scopes_of(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    let k = kinds();
-    let scopes = [
-        k.function_declaration,
-        k.generator_function_declaration,
-        k.function_expression,
-        k.generator_function,
-        k.arrow_function,
-        k.method_definition,
-        k.program,
-    ];
-    node.around().filter(move |around| around.is_one_of(&scopes))
+    node.around().filter(|around| is_scope(*around))
 }
 
 #[cfg(test)]

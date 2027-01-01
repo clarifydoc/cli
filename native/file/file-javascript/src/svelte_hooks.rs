@@ -1,12 +1,13 @@
 //! Files of Svelte.
 
-use crate::node_utils::each_once;
 use file_core::File;
 use js_regex::js_regex;
 use lookup::LookupSet;
+use model::{depth_of, outside, Hidden};
 
 use crate::dispatch_map_props::written_imported_bindings;
 use crate::markup_expressions::{mark_template_calls, template_lines, with_svelte_expressions};
+use crate::node_utils::each_once;
 use crate::prepare::{Outcome, Prepared};
 use crate::records::{Analysis, Export, FunctionProp, Keyed, SubComponent, TemplateNode, Text};
 use crate::routes::file_routes::route_from_segments;
@@ -110,25 +111,13 @@ fn with_awaited_expressions(raw: &str, scripts: &[ScriptBlock], text: &mut Blank
 
 /// Where the brace is that closes a block, from behind its word on.
 fn awaited_end(raw: &str, start: usize) -> Option<usize> {
-    let bytes = raw.as_bytes();
-    let (mut depth, mut at) = (0, start);
-    while let Some(&byte) = bytes.get(at) {
-        match byte {
-            b'"' | b'\'' | b'`' => {
-                at += 1;
-                while bytes.get(at).is_some_and(|next| *next != byte) {
-                    at += if bytes[at] == b'\\' { 2 } else { 1 };
-                }
-            }
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' => depth -= 1,
-            b'}' if depth == 0 => return Some(at),
-            b'}' => depth -= 1,
-            _ => {}
-        }
-        at += 1;
-    }
-    None
+    let mut depth = 0;
+    let closes = |&(_, byte): &(usize, u8)| {
+        let is_last = byte == b'}' && depth == 0;
+        depth += depth_of(byte);
+        is_last
+    };
+    outside(raw, start, Hidden::ESCAPED).find(closes).map(|(at, _)| at)
 }
 
 /// The path that a page of SvelteKit is served at.

@@ -4,6 +4,7 @@ use file_core::{without_comments, File, SETUP};
 use js_regex::{js_regex, units};
 use lookup::LookupMap;
 
+use crate::node_utils::owned;
 use crate::prepare::{then_finish, Outcome};
 use crate::records::{Analysis, Call, Calls, Function, Kind, Text};
 use crate::shared::text_scan::LineStarts;
@@ -46,7 +47,7 @@ fn add_wired_adapter_calls<'t>(analysis: &mut Analysis<'t>, raw: &'t str) {
         let start = lines.start(line).unwrap_or(0);
         let column = units(&raw[start..wire.start()]) + wire.as_str().find(name).unwrap_or(0);
         let call = Call {
-            name: name.to_string().into(),
+            name: owned(name),
             kind: Kind::CrossFile,
             target: Some(target.clone()),
             line,

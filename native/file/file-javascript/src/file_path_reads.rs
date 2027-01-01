@@ -7,6 +7,7 @@ use model::without_space;
 
 use crate::index::Index;
 use crate::records::{FilePathRead, Text};
+use crate::shared::node_helpers::unquoted;
 use crate::syntax::{fields, kinds, Steps};
 
 /// A text with no hole in it.
@@ -28,23 +29,20 @@ pub fn extract_java_script_file_path_reads<'t>(index: &Index<'t>) -> Vec<FilePat
         let one = built!(JsRegex::new(&[r"^\(\s*(", STRING, r")\s*[,)]"].concat(), ""));
         if let Some(path) = one.first_group(arguments.text()) {
             if path.len() > 2 {
-                found.push(FilePathRead { parts: vec![inside(path)], line, anchor: None });
+                found.push(FilePathRead { parts: vec![unquoted(path).into()], line, anchor: None });
             }
             continue;
         }
         let Some(join) = arguments.named_child(0).filter(|first| first.is(k.call_expression) && joins(*first)) else { continue };
         let joined = built!(JsRegex::new(&[r"^\(\s*(__dirname\s*,\s*)?(", STRING, r"(?:\s*,\s*", STRING, r")*)\s*,?\s*\)$"].concat(), ""));
         let Some(joined) = join.child(f.arguments).and_then(|arguments| joined.exec(arguments.text(), 0)) else { continue };
-        let parts: Vec<_> = built!(JsRegex::new(STRING, "g")).match_all(joined.get(2).unwrap_or_default()).map(|part| inside(part.as_str())).collect();
+        let parts: Vec<_> =
+            built!(JsRegex::new(STRING, "g")).match_all(joined.get(2).unwrap_or_default()).map(|part| Text::from(unquoted(part.as_str()))).collect();
         if parts.first().is_some_and(|first| !first.is_empty()) {
             found.push(FilePathRead { parts, line, anchor: joined.get(1).map(|_| "file") });
         }
     }
     found
-}
-
-fn inside(literal: &str) -> Text<'_> {
-    literal[1..literal.len() - 1].into()
 }
 
 /// What is called, without the space in it, and the name of its member. That is asked for first: a chain can be long.

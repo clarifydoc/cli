@@ -1,6 +1,5 @@
 //! What a body calls and binds.
 
-use crate::node_utils::is_dotted;
 use file_tree::Node;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
@@ -10,14 +9,17 @@ use crate::arg_origins::derived_locals_of;
 use crate::destructured_params::{destructured_param_types, inline_param_members};
 use crate::di::{initializer_type, names_receiver_type, restates_type};
 use crate::dispatch_maps::{record_index_origin, record_member_chain};
+use crate::element_types::CollectionElement;
 use crate::functions_classes::origins::{object_key_name, type_parameter_bound};
 use crate::functions_classes::reader::jsdoc_of;
 use crate::index::{Index, Names, Skip};
 use crate::jsdoc::js_doc_type_tag;
+use crate::node_utils::is_dotted;
 use crate::records::{Call, Calls, DerivedLocal, Flow, Function, Local, Param, Returned, Text};
 use crate::shared::call_graph::call_chain_text;
 use crate::shared::node_helpers::{
-    declarators, declares_variables, first_argument, has_spread, is_function_expression, strip_quotes, untyped, unwrap_expression, unwrap_parenthesized,
+    declarators, declares_variables, first_argument, has_spread, is_function, is_function_expression, parameter_list, parts_of, strip_quotes, untyped,
+    unwrap_expression, unwrap_parenthesized,
 };
 use crate::syntax::{fields, kinds, Steps};
 use crate::type_aliases::top_declarations;
@@ -29,13 +31,6 @@ mod scan;
 
 use elements::{is_written_to, literal_element_type, written_names};
 
-/// A list that a constant of the module writes out.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LiteralCollection<'t> {
-    /// The type of an element.
-    pub element: Text<'t>,
-    pub map: bool,
-}
 /// What is known of a function once its whole body is read.
 #[derive(Default)]
 pub struct Body<'t> {
@@ -47,6 +42,7 @@ pub struct Body<'t> {
     pub returned_from: Vec<Text<'t>>,
     pub value_flow: Vec<Flow<'t>>,
 }
+
 /// What one walk of a body gives.
 #[derive(Default)]
 pub struct Scanned<'t> {
@@ -55,6 +51,7 @@ pub struct Scanned<'t> {
     pub returned_spreads: Vec<Text<'t>>,
     pub returned_from: Option<Vec<Text<'t>>>,
 }
+
 /// A name of a body, and whether the text states its type.
 pub struct TypedLocal<'t> {
     pub local: Local<'t>,
@@ -81,8 +78,9 @@ pub fn local_classes_of<'t>(index: &Index<'t>) -> LookupMap<&'t str, bool> {
     if !index.text.contains("class ") {
         return found;
     }
-    let mut names: Vec<(&str, usize)> = Vec::new();
-    let mut places: LookupMap<&str, usize> = LookupMap::default();
+    let mut names: Vec<&str> = Vec::new();
+    let mut once: LookupSet<&str> = LookupSet::default();
+    let mut repeated: LookupSet<&str> = LookupSet::default();
     let mut rows: LookupSet<(&str, usize)> = LookupSet::default();
     let mut crowded: LookupSet<&str> = LookupSet::default();
     let holders =
@@ -96,20 +94,18 @@ pub fn local_classes_of<'t>(index: &Index<'t>) -> LookupMap<&'t str, bool> {
             }
             continue;
         }
-        match places.get(name) {
-            Some(place) => names[*place].1 += 1,
-            None => {
-                places.insert(name, names.len());
-                names.push((name, 1));
-            }
+        if once.insert(name) {
+            names.push(name);
+        } else {
+            repeated.insert(name);
         }
         let holder = class.around().skip(1).find(|node| node.is_one_of(&holders));
         if !rows.insert((name, class.row())) || holder.is_none_or(|holder| holder.row() == class.row()) {
             crowded.insert(name);
         }
     }
-    for (name, count) in names {
-        found.insert(name, count == 1 || !crowded.contains(name));
+    for name in names {
+        found.insert(name, !repeated.contains(name) || !crowded.contains(name));
     }
     found
 }
@@ -148,7 +144,7 @@ fn is_annotated(declarator: Node) -> bool {
 /// `const kinds = [{ kind: "league" }]`.
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#moduleLiteralCollections@a93f942a4ac5
-pub fn module_literal_collections<'t>(index: &Index<'t>) -> LookupMap<&'t str, LiteralCollection<'t>> {
+pub fn module_literal_collections<'t>(index: &Index<'t>) -> LookupMap<&'t str, CollectionElement<'t>> {
     let mut found = LookupMap::default();
     if !js_regex!(r"\[\s*\{").test(index.text) {
         return found;
@@ -161,7 +157,7 @@ pub fn module_literal_collections<'t>(index: &Index<'t>) -> LookupMap<&'t str, L
         for (name, declarator) in bound_names(declaration).filter(|(_, declarator)| !is_annotated(*declarator)) {
             let Some(element) = declarator.child(fields().value).and_then(literal_element_type) else { continue };
             if !is_written_to(index.text, name, written.get_or_insert_with(|| written_names(index.text))) {
-                found.insert(name, LiteralCollection { element: element.into(), map: false });
+                found.insert(name, CollectionElement { element: element.into(), map: false });
             }
         }
     }
@@ -509,20 +505,14 @@ pub fn scan_body<'t>(index: &Index<'t>, body: Option<Node<'t>>, param_names: &Na
 // port: src/extractors/plugins/javascript/functions-classes.ts#PARAM_HOLDERS@f9b2c9ff81d4
 fn is_this_or_param(node: Node, head: &str) -> bool {
     let (k, f) = (kinds(), fields());
-    let functions =
-        [k.function_declaration, k.function_expression, k.arrow_function, k.method_definition, k.generator_function_declaration, k.generator_function];
     let is_head = |name: Node| name.is(k.identifier) && name.text() == head;
     head == "this"
-        || node
-            .around()
-            .filter(|around| around.is_one_of(&functions))
-            .filter_map(|function| function.child(f.parameters).or_else(|| function.child(f.parameter)))
-            .any(|params| {
-                if params.is(k.identifier) {
-                    return is_head(params);
-                }
-                params.named_children().filter_map(|param| if param.is(k.identifier) { Some(param) } else { param.child(f.pattern) }).any(is_head)
-            })
+        || node.around().filter(|around| is_function(*around)).filter_map(parameter_list).any(|params| {
+            if params.is(k.identifier) {
+                return is_head(params);
+            }
+            params.named_children().filter_map(|param| if param.is(k.identifier) { Some(param) } else { param.child(f.pattern) }).any(is_head)
+        })
 }
 
 /// A name that holds a member of `this` or of a parameter: `const r = this.deps.repo`. A `!` and a `?.` read the same member.
@@ -621,7 +611,7 @@ fn wrapped_call<'t>(index: &Index<'t>, value: Node<'t>) -> Option<Node<'t>> {
         return None;
     }
     let is_memo = name == "useMemo";
-    let mut arguments = value.child_of(f.arguments, k.arguments)?.named_children().filter(|argument| !argument.is(k.comment));
+    let mut arguments = parts_of(value.child_of(f.arguments, k.arguments)?);
     let first = arguments.next()?;
     let has_fitting_rest = match arguments.next() {
         Some(second) => is_memo && second.is(k.array) && arguments.next().is_none(),

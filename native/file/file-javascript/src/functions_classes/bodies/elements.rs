@@ -1,11 +1,12 @@
 //! The elements of lists that a file writes out, and the names that a body declares.
 
-use crate::shared::node_helpers::{is_function_expression, untyped};
 use file_tree::Node;
 use js_regex::{dynamic, escape, js_regex};
 use lookup::LookupSet;
 use model::is_word;
 
+use crate::node_utils::each_once;
+use crate::shared::node_helpers::{is_function_expression, parameter_list, parts_of, untyped};
 use crate::syntax::{fields, kinds, Steps};
 
 /// What writes to a list, behind its name: `.push(`, `[i] =`.
@@ -39,24 +40,19 @@ pub fn is_written_to(text: &str, name: &str, written: &LookupSet<&str>) -> bool 
 /// `{ kind: "league" | "cup" }`. It has the keys that every element gives a text.
 ///
 // port: src/extractors/plugins/javascript/functions-classes.ts#literalElementType@233b2bca3ba9
-pub fn literal_element_type(value: Node) -> Option<String> {
+pub fn literal_element_type<'t>(value: Node<'t>) -> Option<String> {
     let k = kinds();
     let list = untyped(value).filter(|value| value.is(k.array))?;
-    let elements: Vec<Node> = list.named_children().filter(|element| !element.is(k.comment)).take(17).collect();
+    let elements: Vec<Node> = parts_of(list).take(17).collect();
     if elements.is_empty() || elements.len() > 16 || !elements.iter().all(|element| element.is(k.object)) {
         return None;
     }
     let texts: Vec<Vec<(&str, &str)>> = elements.into_iter().map(texts_of).collect();
-    let value_in = |of: &[(&str, &str)], key: &str| of.iter().find(|(known, _)| *known == key).map(|(_, value)| value.to_string());
+    let value_in = |of: &[(&'t str, &'t str)], key: &str| of.iter().find(|(known, _)| *known == key).map(|(_, value)| *value);
     let mut members = Vec::new();
     for (key, _) in &texts[0] {
         let Some(values) = texts.iter().map(|of| value_in(of, key)).collect::<Option<Vec<_>>>() else { continue };
-        let mut union: Vec<String> = Vec::new();
-        for value in values.into_iter().map(|value| format!("\"{value}\"")) {
-            if !union.contains(&value) {
-                union.push(value);
-            }
-        }
+        let union = each_once(values).iter().map(|value| format!("\"{value}\"")).collect::<Vec<_>>();
         members.push(format!("{key}: {}", union.join(" | ")));
     }
     (!members.is_empty()).then(|| format!("{{ {} }}", members.join("; ")))
@@ -125,7 +121,7 @@ pub fn own_bindings<'t>(body: Node<'t>) -> LookupSet<&'t str> {
 }
 
 fn add_params<'t>(function: Node<'t>, own: &mut LookupSet<&'t str>) {
-    let params = function.child(fields().parameters).or_else(|| function.child(fields().parameter));
+    let params = parameter_list(function);
     match params.filter(|params| params.is(kinds().identifier)) {
         Some(param) => {
             own.insert(param.text());
