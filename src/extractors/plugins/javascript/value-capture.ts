@@ -14,6 +14,11 @@ import type { Scope, ValueExpr } from "../../shared/value-resolver.js";
 
 const OPAQUE_EMPTY: ValueExpr = { kind: "opaque", text: "" };
 
+/** How many groups deep the parts of a value are read: a value is folded less deep than this, what lies deeper is a hole there. */
+const MOST_GROUPS = 32;
+
+const VALUE_WRAPPERS = new Set(["parenthesized_expression", "non_null_expression", "as_expression", "satisfies_expression"]);
+
 /** The env-var name of an `import.meta.env.X` / `process.env.X` read, else null. */
 function envRead(node: Node): string | null {
   const t = node.text;
@@ -44,8 +49,10 @@ export interface CaptureOptions {
  * become `opaque` (→ `{}`); an environment read becomes `env`; an identifier
  * becomes `ref` (resolved later through a {@link Scope} + a params set).
  */
-export function astToValueExpr(node: Node | null, opts: CaptureOptions = {}): ValueExpr {
-  if (!node) return OPAQUE_EMPTY;
+export function astToValueExpr(written: Node | null, opts: CaptureOptions = {}, depth = 0): ValueExpr {
+  let node = written;
+  while (node && VALUE_WRAPPERS.has(node.type)) node = node.namedChild(0);
+  if (!node || depth > MOST_GROUPS) return OPAQUE_EMPTY;
   switch (node.type) {
     case "string":
       return { kind: "lit", value: stripQuotes(node.text) };
@@ -54,7 +61,7 @@ export function astToValueExpr(node: Node | null, opts: CaptureOptions = {}): Va
       for (const part of node.children) {
         if (part.type === "`") continue;
         if (part.type === "template_substitution") {
-          parts.push(astToValueExpr(part.namedChild(0), opts));
+          parts.push(astToValueExpr(part.namedChild(0), opts, depth + 1));
         } else {
           parts.push({ kind: "lit", value: part.text }); // string_fragment / escape_sequence
         }
@@ -67,8 +74,8 @@ export function astToValueExpr(node: Node | null, opts: CaptureOptions = {}): Va
         return {
           kind: "concat",
           parts: [
-            astToValueExpr(node.childForFieldName("left"), opts),
-            astToValueExpr(node.childForFieldName("right"), opts),
+            astToValueExpr(node.childForFieldName("left"), opts, depth + 1),
+            astToValueExpr(node.childForFieldName("right"), opts, depth + 1),
           ],
         };
       }
@@ -78,18 +85,13 @@ export function astToValueExpr(node: Node | null, opts: CaptureOptions = {}): Va
         return {
           kind: "coalesce",
           parts: [
-            astToValueExpr(node.childForFieldName("right"), opts),
-            astToValueExpr(node.childForFieldName("left"), opts),
+            astToValueExpr(node.childForFieldName("right"), opts, depth + 1),
+            astToValueExpr(node.childForFieldName("left"), opts, depth + 1),
           ],
         };
       }
       return { kind: "opaque", text: node.text };
     }
-    case "parenthesized_expression":
-    case "non_null_expression":
-    case "as_expression":
-    case "satisfies_expression":
-      return astToValueExpr(node.namedChild(0), opts);
     case "ternary_expression": {
       // `${params.length ? `?${params.join("&")}` : ""}` — an optional query
       // string: the request goes to the same path either way, so the arm that
@@ -99,7 +101,7 @@ export function astToValueExpr(node: Node | null, opts: CaptureOptions = {}): Va
       if (fold) return { kind: "lit", value: fold };
       const empty = arms.findIndex((a) => a !== null && isEmptyString(a));
       const other = empty === -1 ? null : arms[1 - empty];
-      if (other && (other.type === "string" || other.type === "template_string") && /^.[?&#]/.test(other.text)) return astToValueExpr(other, opts);
+      if (other && (other.type === "string" || other.type === "template_string") && /^.[?&#]/.test(other.text)) return astToValueExpr(other, opts, depth);
       return { kind: "opaque", text: node.text };
     }
     case "identifier":
@@ -112,7 +114,7 @@ export function astToValueExpr(node: Node | null, opts: CaptureOptions = {}): Va
         const parts: ValueExpr[] = [];
         joined.items.forEach((item, i) => {
           if (i > 0) parts.push({ kind: "lit", value: joined.separator });
-          parts.push(astToValueExpr(item, opts));
+          parts.push(astToValueExpr(item, opts, depth + 1));
         });
         return { kind: "concat", parts };
       }
@@ -148,7 +150,7 @@ function joinedArray(call: Node): { items: Node[]; separator: string } | null {
   return items.length > 0 && items.length <= 8 ? { items, separator: stripQuotes(sep[0]!.text) } : null;
 }
 
-function unparenthesized(node: Node | null): Node | null {
+export function unparenthesized(node: Node | null): Node | null {
   let n = node;
   while (n?.type === "parenthesized_expression") n = n.namedChild(0);
   return n;

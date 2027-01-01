@@ -10,6 +10,11 @@ const URLISH_LITERAL = /['"`][^'"`\n]*\/|\b\w*(?:[pP]ath|[rR]oute)\s*:|\b\w*(?:[
  */
 const PATH_MEMBER = /(?:^|\.)\w*(?:[pP]ath|[rR]oute)$|^\w*(?:[pP]aths|[rR]outes|PATHS|ROUTES|[pP]refix(?:es)?|PREFIX(?:ES)?)\./;
 
+/** How many values are kept of a file. */
+const MOST = 200;
+/** How many characters may be put in the holes of the values of a file: a few lines can name each other into any size. */
+const LONGEST = 1 << 25;
+
 /**
  * URL-shaped values a module defines at its top level, keyed by name (an
  * object's members by `name.member`, three levels deep):
@@ -88,11 +93,24 @@ export function extractModuleValues(tree: Tree, sourceText: string): Record<stri
 
   if (defaultOf) for (const [key, value] of [...raw]) if (key.startsWith(`${defaultOf}.`)) raw.set(`default${key.slice(defaultOf.length)}`, value);
 
-  const resolve = (value: string, depth: number): string =>
-    value.replace(/\$\{([\w$.]+)\}/g, (hole, ref: string) => {
+  // Each value with what it names, four deep, worked out once for each depth.
+  const known: Map<string, string>[] = [new Map(), new Map(), new Map(), new Map()];
+  let left = LONGEST;
+  const resolve = (key: string, value: string, depth: number): string => {
+    if (depth > 3 || !value.includes("${")) return value;
+    const before = known[depth]!.get(key);
+    if (before !== undefined) return before;
+    const resolved = value.replace(/\$\{([\w$.]+)\}/g, (hole, ref: string) => {
       const bound = raw.get(ref);
-      return depth < 4 && bound !== undefined ? resolve(bound, depth + 1) : hole;
+      if (bound === undefined) return hole;
+      const text = resolve(ref, bound, depth + 1);
+      if (text.length > left) return hole;
+      left -= text.length;
+      return text;
     });
+    known[depth]!.set(key, resolved);
+    return resolved;
+  };
   const out: Record<string, string> = {};
   let kept = 0;
   // A string enum's members are values too, a controller prefix among them (`@Controller(RouteKey.Club)`):
@@ -107,12 +125,13 @@ export function extractModuleValues(tree: Tree, sourceText: string): Record<stri
     out[key] = value;
   }
   for (const [key, value] of raw) {
+    if (kept >= MOST) break;
     if (Object.hasOwn(out, key)) continue;
-    const resolved = resolve(value, 0);
+    const resolved = resolve(key, value, 0);
     // An endpoint table: URL-shaped values, API versions (`'v1'`) that URLs splice in, and route paths a member
     // names — `''` too, an index route's (`dashboard: { path: '' }` under `/app`).
     const routePath = PATH_MEMBER.test(key) && /^[\w\-:.*]*$/.test(resolved);
-    if ((!resolved.includes("/") && !/^v?\d+(?:\.\d+)*$/.test(resolved) && !routePath) || kept >= 200) continue;
+    if (!resolved.includes("/") && !/^v?\d+(?:\.\d+)*$/.test(resolved) && !routePath) continue;
     out[key] = resolved;
     kept++;
   }

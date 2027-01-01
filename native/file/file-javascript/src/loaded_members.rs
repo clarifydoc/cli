@@ -136,7 +136,7 @@ fn loader_of<'t>(call: Node<'t>) -> Option<(&'t str, Node<'t>)> {
 /// The functions whose result is a module that a path in quotes names: `const loadClub = () => import("./club")`,
 /// `async function loadClub() { return import("./club"); }`. A name of two different ones is none.
 ///
-// port: src/extractors/plugins/javascript/loaded-members.ts#moduleLoaders@eef0a6077a4e
+// port: src/extractors/plugins/javascript/loaded-members.ts#moduleLoaders@1c00d124e073
 pub fn module_loaders<'t>(index: &Index<'t>) -> Loaders<'t> {
     let mut loaders = Loaders::new();
     let mut undecided = LookupSet::new();
@@ -193,14 +193,14 @@ pub fn loaded_default_source<'t>(call: Node<'t>) -> Option<Text<'t>> {
 /// (`const rules = () => import("./rules"); (await rules()).promote()`). One that is handed on as it is
 /// (`component: loadClub`) loads the module for its default export too.
 ///
-// port: src/extractors/plugins/javascript/loaded-members.ts#isMemberLoaderBody@5473bf743561
+// port: src/extractors/plugins/javascript/loaded-members.ts#isMemberLoaderBody@9a66d85bfe0d
 pub fn is_member_loader_body<'t>(index: &Index<'t>, call: Node<'t>) -> bool {
     loader_of(call).is_some_and(|(name, _)| index.member_loaders().contains(name))
 }
 
 /// The loaders of a file that it only awaits for the members of their module.
 ///
-// port: src/extractors/plugins/javascript/loaded-members.ts#treeText@599461ef9f72
+// port: src/extractors/plugins/javascript/loaded-members.ts#memberLoaders@9fdb76ce7abb
 pub fn member_loaders<'t>(index: &Index<'t>) -> NameSet<'t> {
     let mut known = NameSet::default();
     let calls = index.of(kinds().call_expression).filter(|node| is_import_call(*node));
@@ -209,21 +209,24 @@ pub fn member_loaders<'t>(index: &Index<'t>) -> NameSet<'t> {
     names.into_iter().filter(|name| mentions.get(name).is_some_and(|places| is_awaited_for_members(index.text, name, places))).collect()
 }
 
+// port: src/extractors/plugins/javascript/loaded-members.ts#isAwaitedForMembers@297e4354222a
 fn is_awaited_for_members(text: &str, name: &str, places: &[usize]) -> bool {
-    let mentions = || places.iter().filter(|at| !text[..**at].ends_with('.')).map(|at| (&text[..*at], &text[at + name.len()..]));
+    let searched = js_regex::Text::from(text);
+    let mentions = || places.iter().filter(|at| !text[..**at].ends_with('.')).map(|at| (&text[..*at], at + name.len()));
     let is_awaited = |before: &str| before.ends_with(is_space) && trim_end(before).ends_with("await");
-    let is_called = |after: &str| js_regex!(r"^\s*\(\s*\)").test(after);
-    let is_followed = |after: &str| js_regex!(r"^\s*\(\s*\)\s*\.then\b").test(after);
-    if mentions().any(|(before, after)| is_awaited(before) && js_regex!(r"^\s*\(\s*\)\s*\)\s*\.default\b").test(after)) {
+    let is_called = |end: usize| js_regex!(r"\s*\(\s*\)", "y").exec(searched, end).is_some();
+    let is_followed = |end: usize| js_regex!(r"\s*\(\s*\)\s*\.then\b", "y").exec(searched, end).is_some();
+    let is_default = |end: usize| js_regex!(r"\s*\(\s*\)\s*\)\s*\.default\b", "y").exec(searched, end).is_some();
+    if mentions().any(|(before, end)| is_awaited(before) && is_default(end)) {
         return false;
     }
-    if !mentions().any(|(before, after)| is_followed(after) || (is_awaited(before) && is_called(after))) {
+    if !mentions().any(|(before, end)| is_followed(end) || (is_awaited(before) && is_called(end))) {
         return false;
     }
     // Every other mention but a declaration hands the loader on.
-    mentions().all(|(before, after)| {
+    mentions().all(|(before, end)| {
         let before = last_units(before, 12);
-        js_regex!(r"(?:const|let|var|function)\s+$").test(before) || is_followed(after) || (is_called(after) && is_awaited(before))
+        js_regex!(r"(?:const|let|var|function)\s+$").test(before) || is_followed(end) || (is_called(end) && is_awaited(before))
     })
 }
 

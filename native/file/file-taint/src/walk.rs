@@ -15,6 +15,7 @@ use crate::guards::{is_negated, Condition};
 use crate::names::{mentions, own_parameters};
 use crate::part::Part;
 use crate::spec::{Assignment, Call, TaintSpec, Worth};
+use crate::trail::Trail;
 
 /// So many calls into functions of the file are followed one after the other.
 // port: src/extractors/plugins/shared/handler-taint.ts#MAX_DEPTH@7b0804791cbc
@@ -25,7 +26,7 @@ const MAX_DEPTH: u32 = 2;
 pub(crate) struct Way {
     /// The line where it is read of the request.
     pub line: u32,
-    pub path: Steps,
+    pub path: Trail,
     /// Only the name of a file is left of it.
     pub is_file_name: bool,
     /// The host of what it is in is not of the request.
@@ -34,7 +35,7 @@ pub(crate) struct Way {
 
 impl Way {
     pub fn from(line: u32, note: String) -> Self {
-        Way { line, path: vec![(line, note)], is_file_name: false, has_host: false }
+        Way { line, path: Trail::default().then(line, note), is_file_name: false, has_host: false }
     }
 
     /// That of a parameter which the request gives.
@@ -43,16 +44,6 @@ impl Way {
         let line = parameter(function, body, name).unwrap_or(function).line();
         Way::from(line, format!("request parameter {name}"))
     }
-}
-
-/// The path with one more step, which goes into the last one where that has the same line.
-fn with_step(path: &Steps, line: u32, note: &str) -> Steps {
-    let mut path = path.clone();
-    match path.last_mut().filter(|(last, _)| *last == line) {
-        Some((_, before)) => *before = format!("{before}; {note}"),
-        None => path.push((line, note.to_string())),
-    }
-    path
 }
 
 /// A dangerous call that a value reaches.
@@ -123,7 +114,7 @@ impl<'a> File<'a> {
         self.follow(function, ways, depth, false).reached
     }
 
-    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@702c703d93ba
+    // port: src/extractors/plugins/shared/handler-taint.ts#taintFunction@680a75488522
     fn follow(&mut self, function: Part<'a>, ways: Ways, depth: u32, is_result_asked: bool) -> Summary {
         let (spec, summary) = (self.spec, Summary::default());
         let mut follower = Follower { file: self, spec, function, depth, is_result_asked, summary, ways, row: 0, checked: Vec::new(), cleared: Vec::new() };
@@ -460,7 +451,7 @@ impl<'a> Follower<'_, 'a> {
                 continue;
             }
             if let Some(mut way) = self.way_to(*argument) {
-                way.path.push((line, format!("passed to {}() as {parameter}", call.callee)));
+                way.path = way.path.then(line, format!("passed to {}() as {parameter}", call.callee));
                 into.set(parameter.to_string(), way);
             }
         }
@@ -485,7 +476,7 @@ impl<'a> Follower<'_, 'a> {
         let summary = self.helper(call, self.row)?;
         let mut way = summary.returned.clone()?;
         let name = format!("__returned_{}_{}", self.row, way.line);
-        way.path.push((self.row, format!("returned by {}()", call.callee)));
+        way.path = way.path.then(self.row, format!("returned by {}()", call.callee));
         self.ways.set(name.clone(), Way { is_file_name: false, has_host: false, ..way });
         Some(name)
     }
@@ -619,7 +610,7 @@ impl<'a> Follower<'_, 'a> {
         let way = way.map(|way| Way { has_host: way.has_host || self.has_host(assignment.value), ..way });
         for name in assignment.names {
             match &way {
-                Some(way) => self.ways.set(name.to_string(), Way { path: with_step(&way.path, self.row, &format!("{name} carries it")), ..way.clone() }),
+                Some(way) => self.ways.set(name.to_string(), Way { path: way.path.joined(self.row, &format!("{name} carries it")), ..way.clone() }),
                 None if assignment.keeps => {}
                 None => drop(self.ways.take(name)),
             }
@@ -749,7 +740,7 @@ impl<'a> Follower<'_, 'a> {
                 continue;
             }
             let line = node.line();
-            let flow = with_step(&way.path, line, &format!("reaches {} of {}()", danger.what, call.callee));
+            let flow = way.path.joined(line, &format!("reaches {} of {}()", danger.what, call.callee)).steps();
             let snippet = cut_text(trim(node.text().split('\n').next().unwrap_or_default()), 100).to_string();
             let (callee, from) = (call.callee.clone(), way.line);
             self.summary.reached.push(Reached { category: danger.category, cwe: danger.cwe, what: danger.what, callee, from, line, snippet, flow });
@@ -774,7 +765,7 @@ impl<'a> Follower<'_, 'a> {
             }
             let text = self.code(*argument, false);
             if let Some(way) = self.way_of(&text, Some(argument.text())) {
-                arguments.push(TaintedArgument { index: index as u32, from: way.line, path: way.path });
+                arguments.push(TaintedArgument { index: index as u32, from: way.line, path: way.path.steps() });
             }
         }
         if !arguments.is_empty() {

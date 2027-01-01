@@ -273,7 +273,7 @@ struct Reader<'i, 't> {
     triggers: Vec<Trigger<'t>>,
 }
 
-// port: src/extractors/plugins/javascript/reactive-cells.ts#read@cb323e7826e5
+// port: src/extractors/plugins/javascript/reactive-cells.ts#read@37d8533e8bc9
 pub fn read<'t>(index: &Index<'t>, template: &[TemplateStatement<'t>]) -> CellFacts<'t> {
     let k = kinds();
     let uses = Frameworks::of(index.text);

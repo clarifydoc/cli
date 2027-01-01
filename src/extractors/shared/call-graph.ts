@@ -121,19 +121,19 @@ function isFunctionLike(type: string, tables: BindingTables): boolean {
 function collectLocalsOf(fn: Node, into: Set<string>, nested: ReadonlySet<string>, anonymous: ReadonlySet<string>, tables: BindingTables, callTypes: ReadonlySet<string>, functionValues?: Set<string>): void {
   const body = fn.childForFieldName("body");
   if (!body) return;
-  const visit = (node: Node): void => {
+  for (const open = [body]; open.length > 0; ) {
+    const node = open.pop()!;
     const type = node.type;
     // Another function's names (an anonymous one's parameters and locals too) are its own, not the enclosing one's.
     // (A method of an object literal is such a function too, whether or not the plugin lists it as a scope.)
-    if (nested.has(type) || isFunctionLike(type, tables)) return;
+    if (nested.has(type) || isFunctionLike(type, tables)) continue;
     // `var state = wrap(function () {…})`: the plugin extracts the callback as a function of that name — the
     // declaration a sibling's call reaches, not a value shadowing it.
     const value = node.childForFieldName("value");
     const handsOnFunction = !!value && callTypes.has(value.type) && !!value.childForFieldName("arguments")?.namedChildren.some((a) => nested.has(a.type));
     if (!handsOnFunction) collectBoundNames(node, into, nested, tables, type, true, functionValues);
-    for (const child of node.namedChildren) visit(child);
-  };
-  visit(body);
+    for (let i = node.namedChildCount - 1; i >= 0; i--) open.push(node.namedChildren[i]!);
+  }
 }
 
 /** What an enclosing scope makes of a name a closure inside it calls. */

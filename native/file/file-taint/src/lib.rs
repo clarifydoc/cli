@@ -9,6 +9,7 @@ mod guards;
 mod names;
 mod part;
 mod spec;
+mod trail;
 mod walk;
 
 use std::borrow::Cow;

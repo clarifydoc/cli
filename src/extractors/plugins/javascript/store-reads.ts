@@ -159,7 +159,8 @@ export function withStoreWatchers(tree: Tree, facts: CellFacts, text: string, te
       const read = { factory, path: path.join(".") + (deep ? "*" : "") };
       if (!out.some((r) => r.factory === read.factory && r.path === read.path)) out.push(read);
     };
-    const visit = (n: Node): void => {
+    for (const open = [expr]; open.length > 0; ) {
+      const n = open.pop()!;
       if (n.type === "identifier") {
         const local = resolve(n.text, n);
         if (local) {
@@ -168,7 +169,7 @@ export function withStoreWatchers(tree: Tree, facts: CellFacts, text: string, te
           if (getter) {
             const read = { factory: VUEX_FACTORY, path: `${GETTER_READ}${getter}` };
             if (!out.some((r) => r.factory === read.factory && r.path === read.path)) out.push(read);
-            return;
+            continue;
           }
           const { path, deep, returned } = readPath(n);
           if (local.kind === "store") add(local.factory, path, deep || !returned);
@@ -176,7 +177,7 @@ export function withStoreWatchers(tree: Tree, facts: CellFacts, text: string, te
             // `filters.value…`: a ref's value is read as stated when a getter only hands it back, through when it is used.
             if (path[0] === "value") add(local.factory, [local.member, ...path.slice(1)], deep || (path.length === 1 ? !returned : false));
           } else for (const r of local.reads) if (!out.some((o) => o.factory === r.factory && o.path === r.path)) out.push(r);
-          return;
+          continue;
         }
       } else if (n.type === "call_expression") {
         // `useClubStore().filters.league`: the call is the store.
@@ -197,12 +198,11 @@ export function withStoreWatchers(tree: Tree, facts: CellFacts, text: string, te
             path.push(prop);
           }
           add(f, path, deep || !(top.parent?.type === "arrow_function" && top.parent.childForFieldName("body")?.id === top.id));
-          return;
+          continue;
         }
       }
-      for (const c of n.namedChildren) if (c) visit(c);
-    };
-    visit(expr);
+      for (let i = n.namedChildCount - 1; i >= 0; i--) open.push(n.namedChildren[i]!);
+    }
     return out;
   };
 

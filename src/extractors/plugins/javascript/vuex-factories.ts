@@ -106,7 +106,38 @@ export function extractStoreShapes(tree: Tree, sourceText: string, filePath: str
   if (Object.keys(spreads).length > 0) out.spreads = spreads;
   if (buildsRootStore(tree, sourceText)) out.root = true;
   if (!out.values && !out.functions && !out.namespaced && !out.spreads && !out.root) return undefined;
-  return JSON.stringify(out).length > MAX_SHAPES_SIZE ? undefined : out;
+  if (!localsFit(functions)) return undefined;
+  const written = JSON.stringify(out);
+  // Read back, each name taken out of one expression has its own copy of it: `evaluate` tells expressions apart.
+  return written.length > MAX_SHAPES_SIZE ? undefined : (JSON.parse(written) as StoreShapes);
+}
+
+/**
+ * Whether what the functions declare can be within {@link MAX_SHAPES_SIZE}, by the parts and the names of its expressions
+ * alone: one that many names are taken out of is written for each of them.
+ */
+function localsFit(functions: Record<string, ShapeFunction>): boolean {
+  let room = MAX_SHAPES_SIZE;
+  const take = (e: ShapeExpr | null | undefined): void => {
+    room--;
+    if (!e || room <= 0) return;
+    if ("ref" in e) room -= e.ref.length;
+    else if ("member" in e) {
+      room -= e.key.length;
+      take(e.member);
+    } else if ("call" in e) {
+      take(e.call);
+      e.args.forEach(take);
+    } else if ("object" in e) {
+      for (const entry of e.object) {
+        if ("key" in entry) room -= entry.key.length;
+        take("key" in entry ? entry.value : entry.spread);
+      }
+    } else if ("either" in e) e.either.forEach(take);
+    else e.returns?.forEach(take);
+  };
+  for (const fn of Object.values(functions)) for (const local of Object.values(fn.locals ?? {})) take(local);
+  return room > 0;
 }
 
 /** The file calls `createStore({…})` / `new Vuex.Store({…})` with Vuex imported: a root store, with or without `modules:`. */
@@ -213,20 +244,20 @@ function addFunction(out: Record<string, ShapeFunction>, name: string, fn: Node)
 
 /**
  * `{ API, actions: custom, type = 'vuex' } = options` → API = options.API, custom = options.actions, type = options.type.
- * Each has its own copy of `options`, as it has once the facts are written and read again: `evaluate` tells expressions apart.
+ * They share `options` here: `extractStoreShapes` gives each its own copy.
  */
 function bindPattern(pattern: Node, of: ShapeExpr, locals: Record<string, ShapeExpr | null>): void {
   for (const p of pattern.namedChildren) {
     if (!p) continue;
-    if (p.type === "shorthand_property_identifier_pattern") locals[p.text] = { member: structuredClone(of), key: p.text };
+    if (p.type === "shorthand_property_identifier_pattern") locals[p.text] = { member: of, key: p.text };
     else if (p.type === "object_assignment_pattern") {
       const left = p.childForFieldName("left");
-      if (left?.type === "shorthand_property_identifier_pattern") locals[left.text] = { member: structuredClone(of), key: left.text };
+      if (left?.type === "shorthand_property_identifier_pattern") locals[left.text] = { member: of, key: left.text };
     } else if (p.type === "pair_pattern") {
       const key = keyName(p.childForFieldName("key"));
       let value = p.childForFieldName("value");
       if (value?.type === "assignment_pattern") value = value.childForFieldName("left");
-      if (key && value?.type === "identifier") locals[value.text] = { member: structuredClone(of), key };
+      if (key && value?.type === "identifier") locals[value.text] = { member: of, key };
     }
   }
 }

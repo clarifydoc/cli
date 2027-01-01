@@ -1830,3 +1830,24 @@ export async function serve() {
     expect(await rows(`export async function f(garage) { await garage.pubsub.publish("pubsub", "car-parked", 1); }`)).toEqual([]);
   });
 });
+
+describe("a URL that is made of itself", () => {
+  const targets = async (src: string) => (await apiCallsOf(src)).map((call) => call.target);
+
+  it("is no longer followed where it comes back to itself", async () => {
+    expect(await targets("function load() { const url = new URL(url, base); fetch(url); }")).toEqual([]);
+    expect(await targets("function load() { const a = new URL(b, base); const b = new URL(a, base); fetch(a); fetch(b.href); }")).toEqual([]);
+    expect(await targets("function load() { const url = new URL('/clubs', url); fetch(url); }")).toEqual(["/clubs"]);
+  });
+
+  it("is given up where signals name each other", async () => {
+    expect(await targets("class Club { a = signal(this.b()); b = signal(this.a()); load() { fetch(this.a()); this.a.set(this.b()); this.b.set(this.a()); } }")).toEqual(["this.a()"]);
+    expect(await targets("class Club { a = signal(this.b()); b = signal(''); load() { fetch(this.a()); this.a.set(this.b()); this.b.set('/clubs'); } }")).toEqual(["/clubs"]);
+  });
+
+  it("is given up after so many values of signals that are set from each other", async () => {
+    const signals = Array.from({ length: 24 }, (_, i) => `a${i} = signal('');`).join(" ");
+    const sets = Array.from({ length: 24 }, (_, i) => `this.a${i}.set(this.a${i + 1}()); this.a${i}.set(this.a${i + 1}());`).join("\n");
+    expect(await targets(`class Club { ${signals} load() { fetch(this.a0()); ${sets} } }`)).toEqual(["this.a24()"]);
+  });
+});

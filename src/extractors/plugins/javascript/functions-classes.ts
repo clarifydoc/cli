@@ -361,16 +361,20 @@ function resultChainText(value: Node | null, names: boolean): string | null {
 }
 
 /** `into` with the chain each arm of a returned value is (`FunctionInfo.returnedFrom`); null when one is none. */
-function resultChains(value: Node | null, into: string[]): string[] | null {
-  // `return await useClubApi()` hands back what the awaited call does (the caller awaits the async function).
-  while (value && (VALUE_WRAPPERS.has(value.type) || value.type === "await_expression")) value = value.namedChild(0);
-  if (value?.type === "ternary_expression") {
-    return resultChains(value.childForFieldName("consequence"), into) && resultChains(value.childForFieldName("alternative"), into);
+function resultChains(written: Node | null, into: string[]): string[] | null {
+  for (const open = [written]; open.length > 0; ) {
+    let value = open.pop() ?? null;
+    // `return await useClubApi()` hands back what the awaited call does (the caller awaits the async function).
+    while (value && (VALUE_WRAPPERS.has(value.type) || value.type === "await_expression")) value = value.namedChild(0);
+    if (value?.type === "ternary_expression") {
+      open.push(value.childForFieldName("alternative"), value.childForFieldName("consequence"));
+      continue;
+    }
+    // A fluent method's `return this` is the receiver itself, stated as the bare name `this`.
+    const chain = value?.type === "this" ? "this" : resultChainText(value, true);
+    if (!chain) return null;
+    if (!into.includes(chain)) into.push(chain);
   }
-  // A fluent method's `return this` is the receiver itself, stated as the bare name `this`.
-  const chain = value?.type === "this" ? "this" : resultChainText(value, true);
-  if (!chain) return null;
-  if (!into.includes(chain)) into.push(chain);
   return into;
 }
 
@@ -1855,20 +1859,20 @@ function replaceRef(expr: ValueExpr, name: string, by: ValueExpr): ValueExpr {
  * or `this.baseUrl() + "/x"`. Recorded so a caller substituting the template
  * whole (a getter read as `this.url`) can put the base back and resolve it.
  */
-function leadingBaseText(node: Node): string | null {
+function leadingBaseText(value: Node): string | null {
+  let node = value;
+  for (let left: Node | null = node; left; node = left) {
+    left = node.type === "binary_expression" && node.childForFieldName("operator")?.text === "+" ? node.childForFieldName("left") : null;
+    if (!left) break;
+  }
   if (node.type === "template_string") {
     const first = node.namedChildren[0];
     if (first?.type === "template_substitution" && first.startIndex === node.startIndex + 1) {
       const inner = awaitedCall(first.namedChild(0));
-      return inner ? inner.text : null;
+      if (inner) return inner.text;
     }
-    return null;
   }
-  if (node.type === "binary_expression" && node.childForFieldName("operator")?.text === "+") {
-    const left = node.childForFieldName("left") ?? node;
-    return leadingBaseText(left) ?? awaitedCall(left)?.text ?? null;
-  }
-  return null;
+  return node.id === value.id ? null : awaitedCall(node)?.text ?? null;
 }
 
 /**
@@ -4381,23 +4385,27 @@ const IIFE_BODIES = new Set<number>();
  */
 function methodAssignedTypes(bodies: readonly Node[], ctorBody: Node | null, properties: PropertyInfo[], tokenTypes: ReadonlyMap<string, string>): void {
   const assigned = new Map<string, InjectedType | null>();
-  const visit = (n: Node, inCtor: boolean): void => {
-    if (n.type === "assignment_expression") {
-      const left = n.childForFieldName("left");
-      const right = n.childForFieldName("right");
-      const field = left?.type === "member_expression" && left.childForFieldName("object")?.type === "this"
-        ? left.childForFieldName("property")?.text
-        : undefined;
-      const found = field && right ? initializerType(right, tokenTypes) : null;
-      if (field && found && (found.type || found.qualifier)) {
-        const prev = assigned.get(field);
-        if (prev === undefined) assigned.set(field, found);
-        else if (prev && (prev.type !== found.type || prev.qualifier !== found.qualifier)) assigned.set(field, null);
-      } else if (field && inCtor && right && right.type !== "null" && right.type !== "undefined") {
-        assigned.set(field, null);
-      }
+  const visit = (body: Node, inCtor: boolean): void => {
+    for (const open = [body]; open.length > 0; ) {
+      const n = open.pop()!;
+      for (let i = n.namedChildCount - 1; i >= 0; i--) if (!OWN_THIS_SCOPES.has(n.namedChildren[i]!.type)) open.push(n.namedChildren[i]!);
+      if (n.type === "assignment_expression") readAssignment(n, inCtor);
     }
-    for (const c of n.namedChildren) if (!OWN_THIS_SCOPES.has(c.type)) visit(c, inCtor);
+  };
+  const readAssignment = (n: Node, inCtor: boolean): void => {
+    const left = n.childForFieldName("left");
+    const right = n.childForFieldName("right");
+    const field = left?.type === "member_expression" && left.childForFieldName("object")?.type === "this"
+      ? left.childForFieldName("property")?.text
+      : undefined;
+    const found = field && right ? initializerType(right, tokenTypes) : null;
+    if (field && found && (found.type || found.qualifier)) {
+      const prev = assigned.get(field);
+      if (prev === undefined) assigned.set(field, found);
+      else if (prev && (prev.type !== found.type || prev.qualifier !== found.qualifier)) assigned.set(field, null);
+    } else if (field && inCtor && right && right.type !== "null" && right.type !== "undefined") {
+      assigned.set(field, null);
+    }
   };
   if (ctorBody) visit(ctorBody, true);
   for (const body of bodies) visit(body, false);

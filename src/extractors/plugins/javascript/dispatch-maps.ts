@@ -352,16 +352,30 @@ function soleSwitch(fn: Node): Node | null {
 
 /** A function the file declares at its top level by name: `function f(…) {…}`, `const f = (…) => {…}`. */
 function localFunction(root: Node, name: string): Node | null {
+  let functions = topLevelFunctions.get(root.tree);
+  if (!functions) topLevelFunctions.set(root.tree, (functions = functionsAtTop(root)));
+  return functions.get(name) ?? null;
+}
+
+const topLevelFunctions = new WeakMap<Node["tree"], Map<string, Node>>();
+
+/** The first function of each name that the file declares at its top level. */
+function functionsAtTop(root: Node): Map<string, Node> {
+  const out = new Map<string, Node>();
+  const add = (declaration: Node, fn: Node): void => {
+    const name = declaration.childForFieldName("name")?.text;
+    if (name !== undefined && !out.has(name)) out.set(name, fn);
+  };
   for (const st of root.namedChildren) {
     const inner = st.type === "export_statement" ? st.namedChildren.find((c) => c.type === "function_declaration" || c.type === "lexical_declaration") ?? st : st;
-    if (inner.type === "function_declaration" && inner.childForFieldName("name")?.text === name) return inner;
+    if (inner.type === "function_declaration") add(inner, inner);
     if (inner.type !== "lexical_declaration") continue;
     for (const d of inner.namedChildren) {
-      const v = d.type === "variable_declarator" && d.childForFieldName("name")?.text === name ? d.childForFieldName("value") : null;
-      if (v?.type === "arrow_function" || v?.type === "function_expression") return v;
+      const v = d.type === "variable_declarator" ? d.childForFieldName("value") : null;
+      if (v?.type === "arrow_function" || v?.type === "function_expression") add(d, v);
     }
   }
-  return null;
+  return out;
 }
 
 /** The entries of a `switch` whose every arm returns a named call (or throws): one per case literal, `key` null for a `default` that returns one. */

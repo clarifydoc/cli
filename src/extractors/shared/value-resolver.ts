@@ -105,6 +105,9 @@ export interface FoldResult {
 
 const EMPTY_PARAMS: ReadonlySet<string> = new Set();
 
+/** How many parts are looked at for one value: names bound to each other, each several times over, would else take for ever. */
+const MAX_PARTS = 1 << 20;
+
 /**
  * Partially evaluate a captured {@link ValueExpr} against a {@link Scope}.
  *
@@ -113,8 +116,9 @@ const EMPTY_PARAMS: ReadonlySet<string> = new Set();
  * A `concat` fails (returns `null`) if any part is unresolvable — matching the
  * legacy string-concat folders — while a `template` substitutes a `{}` for an
  * unresolvable piece so an otherwise-known template still yields a usable path.
+ * A part past {@link MAX_PARTS} is unresolvable; `left` counts them over the folds of one value.
  */
-export function foldValue(expr: ValueExpr, scope: Scope, opts: FoldOptions = {}): FoldResult {
+export function foldValue(expr: ValueExpr, scope: Scope, opts: FoldOptions = {}, left: { parts: number } = { parts: MAX_PARTS }): FoldResult {
   const params = opts.params ?? EMPTY_PARAMS;
   const envMode = opts.envMode ?? "name";
   const opaqueMode = opts.opaqueCall ?? "hole";
@@ -136,6 +140,8 @@ export function foldValue(expr: ValueExpr, scope: Scope, opts: FoldOptions = {})
 
   const go = (e: ValueExpr, depth: number): string | null => {
     if (depth > maxDepth) return hole("{}");
+    if (left.parts === 0) return null;
+    left.parts--;
     switch (e.kind) {
       case "lit":
         return e.value;
@@ -169,7 +175,7 @@ export function foldValue(expr: ValueExpr, scope: Scope, opts: FoldOptions = {})
             unknownRef: unknownRefMode,
             ...(opts.keepHole ? { keepHole: opts.keepHole } : {}),
             maxDepth: Math.max(0, maxDepth - depth),
-          });
+          }, left);
           if (sub.text !== null && !sub.hadHole) return sub.text; // fully literal
           if (fallback === null && sub.text !== null) fallback = sub.text;
         }

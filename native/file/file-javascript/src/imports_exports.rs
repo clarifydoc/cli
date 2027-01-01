@@ -116,7 +116,7 @@ fn local_bindings(statement: Node<'_>) -> Vec<&str> {
 /// The names that the text says nowhere but in the imports. One in a comment or in a string counts as used, `x.Name` is
 /// another one, and JSX uses `React` or the maker that `@jsx` names.
 ///
-// port: src/extractors/plugins/javascript/imports-exports.ts#markUnusedBindings@6a1fa7c3b7e0
+// port: src/extractors/plugins/javascript/imports-exports.ts#markUnusedBindings@a2dad29e1d01
 fn mark_unused<'t>(text: &'t str, bound: &[Bound<'t>], imports: &mut [Import<'t>]) {
     let mut code = text.to_owned();
     for Bound { statement, .. } in bound {
@@ -234,7 +234,7 @@ fn collect_imports<'t>(index: &Index<'t>, imports: &mut Vec<Import<'t>>) -> Vec<
 /// is not told again. In a function it is loaded when the function runs. The names that a function binds to it are the
 /// function's alone, so each such statement has a row.
 ///
-// port: src/extractors/plugins/javascript/imports-exports.ts#JavaScriptImportExportExtractor.collectNestedRequires@ff97c0a1a69b
+// port: src/extractors/plugins/javascript/imports-exports.ts#JavaScriptImportExportExtractor.collectNestedRequires@ed37449332bc
 fn nested_requires<'t>(index: &Index<'t>, imports: &mut Vec<Import<'t>>) {
     // Whether an import that loads with the file is known already.
     let mut known: LookupMap<Text<'t>, bool> = LookupMap::new();
@@ -298,7 +298,7 @@ fn registered_requires<'t>(index: &Index<'t>, imports: &mut Vec<Import<'t>>) {
 /// Every `import("module")`, and every place where the result of a loader is bound (`const club = await loadClub()`): the
 /// module has that name.
 ///
-// port: src/extractors/plugins/javascript/imports-exports.ts#JavaScriptImportExportExtractor.collectDynamicImports@9c8879950c17
+// port: src/extractors/plugins/javascript/imports-exports.ts#JavaScriptImportExportExtractor.collectDynamicImports@6157dfd02b0d
 fn dynamic_imports<'t>(index: &Index<'t>, imports: &mut Vec<Import<'t>>) {
     let (k, f) = (kinds(), fields());
     let loaders = index.module_loaders();

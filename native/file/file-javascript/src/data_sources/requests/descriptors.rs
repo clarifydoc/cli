@@ -166,7 +166,7 @@ fn conditional_requests<'t>(index: &Index<'t>, object: Node<'t>) -> Option<[(Tex
 
 /// The first call behind the declaration of an object that is given the object by its name.
 ///
-// port: src/extractors/plugins/javascript/data-sources.ts#objectHandedTo@c6ef77e84653
+// port: src/extractors/plugins/javascript/data-sources.ts#objectHandedTo@4f5e6c6d08f2
 fn handed_to<'t>(index: &Index<'t>, object: Node<'t>) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
     let declarator = object.parent().filter(|declarator| declarator.is(k.variable_declarator) && is_const(*declarator))?;

@@ -370,7 +370,7 @@ fn result_chain_text<'t>(index: &Index<'t>, value: Option<Node<'t>>, with_names:
 
 /// Adds what each arm of a returned value is. `false` where one is nothing of that.
 ///
-// port: src/extractors/plugins/javascript/functions-classes.ts#resultChains@44740702d500
+// port: src/extractors/plugins/javascript/functions-classes.ts#resultChains@cf3411a601f5
 fn result_chains<'t>(index: &Index<'t>, value: Option<Node<'t>>, into: &mut Vec<Text<'t>>) -> bool {
     let (k, f) = (kinds(), fields());
     let mut value = value;

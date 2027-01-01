@@ -336,7 +336,7 @@ pub fn switch_record_entries<'t>(index: &Index<'t>, declarator: Node<'t>) -> Opt
         (switch, prop_origin(index, switch.child(f.value)))
     } else {
         let [argument] = arguments[..] else { return None };
-        let helper = local_function(index.tree.root(), function.is(k.identifier).then(|| function.text())?)?;
+        let helper = local_function(index, function.is(k.identifier).then(|| function.text())?)?;
         let list = parameter_list(helper)?;
         let only = if list.is(k.identifier) { list } else { list.named_child(0).filter(|_| list.named_child_count() == 1)? };
         let name = if only.is(k.identifier) { only } else { only.child_of(f.pattern, k.identifier).filter(|_| only.is(k.required_parameter))? };
@@ -365,24 +365,34 @@ fn sole_switch(function: Node<'_>) -> Option<Node<'_>> {
 
 /// A function that the file declares at its top by this name.
 ///
-// port: src/extractors/plugins/javascript/dispatch-maps.ts#localFunction@87254d1e04e2
-fn local_function<'t>(root: Node<'t>, name: &str) -> Option<Node<'t>> {
+// port: src/extractors/plugins/javascript/dispatch-maps.ts#localFunction@3529fececc7b
+fn local_function<'t>(index: &Index<'t>, name: &str) -> Option<Node<'t>> {
+    index.functions_at_top().get(name).copied()
+}
+
+/// The first function of each name that the file declares at its top.
+///
+// port: src/extractors/plugins/javascript/dispatch-maps.ts#functionsAtTop@781abeb2aa70
+pub fn functions_at_top<'t>(index: &Index<'t>) -> LookupMap<&'t str, Node<'t>> {
     let (k, f) = (kinds(), fields());
-    for statement in root.named_children() {
+    let mut functions = LookupMap::new();
+    let mut add = |declaration: Node<'t>, function: Node<'t>| {
+        declaration.text_of(f.name).map(|name| *functions.entry(name).or_insert(function));
+    };
+    for statement in index.tree.root().named_children() {
         let exported = statement.named_children().find(|child| child.is_one_of(&[k.function_declaration, k.lexical_declaration]));
         let declaration = exported.filter(|_| statement.is(k.export_statement)).unwrap_or(statement);
-        if declaration.is(k.function_declaration) && declaration.text_of(f.name) == Some(name) {
-            return Some(declaration);
-        }
-        if !declaration.is(k.lexical_declaration) {
-            continue;
-        }
-        let named = declaration.named_children().filter(|child| child.is(k.variable_declarator) && child.text_of(f.name) == Some(name));
-        if let Some(function) = named.filter_map(|declarator| declarator.child(f.value)).find(|value| is_function_expression(*value)) {
-            return Some(function);
+        if declaration.is(k.function_declaration) {
+            add(declaration, declaration);
+        } else if declaration.is(k.lexical_declaration) {
+            for declarator in declaration.named_children().filter(|child| child.is(k.variable_declarator)) {
+                if let Some(function) = declarator.child(f.value).filter(|value| is_function_expression(*value)) {
+                    add(declarator, function);
+                }
+            }
         }
     }
-    None
+    functions
 }
 
 /// The entries of a `switch` whose every arm gives what a call gives, or throws.
@@ -576,7 +586,7 @@ mod tests {
     fn a_function_of_the_file_is_found_by_its_name() {
         let text = "const pick = 1; export const pick = (kind) => { switch (kind) {} }; function goal() { return 1 } export function kick() { switch (a) {} }";
         with_tree(text, |index| {
-            let has_switch = |name| local_function(index.tree.root(), name).map(|function| sole_switch(function).is_some());
+            let has_switch = |name| local_function(index, name).map(|function| sole_switch(function).is_some());
             assert_eq!([has_switch("pick"), has_switch("goal"), has_switch("kick"), has_switch("play")], [Some(true), Some(false), Some(true), None]);
         });
     }

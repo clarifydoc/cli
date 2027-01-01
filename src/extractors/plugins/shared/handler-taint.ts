@@ -160,6 +160,37 @@ function valueOf(node: Node, parts: readonly ValuePart[]): Node[] | null {
   return null;
 }
 
+/**
+ * A node whose text is read piece after piece. Those that are open are kept in a list and not on the stack: a chain of
+ * calls or a sum nests as deep as it is long.
+ */
+class Pieces {
+  readonly left: Iterator<Node, undefined>;
+  private out = "";
+  private begun = false;
+
+  /** `apart`: a space stands between any two. `end`: what is put behind them, the whole then trimmed. */
+  constructor(parts: readonly Node[], private readonly apart: boolean, private readonly end: string | null) {
+    this.left = parts.values();
+  }
+
+  /**
+   * The next piece. Tokens are joined as written, with a space only where two words would fuse (`not name`), so
+   * `request.args` stays one expression. PHP's `$name` is two tokens, `$` and `name`: no space after a bare sigil.
+   */
+  take(piece: string): void {
+    const last = this.out.at(-1) ?? "";
+    const fuse = /[\w$]/.test(last) && /^[\w$]/.test(piece) && !(last === "$" && !/[\w$]/.test(this.out.at(-2) ?? ""));
+    if (this.apart ? this.begun : fuse) this.out += " ";
+    this.begun = true;
+    this.out += piece;
+  }
+
+  text(): string {
+    return this.end === null ? this.out : `${this.out} ${this.end}`.trim();
+  }
+}
+
 type Step = { line: number; note: string };
 
 export type { TaintFacts } from "../../../types/analysis.js";
@@ -688,15 +719,22 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
    * with the arguments of calls that do not propagate taint dropped (their
    * callee, receiver included, is kept).
    */
-  const codeText = (n: Node, stripPartial = false): string => {
+  const codeText = (whole: Node, stripPartial = false): string => {
+    const open: Pieces[] = [];
+    for (let code = pieceOf(whole, stripPartial); ; ) {
+      if (typeof code === "object") open.push(code);
+      else if (open.length === 0) return code;
+      else open.at(-1)!.take(code);
+      const next = open.at(-1)!.left.next();
+      code = next.done ? open.pop()!.text() : pieceOf(next.value, stripPartial);
+    }
+  };
+  /** The {@link codeText} of a node, or the nodes it is put together of. */
+  const pieceOf = (n: Node, stripPartial: boolean): string | Pieces => {
     if (spec.bound?.(n)) return "";
     const parts = spec.valueParts ? valueOf(n, spec.valueParts) : null;
-    if (parts) return parts.map((p) => codeText(p, stripPartial)).join(" ").trim();
-    if (stringTypes.has(n.type)) {
-      const inner = n.namedChildren.filter((c) => interpolations.has(c.type)).map((c) => codeText(c, stripPartial)).join(" ");
-      const reads = spec.stringReads?.(n);
-      return reads ? `${inner} ${reads}`.trim() : inner;
-    }
+    if (parts) return new Pieces(parts, true, "");
+    if (stringTypes.has(n.type)) return new Pieces(n.namedChildren.filter((c) => interpolations.has(c.type)), true, spec.stringReads?.(n) || null);
     if (n.childCount === 0) return n.text;
     // A sanitizer anywhere in an expression cleans what it wraps (`build_sql(int(request.GET["n"]))`);
     // with `stripPartial`, so do the partial ones (what is left is what they did not wrap).
@@ -707,16 +745,7 @@ function taintFunction(fn: Node, params: ReadonlyMap<string, Taint | null>, ctx:
       const carried = helperReturn(call);
       return carried ? `${call.callee} ${carried}` : call.callee;
     }
-    // Tokens joined as written, with a space only where two words would fuse
-    // (`not name`), so `request.args` stays one expression.
-    let out = "";
-    for (const c of n.children) {
-      const part = codeText(c, stripPartial);
-      // PHP's `$name` is two tokens, `$` and `name`: no space after a bare sigil.
-      if (out && part && /[\w$]$/.test(out) && !/(?:^|[^\w$])\$$/.test(out) && /^[\w$]/.test(part)) out += " ";
-      out += part;
-    }
-    return out;
+    return new Pieces(n.children, false, null);
   };
 
   /** Whether `value` is a concatenation led by something the request does not control (`TaintSpec.leadingOperand`). */
@@ -1025,11 +1054,14 @@ function readKey(read: string): string {
 }
 
 /** The identifiers a binding target names (`x`, `a, b`, `{ id, name: n }`, `[first]`). */
-export function boundIdentifiers(node: Node | null): string[] {
-  if (!node) return [];
-  if (node.type === "identifier" || node.type === "shorthand_property_identifier_pattern") return [node.text];
-  if (node.type === "pair_pattern") return boundIdentifiers(node.childForFieldName("value"));
+export function boundIdentifiers(target: Node | null): string[] {
   const out: string[] = [];
-  for (const c of node.namedChildren) out.push(...boundIdentifiers(c));
+  for (const open = [target]; open.length > 0; ) {
+    const node = open.pop();
+    if (!node) continue;
+    if (node.type === "identifier" || node.type === "shorthand_property_identifier_pattern") out.push(node.text);
+    else if (node.type === "pair_pattern") open.push(node.childForFieldName("value"));
+    else for (let i = node.namedChildCount - 1; i >= 0; i--) open.push(node.namedChildren[i]!);
+  }
   return out;
 }

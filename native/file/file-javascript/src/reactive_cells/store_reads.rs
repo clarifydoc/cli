@@ -261,7 +261,7 @@ fn all_below(read: StoreRead<'_>) -> StoreRead<'_> {
     StoreRead { path: whole(&read.path).into(), ..read }
 }
 
-// port: src/extractors/plugins/javascript/store-reads.ts#withStoreWatchers@ec964544765c
+// port: src/extractors/plugins/javascript/store-reads.ts#withStoreWatchers@0aa5ec79c9a8
 pub fn add_store_watchers<'t>(index: &Index<'t>, facts: &mut CellFacts<'t>, template: &[TemplateStatement<'t>]) {
     let (k, f) = (kinds(), fields());
     let text = index.text;

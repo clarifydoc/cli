@@ -193,6 +193,24 @@ function ownConsts(fn: Node): Map<string, Node[]> {
   return out;
 }
 
+/** Per tree, by function node id. */
+const SOLE_DECLARATORS = new WeakMap<Tree, Map<number, Map<string, Node | null>>>();
+
+/** The one declarator of a name in `fn` and the functions inside it; null when none or several declare it. */
+function soleDeclarator(fn: Node, name: string): Node | null {
+  const read = SOLE_DECLARATORS.get(fn.tree) ?? new Map<number, Map<string, Node | null>>();
+  SOLE_DECLARATORS.set(fn.tree, read);
+  let byName = read.get(fn.id);
+  if (!byName) {
+    read.set(fn.id, (byName = new Map()));
+    for (const d of fn.descendantsOfType("variable_declarator")) {
+      const declared = d.childForFieldName("name")?.text;
+      if (declared !== undefined) byName.set(declared, byName.has(declared) ? null : d);
+    }
+  }
+  return byName.get(name) ?? null;
+}
+
 /**
  * The URL a `const` of the enclosing function holds, as written: a template, or a `+` chain of
  * strings and templates (any other piece a `${…}` hole). Null when the function reassigns the
@@ -205,13 +223,11 @@ function localUrl(call: Node, name: string): string | null {
   const value = ownConsts(fn).get(name)?.filter((d) => d.startIndex <= call.startIndex).at(-1)?.childForFieldName("value");
   if (!value) return null;
   const pieces: Node[] = [];
-  const flatten = (n: Node): void => {
-    if (n.type === "binary_expression" && n.childForFieldName("operator")?.text === "+") {
-      flatten(n.childForFieldName("left")!);
-      flatten(n.childForFieldName("right")!);
-    } else pieces.push(n);
-  };
-  flatten(value);
+  for (const open = [value]; open.length > 0; ) {
+    const n = open.pop()!;
+    if (n.type === "binary_expression" && n.childForFieldName("operator")?.text === "+") open.push(n.childForFieldName("right")!, n.childForFieldName("left")!);
+    else pieces.push(n);
+  }
   if (!pieces.some((p) => p.type === "string" || p.type === "template_string")) return null;
   const url = pieces.map((p) => literalArg(p) ?? `\${${p.text.replace(/\s+/g, " ")}}`).join("");
   // A hole naming a plain string `const` of the same function (`const kind = "club"`) is that string.
@@ -229,20 +245,28 @@ function choiceUrls(call: Node, url: string): string[] | null {
   if (!fn) return null;
   const found: Array<{ hole: string; values: string[] }> = [];
   for (const id of new Set([...url.split("?")[0]!.matchAll(/\$\{([A-Za-z_$][\w$]*)\}/g)].map((m) => m[1]!))) {
-    const decls = fn.descendantsOfType("variable_declarator").filter((d) => d?.childForFieldName("name")?.text === id);
-    if (decls.length !== 1) continue;
-    const d = decls[0]!;
+    const d = soleDeclarator(fn, id);
+    if (!d) continue;
     let owner: Node | null = d.parent;
     while (owner && !FUNCTION_NODE.test(owner.type)) owner = owner.parent;
     if (owner?.id !== fn.id || d.startIndex > call.startIndex || d.parent?.firstChild?.type !== "const") continue;
     const values: string[] = [];
-    const arms = (n: Node | null): boolean => {
-      if (!n) return false;
-      if (n.type === "parenthesized_expression") return arms(n.namedChild(0));
-      if (n.type === "ternary_expression") return arms(n.childForFieldName("consequence")) && arms(n.childForFieldName("alternative"));
-      if (n.type === "string" && !values.includes(stripQuotes(n.text))) values.push(stripQuotes(n.text));
-      else if (n.type === "member_expression" && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(n.text)) values.push(`\${${n.text}}`);
-      else if (n.type !== "string") return false;
+    const known = new Set<string>();
+    const add = (value: string): void => {
+      known.add(value);
+      values.push(value);
+    };
+    const arms = (choice: Node): boolean => {
+      for (const open: (Node | null)[] = [choice]; open.length > 0; ) {
+        const n = open.pop();
+        if (!n) return false;
+        if (n.type === "parenthesized_expression") open.push(n.namedChild(0));
+        else if (n.type === "ternary_expression") open.push(n.childForFieldName("alternative"), n.childForFieldName("consequence"));
+        else if (n.type === "string") {
+          if (!known.has(stripQuotes(n.text))) add(stripQuotes(n.text));
+        } else if (n.type === "member_expression" && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(n.text)) add(`\${${n.text}}`);
+        else return false;
+      }
       return true;
     };
     const init = d.childForFieldName("value");
@@ -253,18 +277,12 @@ function choiceUrls(call: Node, url: string): string[] | null {
 
 /** The text of a `const id = "text"` (no substitutions) declared directly in `fn` before `call`, else null. */
 function localString(fn: Node, call: Node, id: string): string | null {
-  let found: string | null = null;
-  let count = 0;
-  for (const d of fn.descendantsOfType("variable_declarator")) {
-    if (!d || d.childForFieldName("name")?.text !== id) continue;
-    count++;
-    const v = d.childForFieldName("value");
-    let owner: Node | null = d.parent;
-    while (owner && !FUNCTION_NODE.test(owner.type)) owner = owner.parent;
-    const plain = v?.type === "string" || (v?.type === "template_string" && !v.text.includes("${"));
-    if (plain && d.startIndex < call.startIndex && owner?.id === fn.id && d.parent?.firstChild?.type === "const") found = stripQuotes(v!.text);
-  }
-  return count === 1 ? found : null;
+  const d = soleDeclarator(fn, id);
+  const v = d?.childForFieldName("value");
+  if (!d || !v || (v.type !== "string" && (v.type !== "template_string" || v.text.includes("${")))) return null;
+  let owner: Node | null = d.parent;
+  while (owner && !FUNCTION_NODE.test(owner.type)) owner = owner.parent;
+  return d.startIndex < call.startIndex && owner?.id === fn.id && d.parent?.firstChild?.type === "const" ? stripQuotes(v.text) : null;
 }
 
 /** A string, or a template as written (its substitutions kept as `${…}` holes); anything else null. */

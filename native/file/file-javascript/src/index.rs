@@ -96,6 +96,7 @@ tables! {
     route_constants: LookupMap<Text<'t>, &'t str> = crate::routes::vue_router::route_constants_of;
     held_functions: Vec<HeldFunction<'t>> = crate::held_functions::held_function_nodes;
     map_names: MapNames<'t> = crate::dispatch_maps::map_names;
+    functions_at_top: LookupMap<&'t str, Node<'t>> = crate::dispatch_maps::functions_at_top;
     contract_objects: Vec<ContractObject<'t>> = crate::contract_handlers::contract_handler_objects;
     cells: CellFacts<'t> = crate::reactive_cells::reactive_cells_of;
     library_factory: bool = crate::library_callbacks::imports_library_factory;

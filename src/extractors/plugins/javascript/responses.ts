@@ -53,8 +53,9 @@ export function responsesOf(params: readonly ParamInfo[], body: Node | null): Ro
     const keys = keysOf(arg);
     out.push({ status, ...(keys ? { keys } : {}) });
   };
-  const visit = (n: Node): void => {
-    if (NESTED_FUNCTIONS.has(n.type)) return;
+  for (const open = [body]; open.length > 0; ) {
+    const n = open.pop()!;
+    if (NESTED_FUNCTIONS.has(n.type)) continue;
     if (n.type === "call_expression") {
       const fn = n.childForFieldName("function");
       const args = n.childForFieldName("arguments")?.namedChildren ?? [];
@@ -78,9 +79,8 @@ export function responsesOf(params: readonly ParamInfo[], body: Node | null): Ro
         }
       }
     }
-    for (const c of n.namedChildren) visit(c);
-  };
-  visit(body);
+    for (let i = n.namedChildCount - 1; i >= 0; i--) open.push(n.namedChildren[i]!);
+  }
   if (out.length === 0) return undefined;
   const seen = new Set<string>();
   return out.filter((r) => {

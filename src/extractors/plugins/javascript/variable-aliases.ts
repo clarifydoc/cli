@@ -246,7 +246,8 @@ function bindSetupReturns(
     for (const stmt of body.namedChildren) if (stmt.type === "return_statement") found = stmt.namedChild(0);
     return found?.type === "parenthesized_expression" ? found.namedChild(0) : found;
   };
-  const visit = (node: Node): void => {
+  for (const open = [root]; open.length > 0; ) {
+    const node = open.pop()!;
     let fn: Node | null = null;
     if (node.type === "method_definition" && node.childForFieldName("name")?.text === "setup") fn = node;
     else if (node.type === "pair" && node.childForFieldName("key")?.text === "setup") {
@@ -277,9 +278,8 @@ function bindSetupReturns(
         }
       }
     }
-    for (const child of node.namedChildren) visit(child);
-  };
-  visit(root);
+    for (let i = node.namedChildCount - 1; i >= 0; i--) open.push(node.namedChildren[i]!);
+  }
 }
 
 /** A module specifier naming project code: relative, or a conventional source alias (`@/`, `~/`, `#/`). */
@@ -306,15 +306,13 @@ const QUERY_RESULT_METHODS: ReadonlySet<string> = new Set(["refetch", "fetchNext
  */
 function queryFactoryOf(call: Node, importMap: ReadonlyMap<string, string>): { name: string; source: string } | undefined {
   const found = new Map<string, string>();
-  const visit = (n: Node, top: boolean): void => {
-    if (n.type === "call_expression" && !top) {
+  for (const n of call.descendantsOfType("call_expression")) {
+    if (n.id !== call.id) {
       const callee = n.childForFieldName("function");
       const source = callee?.type === "identifier" ? importMap.get(callee.text) : undefined;
       if (callee && source && isProjectSource(source)) found.set(callee.text, source);
     }
-    for (const c of n.namedChildren) if (c) visit(c, false);
-  };
-  visit(call, true);
+  }
   if (found.size !== 1) return undefined;
   const [name, source] = [...found][0]!;
   return { name, source };

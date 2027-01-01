@@ -26,6 +26,8 @@ pub fn places<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = usize> +
 }
 
 /// The places of each of these names, for more than a few of them: the text is read once.
+///
+// port: src/extractors/plugins/javascript/mentions.ts#placesOf@703826612a80
 pub fn places_of<'a>(text: &'a str, names: impl IntoIterator<Item = &'a str>) -> LookupMap<&'a str, Vec<usize>> {
     let mut found: LookupMap<&str, Vec<usize>> = LookupMap::new();
     for name in names {

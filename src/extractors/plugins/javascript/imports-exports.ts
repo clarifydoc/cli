@@ -3,7 +3,7 @@ import { ImportExportExtractor } from "../../imports-exports/base.js";
 import type { ImportInfo, ExportInfo, Language } from "../../imports-exports/base.js";
 import { enclosingFunctionNode, FUNCTION_NODE, paramNames, stripQuotes } from "../../shared/node-helpers.js";
 import { spawnImports } from "../shared/process-spawns.js";
-import { escapeRegex } from "../shared/path-utils.js";
+import { placesOf } from "./mentions.js";
 import { ownValue } from "../../shared/own-value.js";
 import { commonJsExport } from "./commonjs-exports.js";
 import { exportedFunction, FUNCTION_EXPRESSIONS, handlerOf, peelTypes, wrappedDefaultName, wrappedFunction } from "./wrapped-functions.js";
@@ -111,20 +111,36 @@ export function markUnusedBindings(sourceText: string, imports: ImportBindings[]
   // Each statement found by its own text from the start of its row: rows are lines in any encoding.
   const lineStarts = [0];
   for (let i = 0; i < sourceText.length; i++) if (sourceText.charCodeAt(i) === 10) lineStarts.push(i + 1);
-  let text = sourceText;
+  const blank = new Uint8Array(sourceText.length);
   for (const b of imports) {
-    const at = text.indexOf(b.text, lineStarts[b.row] ?? 0);
-    if (at >= 0) text = text.slice(0, at) + b.text.replace(/[^\n]/g, " ") + text.slice(at + b.text.length);
+    // The same statement twice on a line: the second one is the next that is not blanked yet.
+    let at = sourceText.indexOf(b.text, lineStarts[b.row] ?? 0);
+    while (at >= 0 && (blank[at] || blank[at + b.text.length - 1])) at = sourceText.indexOf(b.text, at + 1);
+    if (at >= 0) blank.fill(1, at, at + b.text.length);
   }
+  const text = blanked(sourceText, blank);
   const hasJsx = /<\/|\/>/.test(text);
   const pragma = /@jsx(?:Frag)?\s+([\w$.]+)/.exec(sourceText)?.[1]?.split(".")[0];
+  const places = placesOf(text, imports.flatMap((b) => b.names));
+  const isMember = (at: number): boolean => text[at - 1] === "." && text[at - 2] !== ".";
   for (const b of imports) {
     const unused = b.names.filter((name) => {
       if ((name === "React" && hasJsx) || name === pragma) return false;
-      const escaped = escapeRegex(name);
-      return !new RegExp(`(?<![\\w$])(?<!(?<!\\.)\\.)${escaped}(?![\\w$])`).test(text);
+      return places.get(name)!.every(isMember);
     });
     if (unused.length) b.info.unused = unused;
+  }
+}
+
+/** A text with the signs that `blank` marks as spaces; the line breaks stay. */
+function blanked(text: string, blank: Uint8Array): string {
+  let out = "";
+  for (let at = blank.indexOf(1), from = 0; ; at = blank.indexOf(1, from)) {
+    if (at < 0) return out + text.slice(from);
+    const open = blank.indexOf(0, at);
+    const end = open < 0 ? text.length : open;
+    out += text.slice(from, at) + text.slice(at, end).replace(/[^\n]/g, " ");
+    from = end;
   }
 }
 
@@ -246,31 +262,36 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
    * function binds to it (`const { kickOff } = require("./match")`, kept in `bound`) are that function's alone
    * (`ImportInfo.scope`), so each such statement is a row of its own.
    */
-  private collectNestedRequires(node: Node, imports: ImportInfo[], seen: Map<string, boolean>, fn: Node | null, bound: ImportInfo[]): void {
-    const inFunction = fn !== null;
-    const own = fn && node.type === "variable_declarator" ? localRequireBinding(node) : null;
-    if (own) {
-      if (!seen.has(own.source)) seen.set(own.source, false);
-      const { source, specifiers, isDefault, aliases } = own;
-      const info: ImportInfo = { source, specifiers, isDefault, isNamespace: false, isType: false, line: node.startPosition.row + 1, commonJs: true, dynamic: true, scope: bindingScope(node, fn!) };
-      if (Object.keys(aliases).length > 0) info.aliases = aliases;
-      imports.push(info);
-      bound.push(info);
-      // A default of the pattern may load another module (`const { kickOff = require("./training").kickOff } = require("./match")`).
-      const pattern = node.childForFieldName("name");
-      if (pattern) this.collectNestedRequires(pattern, imports, seen, fn, bound);
-      return;
-    }
-    const source = requiredSource(node);
-    if (source !== null) {
-      const known = seen.get(source);
-      if (known === undefined || (!known && !inFunction)) {
-        seen.set(source, !inFunction);
-        imports.push({ source, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: node.startPosition.row + 1, commonJs: true, ...(inFunction ? { dynamic: true as const } : {}) });
+  private collectNestedRequires(root: Node, imports: ImportInfo[], seen: Map<string, boolean>, outer: Node | null, bound: ImportInfo[]): void {
+    // Each node with the function it stands in.
+    const open: [Node, Node | null][] = [[root, outer]];
+    for (let next = open.pop(); next; next = open.pop()) {
+      const [node, fn] = next;
+      const inFunction = fn !== null;
+      const own = fn && node.type === "variable_declarator" ? localRequireBinding(node) : null;
+      if (own) {
+        if (!seen.has(own.source)) seen.set(own.source, false);
+        const { source, specifiers, isDefault, aliases } = own;
+        const info: ImportInfo = { source, specifiers, isDefault, isNamespace: false, isType: false, line: node.startPosition.row + 1, commonJs: true, dynamic: true, scope: bindingScope(node, fn!) };
+        if (Object.keys(aliases).length > 0) info.aliases = aliases;
+        imports.push(info);
+        bound.push(info);
+        // A default of the pattern may load another module (`const { kickOff = require("./training").kickOff } = require("./match")`).
+        const pattern = node.childForFieldName("name");
+        if (pattern) open.push([pattern, fn]);
+        continue;
       }
+      const source = requiredSource(node);
+      if (source !== null) {
+        const known = seen.get(source);
+        if (known === undefined || (!known && !inFunction)) {
+          seen.set(source, !inFunction);
+          imports.push({ source, specifiers: [], isDefault: false, isNamespace: false, isType: false, line: node.startPosition.row + 1, commonJs: true, ...(inFunction ? { dynamic: true as const } : {}) });
+        }
+      }
+      const inner = FUNCTION_NODE.test(node.type) ? node : fn;
+      for (let i = node.namedChildCount - 1; i >= 0; i--) open.push([node.namedChildren[i]!, inner]);
     }
-    const inner = FUNCTION_NODE.test(node.type) ? node : fn;
-    for (const child of node.namedChildren) this.collectNestedRequires(child, imports, seen, inner, bound);
   }
 
   /**
@@ -298,12 +319,13 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
   }
 
   /**
-   * Recursively collect every dynamic `import("module")` call in the subtree, and each place a module loader's
+   * Collect every dynamic `import("module")` call in the subtree, and each place a module loader's
    * result is bound (`const club = await loadClub()`, `loadClub().then((club) => …)`: `loaders`, the file's
    * `moduleLoaders`) — the module under that name, as `const club = await import("./club")` binds it.
    */
-  private collectDynamicImports(node: Node, imports: ImportInfo[], loaders: ReadonlyMap<string, string> = moduleLoaders(node.tree.rootNode)): void {
-    if (node.type === "call_expression") {
+  private collectDynamicImports(root: Node, imports: ImportInfo[]): void {
+    const loaders = moduleLoaders(root.tree.rootNode);
+    for (const node of root.descendantsOfType("call_expression")) {
       const callee = node.childForFieldName("function");
       const loaded = loaders.size > 0 && callee?.type === "identifier" ? loaders.get(callee.text) : undefined;
       const names = loaded !== undefined ? loaderBindings(node) : null;
@@ -341,7 +363,6 @@ export class JavaScriptImportExportExtractor extends ImportExportExtractor {
         }
       }
     }
-    for (const child of node.children) this.collectDynamicImports(child, imports, loaders);
   }
 
   private parseImportStatement(node: Node): ImportInfo {

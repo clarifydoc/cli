@@ -33,7 +33,7 @@ const MAX_ENTRIES: usize = 40;
 // port: src/extractors/plugins/javascript/vuex-factories.ts#MAX_SHAPES_SIZE@f1949b86a0c5
 const MAX_SHAPES_SIZE: usize = 24_000;
 
-// port: src/extractors/plugins/javascript/vuex-factories.ts#extractStoreShapes@c1f74127e442
+// port: src/extractors/plugins/javascript/vuex-factories.ts#extractStoreShapes@b140542fdfaf
 pub fn extract_store_shapes<'t>(index: &Index<'t>) -> Option<StoreShapes<'t>> {
     let is_component = js_regex!(r"\.(?:vue|svelte|jsx|tsx)$").test(index.file.path);
     if is_component || !js_regex!(r"\bexport\b|module\.exports").test(index.text) {
@@ -324,7 +324,7 @@ fn has_object(call: Node<'_>) -> bool {
 
 /// The names that a pattern takes out of an expression: `{ API, actions: own, type = 'club' } = options`.
 ///
-// port: src/extractors/plugins/javascript/vuex-factories.ts#bindPattern@3823cf179974
+// port: src/extractors/plugins/javascript/vuex-factories.ts#bindPattern@794cacfd60c5
 fn bind_pattern<'t>(pattern: Node<'t>, of: Shape<'t>, locals: &mut Keyed<'t, Option<Shape<'t>>>) {
     let (k, f, of) = (kinds(), fields(), Rc::new(of));
     for part in pattern.named_children() {

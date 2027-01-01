@@ -65,6 +65,7 @@
   "src/extractors/plugins/javascript/html-escapes.ts:cut:body.slice(j + 1, j + 200)": "a window a pattern reads: what is kept of it is a name or a place inside it, never its end",
   "src/extractors/plugins/javascript/html-escapes.ts:cut:source.slice(j + 1, j + 200)": "a window a pattern reads: what is kept of it is a name or a place inside it, never its end",
   "src/extractors/plugins/javascript/routes/express-mounted-routers.ts:cut:inlineCallbacks(args).slice(0, CALLBACK_CAP)": "a list",
+  "src/extractors/plugins/javascript/vuex-factories.ts:json:JSON.parse(written)": "what this engine wrote, one statement before",
   "src/extractors/plugins/javascript/template-scopes.ts:cut:flat.slice(to, to + 80)": "a window a pattern reads: what is kept of it is a name or a place inside it, never its end",
   "src/extractors/plugins/openapi/asyncapi.ts:cut:rawSource.slice(0, 8192)": "the head of a file, only tested for a mark",
   "src/extractors/plugins/openapi/meta.ts:cut:rawSource.slice(0, 8192)": "the head of a file, only tested for a mark",

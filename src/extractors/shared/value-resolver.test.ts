@@ -149,3 +149,31 @@ describe("toAppRelativeUrl", () => {
     expect(toAppRelativeUrl("/api/{env:REGION}/x")).toEqual({ url: "/api/{env:REGION}/x" });
   });
 });
+
+describe("a value of more parts than are looked at", () => {
+  const LIMIT = 1 << 20;
+  const parts = (count: number): ValueExpr[] => Array.from({ length: count }, () => lit("a"));
+
+  it("is unknown, and one of as many parts is not", () => {
+    // The sum itself is a part too.
+    expect(foldValue(concat(...parts(0)), new Map()).text).toBe("");
+    expect(foldValue({ kind: "concat", parts: parts(LIMIT - 2) }, new Map()).text).toHaveLength(LIMIT - 2);
+    expect(foldValue({ kind: "concat", parts: parts(LIMIT - 1) }, new Map()).text).toHaveLength(LIMIT - 1);
+    expect(foldValue({ kind: "concat", parts: parts(LIMIT) }, new Map()).text).toBeNull();
+  });
+
+  it("is given up where a name stands for itself many times over: `a = a ?? a ?? a`", () => {
+    let asked = 0;
+    class Names extends Map<string, ValueExpr> {
+      override get(name: string): ValueExpr | undefined {
+        if (++asked > 2 * LIMIT) throw new Error("asked too often");
+        return super.get(name);
+      }
+    }
+    for (const count of [3, 12]) {
+      asked = 0;
+      const names = new Names([["a", { kind: "coalesce", parts: Array.from({ length: count }, () => ref("a")) }]]);
+      expect(foldValue(ref("a"), names).text).toBe("{}");
+    }
+  });
+});

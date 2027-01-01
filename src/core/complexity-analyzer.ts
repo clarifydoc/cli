@@ -148,7 +148,10 @@ export function findBodyNode(
   let best: TSNode | null = null;
   let bestSpan = -1;
 
-  function walk(n: TSNode, nStart: number, nEnd: number) {
+  for (const open = [root]; open.length > 0; ) {
+    const n = open.pop()!;
+    const nStart = n.startPosition.row + 1;
+    const nEnd = endRow(n) + 1;
     if (nStart >= startLine && nEnd <= endLine) {
       if (nEnd - nStart > bestSpan) {
         best = n;
@@ -156,7 +159,7 @@ export function findBodyNode(
       }
       // Everything below lies inside the range too, in no more lines, so none can beat (`>`) this node: the whole
       // body of the function is not walked.
-      return;
+      continue;
     }
 
     // Siblings are in source order and never overlap, so their end rows do not decrease and their start rows do not
@@ -170,15 +173,11 @@ export function findBodyNode(
       if (endRow(kids[mid]!) + 1 >= startLine) hi = mid;
       else lo = mid + 1;
     }
-    for (let i = lo; i < kids.length; i++) {
-      const child = kids[i]!;
-      const cStart = child.startPosition.row + 1;
-      if (cStart > endLine) break;
-      walk(child, cStart, endRow(child) + 1);
-    }
+    let end = lo;
+    while (end < kids.length && kids[end]!.startPosition.row + 1 <= endLine) end++;
+    while (end > lo) open.push(kids[--end]!);
   }
 
-  walk(root, root.startPosition.row + 1, endRow(root) + 1);
   return best;
 }
 

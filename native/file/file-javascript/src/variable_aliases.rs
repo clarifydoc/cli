@@ -234,7 +234,7 @@ impl<'t> Reader<'_, 't> {
     /// The one function of the project that is called in the arguments of a query, and its module:
     /// `useQuery(computed(() => squadQuery(page.value)))`.
     ///
-    // port: src/extractors/plugins/javascript/variable-aliases.ts#queryFactoryOf@38e0e9a73b73
+    // port: src/extractors/plugins/javascript/variable-aliases.ts#queryFactoryOf@613b7b80a09b
     fn query_factory_of(&self, query: Node<'t>) -> Option<(Text<'t>, Text<'t>)> {
         let calls = self.index.below(query, kinds().call_expression).filter(|call| *call != query);
         let called = calls.filter_map(|call| call.child_of(fields().function, kinds().identifier)).map(Node::text);
@@ -305,7 +305,7 @@ fn props_locals<'t>(index: &Index<'t>) -> Vec<&'t str> {
 /// `this.session.save()`. The names in the returned object are bound as `this.<name>` too, and one that is given a member of
 /// something (`{ reset: session.clear }`) as that member.
 ///
-// port: src/extractors/plugins/javascript/variable-aliases.ts#bindSetupReturns@6d7a8e70c144
+// port: src/extractors/plugins/javascript/variable-aliases.ts#bindSetupReturns@1009631f6e96
 fn bind_setup_returns<'t>(index: &Index<'t>, bindings: &mut Bindings<'t>) {
     let (k, f) = (kinds(), fields());
     if !js_regex!(r"\bsetup\b").test(index.text) {

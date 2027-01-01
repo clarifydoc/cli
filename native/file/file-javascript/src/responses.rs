@@ -21,7 +21,7 @@ use crate::syntax::{fields, kinds, Steps};
 /// The answer is the second parameter (Express, Koa, Fastify), or the first one where that is the context of Hono. What a
 /// function or a class that is declared in the body does is not read.
 ///
-// port: src/extractors/plugins/javascript/responses.ts#responsesOf@b68d715c75b6
+// port: src/extractors/plugins/javascript/responses.ts#responsesOf@51ce49103de7
 // port: src/extractors/plugins/javascript/responses.ts#RESPONSE_PARAM@3db27d3861c0
 // port: src/extractors/plugins/javascript/responses.ts#CONTEXT_PARAM@c8a2b47f922d
 // port: src/extractors/plugins/javascript/responses.ts#NESTED_FUNCTIONS@0d2dafd253aa

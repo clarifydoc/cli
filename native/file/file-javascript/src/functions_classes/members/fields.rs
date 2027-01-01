@@ -166,7 +166,7 @@ fn made<'t>(field: Text<'t>, of: Option<Text<'t>>, qualifier: Option<Text<'t>>) 
 /// the constructor gave a type has the type that all such values agree on. One that the constructor sets from something unknown has
 /// none; that a method sets it to `null` or to something unknown says nothing.
 ///
-// port: src/extractors/plugins/javascript/functions-classes.ts#methodAssignedTypes@e17ed784eef4
+// port: src/extractors/plugins/javascript/functions-classes.ts#methodAssignedTypes@f947536eff03
 // port: src/extractors/plugins/javascript/functions-classes.ts#OWN_THIS_SCOPES@842b91c1520d
 pub fn method_assigned_types<'t>(index: &Index<'t>, bodies: &[Node<'t>], constructor: Option<Node<'t>>, properties: &mut Vec<Property<'t>>) {
     let k = kinds();

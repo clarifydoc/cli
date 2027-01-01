@@ -27,6 +27,9 @@ const MOST_INLINE: u32 = 4;
 /// How many arguments are followed, one from the other.
 const MOST_FOLLOWED: u32 = 200;
 
+/// How many stored values of signals are read for one address: signals set from each other have a way for each order of them.
+const MOST_STORED: u32 = 4096;
+
 /// An argument that is being read.
 struct Followed<'a> {
     node: usize,
@@ -129,7 +132,7 @@ impl<'a, 't> Urls<'a, 't> {
 
     /// The address that a node stands for where a request takes one. Nothing for one that leads back to itself.
     ///
-    // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.resolveUrlArg@a54e7cf97a77
+    // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.resolveUrlArg@8c956564e6e5
     pub fn resolve(self, node: Node<'t>) -> Option<ResolvedUrl<'t>> {
         let k = kinds();
         let node = unwrap_parenthesized(node)?;
@@ -140,6 +143,9 @@ impl<'a, 't> Urls<'a, 't> {
         let depth = self.from.map_or(0, |followed| followed.depth + 1);
         if depth > MOST_FOLLOWED || around.any(|followed| (followed.node, followed.inline) == (node.index(), self.inline)) {
             return None;
+        }
+        if self.from.is_none() {
+            self.index.request_facts().stored_left.set(MOST_STORED);
         }
         let followed = Followed { node: node.index(), inline: self.inline, depth, from: self.from };
         Urls { from: Some(&followed), ..self }.read(node)
@@ -291,7 +297,7 @@ impl<'a, 't> Urls<'a, 't> {
 
     /// What is stored in a signal of Angular that is read: `this.preview()`.
     ///
-    // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.signalValue@6aab9e4991f4
+    // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.signalValue@fb425dfd3676
     // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.signalValueReadsItself@cd0871bdcfe2
     fn signal_value(self, read: Node<'t>) -> Option<ResolvedUrl<'t>> {
         let (k, f) = (kinds(), fields());
@@ -312,6 +318,8 @@ impl<'a, 't> Urls<'a, 't> {
         let calls = index.request_facts().signal_calls(index, name).iter();
         let calls = calls.filter(|call| call.text_of(f.function).is_some_and(|callee| without_space(callee) == set));
         let values = calls.filter_map(|call| first_given(*call)).filter(|value| !without_space(value.text()).contains(&reads));
+        let left = &index.request_facts().stored_left;
+        let values = values.take_while(|_| left.get() > 0).inspect(|_| left.set(left.get() - 1));
         let urls = each_once(values.filter_map(|value| self.resolve(value)).flat_map(all_of));
         first_of(urls, false)
     }
@@ -444,7 +452,7 @@ impl<'a, 't> Urls<'a, 't> {
 
     /// What `+` puts together. Nothing where no piece is a text or a call: that is a sum of numbers.
     ///
-    // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.concatUrl@8fbe15cfa3c9
+    // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.concatUrl@63c7473e80e7
     fn of_sum(self, sum: Node<'t>) -> Option<Text<'t>> {
         let (k, f, index) = (kinds(), fields(), self.index);
         let mut pieces = Vec::new();
@@ -488,7 +496,7 @@ impl<'a, 't> Urls<'a, 't> {
 
     /// The addresses that a value of a request can be.
     ///
-    // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.urlsOf@d19016ea34b2
+    // port: src/extractors/plugins/javascript/data-sources.ts#JavaScriptDataSourceExtractor.urlsOf@0a32c7e9fb08
     pub fn urls_of(self, value: Node<'t>, members: bool) -> Vec<Text<'t>> {
         let (k, f) = (kinds(), fields());
         let mut urls = Vec::new();

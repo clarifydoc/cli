@@ -1,6 +1,6 @@
 //! What is asked of a whole file by its requests, each answered when it is first asked for.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use file_tree::Node;
 use js_regex::js_regex;
@@ -47,6 +47,8 @@ pub struct RequestFacts<'t> {
     said: OnceCell<Said>,
     handed: OnceCell<LookupMap<&'t str, Vec<Node<'t>>>>,
     signals: OnceCell<LookupMap<&'t str, Vec<Node<'t>>>>,
+    /// How many more stored values of signals are read for the address at hand.
+    pub stored_left: Cell<u32>,
     triggers: OnceCell<LookupMap<&'t str, Vec<Trigger<'t>>>>,
     resources: OnceCell<LookupSet<&'t str>>,
     instances: OnceCell<LookupSet<&'t str>>,

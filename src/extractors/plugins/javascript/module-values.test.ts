@@ -69,3 +69,23 @@ export const REPORTS: Record<ReportKey, ReportConfig> = {
     });
   });
 });
+
+describe("module values that name each other", () => {
+  it("are each put together once, whatever they grow to", async () => {
+    const holes = (name: string, count: number): string => ("${" + name + "}").repeat(count);
+    const itself = await valuesOf(`const a = \`/${holes("a", 70)}\`;`);
+    expect(Object.keys(itself)).toEqual(["a"]);
+    const both = await valuesOf(`const a = \`/${holes("b", 70)}\`;\nconst b = \`/${holes("a", 70)}\`;`);
+    expect(Object.keys(both)).toEqual(["a", "b"]);
+  });
+
+  it("are filled up to 32 MB in all, the last of them with a hole left", async () => {
+    // `b` takes 64 texts of 256 signs, `c` and `d` 64 and 29 of those, `e` the rest.
+    const file = (last: number): string =>
+      [`const a = '/${"x".repeat(254)}é';`, ...[["b", "a", 64], ["c", "b", 64], ["d", "c", 29], ["e", "b", last]].map(([name, of, count]) => `const ${name} = \`${`\${${of}}`.repeat(count as number)}\`;`)].join("\n");
+    const filled = async (last: number) => (await valuesOf(file(last)))["e"]!;
+    expect((await filled(60)).includes("${")).toBe(false);
+    expect((await filled(61)).includes("${")).toBe(false);
+    expect((await filled(62)).endsWith("é${b}")).toBe(true);
+  });
+});

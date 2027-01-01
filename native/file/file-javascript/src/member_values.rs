@@ -120,7 +120,7 @@ pub fn block_declarations<'t>(index: &Index<'t>) -> BlockDeclarations<'t> {
 
 /// Whether the file declares a function of this name where the site sees it.
 ///
-// port: src/extractors/plugins/javascript/member-values.ts#declaresFunction@9c0fe2b2c0c0
+// port: src/extractors/plugins/javascript/member-values.ts#declaresFunction@3cabb1810123
 fn declares_function<'t>(index: &Index<'t>, site: Node<'t>, name: &'t str) -> bool {
     if map_declarator(index, site, name).is_some() {
         return names_function(index, site, name);
@@ -131,7 +131,7 @@ fn declares_function<'t>(index: &Index<'t>, site: Node<'t>, name: &'t str) -> bo
 
 /// What binds a name that the site sees: in a block around it, or at the top of the file.
 ///
-// port: src/extractors/plugins/javascript/member-values.ts#mapDeclarator@8c02d0a568c5
+// port: src/extractors/plugins/javascript/member-values.ts#mapDeclarator@beecbb259a24
 fn map_declarator<'t>(index: &Index<'t>, site: Node<'t>, name: &str) -> Option<Node<'t>> {
     let values = &index.block_declarations().values;
     site.around().filter(|around| is_block(*around)).find_map(|block| values.get(&(block.index(), name)).copied())

@@ -218,7 +218,7 @@ impl<'t> Reader<'_, 't> {
     /// The address that a constant of the function around a call holds, as it is written: a template, or a sum with a string or
     /// a template in it, whose other parts are holes.
     ///
-    // port: src/extractors/plugins/javascript/path-arg-calls.ts#localUrl@08db6c0b84ab
+    // port: src/extractors/plugins/javascript/path-arg-calls.ts#localUrl@b77545304a33
     fn local_url(&self, call: Node<'t>, name: &'t str) -> Option<Text<'t>> {
         let function = enclosing_function_node(call)?;
         let declared = self.declared().constants.get(&(function.index(), name))?;
@@ -249,7 +249,7 @@ impl<'t> Reader<'_, 't> {
 
     /// The text of such a constant.
     ///
-    // port: src/extractors/plugins/javascript/path-arg-calls.ts#localString@c0b4b7fe3ab5
+    // port: src/extractors/plugins/javascript/path-arg-calls.ts#localString@c759deefe6a7
     fn local_string(&self, function: Node<'t>, call: Node<'t>, name: &str) -> Option<&'t str> {
         let value = self.constant(function, call, name)?;
         let is_plain = value.is(kinds().string) || (value.is(kinds().template_string) && !value.text().contains("${"));
@@ -259,7 +259,7 @@ impl<'t> Reader<'_, 't> {
     /// The addresses that an address with one open hole stands for, where the hole is a constant that a condition gives one of
     /// several texts or members: `const kind = isHome ? Kind.Club : "player"`. What stands behind a `?` picks no route.
     ///
-    // port: src/extractors/plugins/javascript/path-arg-calls.ts#choiceUrls@559b80ab98cd
+    // port: src/extractors/plugins/javascript/path-arg-calls.ts#choiceUrls@4b559d6a4e79
     fn choices(&self, call: Node<'t>, url: &str) -> Option<Vec<Text<'t>>> {
         let function = enclosing_function_node(call)?;
         let path = url.split('?').next().unwrap_or_default();

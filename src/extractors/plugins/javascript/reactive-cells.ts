@@ -538,11 +538,12 @@ function read(tree: Tree, text: string, template: readonly TemplateStatement[]):
       out.add(cellPath(c.key, path) + (deep ? "*" : ""));
       for (const r of c.reads ?? []) out.add(r);
     };
-    const visit = (n: Node): void => {
+    for (const open = [expr]; open.length > 0; ) {
+      const n = open.pop()!;
       if (n.type === "call_expression") {
         const callee = n.childForFieldName("function");
         // `untracked(() => this.club())` reads without tracking.
-        if (callee?.type === "identifier" && callee.text === "untracked") return;
+        if (callee?.type === "identifier" && callee.text === "untracked") continue;
         // `this.clubId()`: a signal read.
         if (cls && callee?.type === "member_expression" && callee.childForFieldName("object")?.type === "this") {
           const f = field(cls, callee.childForFieldName("property")?.text ?? "");
@@ -560,9 +561,8 @@ function read(tree: Tree, text: string, template: readonly TemplateStatement[]):
         else if (c && c.kind === "route" && (path[0] === "query" || path[0] === "params")) add(c, path, read.deep);
         else if (c && (c.kind === "state" || c.kind === "derived")) add(c);
       }
-      for (const ch of n.namedChildren) if (ch) visit(ch);
-    };
-    visit(expr);
+      for (let i = n.namedChildCount - 1; i >= 0; i--) open.push(n.namedChildren[i]!);
+    }
     return out;
   };
   // A watcher's source: a cell itself (`watch(query, …)`), an array of them, or a getter reading them.

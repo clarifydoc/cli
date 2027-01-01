@@ -19,7 +19,6 @@ mod type_kinds {
 
 /// Types that have the members of what they are given. `Partial` is none of them: its members need not be there.
 ///
-// port: src/extractors/plugins/javascript/expected-response.ts#PARTIAL@8c3f2ec6b359
 // port: src/extractors/plugins/javascript/expected-response.ts#UNWRAP@919e1e7145e6
 const UNWRAPPED: [&str; 5] = ["Readonly", "Required", "NonNullable", "Awaited", "Promise"];
 
@@ -64,6 +63,7 @@ fn required_of_body(body: Node<'_>) -> Vec<&str> {
 /// The same of a type that is written somewhere, by its name in this file.
 ///
 // port: src/extractors/plugins/javascript/expected-response.ts#requiredOfType@9b04135f435c
+// port: src/extractors/plugins/javascript/expected-response.ts#PARTIAL@8c3f2ec6b359
 fn required_of_type<'t>(index: &Index<'t>, written: Node<'t>) -> Vec<&'t str> {
     let (k, f, own) = (kinds(), fields(), type_kinds::kinds());
     let mut written = Some(written);

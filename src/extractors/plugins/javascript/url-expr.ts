@@ -17,57 +17,88 @@ import { stripQuotes } from "../../shared/node-helpers.js";
  * data-sources.ts), so the outer holes stay readable for the route join.
  */
 export function renderUrlExpr(node: Node | null): string | null {
-  let n = node;
-  while (n && (n.type === "parenthesized_expression" || n.type === "as_expression" || n.type === "satisfies_expression" || n.type === "non_null_expression")) {
-    n = n.namedChild(0);
+  // A sum of many parts is as deep as it is long, so what is left to read waits in a list.
+  const steps: Step[] = [{ read: node }];
+  const parts: Part[] = [];
+  while (steps.length > 0) {
+    const step = steps.pop()!;
+    if ("read" in step) {
+      const part = readPart(step.read, steps);
+      if (part) parts.push(part);
+    } else if ("text" in step) parts.push({ text: step.text, literal: false });
+    else if (step.join === "wrapped") parts.push({ text: parts.pop()!.text, literal: false });
+    else if (step.join === "sum") {
+      const right = parts.pop()!;
+      parts.push(sum(parts.pop()!, right));
+    } else {
+      const pieces = parts.splice(parts.length - step.join);
+      parts.push({ text: pieces.some((p) => p.text === null) ? null : pieces.map((p) => p.text).join(""), literal: true });
+    }
   }
-  if (!n) return null;
-  switch (n.type) {
+  return parts[0]!.text;
+}
+
+/** What an expression gives: its text, and whether a string stands in the sum itself. */
+interface Part {
+  text: string | null;
+  literal: boolean;
+}
+
+/** An expression to read, a text, or how to join the parts before: what stands in parentheses, a sum, so many pieces of a template. */
+type Step = { read: Node | null } | { text: string } | { join: "wrapped" | "sum" | number };
+
+const NO_PART: Part = { text: null, literal: false };
+
+/** The part an expression is; null when it is put together from the steps added. */
+function readPart(node: Node | null, steps: Step[]): Part | null {
+  if (!node) return NO_PART;
+  switch (node.type) {
+    case "parenthesized_expression":
+    case "as_expression":
+    case "satisfies_expression":
+    case "non_null_expression":
+      steps.push({ join: "wrapped" }, { read: node.namedChild(0) });
+      return null;
     case "string":
-      return stripQuotes(n.text);
+      return { text: stripQuotes(node.text), literal: true };
     case "template_string": {
-      let out = "";
-      for (const part of n.children) {
+      const pieces: Step[] = [];
+      for (const part of node.children) {
         if (part.type === "`") continue;
         if (part.type !== "template_substitution") {
-          out += part.text;
+          pieces.push({ text: part.text });
           continue;
         }
         // A nested template (or string) in the hole is spliced in place so outer
         // holes stay readable: `` `/api/${`clubs/${id}`}` `` → `/api/clubs/${id}`.
         const inner = part.namedChild(0);
-        if (inner?.type === "template_string" || inner?.type === "string") {
-          const nested = renderUrlExpr(inner);
-          if (nested === null) return null;
-          out += nested;
-        } else {
-          out += `\${${inner?.text ?? ""}}`;
-        }
+        pieces.push(inner?.type === "template_string" || inner?.type === "string" ? { read: inner } : { text: `\${${inner?.text ?? ""}}` });
       }
-      return out;
+      steps.push({ join: pieces.length });
+      for (const piece of pieces.reverse()) steps.push(piece);
+      return null;
     }
     case "identifier":
     case "member_expression":
-      return `\${${n.text.replace(/\s+/g, "")}}`;
+      return { text: `\${${node.text.replace(/\s+/g, "")}}`, literal: false };
     case "binary_expression": {
-      const op = n.childForFieldName("operator")?.text;
-      const left = n.childForFieldName("left");
-      const right = n.childForFieldName("right");
+      const op = node.childForFieldName("operator")?.text;
+      const right = node.childForFieldName("right");
       // The env-default idiom: `import.meta.env.X ?? '/path'` is `/path` in source.
-      if (op === "??" || op === "||") return right?.type === "string" ? stripQuotes(right.text) : null;
-      if (op !== "+") return null;
-      const l = renderUrlExpr(left);
-      const r = renderUrlExpr(right);
-      if (l === null || r === null) return null;
-      // `a + b` is a URL only when some piece is literal text.
-      return /\$\{[^}]*\}$/.test(l) && /^\$\{[^}]*\}/.test(r) && !hasLiteral(left!) && !hasLiteral(right!) ? null : l + r;
+      if (op === "??" || op === "||") return right?.type === "string" ? { text: stripQuotes(right.text), literal: true } : NO_PART;
+      if (op !== "+") return NO_PART;
+      steps.push({ join: "sum" }, { read: right }, { read: node.childForFieldName("left") });
+      return null;
     }
     default:
-      return null;
+      return NO_PART;
   }
 }
 
-function hasLiteral(n: Node): boolean {
-  if (n.type === "string" || n.type === "template_string") return true;
-  return n.type === "binary_expression" && (hasLiteral(n.childForFieldName("left")!) || hasLiteral(n.childForFieldName("right")!));
+/** `a + b` is a URL only when some piece is literal text. */
+function sum(left: Part, right: Part): Part {
+  const literal = left.literal || right.literal;
+  const [l, r] = [left.text, right.text];
+  if (l === null || r === null) return { text: null, literal };
+  return { text: !literal && /\$\{[^}]*\}$/.test(l) && /^\$\{[^}]*\}/.test(r) ? null : l + r, literal };
 }

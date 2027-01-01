@@ -29,7 +29,7 @@ import { extractCalls } from "../../shared/call-graph.js";
 import { codeText, enclosingFunctionNode, literalString as sharedLiteralString, stripQuotes, unwrapExpression } from "../../shared/node-helpers.js";
 import { escapeRegex } from "../shared/path-utils.js";
 import { foldValue, toAppRelativeUrl } from "../../shared/value-resolver.js";
-import { astToValueExpr, buildScope } from "./value-capture.js";
+import { astToValueExpr, buildScope, unparenthesized } from "./value-capture.js";
 import { npmPackages } from "./packages.js";
 import { extractGqlOperationCalls } from "../shared/graphql-operations.js";
 import { GENERATED_CLIENT_MARKER, generatedClientCall } from "./generated-clients.js";
@@ -42,6 +42,12 @@ import { wholeText } from "../../../core/cut-text.js";
 import { ownValue } from "../../shared/own-value.js";
 import { unionMembers } from "./type-aliases.js";
 import { SKIP, walkNamedNodes } from "../../shared/tree-walk.js";
+
+/** How many URL arguments are followed, one from the other. */
+const MOST_FOLLOWED = 200;
+
+/** How many stored values of signals are read for one URL: signals set from each other have a way for each order of them. */
+const MOST_STORED = 4096;
 
 /** A resolved api-call URL: the app-relative path plus recovered provenance. */
 interface ResolvedUrl {
@@ -1162,13 +1168,12 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
     if ((read.childForFieldName("arguments")?.namedChildCount ?? 1) !== 0) return null;
     const name = fn.childForFieldName("property")?.text ?? "";
     if (!new RegExp(String.raw`\b${name}\s*=\s*signal\s*[<(]`).test(this.sourceText)) return null;
-    let root: Node = read;
-    while (root.parent) root = root.parent;
     const urls: string[] = [];
-    for (const call of root.descendantsOfType("call_expression")) {
-      if (call?.childForFieldName("function")?.text.replace(/\s+/g, "") !== `this.${name}.set`) continue;
-      const value = call.childForFieldName("arguments")?.namedChildren[0];
-      const url = value && !this.signalValueReadsItself(value, name) ? this.resolveUrlArg(value) : null;
+    for (const value of storedValues(read.tree).get(`this.${name}.set`) ?? []) {
+      if (this.signalValueReadsItself(value, name)) continue;
+      if (this.storedLeft === 0) break;
+      this.storedLeft--;
+      const url = this.resolveUrlArg(value);
       if (url) for (const u of [url.url, ...(url.alternatives ?? [])]) if (!urls.includes(u)) urls.push(u);
     }
     return urls.length > 0 ? { url: urls[0]!, ...(urls.length > 1 ? { alternatives: urls.slice(1) } : {}), confidence: "INFERRED" } : null;
@@ -1179,9 +1184,29 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
     return value.text.replace(/\s+/g, "").includes(`this.${name}(`);
   }
 
-  private resolveUrlArg(arg: Node): ResolvedUrl | null {
+  /** The URL an argument stands for. Null for one that leads back to itself (`const url = new URL(url, base)`). */
+  private resolveUrlArg(written: Node): ResolvedUrl | null {
+    const arg = unparenthesized(written);
+    if (!arg) return null;
     if (arg.type === "string") return { url: stripQuotes(arg.text), confidence: "EXTRACTED" };
-    if (arg.type === "parenthesized_expression" && arg.namedChild(0)) return this.resolveUrlArg(arg.namedChild(0)!);
+    const key = `${arg.id}:${this.inlineDepth}`;
+    if (this.following.has(key) || this.following.size > MOST_FOLLOWED) return null;
+    if (this.following.size === 0) this.storedLeft = MOST_STORED;
+    this.following.add(key);
+    try {
+      return this.readUrlArg(arg);
+    } finally {
+      this.following.delete(key);
+    }
+  }
+
+  /** The arguments {@link resolveUrlArg} is reading, one from the other, each with its {@link inlineDepth}. */
+  private readonly following = new Set<string>();
+
+  /** How many more stored values of signals are read for the URL at hand. */
+  private storedLeft = MOST_STORED;
+
+  private readUrlArg(arg: Node): ResolvedUrl | null {
     // `fetch(await apiUrl("/clubs"))`: an async URL builder, read as the call it awaits.
     if (arg.type === "await_expression") {
       const call = awaitedCall(arg);
@@ -1197,21 +1222,7 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
       return base ? { url: `${base}/${path.url.replace(/^\.\//, "")}`, confidence: "INFERRED" } : path;
     }
     // `fetch(qs ? `${path}?${qs}` : path)`: each arm; arms that differ only by a query string are one path.
-    if (arg.type === "ternary_expression") {
-      const both = [arg.childForFieldName("consequence"), arg.childForFieldName("alternative")];
-      // `` `${path}?${qs}` `` beside `path` itself: the path, its query optional.
-      const bare = both.find((a) => a?.type === "identifier");
-      const queried = both.find((a) => a?.type === "template_string" && bare && a.text.startsWith(`\`\${${bare.text}}?`));
-      if (bare && queried) return this.resolveUrlArg(bare);
-      const arms = both
-        .map((a) => (a ? this.resolveUrlArg(a) : null))
-        .filter((r): r is ResolvedUrl => r !== null);
-      if (arms.length === 0) return null;
-      const urls = [...new Set(arms.flatMap((r) => [r.url, ...(r.alternatives ?? [])]))];
-      const paths = [...new Set(urls.map((u) => u.split("?")[0]!))];
-      if (paths.length === 1) return { ...(arms.find((r) => !r.url.includes("?")) ?? arms[0]!), confidence: "INFERRED" };
-      return { url: urls[0]!, alternatives: urls.slice(1), choice: true, confidence: "INFERRED" };
-    }
+    if (arg.type === "ternary_expression") return this.choiceUrl(arg);
     // `fetch(url.toString())`, `fetch(url.href)`, `fetch(url)` with `const url = new URL(path, origin)`:
     // the request is the URL's path argument — a parameter of a request factory
     // stays a `${path}` hole for the factory expansion to fill per call site.
@@ -1307,6 +1318,49 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
       return { url: text.replace(/\s+/g, " ").trim(), confidence: "INFERRED" };
     }
     return null;
+  }
+
+  /**
+   * `a ? '/x' : b ? '/y' : '/z'`: the URLs of all arms, the last arm read as the next choice. Arms that differ only by a
+   * query string are one path, the one without a query before the others.
+   */
+  private choiceUrl(choice: Node): ResolvedUrl | null {
+    const arms: (Node | null)[] = [];
+    for (let open: Node | null = choice; open; ) {
+      if (open.type !== "ternary_expression") {
+        arms.push(open);
+        break;
+      }
+      const both = [open.childForFieldName("consequence"), open.childForFieldName("alternative")];
+      // `` `${path}?${qs}` `` beside `path` itself: the path, its query optional.
+      const bare = both.find((a) => a?.type === "identifier");
+      if (bare && both.some((a) => a?.type === "template_string" && a.text.startsWith(`\`\${${bare.text}}?`))) {
+        if (arms.length === 0) return this.resolveUrlArg(bare);
+        arms.push(bare);
+        break;
+      }
+      arms.push(both[0]!);
+      open = unparenthesized(both[1]!);
+    }
+    // From the last arm on: what they come to while they are one path, then all their URLs, the last ones first.
+    let one: ResolvedUrl | null = null;
+    const many: string[][] = [];
+    const urlsOf = (r: ResolvedUrl) => [r.url, ...(r.alternatives ?? [])];
+    for (const arm of arms.reverse()) {
+      const read = arm ? this.resolveUrlArg(arm) : null;
+      if (!read) continue;
+      if (many.length > 0) {
+        many.push(urlsOf(read));
+        continue;
+      }
+      const both: ResolvedUrl[] = one ? [read, one] : [read];
+      if (new Set(both.flatMap(urlsOf).map((u) => u.split("?")[0]!)).size === 1) {
+        one = { ...(both.find((r) => !r.url.includes("?")) ?? read), confidence: "INFERRED" };
+      } else many.push(...both.reverse().map(urlsOf));
+    }
+    if (many.length === 0) return one;
+    const urls = [...new Set(many.reverse().flat())];
+    return { url: urls[0]!, alternatives: urls.slice(1), choice: true, confidence: "INFERRED" };
   }
 
   /**
@@ -1483,15 +1537,14 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
    */
   private concatUrl(expr: Node): string | null {
     const pieces: Node[] = [];
-    const flatten = (n: Node): void => {
+    for (const open = [expr]; open.length > 0; ) {
+      const n = open.pop()!;
       if (n.type === "binary_expression" && n.childForFieldName("operator")?.text === "+") {
-        flatten(n.childForFieldName("left")!);
-        flatten(n.childForFieldName("right")!);
+        open.push(n.childForFieldName("right")!, n.childForFieldName("left")!);
       } else if (n.type === "parenthesized_expression" && n.namedChild(0)) {
-        flatten(n.namedChild(0)!);
+        open.push(n.namedChild(0)!);
       } else pieces.push(n);
-    };
-    flatten(expr);
+    }
     // A local holding a helper's result (`const route = Filters.routeFor('filter/encode/', kind)`) is
     // that call, as written inline: the URL-builder pass substitutes the helper's template.
     const heldCall = (p: Node): Node | null => {
@@ -1571,16 +1624,20 @@ export class JavaScriptDataSourceExtractor extends DataSourceExtractor {
   }
 
   private urlsOf(v: Node, members = false): string[] {
-    let n: Node | null = v;
-    while (n && (n.type === "parenthesized_expression" || n.type === "as_expression" || n.type === "non_null_expression")) {
-      n = n.namedChild(0);
+    const urls: string[] = [];
+    for (const open = [v]; open.length > 0; ) {
+      let n: Node | null = open.pop()!;
+      while (n && (n.type === "parenthesized_expression" || n.type === "as_expression" || n.type === "non_null_expression")) n = n.namedChild(0);
+      if (n?.type === "ternary_expression") open.push(n.childForFieldName("alternative")!, n.childForFieldName("consequence")!);
+      else if (n) urls.push(...this.urlsOfArm(n, members));
     }
-    if (!n) return [];
-    if (n.type === "ternary_expression") {
-      return [...this.urlsOf(n.childForFieldName("consequence")!, members), ...this.urlsOf(n.childForFieldName("alternative")!, members)];
-    }
+    return urls;
+  }
+
+  /** {@link urlsOf} a value that is no choice. */
+  private urlsOfArm(n: Node, members: boolean): string[] {
     if (members && n.type === "member_expression" && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(n.text)) return [`\${${n.text}}`];
-    if (n.type === "template_string") return [resolveTemplateUrl(n, (name) => this.lookupUrl(name, n!))];
+    if (n.type === "template_string") return [resolveTemplateUrl(n, (name) => this.lookupUrl(name, n))];
     if (n.type === "identifier") return [this.lookupUrl(n.text, n)?.url ?? `\${${n.text}}`];
     if (n.type === "binary_expression") {
       const url = this.concatUrl(n);
@@ -2817,20 +2874,61 @@ function objectHandedTo(obj: Node): Node | null {
   let scope: Node | null = decl.parent;
   while (scope && !FUNCTION_SCOPES.has(scope.type) && scope.type !== "statement_block" && scope.type !== "program") scope = scope.parent;
   if (!scope) return null;
-  let found: Node | null = null;
-  const visit = (n: Node): void => {
-    if (found || n.endIndex <= decl.endIndex) return;
-    if (n.type === "call_expression" && n.startIndex > decl.endIndex) {
-      const args = n.childForFieldName("arguments")?.namedChildren ?? [];
-      if (args.some((a) => a.type === "identifier" && a.text === name.text) && !declaredParamInScope(name.text, n)) {
-        found = n;
-        return;
+  const calls = callsHanded(obj.tree).get(name.text) ?? [];
+  for (let at = firstAfter(calls, decl.endIndex); at < calls.length && calls[at]!.startIndex < scope.endIndex; at++) {
+    if (!declaredParamInScope(name.text, calls[at]!)) return calls[at]!;
+  }
+  return null;
+}
+
+const storedByCallee = new WeakMap<Node["tree"], Map<string, Node[]>>();
+
+/** What the `this.<name>.set(value)` calls of a file store, by the callee without its white space, in source order. */
+function storedValues(tree: Node["tree"]): Map<string, Node[]> {
+  let stored = storedByCallee.get(tree);
+  if (!stored) {
+    storedByCallee.set(tree, (stored = new Map()));
+    for (const call of tree.rootNode.descendantsOfType("call_expression")) {
+      const callee = call.childForFieldName("function");
+      const value = call.childForFieldName("arguments")?.namedChildren[0];
+      if (!value || callee?.type !== "member_expression" || callee.childForFieldName("property")?.text !== "set") continue;
+      const name = callee.text.replace(/\s+/g, "");
+      const known = stored.get(name);
+      if (known) known.push(value);
+      else stored.set(name, [value]);
+    }
+  }
+  return stored;
+}
+
+const handedCalls = new WeakMap<Node["tree"], Map<string, Node[]>>();
+
+/** The calls of a file by the plain names among their arguments, in source order. */
+function callsHanded(tree: Node["tree"]): Map<string, Node[]> {
+  let calls = handedCalls.get(tree);
+  if (!calls) {
+    handedCalls.set(tree, (calls = new Map()));
+    for (const call of tree.rootNode.descendantsOfType("call_expression")) {
+      const args = call.childForFieldName("arguments")?.namedChildren ?? [];
+      for (const name of new Set(args.filter((a) => a.type === "identifier").map((a) => a.text))) {
+        const known = calls.get(name);
+        if (known) known.push(call);
+        else calls.set(name, [call]);
       }
     }
-    for (const c of n.namedChildren) visit(c);
-  };
-  visit(scope);
-  return found;
+  }
+  return calls;
+}
+
+/** Where the first of these nodes stands that begins after `end`. */
+function firstAfter(nodes: readonly Node[], end: number): number {
+  let low = 0;
+  for (let high = nodes.length; low < high; ) {
+    const middle = (low + high) >> 1;
+    if (nodes[middle]!.startIndex > end) high = middle;
+    else low = middle + 1;
+  }
+  return low;
 }
 
 /**
@@ -3062,28 +3160,39 @@ function urlObjectPath(arg: Node): Node | null {
   if (name?.type !== "identifier") return null;
   for (let p: Node | null = arg.parent; p; p = p.parent) {
     if (!FUNCTION_SCOPES.has(p.type) && p.type !== "program") continue;
-    const found = findUrlConstruction(p, name.text, arg.startIndex);
-    if (found) return found;
+    const found = urlConstructions(p.tree).get(name.text)?.filter((url) => url.scope === p!.id && url.start < arg.startIndex).at(-1);
+    if (found?.path) return found.path;
   }
   return null;
 }
 
-/** `const <name> = new URL(<path>, …)` declared in `scope` before `before`: its path node. */
-function findUrlConstruction(scope: Node, name: string, before: number): Node | null {
-  let out: Node | null = null;
-  const visit = (n: Node): void => {
-    if (n.startIndex >= before) return;
-    if (n !== scope && FUNCTION_SCOPES.has(n.type)) return;
-    if (n.type === "variable_declarator" && n.childForFieldName("name")?.text === name) {
-      const v = n.childForFieldName("value");
-      if (v?.type === "new_expression" && v.childForFieldName("constructor")?.text === "URL") {
-        out = v.childForFieldName("arguments")?.namedChildren[0] ?? null;
-      }
+interface UrlConstruction {
+  start: number;
+  /** Node id of the enclosing function, or of the program. */
+  scope: number;
+  path: Node | null;
+}
+
+const constructedUrls = new WeakMap<Node["tree"], Map<string, UrlConstruction[]>>();
+
+/** Each `const <name> = new URL(<path>, …)` of a file by its name, in source order. */
+function urlConstructions(tree: Node["tree"]): Map<string, UrlConstruction[]> {
+  let urls = constructedUrls.get(tree);
+  if (!urls) {
+    constructedUrls.set(tree, (urls = new Map()));
+    for (const made of tree.rootNode.descendantsOfType("new_expression")) {
+      const decl = made.parent;
+      if (made.childForFieldName("constructor")?.text !== "URL" || decl?.type !== "variable_declarator" || decl.childForFieldName("value")?.id !== made.id) continue;
+      let scope: Node | null = decl.parent;
+      while (scope?.parent && !FUNCTION_SCOPES.has(scope.type)) scope = scope.parent;
+      const name = decl.childForFieldName("name")?.text ?? "";
+      const url = { start: decl.startIndex, scope: scope?.id ?? 0, path: made.childForFieldName("arguments")?.namedChildren[0] ?? null };
+      const known = urls.get(name);
+      if (known) known.push(url);
+      else urls.set(name, [url]);
     }
-    for (const c of n.namedChildren) visit(c);
-  };
-  visit(scope);
-  return out;
+  }
+  return urls;
 }
 
 /** Whether `name` is a parameter of a function enclosing `at`. */
@@ -3368,15 +3477,13 @@ const FETCH_OPERAND_RE = /^\(?\s*(?:(?:globalThis|window|self|global)\s*\??\.\s*
 
 /** Whether either side of a `??` / `||` chain is the global fetch (the default an injected implementation falls back to). */
 function fetchOperand(expr: Node): boolean {
-  const left = expr.childForFieldName("left");
-  const right = expr.childForFieldName("right");
-  const test = (n: Node | null): boolean => {
-    if (!n) return false;
-    if (n.type === "parenthesized_expression") return test(n.namedChild(0));
-    if (n.type === "binary_expression" && /^(?:\?\?|\|\|)$/.test(n.childForFieldName("operator")?.text ?? "")) return fetchOperand(n);
-    return FETCH_OPERAND_RE.test(n.text.trim());
-  };
-  return test(left) || test(right);
+  for (const open = [expr.childForFieldName("right"), expr.childForFieldName("left")]; open.length > 0; ) {
+    const n = unparenthesized(open.pop()!);
+    if (!n) continue;
+    if (n.type === "binary_expression" && /^(?:\?\?|\|\|)$/.test(n.childForFieldName("operator")?.text ?? "")) open.push(n.childForFieldName("right"), n.childForFieldName("left"));
+    else if (FETCH_OPERAND_RE.test(n.text.trim())) return true;
+  }
+  return false;
 }
 
 /** A named HTTP client: fetch, axios, http(Client), request, ajax, or a fetchX/httpX helper. */

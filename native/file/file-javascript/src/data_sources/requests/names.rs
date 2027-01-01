@@ -151,8 +151,8 @@ pub fn written_before<'t>(index: &Index<'t>, name: &str, at: Node<'t>) -> Vec<No
 
 /// The path of the `URL` that an argument stands for: `url`, `url.href`, `url.toString()`, `String(url)`.
 ///
-// port: src/extractors/plugins/javascript/data-sources.ts#urlObjectPath@6fc1773cb00e
-// port: src/extractors/plugins/javascript/data-sources.ts#findUrlConstruction@d221faa1204f
+// port: src/extractors/plugins/javascript/data-sources.ts#urlObjectPath@964c615cbaa1
+// port: src/extractors/plugins/javascript/data-sources.ts#urlConstructions@188a3ec8b4e1
 pub fn url_object_path<'t>(index: &Index<'t>, argument: Node<'t>) -> Option<Node<'t>> {
     let (k, f) = (kinds(), fields());
     let member = |node: Node<'t>, name: &str| (node.is(k.member_expression) && node.text_of(f.property) == Some(name)).then(|| node.child(f.object)).flatten();

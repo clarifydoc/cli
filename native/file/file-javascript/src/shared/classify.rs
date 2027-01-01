@@ -1,5 +1,7 @@
 //! What a call reaches: another module, a server, a database, or something of its own file.
 
+use std::cell::OnceCell;
+
 use file_syntax::API_METHODS;
 use js_regex::js_regex;
 use lookup::{LookupMap, LookupSet};
@@ -110,6 +112,8 @@ struct Modules<'i, 't> {
     scoped: LookupSet<&'i str>,
     /// The names with a dot in them.
     dotted: Vec<&'i Text<'t>>,
+    /// The first source that ends with each last part.
+    by_last: OnceCell<LookupMap<&'i str, &'i Text<'t>>>,
 }
 
 /// What a name is to the body that calls it.
@@ -122,7 +126,14 @@ struct Name<'n> {
 impl<'i, 't> Modules<'i, 't> {
     // port: src/extractors/shared/call-graph.ts#buildImportMaps@60db6bbed7a5
     fn of(rows: Vec<Row<'i, 't>>) -> Self {
-        let mut modules = Modules { rows: Vec::new(), sources: LookupMap::new(), wholes: LookupMap::new(), scoped: LookupSet::new(), dotted: Vec::new() };
+        let mut modules = Modules {
+            rows: Vec::new(),
+            sources: LookupMap::new(),
+            wholes: LookupMap::new(),
+            scoped: LookupSet::new(),
+            dotted: Vec::new(),
+            by_last: OnceCell::new(),
+        };
         for row in rows.iter().filter(|row| !row.import.is_type) {
             let source = &row.import.source;
             for name in row.names() {
@@ -146,8 +157,14 @@ impl<'i, 't> Modules<'i, 't> {
     ///
     // port: src/extractors/shared/call-graph.ts#importsByLastSegmentOf@8447d9011d89
     fn by_last_segment(&self, root: &str) -> Option<&'i Text<'t>> {
-        let mut sources = self.rows.iter().filter(|row| !row.import.is_type).map(|row| &row.import.source);
-        sources.find(|source| last_of(source) == root)
+        let first_of_each = || {
+            let mut sources = LookupMap::new();
+            for source in self.rows.iter().filter(|row| !row.import.is_type).map(|row| &row.import.source) {
+                sources.entry(last_of(source)).or_insert(source);
+            }
+            sources
+        };
+        self.by_last.get_or_init(first_of_each).get(root).copied()
     }
 
     /// The module by whose name with dots a call begins: the longest of them.

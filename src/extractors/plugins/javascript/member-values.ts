@@ -78,27 +78,50 @@ export function namesFunction(site: Node, name: string): boolean {
 /** Whether the file declares `name` a function where the site sees it: `function sellPlayer()`, `const sellPlayer = () => …`. */
 function declaresFunction(site: Node, name: string): boolean {
   if (mapDeclarator(site, name)) return namesFunction(site, name);
-  for (let p = site.parent; p; p = p.parent) {
-    if (p.type !== "statement_block" && p.type !== "program") continue;
-    for (const stmt of p.namedChildren) {
-      const decl = stmt.type === "export_statement" ? stmt.childForFieldName("declaration") : stmt;
-      if ((decl?.type === "function_declaration" || decl?.type === "generator_function_declaration") && decl.childForFieldName("name")?.text === name) return true;
-    }
-  }
+  for (let p = site.parent; p; p = p.parent) if (isBlock(p) && declarationsOf(p).functions.has(name)) return true;
   return false;
 }
 
 /** The `const`/`let`/`var` declaring `name` that the site sees: in an enclosing function body, else at the top level. */
 function mapDeclarator(site: Node, name: string): Node | null {
   for (let p = site.parent; p; p = p.parent) {
-    if (p.type !== "statement_block" && p.type !== "program") continue;
-    for (const stmt of p.namedChildren) {
-      const decl = stmt.type === "export_statement" ? stmt.childForFieldName("declaration") : stmt;
-      if (decl?.type !== "lexical_declaration" && decl?.type !== "variable_declaration") continue;
-      for (const d of decl.namedChildren) if (d.type === "variable_declarator" && d.childForFieldName("name")?.text === name) return d;
-    }
+    const declarator = isBlock(p) ? declarationsOf(p).values.get(name) : undefined;
+    if (declarator) return declarator;
   }
   return null;
+}
+
+const isBlock = (n: Node): boolean => n.type === "statement_block" || n.type === "program";
+
+/** What the statements of one block declare: the first `const`, `let` or `var` of each name, and the functions. */
+interface BlockDeclarations {
+  values: Map<string, Node>;
+  functions: Set<string>;
+}
+
+/** Per tree, by the node id of the block. */
+const blockDeclarations = new WeakMap<Node["tree"], Map<number, BlockDeclarations>>();
+
+function declarationsOf(block: Node): BlockDeclarations {
+  let blocks = blockDeclarations.get(block.tree);
+  if (!blocks) blockDeclarations.set(block.tree, (blocks = new Map()));
+  const known = blocks.get(block.id);
+  if (known) return known;
+  const declared: BlockDeclarations = { values: new Map(), functions: new Set() };
+  blocks.set(block.id, declared);
+  for (const stmt of block.namedChildren) {
+    const decl = stmt.type === "export_statement" ? stmt.childForFieldName("declaration") : stmt;
+    if (decl?.type === "lexical_declaration" || decl?.type === "variable_declaration") {
+      for (const d of decl.namedChildren) {
+        const name = d.type === "variable_declarator" ? d.childForFieldName("name")?.text : undefined;
+        if (name !== undefined && !declared.values.has(name)) declared.values.set(name, d);
+      }
+    } else if (decl?.type === "function_declaration" || decl?.type === "generator_function_declaration") {
+      const name = decl.childForFieldName("name")?.text;
+      if (name !== undefined) declared.functions.add(name);
+    }
+  }
+  return declared;
 }
 
 /** The function values the objects of a declared array hold, by key: `const items = [{ run: sellPlayer }, { run: () => … }]`. */

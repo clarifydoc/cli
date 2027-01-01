@@ -1169,7 +1169,8 @@ fn supabase_table<'t>(call: Node<'t>, function: Option<Node<'t>>) -> Option<Supa
 
 /// Whether one side of a choice is `fetch` itself.
 ///
-// port: src/extractors/plugins/javascript/data-sources.ts#fetchOperand@99f1d01c6204
+// port: src/extractors/plugins/javascript/data-sources.ts#fetchOperand@d4c7b14c09fe
+// port: src/extractors/plugins/javascript/data-sources.ts#FETCH_OPERAND_RE@0d60a74946d4
 pub fn fetch_operand<'t>(expression: Node<'t>) -> bool {
     let (k, f) = (kinds(), fields());
     let sides = |choice: Node<'t>| [choice.child(f.right), choice.child(f.left)].into_iter().flatten();

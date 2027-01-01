@@ -143,7 +143,7 @@ impl Complexity {
 }
 
 /// The node with the most lines among those that lie in these, the first where several have as many.
-// port: src/core/complexity-analyzer.ts#findBodyNode@fe5409b23fae
+// port: src/core/complexity-analyzer.ts#findBodyNode@7fd2f851ca56
 fn body<'t>(tree: &'t Tree, line: u32, end_line: u32) -> Option<Node<'t>> {
     let (row, end_row) = (line as usize - 1, end_line as usize - 1);
     let mut widest: Option<(Node, usize)> = None;

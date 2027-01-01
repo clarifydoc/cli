@@ -31,7 +31,7 @@ pub(crate) fn mentions(text: &str, name: &str) -> bool {
 
 /// The names that the left side of a statement gives a value: `x`, `a, b`, `{ id, name: n }`, `[first]`.
 ///
-// port: src/extractors/plugins/shared/handler-taint.ts#boundIdentifiers@82d91a2c3260
+// port: src/extractors/plugins/shared/handler-taint.ts#boundIdentifiers@fe42f3907e09
 pub fn bound_names<'a>(target: Option<Part<'a>>) -> Vec<&'a str> {
     let mut left: Vec<_> = target.into_iter().collect();
     let mut names = Vec::new();

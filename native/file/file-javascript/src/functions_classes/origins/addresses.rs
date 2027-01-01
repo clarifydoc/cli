@@ -111,7 +111,7 @@ pub fn decorated_path(expression: Node<'_>) -> Option<Node<'_>> {
 
 /// The call that an address begins with: `this.base()` of `` `${this.base()}/clubs` `` and of `this.base() + "/clubs"`.
 ///
-// port: src/extractors/plugins/javascript/functions-classes.ts#leadingBaseText@df0f354e8909
+// port: src/extractors/plugins/javascript/functions-classes.ts#leadingBaseText@c9bc342a3686
 pub fn leading_base_text<'t>(address: Node<'t>) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let mut first = address;

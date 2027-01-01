@@ -24,7 +24,7 @@ const MOST_GROUPS: usize = 32;
 ///
 /// What is only known when it runs is kept as its source. Without `logical` that is also a choice by `??` or `||`.
 ///
-// port: src/extractors/plugins/javascript/value-capture.ts#astToValueExpr@345d5b38b563
+// port: src/extractors/plugins/javascript/value-capture.ts#astToValueExpr@87e434b8df95
 pub fn ast_to_value_expr<'t>(node: Option<Node<'t>>, logical: bool) -> ValueExpr<'t> {
     parts_of(node, logical, 0)
 }

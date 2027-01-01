@@ -1107,6 +1107,25 @@ describe("the ways of values in a script", () => {
   });
 });
 
+/** At one part more than the second, the address is given up. */
+const PARTS_READ = [-2, -1, 0].map((more) => (1 << 20) + more);
+
+/** A file with an address that is made of so many parts: `y1` is `y0 || y0`, and each name after it twice the one before. */
+function addressOfParts(count: number): string[] {
+  const names = Array.from({ length: 15 }, (_, i) => `const y${i + 1} = y${i} || y${i};`);
+  const arms: string[] = [];
+  let left = count;
+  for (let at = 15; at >= 0; ) {
+    const parts = 4 * 2 ** at - 1;
+    if (parts > left) at--;
+    else {
+      left -= parts;
+      arms.push(`y${at}`);
+    }
+  }
+  return ["function load() {", "const y0 = club;", ...names, `const url = '/clubs' || ${arms.join(" || ")}${" + club".repeat(left)};`, "axios.get(url);", "}"];
+}
+
 /** Functions that give an address, a request or an answer, and names that stand for something of a module. */
 const ORIGINS: Record<string, string[]> = {
   "addresses.ts": [
@@ -1138,6 +1157,19 @@ const ORIGINS: Record<string, string[]> = {
     "const props = defineProps<{ kit: ReturnType<typeof useKit>['kit'] }>();", "const { wash } = require('./garage');", "export const TOPIC = 'league.é🏆';", "export const ROUTES = { club: '/clubs/:id', cars: { all: '/cars' } } as const;", "export enum Paths { Home = '/home', Kit = '/kit' }",
     "register('/clubs', ROUTES.club, handler);", "open(isHome ? '/home' : '/away', TOPIC);",
   ],
+  // Values that are made of themselves and of each other, and as much of them as is read.
+  "circles.ts": [
+    "const both = `/${side}${side}`;", "const side = `/${both}${both}`;", "const u = " + "u || ".repeat(12) + "u;", "axios.get(u);",
+    "function load(a) { const url = new URL(url, base); fetch(url); const c = new URL(d, base); const d = new URL(c, base); fetch(c); a = a ?? a ?? a; fetch(a); axios.get('/a'" + " + b".repeat(300) + "); }",
+    "class Club {", "  home = signal(this.away()); away = signal(this.home());", "  load() { fetch(this.home()); this.home.set(this.away()); this.away.set(this.home()); fetch(this.a0()); }",
+    ...Array.from({ length: 24 }, (_, i) => `  a${i} = signal(''); set${i}() { this.a${i}.set(this.a${i + 1}()); this.a${i}.set(this.a${i + 1}()); }`), "}",
+  ],
+  // `b` is 16 KB long, `c` 1 MB and `d` 29 MB, so that one `b` more than `e` has goes over 32 MB.
+  ...Object.fromEntries([61, 62].map((count) => [`full-${count}.ts`, [
+    `const a = '/${"x".repeat(254)}é';`, `const b = \`${"${a}".repeat(64)}\`;`, `const c = \`${"${b}".repeat(64)}\`;`, `const d = \`${"${c}".repeat(29)}\`;`, `const e = \`${"${b}".repeat(count)}\`;`,
+  ]])),
+  ...Object.fromEntries(PARTS_READ.map((count) => [`parts-${count}.ts`, addressOfParts(count)])),
+  "store.ts": ["export const makeStore = (x) => { const { a, b: c, d = 1 } = useClub(x, [x]); return { namespaced: true, actions: a, mutations: { c, d } }; };"],
 };
 
 describe("the addresses, answers and values of a script", () => {
@@ -1184,6 +1216,9 @@ describe("the addresses, answers and values of a script", () => {
     const names = await of("names.ts");
     expect(names.moduleValues).toEqual({ "Paths.Home": "/home", "Paths.Kit": "/kit", "ROUTES.club": "/clubs/:id", "ROUTES.cars.all": "/cars" });
     expect(names.pathArgCalls).toEqual([{ callee: "register", args: ["/clubs", null, null], line: 13 }]);
+    expect(Object.entries((await of("circles.ts")).moduleValues!).map(([name, { length }]) => [name, length])).toEqual([["both", 255], ["side", 255]]);
+    expect(await Promise.all(PARTS_READ.map(async (count) => (await of(`parts-${count}.ts`)).dataSources.map(({ target }) => target)))).toEqual([["/clubs"], ["/clubs"], []]);
+    expect([(await of("full-61.ts")).moduleValues!["e"]!.length, (await of("full-62.ts")).moduleValues!["e"]!.length]).toEqual([61 * 16_384, 61 * 16_384 + 4]);
   });
 });
 

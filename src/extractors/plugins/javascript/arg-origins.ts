@@ -771,9 +771,13 @@ function parametersDeclare(fn: Node, name: string): boolean {
 }
 
 function declares(pattern: Node | null, name: string): boolean {
-  if (!pattern) return false;
-  if (pattern.type === "identifier" || pattern.type === "shorthand_property_identifier_pattern") return pattern.text === name;
-  return pattern.namedChildren.some((c) => !!c && c.type !== "property_identifier" && declares(c, name));
+  for (const open = pattern ? [pattern] : []; open.length > 0; ) {
+    const n = open.pop()!;
+    if (n.type === "identifier" || n.type === "shorthand_property_identifier_pattern") {
+      if (n.text === name) return true;
+    } else for (const c of n.namedChildren) if (c.type !== "property_identifier") open.push(c);
+  }
+  return false;
 }
 
 /**
@@ -993,22 +997,20 @@ function emptyValue(n: Node): boolean {
  * local is assigned otherwise (`local = …`, `local.value += …`).
  */
 function assignedValues(body: Node, local: string, into: Node[]): boolean {
-  let ok = true;
-  const visit = (n: Node): void => {
-    if (!ok) return;
+  for (const open = [body]; open.length > 0; ) {
+    const n = open.pop()!;
     if (n.type === "assignment_expression" || n.type === "augmented_assignment_expression") {
       const left = n.childForFieldName("left");
       const target = left?.type === "member_expression" && left.childForFieldName("property")?.text === "value" ? left.childForFieldName("object") : left;
       if (target?.type === "identifier" && target.text === local) {
         const right = n.childForFieldName("right");
-        if (n.type !== "assignment_expression" || left === target || !right) ok = false;
-        else if (!emptyValue(right)) into.push(right);
+        if (n.type !== "assignment_expression" || left === target || !right) return false;
+        if (!emptyValue(right)) into.push(right);
       }
     }
-    for (const c of n.namedChildren) if (c) visit(c);
-  };
-  visit(body);
-  return ok;
+    for (let i = n.namedChildCount - 1; i >= 0; i--) open.push(n.namedChildren[i]!);
+  }
+  return true;
 }
 
 function stripAwait(n: Node): Node {

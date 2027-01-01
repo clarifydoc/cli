@@ -78,7 +78,7 @@ const MAX_PARTS: usize = 1 << 20;
 
 /// Folds a value. A name is followed through the scope, over several hops.
 ///
-// port: src/extractors/shared/value-resolver.ts#foldValue@33f5489a0130
+// port: src/extractors/shared/value-resolver.ts#foldValue@92f3a5c4785c
 pub fn fold_value<'t>(expression: &ValueExpr<'t>, scope: &Scope<'t>, options: FoldOptions<'_, 't>) -> Folded<'t> {
     fold_within(expression, scope, &options, options.max_depth.unwrap_or(MAX_DEPTH), &Cell::new(MAX_PARTS))
 }

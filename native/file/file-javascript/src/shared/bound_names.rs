@@ -148,7 +148,7 @@ fn enclosing_names<'t>(index: &Index<'t>, scope: Node<'t>) -> EnclosingNames<'t>
 
 /// The names that the body of a function binds, without those of the functions and classes in it.
 ///
-// port: src/extractors/shared/call-graph.ts#collectLocalsOf@23936d327b2c
+// port: src/extractors/shared/call-graph.ts#collectLocalsOf@f9133dd38dbd
 fn collect_locals<'t>(function: Node<'t>, names: &mut EnclosingNames<'t>) {
     let (k, f) = (kinds(), fields());
     let Some(body) = function.child(f.body) else { return };

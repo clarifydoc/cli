@@ -33,8 +33,8 @@ type Part = (Option<String>, bool);
 /// A hole keeps its text, so that a field or an imported constant can still be put there. Nothing for what has not the shape of
 /// a text: a call, an object, a product.
 ///
-// port: src/extractors/plugins/javascript/url-expr.ts#renderUrlExpr@6a3344bb6438
-// port: src/extractors/plugins/javascript/url-expr.ts#hasLiteral@e0b43fb5f502
+// port: src/extractors/plugins/javascript/url-expr.ts#renderUrlExpr@bb6ba81ef7b6
+// port: src/extractors/plugins/javascript/url-expr.ts#readPart@a998cc40ffc2
 pub fn render_url_expr<'t>(node: Option<Node<'t>>) -> Option<Text<'t>> {
     let (k, f) = (kinds(), fields());
     let mut steps = vec![Step::Read(node?)];

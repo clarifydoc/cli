@@ -1011,7 +1011,7 @@ impl<'i, 't> Reader<'i, 't> {
     /// Adds what is assigned to `local.value` in a body, in the functions inside it too. Nothing is answered where the local is
     /// changed in another way (`local = …`, `local.value += …`).
     ///
-    // port: src/extractors/plugins/javascript/arg-origins.ts#assignedValues@2ddb085903a1
+    // port: src/extractors/plugins/javascript/arg-origins.ts#assignedValues@2b93e4de49ac
     fn assigned_values(&self, body: Node<'t>, local: &str, values: &mut Vec<Node<'t>>) -> Option<()> {
         let (k, f) = (kinds(), fields());
         let of_kind = |kind| self.index.below(body, kind);
@@ -1165,7 +1165,7 @@ fn has_parameter(function: Node, name: &str) -> bool {
 
 /// Whether a pattern has a name anywhere, in the values that stand in for missing ones too.
 ///
-// port: src/extractors/plugins/javascript/arg-origins.ts#declares@27c831f43460
+// port: src/extractors/plugins/javascript/arg-origins.ts#declares@b0c9d0fc919b
 fn declares(pattern: Node, name: &str) -> bool {
     let k = kinds();
     if pattern.is_one_of(&[k.identifier, k.shorthand_property_identifier_pattern]) {

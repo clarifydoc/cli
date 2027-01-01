@@ -14,7 +14,7 @@ use crate::url_expr::render_url_expr;
 
 /// How many values are kept of a file, and of one enum.
 const MOST: usize = 200;
-/// How many bytes may be put in the holes of the values of a file: a few lines can name each other into any size.
+/// How many units of UTF-16 may be put in the holes of the values of a file: a few lines can name each other into any size.
 const LONGEST: usize = 1 << 25;
 
 /// The addresses that a module names at its top. The members of an object are named with it, three levels deep:
@@ -27,7 +27,7 @@ const LONGEST: usize = 1 << 25;
 /// What is named in the file is put in its place, the rest stays a hole. Kept are texts with a `/`, versions (`v1`), what is
 /// named as a path, and all texts of enums.
 ///
-// port: src/extractors/plugins/javascript/module-values.ts#extractModuleValues@7592378c71b8
+// port: src/extractors/plugins/javascript/module-values.ts#extractModuleValues@982e187bb263
 // port: src/extractors/plugins/javascript/module-values.ts#URLISH_LITERAL@46dad45732f5
 // port: src/extractors/plugins/javascript/module-values.ts#PATH_MEMBER@1cbc72f34014
 pub fn extract_module_values<'t>(index: &Index<'t>) -> Keyed<'t, Text<'t>> {
@@ -170,7 +170,7 @@ fn collect<'t>(enums: &Values<'t>, values: &mut Values<'t>, key: Text<'t>, value
 struct Resolver<'v, 't> {
     values: &'v Values<'t>,
     known: LookupMap<(usize, usize), Text<'t>>,
-    /// How many more bytes may be put in holes.
+    /// How many more units may be put in holes.
     left: usize,
 }
 
@@ -193,7 +193,7 @@ impl<'t> Resolver<'_, 't> {
 
     fn named(&mut self, name: &str, depth: usize) -> Option<Text<'t>> {
         let text = self.at(*self.values.at.get(name)?, depth);
-        self.left = self.left.checked_sub(text.len())?;
+        self.left = self.left.checked_sub(units(&text))?;
         Some(text)
     }
 }
